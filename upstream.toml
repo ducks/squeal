@@ -1,0 +1,8 @@
+[postgresql]
+version = "18.7"
+source_url = "https://ftp.postgresql.org/pub/source/v18.7/postgresql-18.7.tar.bz2"
+source_sha256 = "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd"
+source_directory = "postgresql-18.7"
+git_tag = "REL_18_7"
+regression_directory = "src/test/regress"
+schedule = "src/test/regress/parallel_schedule"

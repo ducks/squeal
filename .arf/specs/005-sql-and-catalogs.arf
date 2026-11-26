@@ -1,0 +1,15 @@
+what = "Expand relational SQL and PostgreSQL catalog compatibility"
+why = "Useful applications need more than one scalar-type test."
+how = "Add types and casts, joins, grouping, aggregates, subqueries, constraints and indexes in smaller follow-up branches driven by failures. Implement a deliberate pg_catalog/information_schema compatibility layer with stable identities and visibility. Maintain a capability matrix instead of pretending the slice grants complete SQL compatibility."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "005-sql-and-catalogs"
+status = "planned"
+depends_on = ["003-transactions"]
+branch = "feat/sql-and-catalogs"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select.sql","src/test/regress/sql/join.sql","src/test/regress/sql/aggregates.sql","src/test/regress/sql/constraints.sql","src/include/catalog/"]
+acceptance = ["Record full-test results and dependency closures for each newly supported upstream test.","Differential tests cover nulls, duplicate rows, ambiguous names, cast precedence, numeric boundaries and constraint failures.","Pinned psql introspection works for the supported objects without fabricated catalog answers.","Adding an index cannot change SQL results; exercise indexed and sequential paths against the same data."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

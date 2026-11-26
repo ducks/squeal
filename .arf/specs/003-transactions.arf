@@ -1,0 +1,15 @@
+what = "Implement explicit transactions and catalog changes atomically"
+why = "SQL operations need clear commit, rollback and failure semantics."
+how = "Implement BEGIN/COMMIT/ROLLBACK, aborted-transaction state and transactional DDL for the supported catalog. Start with a documented serialized concurrency model, consistent snapshots and real blocking/conflict behavior. Define transaction status in protocol ReadyForQuery and connection-loss cleanup."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "003-transactions"
+status = "planned"
+depends_on = ["002-first-upstream-pass"]
+branch = "feat/transactions"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/transactions.sql","src/backend/access/transam/xact.c"]
+acceptance = ["Rollback restores rows and catalog objects; failed statements cannot leak partial writes.","Disconnected sessions release locks and abort uncommitted state.","Two real clients cannot observe uncommitted writes or violate the documented serialization contract.","Unsupported isolation levels and savepoint forms fail explicitly.","Attempt upstream transactions tests and classify unsupported portions without changing expected files."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

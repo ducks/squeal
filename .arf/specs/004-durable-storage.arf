@@ -1,0 +1,15 @@
+what = "Persist committed state and recover after process death"
+why = "A relational engine must establish durability separately from SQL output."
+how = "Specify a versioned Squeal storage format, write-ahead logging, commit ordering, checkpointing and recovery before implementation. Implement explicit I/O errors, data-directory ownership/locking and safe rejection of incompatible formats. Keep PostgreSQL physical data directories and WAL out of scope."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "004-durable-storage"
+status = "planned"
+depends_on = ["003-transactions"]
+branch = "feat/durable-storage"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/","src/backend/storage/","src/test/recovery/"]
+acceptance = ["Kill the server at controlled write/flush/commit/checkpoint boundaries and verify recovery against the stated acknowledgement contract.","Committed rows and schema survive restart; uncommitted state is absent.","Detect truncated/corrupt records and injected short writes or disk-full failures without reporting successful commits.","Concurrent server startup cannot open the same data directory for writes.","Document limits of process-crash testing versus power-loss/storage-device guarantees; no unsupported durability claims."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

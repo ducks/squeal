@@ -1,0 +1,15 @@
+what = "Connect upstream psql to a bounded Rust protocol server"
+why = "Unmodified PostgreSQL clients are the test transport."
+how = "Implement framed startup, protocol negotiation, development authentication, parameter statuses, backend identity and ready-for-query messages. Support simple-query SELECT of integer literals and explicit unsupported-query errors through a real parser/executor path. Keep listener loopback-only; define payload, connection and timeout limits and clean up disconnected clients."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "001-wire-session"
+status = "planned"
+depends_on = ["000-regression-runner"]
+branch = "feat/wire-session"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/interfaces/libpq/fe-connect.c","src/backend/tcop/postgres.c","src/include/libpq/pqcomm.h"]
+acceptance = ["Pinned psql connects and SELECT 1 returns typed RowDescription, DataRow and CommandComplete messages.","Unsupported syntax returns a structured error and the connection remains usable.","Exercise fragmented/coalesced frames, invalid lengths, premature EOF, SSL/GSS requests and unsupported startup options.","Test protocol 3.0 and the pinned client's actual 3.2 negotiation; never advertise unsupported capabilities.","Verify independent sessions and orderly termination with real TCP connections."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

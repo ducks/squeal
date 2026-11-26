@@ -1,0 +1,15 @@
+what = "Grow and publish reproducible compatibility evidence"
+why = "Long-term parity requires honest gaps and repeatable results."
+how = "Expand supported upstream tests using prioritized failure clusters and explicit follow-up slices. Create a reference/Squeal differential corpus and minimize mismatches into regression tests. Maintain separate dashboards for exact SQL compatibility, protocol breadth, isolation, recovery and performance."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "008-compatibility-campaign"
+status = "planned"
+depends_on = ["005-sql-and-catalogs","006-isolation-and-concurrency","007-client-protocol"]
+branch = "feat/compatibility-campaign"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/isolation/","src/test/recovery/"]
+acceptance = ["A clean environment can reproduce every published result from recorded source and engine revisions.","Publish failures, unsupported tests and missing facilities alongside passes.","Do not describe SQL regression success as full PostgreSQL compatibility; list C extensions, replication, catalogs and operational gaps explicitly.","Benchmark only equivalent semantics and record durability, isolation, dataset and hardware settings."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

@@ -1,0 +1,8 @@
+what = "Build an independent Rust engine against a pinned PostgreSQL reference"
+why = "The project is a new relational database whose behavior is measured against PostgreSQL, not a wrapper delegating queries to PostgreSQL."
+how = "Use upstream clients and test assertions as compatibility evidence, keeping a separately identified PostgreSQL reference instance for harness and differential tests."
+
+[context]
+status = "accepted"
+upstream = "PostgreSQL 18.7"
+limitations = ["No compatibility or durability result exists yet", "PostgreSQL data directories, WAL and binary extension ABI are not the initial target"]

@@ -1,0 +1,15 @@
+what = "Implement the SQL subset required for the first complete upstream test"
+why = "A whole unchanged file is the first meaningful SQL compatibility milestone."
+how = "Implement generic parsing, binding and execution for audited requirements, including bool/int/text values, NULL, casts, expressions, table DDL/DML and ordering. Use in-memory storage initially and label it volatile. Reject unsupported explicit transactions until their semantics exist. Preserve exact output and error behavior required by the selected upstream fixture without string-specific canned results."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "002-first-upstream-pass"
+status = "planned"
+depends_on = ["001-wire-session"]
+branch = "feat/first-upstream-pass"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/boolean.sql","src/test/regress/expected/boolean.out","src/backend/parser/gram.y","src/backend/utils/adt/bool.c"]
+acceptance = ["Run a complete, unchanged selected test through upstream pg_regress against Squeal with recorded prerequisites.","Report the original suite denominator and selected-test score; mark all remaining tests honestly.","Run additional queries with different names, values, whitespace and expression nesting to test semantics beyond the fixture.","Exercise three-valued logic and failing statements that must not partially mutate tables.","If the audited first candidate is too broad, change its planned scope explicitly; do not truncate the test and call it passed."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

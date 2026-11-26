@@ -1,0 +1,7 @@
+what = "Track ARF specs in the ordinary source tree"
+why = "Jake requested .arf files without a separate metadata branch."
+how = "Commit .arf/SPEC.md, ROADMAP.md, specs and decisions alongside implementation. Use arf spec list/show, not arf init/sync."
+
+[context]
+status = "accepted"
+storage = "normal tracked .arf directory"

@@ -1,0 +1,15 @@
+what = "Support application clients, extended queries and COPY"
+why = "psql simple-query success is insufficient for common drivers."
+how = "Implement extended Parse/Bind/Describe/Execute/Sync, prepared statements, portals, parameter types and binary encodings. Implement COPY text/binary incrementally, cancellation and documented authentication/TLS before remote deployment."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "007-client-protocol"
+status = "planned"
+depends_on = ["005-sql-and-catalogs"]
+branch = "feat/client-protocol"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/interfaces/libpq/","src/test/regress/sql/prepare.sql","src/test/regress/sql/copy.sql","src/backend/tcop/postgres.c"]
+acceptance = ["Exercise real PostgreSQL clients and a Rust driver without emulating client internals in mocks.","Validate parameter inference, NULL formats, statement reuse, portal lifecycle and recovery after errors.","Test COPY framing, escaping, aborted input, backpressure and bounded memory.","Keep transport/auth readiness separate from query-compatibility results."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]
