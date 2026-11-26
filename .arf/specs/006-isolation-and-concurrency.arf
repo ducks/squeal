@@ -1,0 +1,15 @@
+what = "Establish multi-session transaction and locking behavior"
+why = "Serialized correctness must not be mistaken for PostgreSQL concurrency compatibility."
+how = "Specify supported isolation levels, snapshots, conflict detection, row/catalog locks and deadlock handling. Add concurrent execution only while preserving the durability contract."
+backup = "Revert the implementation branch if acceptance fails; retain failing evidence and do not mark complete."
+
+[context]
+id = "006-isolation-and-concurrency"
+status = "planned"
+depends_on = ["004-durable-storage"]
+branch = "feat/isolation-and-concurrency"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/isolation/","src/backend/storage/lmgr/","src/backend/access/transam/"]
+acceptance = ["Use deterministic multi-client schedules to test dirty reads, lost updates, write skew, phantom behavior and deadlocks against declared semantics.","Integrate applicable upstream isolation tests unchanged and report unsupported syntax or facilities.","Cancellation and disconnect release resources and preserve transaction state correctly.","Crash recovery remains correct with concurrent committing and aborting sessions."]
+validation = ["Run the real processes and fixtures described in acceptance; preserve commands, exit statuses and artifacts.", "Run make check and implementation lint/tests before recording completion."]

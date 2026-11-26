@@ -1,0 +1,23 @@
+# Squeal implementation slices
+
+All slices are planned. Bootstrap specifications are present; no engine or
+regression runner has been implemented. Start with 000.
+
+| Slice | Work | Dependencies |
+| --- | --- | --- |
+| [000-regression-runner](specs/000-regression-runner.arf) | Build and validate the pinned upstream regression runner | None |
+| [001-wire-session](specs/001-wire-session.arf) | Connect upstream psql to a bounded Rust protocol server | 000-regression-runner |
+| [002-first-upstream-pass](specs/002-first-upstream-pass.arf) | Implement the SQL subset required for the first complete upstream test | 001-wire-session |
+| [003-transactions](specs/003-transactions.arf) | Implement explicit transactions and catalog changes atomically | 002-first-upstream-pass |
+| [004-durable-storage](specs/004-durable-storage.arf) | Persist committed state and recover after process death | 003-transactions |
+| [005-sql-and-catalogs](specs/005-sql-and-catalogs.arf) | Expand relational SQL and PostgreSQL catalog compatibility | 003-transactions |
+| [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
+| [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
+| [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
+
+Slices 005 onward are direction-setting epics. Break them into concrete, bounded
+implementation slices after the first regression pass and transaction work.
+Do not attempt broad SQL, MVCC, replication and an optimizer in one change.
+
+The first engine milestone is 002. Persistence arrives in 004; it is not implied
+by the earlier SQL milestone. Claim no production readiness from this roadmap.

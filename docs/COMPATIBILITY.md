@@ -1,0 +1,49 @@
+# Measuring compatibility
+
+The reference is the archive in upstream.toml. Never use whichever psql happens
+to be on PATH for a scored run. Build upstream psql, libpq, pg_regress, fixtures
+and reference postgres from the same source pin, and record tool identities.
+
+## Runner contract (planned)
+
+The Rust runner owns a disposable directory, loopback endpoint, database and
+server lifecycle. It distinguishes `reference` and `squeal` modes in both paths
+and report data. It must never default to a production connection URL or inherit
+ambient PGHOST, PGPORT, PGDATABASE, PGSERVICE or PGOPTIONS without control.
+
+A report contains the upstream version/checksum, engine revision, dirty state,
+build fingerprint, platform, locale/timezone/encoding, selection and prerequisite
+closure, actual invocations, elapsed time, exit statuses, stdout/stderr, upstream
+regression.diffs, and per-test status. Preserve artifacts on failure. Timeouts,
+startup failures and crashes must not become successful or skipped tests.
+
+Test results have two independent dimensions: origin (unchanged upstream,
+adapted, differential, engine correctness) and status (passed, failed, blocked,
+unsupported, not run). Only unchanged upstream passes enter the exact score.
+No tests are counted as passing until an actual Squeal process runs them.
+
+## Setup matters
+
+The pinned parallel_schedule starts with test_setup. Its SQL creates shared
+fixtures and a tablespace, configures settings, grants schema access and runs
+VACUUM. Later files can depend on those objects and on other test files.
+
+pg_regress's --use-existing option suppresses its database and role creation.
+It does not remove the setup dependencies. Use it only with recorded, equivalent
+provisioning and distinguish selected standalone tests from a complete schedule
+run. Do not label a custom smoke query an upstream test.
+
+## Two different correctness questions
+
+SQL compatibility: given the same schema, inputs and session configuration,
+does the server produce the same observable behavior? Compare values, types,
+column names, command tags, errors, SQLSTATEs, transactions and catalogs.
+
+Engine correctness: can it survive process death, partial writes, disk exhaustion,
+restarts, concurrent transactions and cancellation without violating its stated
+contract? Exercise real files/processes and controlled faults. PostgreSQL's SQL
+regressions do not establish those properties for a different storage engine.
+
+Ordering, locale-sensitive output and floating-point behavior must be recorded
+as compatibility decisions. Use upstream variant expectations where appropriate;
+never add blanket output filters to turn mismatches into passes.
