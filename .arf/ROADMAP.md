@@ -1,8 +1,9 @@
 # Squeal implementation slices
 
 Slice 000 is complete: the reference baseline passes all 235 unchanged upstream
-tests. Slice 001 is complete: pinned psql connects to Squeal and executes typed
-integer SELECT expressions. Slice 002 is next: tables and the boolean SQL subset.
+tests. Slices 001 and 002 are complete: Squeal serves psql, stores volatile tables,
+and passes the complete unchanged boolean test (1/235). Next is slice 003,
+explicit transactions. Persistence remains a separate milestone in slice 004.
 See [current evidence](../docs/STATUS.md).
 
 | Slice | Work | Dependencies |

@@ -64,8 +64,8 @@ Connect using `.cache/reference/install/bin/psql -X -h 127.0.0.1 -p 55432 -U tes
 Only loopback connections, development trust authentication and simple queries
 are supported. See [wire-session scope](docs/WIRE-PROTOCOL.md).
 
-Active implementation slice: **002-first-upstream-pass**, recording the first
-complete upstream pass and independent validation. See the [SQL subset](docs/SQL-SUBSET.md)
+Completed milestone: **002-first-upstream-pass**, with [recorded clean-revision evidence](evidence/milestones/002-boolean.json).
+Next is **003-transactions**. See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
 ## Scope

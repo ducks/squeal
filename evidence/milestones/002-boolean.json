@@ -1,0 +1,39 @@
+{
+  "engine": "squeal",
+  "origin": "unchanged_upstream",
+  "success": true,
+  "upstream": {
+    "version": "18.7",
+    "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+    "source_directory": "postgresql-18.7",
+    "schedule": "src/test/regress/parallel_schedule"
+  },
+  "engine_revision": "4e0a1e4a645d988fdc619803108af3fe7b8a8b06",
+  "dirty": false,
+  "selected": [
+    "boolean"
+  ],
+  "source_verified": true,
+  "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+  "server_sha256": "cd031550aefdf119c9ccbd601526f090431f48db8e7591c766dd6336e155083a",
+  "database_provisioning": "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone",
+  "storage_mode": "volatile in-memory; no durability",
+  "locale": "C",
+  "encoding": "UTF8",
+  "timezone": "America/Los_Angeles",
+  "date_style": "Postgres, MDY",
+  "interval_style": "postgres_verbose",
+  "squeal_upstream_passes": 1,
+  "recorded": "2026-11-27",
+  "raw_run": "evidence/runs/1795800185346522163-3525263-squeal",
+  "report_sha256": "a2c4ed6e0df35ebc4d2001be2eb55b170976fcdd70a52a64c9b924a8dd5c6a70",
+  "suite_denominator": 235,
+  "statuses": {
+    "not_run": 234,
+    "passed": 1
+  },
+  "command": "nix-shell --run 'make test-upstream'",
+  "pg_regress_log": "# using postmaster on 127.0.0.1, port 38919\nok 1         - boolean                                    10 ms\n1..1\n# All 1 tests passed.\n",
+  "expected_sha256": "d26265fe1695de91e102b575dd88806078568f2c42b39fc9bd2defb472250307",
+  "actual_sha256": "d26265fe1695de91e102b575dd88806078568f2c42b39fc9bd2defb472250307"
+}

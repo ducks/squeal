@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-27. Active slice: 002 on `feat/first-upstream-pass`.
+Updated 2026-11-27. Slice 002 is complete on `feat/first-upstream-pass`.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -9,11 +9,17 @@ Updated 2026-11-27. Active slice: 002 on `feat/first-upstream-pass`.
   boolean casts and three-valued logic work. All table data is volatile.
 - Explicit transactions, durable storage and extended protocol remain unsupported.
 
-The initial Squeal pass is retained under
-`evidence/runs/1795799913989224105-3514865-squeal/`. A clean-revision confirmation
-will be recorded before closing slice 002. The reference baseline is under
+The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
+is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
+[Committed milestone evidence](../evidence/milestones/002-boolean.json) records
+the original report hash, binary fingerprint and identical SHA-256 hashes for
+the upstream expected output and Squeal output. The reference baseline is under
 `evidence/runs/1795745627637598652-1747041-reference/`.
 Raw runs and built tools remain local ignored artifacts.
+
+The Squeal negative-control run at
+`evidence/runs/1795800265446647696-3527350-squeal/` deliberately changed only a
+disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
 
