@@ -1,0 +1,304 @@
+"""Real-process storage recovery and fault tests. No production paths are used."""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from wire_server import packet, until_ready
+
+ROOT = Path(__file__).resolve().parent.parent
+NORMAL = ROOT / 'target/debug/squeal'
+FAULTS = ROOT / 'target/faults/debug/squeal'
+PSQL = ROOT / '.cache/reference/install/bin/psql'
+
+
+class Server:
+    def __init__(self, root, log_root, binary=NORMAL, fault=None, checkpoint=16, extra=(), cwd=None):
+        self.root = Path(root)
+        self.event = Path(log_root) / f'event-{time.time_ns()}'
+        self.log_path = Path(log_root) / f'log-{time.time_ns()}'
+        self.log = self.log_path.open('w')
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('PG', 'SQUEAL_TEST_'))}
+        env.update(LC_ALL='C', TZ='UTC')
+        if fault:
+            env.update(SQUEAL_TEST_FAULT=fault, SQUEAL_TEST_EVENT=str(self.event))
+        self.process = subprocess.Popen(
+            [str(binary), '--listen', '127.0.0.1:0', '--data-dir', str(root),
+             '--checkpoint-every', str(checkpoint), *extra],
+            env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=self.log, text=True,
+        )
+        line = self.process.stdout.readline().strip()
+        if not line.startswith('Squeal listening on '):
+            self.process.wait(timeout=5)
+            self.process.stdout.close()
+            self.log.close()
+            raise AssertionError(self.log_path.read_text())
+        self.port = int(line.rsplit(':', 1)[1])
+
+    def query(self, sql, database='postgres'):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PG')}
+        env.update(LC_ALL='C', HOME=str(self.event.parent))
+        return subprocess.run(
+            [str(PSQL), '-X', '-w', '-At', '-h', '127.0.0.1', '-p', str(self.port),
+             '-U', 'tester', '-d', database, '-c', sql],
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+
+    def client(self):
+        sock = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        data = struct.pack('!I', 196608) + b'user\0tester\0database\0postgres\0\0'
+        sock.sendall(struct.pack('!I', len(data) + 4) + data)
+        until_ready(sock)
+        return sock
+
+    def pause(self):
+        deadline = time.monotonic() + 10
+        while not self.event.exists():
+            if self.process.poll() is not None:
+                raise AssertionError(self.log_path.read_text())
+            if time.monotonic() >= deadline:
+                raise AssertionError('fault boundary was not reached')
+            time.sleep(0.01)
+
+    def kill(self):
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait(timeout=5)
+        self.process.stdout.close()
+        self.log.close()
+
+
+class StorageTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='squeal-storage-')
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+        self.seed = self.path / 'seed'
+        server = self.start(self.seed)
+        self.ok(server, 'CREATE TABLE ledger (n int, label text)')
+        self.ok(server, "INSERT INTO ledger VALUES (1, 'seed')")
+        server.kill()
+
+    def start(self, path, **kwargs):
+        server = Server(path, self.path, **kwargs)
+        self.addCleanup(server.kill)
+        return server
+
+    def ok(self, server, sql, database='postgres'):
+        result = server.query(sql, database)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def copy(self, name):
+        path = self.path / name
+        shutil.copytree(self.seed, path)
+        return path
+
+    def file(self, root, name):
+        return next(root.glob(f'db-*/{name}'))
+
+    def fails_startup(self, root, text):
+        result = subprocess.run(
+            [str(NORMAL), '--listen', '127.0.0.1:0', '--data-dir', str(root)],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(text, result.stderr)
+        self.assertNotIn('listening', result.stdout)
+
+    def test_acknowledged_commit_and_uncommitted_ddl_recovery(self):
+        root = self.copy('acknowledged')
+        server = self.start(root)
+        with server.client() as sock:
+            for sql in ['BEGIN', 'CREATE TABLE committed (n int)', 'INSERT INTO committed VALUES (7)', 'COMMIT',
+                        'BEGIN', 'DROP TABLE ledger', 'CREATE TABLE uncommitted (n int)']:
+                sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                messages = until_ready(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+            server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT n FROM committed'), '7\n')
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger'), '1|seed\n')
+        self.assertNotEqual(restored.query('SELECT * FROM uncommitted').returncode, 0)
+
+    def test_crash_boundaries(self):
+        points = ['before_wal_write', 'after_wal_header', 'after_wal_write', 'after_wal_sync',
+                  'after_checkpoint_sync', 'after_checkpoint_rename',
+                  'after_checkpoint_directory_sync', 'after_wal_truncate', 'after_publish']
+        for point in points:
+            with self.subTest(point=point):
+                root = self.copy(point)
+                server = self.start(root, binary=FAULTS, fault=point, checkpoint=1)
+                with server.client() as sock:
+                    sock.sendall(packet(b'Q', b"INSERT INTO ledger VALUES (2, 'candidate')\0"))
+                    server.pause()
+                    server.kill()
+                restored = self.start(root)
+                actual = self.ok(restored, 'SELECT * FROM ledger ORDER BY n')
+                if point in ['before_wal_write', 'after_wal_header']:
+                    self.assertEqual(actual, '1|seed\n')
+                elif point == 'after_wal_write':
+                    self.assertIn(actual, ['1|seed\n', '1|seed\n2|candidate\n'])
+                else:
+                    self.assertEqual(actual, '1|seed\n2|candidate\n')
+                self.ok(restored, "INSERT INTO ledger VALUES (3, 'later')")
+                restored.kill()
+                again = self.start(root)
+                self.assertTrue(self.ok(again, 'SELECT * FROM ledger ORDER BY n').endswith('3|later\n'))
+                again.kill()
+
+    def test_injected_io_errors_never_acknowledge_and_poison_database(self):
+        for fault in ['short_write', 'disk_full', 'sync_failure']:
+            with self.subTest(fault=fault):
+                root = self.copy(fault)
+                server = self.start(root, binary=FAULTS, fault=fault)
+                result = server.query("INSERT INTO ledger VALUES (2, 'candidate')")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('INSERT 0', result.stdout)
+                self.assertIn('commit outcome uncertain', result.stderr)
+                result = server.query('SELECT * FROM ledger')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('database unavailable', result.stderr)
+                self.assertNotEqual(server.query('COMMIT').returncode, 0)
+                server.kill()
+                restored = self.start(root)
+                actual = self.ok(restored, 'SELECT * FROM ledger ORDER BY n')
+                if fault == 'sync_failure':
+                    self.assertIn(actual, ['1|seed\n', '1|seed\n2|candidate\n'])
+                else:
+                    self.assertEqual(actual, '1|seed\n')
+                restored.kill()
+
+    def test_checkpoint_reduces_wal_and_restores_schema(self):
+        root = self.copy('checkpoint')
+        server = self.start(root, checkpoint=1)
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'checkpointed')")
+        self.assertEqual(self.file(root, 'wal').stat().st_size, 40)
+        self.assertGreater(self.file(root, 'checkpoint').stat().st_size, 40)
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|checkpointed\n')
+
+    def test_corrupt_record_and_incomplete_checkpoint_fail_closed(self):
+        root = self.copy('corrupt-wal')
+        wal = self.file(root, 'wal')
+        data = bytearray(wal.read_bytes()); data[-1] ^= 1; wal.write_bytes(data)
+        self.fails_startup(root, 'checksum mismatch')
+        root = self.copy('corrupt-checkpoint')
+        server = self.start(root, checkpoint=1)
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'checkpointed')")
+        server.kill()
+        checkpoint = self.file(root, 'checkpoint')
+        checkpoint.write_bytes(checkpoint.read_bytes()[:-5])
+        self.fails_startup(root, 'checkpoint is empty or truncated')
+
+    def test_torn_suffix_is_reported_and_removed(self):
+        root = self.copy('torn')
+        wal = self.file(root, 'wal')
+        original = wal.stat().st_size
+        with wal.open('ab') as output:
+            output.write(b'SQREC')
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger'), '1|seed\n')
+        self.assertEqual(wal.stat().st_size, original)
+        self.assertIn('discarding torn WAL suffix', restored.log_path.read_text())
+
+    def test_valid_checksum_does_not_bypass_catalog_validation(self):
+        root = self.copy('invalid-catalog')
+        wal = self.file(root, 'wal')
+        data = wal.read_bytes(); offset = 40
+        while offset < len(data):
+            last = offset
+            length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+            offset += 56 + length
+        catalog = json.loads(data[last + 56:])
+        catalog['tables']['ledger']['rows'][0][0] = {'Text': 'wrong type'}
+        payload = json.dumps(catalog).encode()
+        fields = data[last + 8:last + 16] + struct.pack('!Q', len(payload))
+        record = b'SQREC001' + fields + hashlib.sha256(fields + payload).digest() + payload
+        wal.write_bytes(data[:last] + record)
+        self.fails_startup(root, 'stored value does not match column type')
+
+    def test_single_owner_private_permissions_and_unknown_version(self):
+        root = self.copy('owner')
+        server = self.start(root)
+        self.fails_startup(root, 'already locked')
+        self.assertEqual(self.ok(server, 'SELECT * FROM ledger'), '1|seed\n')
+        server.kill()
+        for path in [root, *root.rglob('*')]:
+            self.assertEqual(path.stat().st_mode & 0o077, 0, str(path))
+        manifest = root / 'FORMAT'
+        content = json.loads(manifest.read_text()); content['format_version'] = 999
+        manifest.write_text(json.dumps(content))
+        self.fails_startup(root, 'unsupported storage format version')
+
+    def test_symlink_and_legacy_volatile_directory_rejected(self):
+        root = self.copy('symlink')
+        external = self.path / 'external'; external.write_bytes(b'unchanged')
+        wal = self.file(root, 'wal'); wal.unlink(); wal.symlink_to(external)
+        self.fails_startup(root, 'symlinks are not allowed')
+        self.assertEqual(external.read_bytes(), b'unchanged')
+        root = self.copy('dangling-checkpoint')
+        self.file(root, 'wal').with_name('checkpoint').symlink_to(self.path / 'missing')
+        self.fails_startup(root, 'symlinks are not allowed')
+        legacy = self.path / 'legacy'; legacy.mkdir(mode=0o700)
+        (legacy / 'VOLATILE').write_text('old format')
+        self.fails_startup(legacy, 'unrecognized or incompletely initialized')
+
+    def test_multiple_databases_restore_without_cli_repetition(self):
+        root = self.path / 'multiple'
+        server = self.start(root, extra=['--database', 'other'])
+        self.ok(server, 'CREATE TABLE separate (n int)', 'other')
+        self.ok(server, 'INSERT INTO separate VALUES (17)', 'other')
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT n FROM separate', 'other'), '17\n')
+        self.assertNotEqual(restored.query('SELECT n FROM separate').returncode, 0)
+
+    def test_storage_failure_blocks_other_databases_in_same_directory(self):
+        root = self.path / 'shared-failure'
+        server = self.start(root, extra=['--database', 'other'])
+        self.ok(server, 'CREATE TABLE ledger (n int)')
+        self.ok(server, 'CREATE TABLE stable (n int)', 'other')
+        server.kill()
+        failing = self.start(root, binary=FAULTS, fault='sync_failure')
+        self.assertNotEqual(failing.query('INSERT INTO ledger VALUES (1)').returncode, 0)
+        result = failing.query('SELECT * FROM stable', 'other')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('data-directory storage failure', result.stderr)
+        self.assertNotEqual(failing.query('COMMIT', 'other').returncode, 0)
+
+    def test_private_permissions_and_missing_or_unexpected_files(self):
+        root = self.copy('public-mode')
+        root.chmod(0o755)
+        self.fails_startup(root, 'owner-only')
+        root = self.copy('missing-wal')
+        self.file(root, 'wal').unlink()
+        self.fails_startup(root, 'No such file')
+        root = self.copy('unexpected-file')
+        (root / 'unknown').write_text('do not ignore')
+        self.fails_startup(root, 'unexpected data-directory entry')
+
+    def test_normal_build_ignores_fault_environment(self):
+        root = self.copy('normal-build')
+        server = self.start(root, fault='before_wal_write')
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'normal')")
+        self.assertFalse(server.event.exists())
+
+    def test_relative_directory_initialization(self):
+        server = self.start(Path('relative-store'), cwd=self.path)
+        self.ok(server, 'CREATE TABLE relative_test (n int)')
+        self.ok(server, 'INSERT INTO relative_test VALUES (9)')
+        server.kill()
+        restored = self.start(self.path / 'relative-store')
+        self.assertEqual(self.ok(restored, 'SELECT * FROM relative_test'), '9\n')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

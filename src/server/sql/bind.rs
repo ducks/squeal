@@ -1,7 +1,8 @@
 use super::parser::{Expr, ExprKind};
 use super::types::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Column {
     pub qualifier: Option<String>,
     pub name: String,

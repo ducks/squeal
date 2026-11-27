@@ -2,9 +2,9 @@
 
 Status: reference runner, wire session and first SQL milestone complete.
 Reference PostgreSQL passes 235/235 upstream tests. Squeal passes the complete
-unchanged boolean test, 1/235, with volatile tables and explicit serialized
-transactions. Durability is not implemented. See evidence/milestones/002-boolean.json
-and docs/TRANSACTIONS.md.
+unchanged boolean test, 1/235, with explicit serialized transactions and optional
+durable storage. Process-crash recovery is tested independently of SQL compatibility.
+See evidence/milestones/002-boolean.json, docs/TRANSACTIONS.md and docs/STORAGE.md.
 
 ## Product
 

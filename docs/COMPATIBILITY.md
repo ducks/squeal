@@ -13,7 +13,7 @@ ambient PGHOST, PGPORT, PGDATABASE, PGSERVICE or PGOPTIONS without control.
 
 Squeal's boolean profile creates an empty regression catalog through the server
 CLI and passes --use-existing to pg_regress. Its report labels this provisioning
-and volatile storage explicitly. The original SQL and expected outputs are
+and the storage mode explicitly. The original SQL and expected outputs are
 unchanged. Reports include the actual server executable SHA-256 and the upstream
 driver's session settings: America/Los_Angeles, Postgres/MDY and postgres_verbose.
 

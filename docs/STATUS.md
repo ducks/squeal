@@ -1,15 +1,16 @@
 # Implementation status
 
-Updated 2026-11-27. Slice 003 is complete on `feat/transactions`.
+Updated 2026-11-27. Slice 004 is complete on `feat/durable-storage`.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
 - Squeal: **1/235 unchanged upstream tests passed**, the complete boolean file.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
-  boolean casts and three-valued logic work. All table data is volatile.
+  boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
-  under a database-wide serialization lock. Durable storage and extended protocol
-  remain unsupported.
+  under a database-wide serialization lock. Extended protocol remains unsupported.
+- Optional --data-dir storage uses synced snapshot WAL and checkpoints, with
+  process-crash recovery tests. Without --data-dir, operation remains volatile.
 
 The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
 is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
@@ -24,6 +25,26 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Storage slice: `make test-storage` covers 14 real-process cases, including nine
+crash boundaries and three injected I/O failures. Acknowledged rows and schema
+survive SIGKILL; uncommitted changes disappear. Corruption, unsafe storage paths,
+unknown versions and simultaneous ownership fail startup. An I/O failure blocks
+further queries across the data directory. See [storage contract](STORAGE.md).
+The final storage checks below exited 0. The unchanged boolean test passed with
+durable storage at `evidence/runs/1795815087088292454-3963760-squeal/`, still 1/235.
+Wire, transaction and differential suites also passed during this slice.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && cargo clippy --all-targets --features fault-injection -- -D warnings && make test-storage && make test-upstream'
+nix-shell --run 'make bench-storage'
+```
+
+The release measurement is recorded in
+[004-storage-smoke.json](../evidence/milestones/004-storage-smoke.json).
+Full-catalog records intentionally impose growing write amplification. The
+measurement counts format bytes, not device writes, and provides no production
+throughput or power-loss guarantee.
 
 Transaction slice: `make test-transactions` passes seven real-TCP cases for
 rollback, catalog changes, failed transactions, blocking readers, disconnect
@@ -56,7 +77,8 @@ and psql. Squeal starts empty postgres and regression catalogs and the driver us
 independently audited as not requiring test_setup, external data or C helpers.
 
 Reports include the server executable hash, engine revision, source pin, selected
-and full-suite counts, explicit database provisioning and volatile storage mode.
+and full-suite counts, explicit database provisioning and storage mode. Earlier
+milestones used volatile catalogs; slice 004 regression runs use durable storage.
 Session settings reflect pg_regress's own overrides, including Los Angeles time,
 Postgres/MDY dates and postgres_verbose intervals.
 
@@ -72,7 +94,7 @@ limits, independent sessions and SQL error recovery.
 ## Limits
 
 See [SQL subset](SQL-SUBSET.md), [wire scope](WIRE-PROTOCOL.md),
-[transaction scope](TRANSACTIONS.md) and
+[transaction scope](TRANSACTIONS.md), [storage scope](STORAGE.md) and
 [dependency audit](DEPENDENCIES.md). The other 234 tests remain unattempted against
 Squeal in scored runs. The transactions file has only the failed diagnostic
 attempt above. Conservative prerequisites preserve earlier schedule stages; minimal
