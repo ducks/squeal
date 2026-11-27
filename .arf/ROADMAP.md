@@ -1,8 +1,8 @@
 # Squeal implementation slices
 
-Slice 000 is in progress on `feat/regression-runner`. The Rust runner executes
-the unchanged upstream boolean test against reference PostgreSQL. The database
-engine is not implemented. See [current evidence](../docs/STATUS.md).
+Slice 000 is complete: the reference baseline passes all 235 unchanged upstream
+tests. Slice 001 is next. The database engine is not implemented.
+See [current evidence](../docs/STATUS.md).
 
 | Slice | Work | Dependencies |
 | --- | --- | --- |

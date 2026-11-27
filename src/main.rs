@@ -37,6 +37,9 @@ struct TestResult {
     status: String,
     dependency_audit: String,
     possible_c_dependency: bool,
+    schedule_stage: usize,
+    prerequisite_tests: Vec<String>,
+    squeal_blockers: Vec<String>,
 }
 #[derive(Serialize)]
 struct Report {
@@ -151,21 +154,46 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
     let mut tests = Vec::new();
+    let mut prior: Vec<String> = Vec::new();
+    let mut stage = 0;
     for line in fs::read_to_string(source.join(schedule))?.lines() {
         if let Some(names) = line.strip_prefix("test:") {
+            stage += 1;
             for name in names.split_whitespace() {
-                let sql = fs::read_to_string(
+                let sql_bytes = fs::read(
                     source
                         .join("src/test/regress/sql")
                         .join(format!("{name}.sql")),
                 )
-                .unwrap_or_default();
+                .with_context(|| format!("read scheduled test {name}"))?;
+                // Some upstream fixtures deliberately contain non-UTF8 encoded SQL.
+                let sql = String::from_utf8_lossy(&sql_bytes);
+                let c_module = sql.contains("regresslib")
+                    || sql.contains("LANGUAGE C")
+                    || sql.contains("LANGUAGE c");
+                let mut blockers = vec!["SQL engine not implemented".into()];
+                if c_module {
+                    blockers.push("PostgreSQL C module ABI unsupported".into());
+                }
+                if name.starts_with("collate") {
+                    blockers.push("Collation providers unsupported".into());
+                }
+                if ["publication", "subscription"].contains(&name) {
+                    blockers.push("Logical replication unsupported".into());
+                }
+                if name.starts_with("xml") {
+                    blockers.push("XML facilities unsupported".into());
+                }
                 tests.push(TestResult {
                     name: name.into(), status: "not_run".into(),
-                    dependency_audit: if name == "boolean" { "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules" } else { "unaudited: preserve upstream schedule; do not run standalone" }.into(),
-                    possible_c_dependency: sql.contains("regresslib") || sql.contains("LANGUAGE C") || sql.contains("LANGUAGE c"),
+                    dependency_audit: if name == "boolean" { "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules" } else { "conservative: all prior schedule stages required; minimal standalone prerequisites not established" }.into(),
+                    possible_c_dependency: c_module,
+                    schedule_stage: stage,
+                    prerequisite_tests: if name == "boolean" { vec![] } else { prior.clone() },
+                    squeal_blockers: blockers,
                 });
             }
+            prior.extend(names.split_whitespace().map(str::to_owned));
         }
     }
     ensure!(!tests.is_empty(), "empty upstream inventory");
@@ -372,29 +400,50 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         std::thread::sleep(Duration::from_millis(50));
     }
     // A TCP listener alone is not proof of a ready PostgreSQL-compatible session.
-    let mut ready = command(
-        &bin.join("psql"),
-        &[
-            "-X".into(),
-            "-w".into(),
-            "-h".into(),
-            "127.0.0.1".into(),
-            "-p".into(),
-            port.to_string(),
-            "-U".into(),
-            "squeal_regress".into(),
-            "-d".into(),
-            "postgres".into(),
-            "-At".into(),
-            "-v".into(),
-            "ON_ERROR_STOP=1".into(),
-            "-c".into(),
-            "SELECT 1".into(),
-        ],
-        &home,
-    );
-    ready.current_dir(output);
-    checked_run(ready, &output.join("ready.log"), opt.timeout, report)?;
+    let readiness_started = Instant::now();
+    loop {
+        let mut ready = command(
+            &bin.join("psql"),
+            &[
+                "-X".into(),
+                "-w".into(),
+                "-h".into(),
+                "127.0.0.1".into(),
+                "-p".into(),
+                port.to_string(),
+                "-U".into(),
+                "squeal_regress".into(),
+                "-d".into(),
+                "postgres".into(),
+                "-At".into(),
+                "-v".into(),
+                "ON_ERROR_STOP=1".into(),
+                "-c".into(),
+                "SELECT 1".into(),
+            ],
+            &home,
+        );
+        ready.current_dir(output);
+        let result = checked_run(ready, &output.join("ready.log"), opt.timeout, report);
+        if result.is_ok() {
+            break;
+        }
+        let response = fs::read_to_string(output.join("ready.log"))?;
+        if !response.contains("the database system is starting up")
+            || readiness_started.elapsed() >= opt.timeout
+        {
+            result?;
+        }
+        fs::copy(
+            output.join("ready.log"),
+            output.join(format!("ready-retry-{}.log", report.invocations.len())),
+        )?;
+        ensure!(
+            server_process.poll()?.is_none(),
+            "server exited during readiness"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     ensure!(
         fs::read_to_string(output.join("ready.log"))?.trim() == "1",
         "unexpected readiness response"

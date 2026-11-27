@@ -1,58 +1,48 @@
 # Implementation status
 
-Recorded 2026-11-26. Bootstrap merged to main as `a52def6`; active implementation
-branch: `feat/regression-runner`.
+Recorded 2026-11-26. Active branch: `feat/regression-runner`.
 
-- Source target: PostgreSQL 18.7, official archive SHA-256 verified.
-- Reference tools built locally under `.cache/reference` using Nix.
-- Pinned parallel_schedule contains 235 test entries, all included in reports.
-- Rust runner: implemented, slice 000 still in progress.
-- Reference boolean baseline: passed unchanged, 1 selected test, 234 not run.
+- Target: PostgreSQL 18.7, official archive SHA-256 verified.
+- Rust runner inventories all 235 tests with schedule stages, conservative
+  prerequisites and known Squeal blockers.
+- Reference standalone boolean: passed unchanged without test_setup.
+- Full reference schedule: **235/235 passed unchanged**.
 - Squeal engine: not implemented. Squeal upstream passes: **0**.
 
-Baseline artifacts:
-`evidence/runs/1795735614243200193-1352069-reference/`.
-Raw runs and built tools are local ignored artifacts, not committed evidence.
+Full reference artifacts:
+`evidence/runs/1795745627637598652-1747041-reference/`.
+Raw runs and built tools remain local ignored artifacts.
 
 ## Validation
 
 ```sh
 nix-shell --run 'make test && make lint && make test-reference'
+nix-shell --run 'cargo run -- run --engine reference --profile core --timeout-secs 180'
 ```
 
-Passed: nine spec validations, six bootstrap tests, three Rust tests,
-formatting and Clippy, and ten real-process reference integration tests.
-The reference checks exercise unchanged boolean with hostile ambient connection
-settings, deliberate output mismatch, missing server, startup exit, startup
-timeout and wrong build version. Additional checks cover a delayed PostgreSQL
-connection, killing the server during pg_regress, SIGTERM cleanup, and modified
-expected output with a regenerated local manifest. Rust process tests cover
-timeout reporting and killing descendants after their leader exits.
-Each run retains a report, including failures.
-Reference runs never count as Squeal passes.
+Nine spec validations, six bootstrap tests, three Rust tests, formatting and
+Clippy pass. Twelve integration cases cover unchanged boolean under hostile
+connection settings, deliberate output mismatch, missing executable, startup
+exit/timeout, wrong version, fixture tampering despite a rewritten manifest,
+connection timeout/refusal, mid-regression timeout, server crash and SIGTERM.
+The first expanded run exposed a readiness race: TCP acceptance preceded SQL
+readiness. The runner now retries only PostgreSQL's explicit startup response;
+the affected boolean and crash cases were rerun after this correction.
 
-## Dependency audit and remaining work
+## Scope and remaining limitations
 
-`boolean.sql` creates and drops BOOLTBL1 through BOOLTBL4, uses built-in types
-and operators, and needs neither test_setup tables nor regress.so. Running
-this complete unchanged file successfully in a fresh database confirms the
-initial standalone target.
+[Dependency audit](DEPENDENCIES.md) records conservative schedule requirements,
+the standalone boolean audit and unsupported facilities. Minimal independent
+prerequisites for the other 234 tests are not claimed. The original schedule
+preserves concurrency restrictions as well as ordering.
 
-Other schedule entries remain explicitly unaudited. A text scan flags possible
-C helper dependencies; it is not a transitive dependency analysis. Preserve
-upstream scheduling when trying the full suite. Its test_setup stage creates
-shared tables, imports fixtures and loads C helpers.
+Every run checks the archive checksum and compares the complete regression
+fixture inventory and contents with that archive. A regenerated local manifest
+cannot bless modified SQL or expectations. Compiled tool hashes and versions
+are recorded, but this does not verify the provenance of every compiled server
+instruction. Nixpkgs itself is not yet pinned.
 
-The runner verifies the archive checksum and compares all regression fixtures
-and their inventory directly against that archive on each run. Rewriting a
-local manifest cannot bless edited SQL or expected output. This verifies the
-test inputs, not the provenance of every compiled server instruction.
-
-Before closing slice 000: add explicit connection-refusal and mid-regression
-timeout coverage and finish prerequisite classification. The full reference
-schedule has not been validated. Toolchain
-paths and versions are recorded, but nixpkgs is not yet pinned.
-
-The first build exposed a Nix shell-path issue: pg_regress requires an absolute
-SHELL when compiled. The build script now supplies it without modifying any
-upstream SQL or expected output.
+The reference build passes an absolute SHELL path to pg_regress for Nix. It does
+not change upstream SQL or expected output. Reports distinguish reference runs,
+negative controls and future Squeal runs. Passing the reference suite establishes
+the harness baseline, not engine compatibility or production readiness.

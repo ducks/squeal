@@ -1,5 +1,6 @@
 import importlib.util
 import shutil
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,7 +45,8 @@ class SpecsTest(unittest.TestCase):
             validator.validate(self.root)
 
     def test_unsubstantiated_completion(self):
-        self.replace('status = "in_progress"', 'status = "complete"')
+        contents = re.sub(r'^status = .*$', 'status = "complete"', self.first.read_text(), flags=re.M)
+        self.first.write_text(re.sub(r'^evidence = .*\n', '', contents, flags=re.M))
         with self.assertRaisesRegex(ValueError, "complete without evidence"):
             validator.validate(self.root)
 

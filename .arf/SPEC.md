@@ -1,6 +1,7 @@
 # Squeal specification
 
-Status: planned. No server implementation or compatibility results yet.
+Status: reference runner complete, database engine planned. The reference server
+passes 235/235 upstream tests; there are no Squeal compatibility results yet.
 
 ## Product
 

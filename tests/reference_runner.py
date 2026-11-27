@@ -6,6 +6,7 @@ import shutil
 import signal
 import time
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -114,6 +115,34 @@ class ReferenceRunnerTest(unittest.TestCase):
             wrapper = self.delayed_server(Path(tmp), delay=3)
             report, _ = self.run_case('--server', str(wrapper), '--timeout-secs', '1')
             self.assertIn('timed out', report['error'])
+
+    def test_refused_connection(self):
+        # Open only for the runner's TCP probe, then refuse the real psql connection.
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = Path(tmp) / 'refuse-server'
+            wrapper.write_text(f'''#!{sys.executable}
+import socket, sys, time
+port = int(sys.argv[sys.argv.index('-p') + 1])
+listener = socket.socket()
+listener.bind(('127.0.0.1', port))
+listener.listen(1)
+connection, _ = listener.accept()
+listener.close()
+connection.close()
+time.sleep(30)
+''')
+            wrapper.chmod(0o700)
+            report, directory = self.run_case('--server', str(wrapper))
+            self.assertIn('command failed', report['error'])
+            self.assertIn('Connection refused', (directory / 'ready.log').read_text())
+
+    def test_regression_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wrapper = self.delayed_server(Path(tmp))
+            report, _ = self.run_case('--server', str(wrapper), '--timeout-secs', '2')
+            invocation = report['invocations'][-1]
+            self.assertTrue(invocation['program'].endswith('/pg_regress'))
+            self.assertIn('timed out', invocation['error'])
 
     def interrupted_run(self, crash_server):
         with tempfile.TemporaryDirectory() as tmp:

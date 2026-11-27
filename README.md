@@ -5,8 +5,8 @@ A relational database in Rust. Going the whole hog.
 Squeal will be an independent engine targeting PostgreSQL behavior. PostgreSQL
 is the reference implementation and test source, not the execution backend.
 
-**Current state: Rust regression runner in progress. The unchanged upstream
-boolean test passes against reference PostgreSQL. There is no Squeal database
+**Current state: Rust regression runner complete. All 235 unchanged upstream
+tests pass against reference PostgreSQL. There is no Squeal database
 server yet, and no upstream SQL tests have passed against Squeal.**
 
 The initial compatibility target is PostgreSQL **18.7**, pinned in
@@ -52,11 +52,10 @@ connection settings, and retain logs, diffs and a JSON report in `evidence/runs/
 The runner checks a build manifest and compares the regression fixture tree
 directly with the checksum-pinned source archive before execution. `--negative-control`
 deliberately changes a disposable expected-output copy and must fail.
-`--profile core` selects the entire schedule; it is not yet validated.
+`--profile core` selects the entire schedule, verified against the reference server.
 Run commands from this repository root. The first implementation targets Linux.
 
-Active implementation slice: **000-regression-runner**. Finish failure-path
-coverage and source/dependency auditing before marking the runner complete.
+Next implementation slice: **001-wire-session**, a bounded Rust protocol server.
 The first engine milestone then connects with unmodified `psql` and
 passes a whole, unchanged upstream SQL regression test through `pg_regress`.
 
