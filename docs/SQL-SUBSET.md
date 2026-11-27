@@ -29,13 +29,14 @@ commit, rollback and aborted-state behavior described in TRANSACTIONS.md.
 This is serialized execution, not MVCC. Multiple statements in one query message,
 savepoints and isolation-level declarations remain unsupported.
 
-## Volatile operation
+## Storage modes
 
-`--database NAME` creates an additional empty in-memory database at startup.
-`postgres` always exists. Catalogs are separate per database. `--data-dir PATH`
-requires a new directory and writes a VOLATILE marker; it does not persist table
-data. All data is lost when the process exits. No WAL, recovery or restart
-preservation is implemented.
+`--database NAME` creates an additional database when initializing a store.
+`postgres` always exists. Catalogs are separate per database. Without `--data-dir`,
+data is volatile. With it, versioned WAL and checkpoints preserve committed rows
+and schema across process death. Restart restores the manifest's databases;
+adding databases to an existing store is not implemented. Old VOLATILE directories
+are rejected. See [storage contract and limits](STORAGE.md).
 
 Initial limits: 128 tables per database, 64 columns per table, 10,000 rows per
 table or intermediate cross join, and 32 MiB budgets for stored value payloads
@@ -60,4 +61,4 @@ file needs no test_setup or C helpers. Other schedule prerequisites still apply.
 
 No claim is made for general SQL, catalogs, constraints, arbitrary functions,
 subqueries, aggregates, arithmetic, UPDATE/DELETE, full cast/error parity outside
-the tested subset, extensions, extended protocol, cancellation or persistence.
+the tested subset, extensions, extended protocol or cancellation.

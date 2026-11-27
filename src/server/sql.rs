@@ -7,7 +7,7 @@ mod transaction;
 mod types;
 
 pub use engine::{Catalog, Output};
-pub use transaction::Session;
+pub use transaction::{Database, Session};
 pub use types::SqlError;
 
 #[cfg(test)]

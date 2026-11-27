@@ -65,7 +65,7 @@ fn parameters(data: &[u8]) -> Result<BTreeMap<String, String>> {
 async fn startup(
     stream: &mut TcpStream,
     databases: &crate::Databases,
-) -> Result<Option<Arc<Mutex<sql::Catalog>>>> {
+) -> Result<Option<Arc<Mutex<sql::Database>>>> {
     for _ in 0..4 {
         let data = timeout(DEADLINE, body(stream, 10000)).await??;
         ensure!(data.len() >= 4, "startup packet missing version");

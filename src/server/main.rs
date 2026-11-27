@@ -1,55 +1,88 @@
+mod fault;
 mod protocol;
 mod sql;
+mod storage;
 
 use anyhow::{Context, Result, ensure};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
 
-type Databases = BTreeMap<String, Arc<Mutex<sql::Catalog>>>;
+type Databases = BTreeMap<String, Arc<Mutex<sql::Database>>>;
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mut address: SocketAddr = "127.0.0.1:55432".parse()?;
-    let mut databases = Databases::from([(
-        "postgres".into(),
-        Arc::new(Mutex::new(sql::Catalog::default())),
-    )]);
+    let mut names = BTreeSet::from(["postgres".to_string()]);
     let mut data_dir = None;
+    let mut checkpoint_every = 16;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => address = args.next().context("missing listen address")?.parse()?,
             "--database" => {
                 let name = args.next().context("missing database name")?;
                 ensure!(
-                    !name.is_empty() && !databases.contains_key(&name),
+                    !name.is_empty()
+                        && name.len() <= 1024
+                        && !names.contains(&name)
+                        && names.len() < 64,
                     "database already exists or has empty name"
                 );
-                databases.insert(name, Arc::new(Mutex::new(sql::Catalog::default())));
+                names.insert(name);
+            }
+            "--checkpoint-every" => {
+                checkpoint_every = args
+                    .next()
+                    .context("missing checkpoint interval")?
+                    .parse::<u64>()?;
+                ensure!(checkpoint_every > 0, "checkpoint interval must be positive");
             }
             "--data-dir" => {
                 data_dir = Some(std::path::PathBuf::from(
                     args.next().context("missing data directory")?,
                 ))
             }
-            _ => anyhow::bail!("unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432]"),
+            _ => anyhow::bail!(
+                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--database NAME] [--checkpoint-every N]"
+            ),
         }
     }
     ensure!(
         address.ip().is_loopback(),
         "only loopback listeners are supported"
     );
-    if let Some(path) = data_dir {
-        std::fs::create_dir(&path).context("volatile data directory must not already exist")?;
-        std::fs::write(
-            path.join("VOLATILE"),
-            "Squeal stores no table data on disk. All data is lost when this process exits.\n",
+    let (_directory_lock, databases): (_, Databases) = if let Some(path) = data_dir {
+        let opened = storage::open(
+            &path,
+            &names.into_iter().collect::<Vec<_>>(),
+            checkpoint_every,
         )?;
-    }
+        (
+            Some(opened.lock),
+            opened
+                .databases
+                .into_iter()
+                .map(|db| {
+                    (
+                        db.name,
+                        Arc::new(Mutex::new(sql::Database::durable(db.catalog, db.store))),
+                    )
+                })
+                .collect(),
+        )
+    } else {
+        (
+            None,
+            names
+                .into_iter()
+                .map(|name| (name, Arc::new(Mutex::new(sql::Database::memory()))))
+                .collect(),
+        )
+    };
     let databases = Arc::new(databases);
     let listener = TcpListener::bind(address).await?;
     println!("Squeal listening on {}", listener.local_addr()?);

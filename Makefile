@@ -1,4 +1,4 @@
-.PHONY: check test lint fetch-upstream build-reference test-reference test-wire test-sql test-upstream test-transactions install-hooks release
+.PHONY: check test lint fetch-upstream build-reference test-reference test-wire test-sql test-upstream test-transactions test-storage bench-storage install-hooks release
 
 check:
 	python3 scripts/check-specs.py
@@ -24,6 +24,15 @@ test-sql:
 test-transactions:
 	cargo build --bin squeal
 	python3 tests/transactions.py
+
+test-storage:
+	cargo build --bin squeal
+	cargo build --bin squeal --features fault-injection --target-dir target/faults
+	python3 tests/storage.py
+
+bench-storage:
+	cargo build --release --bin squeal
+	python3 scripts/bench-storage.py
 
 test-upstream:
 	cargo build

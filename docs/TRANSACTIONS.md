@@ -35,8 +35,11 @@ read-only/deferrable modes, savepoints, transaction chaining and multi-statement
 query messages are explicitly unsupported.
 
 Catalog cloning adds one working copy while an explicit transaction is active.
-This favors simple, inspectable semantics over throughput. Commit is an in-memory
-publication only: no WAL, fsync, crash recovery or durability is claimed.
+This favors simple, inspectable semantics over throughput. With --data-dir, writes
+are synced to WAL before publication or acknowledgement; disk commits serialize
+across the directory. An I/O failure blocks further queries in every database in
+that directory until restart. The failed commit's outcome may be uncertain.
+Without --data-dir, publication is in memory only. See [storage](STORAGE.md).
 
 ## Validation
 

@@ -3,8 +3,9 @@
 Slice 000 is complete: the reference baseline passes all 235 unchanged upstream
 tests. Slices 001 and 002 are complete: Squeal serves psql, stores volatile tables,
 and passes the complete unchanged boolean test (1/235). Slice 003 is complete:
-explicit transactions use a documented serialized model. Next is slice 004,
-durable storage. The upstream transaction file does not pass yet.
+explicit transactions use a documented serialized model. Slice 004 adds versioned
+WAL, checkpoints and process-crash recovery. The upstream transaction file does
+not pass yet. Next, bound the SQL/catalog work in 005 using real query evidence.
 See [current evidence](../docs/STATUS.md).
 
 The [Discourse demo audit](../docs/DISCOURSE-DEMO.md) defines application-specific

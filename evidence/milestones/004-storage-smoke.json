@@ -1,0 +1,19 @@
+{
+  "kind": "single-client storage smoke measurement",
+  "build": "release",
+  "rows": 128,
+  "checkpoint_every": 16,
+  "filesystem": "ext2/ext3",
+  "engine_revision": "f18dbd0890fef307664d73a8a6fc4efd75cb5633",
+  "dirty": true,
+  "binary_sha256": "7bb59bc6aa850ace5e47ca8d9bf42d56d91e5bc86532590794f9e70a9cce53ba",
+  "elapsed_seconds": 0.24402904557064176,
+  "median_commit_ms": 1.5280235093086958,
+  "p95_commit_ms": 4.266333766281605,
+  "insert_value_text_bytes": 4370,
+  "wal_record_bytes_written": 530179,
+  "checkpoint_bytes_written": 36638,
+  "logical_write_amplification": 129.70640732265446,
+  "all_acknowledged_rows_survived_sigkill": true,
+  "limits": "Local unpinned host, one client, tiny growing table. Counts format bytes, not physical filesystem/device writes. Excludes schema initialization. Not a general throughput or power-loss claim."
+}

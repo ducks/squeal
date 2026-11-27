@@ -5,14 +5,69 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Catalog {
     tables: BTreeMap<String, Table>,
 }
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Table {
     columns: Vec<Column>,
     rows: Vec<Vec<Value>>,
+}
+
+impl Catalog {
+    pub fn validate(&self) -> Result<()> {
+        if self.tables.len() > 128 {
+            return Err(limit("too many stored tables"));
+        }
+        let mut bytes = 0;
+        for (name, table) in &self.tables {
+            if name.is_empty()
+                || name.contains('\0')
+                || table.columns.is_empty()
+                || table.columns.len() > 64
+                || table.rows.len() > MAX_ROWS
+            {
+                return Err(limit("invalid stored table shape"));
+            }
+            let mut names = BTreeSet::new();
+            for column in &table.columns {
+                if column.name.is_empty()
+                    || column.name.contains('\0')
+                    || !names.insert(&column.name)
+                    || column.ty == Type::Unknown
+                    || column.qualifier.as_ref() != Some(name)
+                {
+                    return Err(limit("invalid stored column"));
+                }
+            }
+            for row in &table.rows {
+                if row.len() != table.columns.len() {
+                    return Err(limit("invalid stored row width"));
+                }
+                for (value, column) in row.iter().zip(&table.columns) {
+                    let valid = match (value, column.ty) {
+                        (Value::Null, _)
+                        | (Value::Bool(_), Type::Bool)
+                        | (Value::Integer(_), Type::Int8) => true,
+                        (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
+                        (Value::Text(text), Type::Text) => !text.contains('\0'),
+                        _ => false,
+                    };
+                    if !valid {
+                        return Err(limit("stored value does not match column type"));
+                    }
+                    bytes += value.bytes();
+                    if bytes > MAX_BYTES {
+                        return Err(limit("stored catalog exceeds memory budget"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 pub struct Output {
     pub columns: Vec<Column>,
@@ -57,6 +112,12 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
         )),
         Statement::Empty => Ok(Output::command("")),
         Statement::Create(name, definitions) => {
+            if name.is_empty() || definitions.iter().any(|(n, _)| n.is_empty()) {
+                return Err(SqlError::new(
+                    "42602",
+                    "empty identifiers are not supported",
+                ));
+            }
             if catalog.tables.contains_key(&name) {
                 return Err(SqlError::new(
                     "42P07",

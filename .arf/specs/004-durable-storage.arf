@@ -5,7 +5,8 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 
 [context]
 id = "004-durable-storage"
-status = "planned"
+status = "complete"
+evidence = ["docs/STORAGE.md", "docs/STATUS.md", "tests/storage.py", "evidence/milestones/004-storage-smoke.json", "evidence/runs/1795815087088292454-3963760-squeal/report.json"]
 depends_on = ["003-transactions"]
 branch = "feat/durable-storage"
 spec = ".arf/SPEC.md"

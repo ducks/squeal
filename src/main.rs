@@ -606,7 +606,7 @@ fn main() -> Result<()> {
         invocations: Vec::new(),
         squeal_upstream_passes: 0,
         database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
-        storage_mode: if opt.engine == "squeal" { "volatile in-memory; no durability" } else { "reference PostgreSQL disposable data directory" }.into(),
+        storage_mode: if opt.engine == "squeal" { "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions" } else { "reference PostgreSQL disposable data directory" }.into(),
         server_sha256: None,
     };
     let started = Instant::now();

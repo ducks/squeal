@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 default-run = "squeal-regress"
 
+[features]
+fault-injection = []
+
 [[bin]]
 name = "squeal"
 path = "src/server/main.rs"
