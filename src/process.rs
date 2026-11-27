@@ -37,6 +37,7 @@ pub fn command(program: &Path, args: &[String], home: &Path) -> Command {
 pub struct Process {
     child: Child,
     finished: bool,
+    stopped: bool,
 }
 
 impl Process {
@@ -50,6 +51,7 @@ impl Process {
         Ok(Self {
             child,
             finished: false,
+            stopped: false,
         })
     }
 
@@ -78,14 +80,17 @@ impl Process {
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        if !self.finished {
+        if !self.stopped {
             // Every child starts its own process group so timeout cleanup includes descendants.
             let result = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
             if result != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
                 return Err(std::io::Error::last_os_error().into());
             }
-            self.child.wait()?;
+            if !self.finished {
+                self.child.wait()?;
+            }
             self.finished = true;
+            self.stopped = true;
         }
         Ok(())
     }
@@ -125,4 +130,55 @@ pub fn run(
     }
     invocations.push(entry);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn timeout_reaps_process_and_records_error() {
+        let directory = std::env::temp_dir().join(format!("squeal-timeout-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut invocations = Vec::new();
+        let result = run(
+            command(Path::new("sleep"), &["30".into()], &directory),
+            &directory.join("child.log"),
+            Duration::from_millis(100),
+            &mut invocations,
+        );
+        assert!(result.unwrap_err().to_string().contains("timed out"));
+        assert!(invocations[0].error.as_ref().unwrap().contains("timed out"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cleanup_kills_descendants_after_leader_exits() {
+        let directory =
+            std::env::temp_dir().join(format!("squeal-descendants-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let mut cmd = command(
+            Path::new("sh"),
+            &["-c".into(), "sleep 30 & echo $! > child.pid".into()],
+            &directory,
+        );
+        cmd.current_dir(&directory);
+        let mut process = Process::spawn(&mut cmd, &directory.join("child.log")).unwrap();
+        assert!(process.wait(Duration::from_secs(5)).unwrap().success());
+        let pid = fs::read_to_string(directory.join("child.pid")).unwrap();
+        let stat = format!("/proc/{}/stat", pid.trim());
+        process.stop().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match fs::read_to_string(&stat) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Ok(value) if value.split_once(") ").unwrap().1.starts_with('Z') => break,
+                Err(error) => panic!("read child status: {error}"),
+                _ => assert!(Instant::now() < deadline, "descendant survived cleanup"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

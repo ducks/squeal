@@ -20,11 +20,15 @@ Raw runs and built tools are local ignored artifacts, not committed evidence.
 nix-shell --run 'make test && make lint && make test-reference'
 ```
 
-Passed: nine spec validations, six bootstrap tests, one Rust result-parser test,
-formatting and Clippy, and six real-process reference integration tests.
+Passed: nine spec validations, six bootstrap tests, three Rust tests,
+formatting and Clippy, and ten real-process reference integration tests.
 The reference checks exercise unchanged boolean with hostile ambient connection
 settings, deliberate output mismatch, missing server, startup exit, startup
-timeout and wrong build version. Each run retains a report, including failures.
+timeout and wrong build version. Additional checks cover a delayed PostgreSQL
+connection, killing the server during pg_regress, SIGTERM cleanup, and modified
+expected output with a regenerated local manifest. Rust process tests cover
+timeout reporting and killing descendants after their leader exits.
+Each run retains a report, including failures.
 Reference runs never count as Squeal passes.
 
 ## Dependency audit and remaining work
@@ -39,10 +43,14 @@ C helper dependencies; it is not a transitive dependency analysis. Preserve
 upstream scheduling when trying the full suite. Its test_setup stage creates
 shared tables, imports fixtures and loads C helpers.
 
-Before closing slice 000: add connection-refusal and mid-run crash/timeout
-coverage, exercise interruption cleanup, verify source trees against the
-archive rather than only the local build manifest, and finish prerequisite
-classification. The full reference schedule has not been validated. Toolchain
+The runner verifies the archive checksum and compares all regression fixtures
+and their inventory directly against that archive on each run. Rewriting a
+local manifest cannot bless edited SQL or expected output. This verifies the
+test inputs, not the provenance of every compiled server instruction.
+
+Before closing slice 000: add explicit connection-refusal and mid-regression
+timeout coverage and finish prerequisite classification. The full reference
+schedule has not been validated. Toolchain
 paths and versions are recorded, but nixpkgs is not yet pinned.
 
 The first build exposed a Nix shell-path issue: pg_regress requires an absolute

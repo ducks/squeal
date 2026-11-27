@@ -49,7 +49,8 @@ The compatibility runner is Rust; the planned database is also Rust.
 `make build-reference` builds the pinned upstream tools locally with two jobs.
 Runs own an isolated loopback server and data directory, ignore ambient libpq
 connection settings, and retain logs, diffs and a JSON report in `evidence/runs/`.
-The runner checks a build manifest before execution. `--negative-control`
+The runner checks a build manifest and compares the regression fixture tree
+directly with the checksum-pinned source archive before execution. `--negative-control`
 deliberately changes a disposable expected-output copy and must fail.
 `--profile core` selects the entire schedule; it is not yet validated.
 Run commands from this repository root. The first implementation targets Linux.

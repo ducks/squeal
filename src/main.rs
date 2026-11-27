@@ -1,4 +1,5 @@
 mod process;
+mod source;
 
 use anyhow::{Context, Result, bail, ensure};
 use process::{Invocation, Process, command, run};
@@ -223,7 +224,6 @@ fn verify_reference(base: &Path, report: &mut Report) -> Result<Manifest> {
         "reference contains added or removed files"
     );
     report.tool_manifest_sha256 = Some(digest(&path)?);
-    report.source_verified = true;
     Ok(manifest)
 }
 
@@ -271,6 +271,15 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         .unwrap_or_else(|| root.join(".cache/reference"));
     let base = base.canonicalize().context("reference directory missing")?;
     let manifest = verify_reference(&base, report)?;
+    source::verify(
+        &root
+            .join(".cache")
+            .join(format!("{}.tar.bz2", report.upstream.source_directory)),
+        &report.upstream.source_sha256,
+        &base.join(&manifest.source),
+        &report.upstream.source_directory,
+    )?;
+    report.source_verified = true;
     fs::copy(
         base.join("manifest.json"),
         output.join("reference-manifest.json"),
