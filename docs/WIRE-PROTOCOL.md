@@ -4,8 +4,9 @@ Primary references are the pinned PostgreSQL 18.7 sources:
 `src/backend/tcop/backend_startup.c`, `src/interfaces/libpq/fe-connect.c`,
 `src/interfaces/libpq/fe-protocol3.c`, and `src/include/libpq/pqcomm.h`.
 
-Start with a loopback-only Tokio listener, bounded startup/query frames, a fixed
-connection limit and per-frame deadlines. Trust authentication is for local
+The server has a loopback-only Tokio listener with two runtime workers, 10,000-byte
+startup packets, 1 MiB query frames, 64 connections and 30-second frame deadlines.
+Trust authentication is for local
 development only. A disconnected or malformed client must not terminate the
 listener or affect another session.
 
@@ -16,10 +17,18 @@ NegotiateProtocolVersion message. Its first int32 is the complete protocol
 version (196608 for 3.0), followed by the unsupported-option count and option
 names. Do not advertise support for 3.2 before implementing its changes.
 
-Use actual parsing and typed execution for SELECT integer literals. Return a
+The implemented parser and binder produce a constant plan for SELECT integer
+literals. The executor returns int4 or int8 values. Responses include a
 RowDescription with the correct integer type OID, a text DataRow, CommandComplete
-and ReadyForQuery. Unsupported statements must return an explicit SQLSTATE and
-leave a simple-query session usable. No canned responses keyed to test fixtures.
+and ReadyForQuery. Unsupported statements return an explicit SQLSTATE and
+leave a simple-query session usable. No responses are keyed to test fixtures.
+
+The only database is `postgres`. Startup accepts user, application_name and UTF8
+encoding. Unsupported startup settings fail explicitly. SSL and GSS requests
+receive N; this service is plaintext. Extended queries, cancellation, tables,
+transactions, persistence and the runner's data-directory contract are not yet
+implemented. The advertised server version is the compatibility target, not a
+claim that Squeal implements PostgreSQL 18.7's full feature set.
 
 Validate real psql plus raw TCP cases: split/coalesced messages, length bounds,
 early EOF, SSL/GSS rejection, unsupported startup parameters, version negotiation,

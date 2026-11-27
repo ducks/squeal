@@ -1,4 +1,4 @@
-.PHONY: check test lint fetch-upstream build-reference test-reference install-hooks release
+.PHONY: check test lint fetch-upstream build-reference test-reference test-wire install-hooks release
 
 check:
 	python3 scripts/check-specs.py
@@ -12,6 +12,10 @@ build-reference: fetch-upstream
 test-reference:
 	cargo build
 	python3 tests/reference_runner.py
+
+test-wire:
+	cargo build --bin squeal
+	python3 tests/wire_server.py
 
 test: check
 	cargo test
