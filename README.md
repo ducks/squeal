@@ -5,7 +5,8 @@ A relational database in Rust. Going the whole hog.
 Squeal will be an independent engine targeting PostgreSQL behavior. PostgreSQL
 is the reference implementation and test source, not the execution backend.
 
-**Current state: specifications and project setup only. There is no database
+**Current state: Rust regression runner complete. All 235 unchanged upstream
+tests pass against reference PostgreSQL. There is no Squeal database
 server yet, and no upstream SQL tests have passed against Squeal.**
 
 The initial compatibility target is PostgreSQL **18.7**, pinned in
@@ -32,17 +33,30 @@ storage model.
 nix-shell
 make check
 make fetch-upstream
+make build-reference
+make test
+make lint
+make test-reference
+cargo run -- run --engine reference --profile boolean
 ```
 
 `make check` validates the specifications and their dependency graph.
 `make fetch-upstream` downloads, checksums, and extracts the reference source
 under `.cache/`. It does not build PostgreSQL, start a server, or run SQL.
-Python is used only for these repository maintenance scripts, through the Nix
-shell. The planned database and compatibility runner are Rust.
+Python is used for build tooling and integration checks through the Nix shell.
+The compatibility runner is Rust; the planned database is also Rust.
 
-Next implementation slice: **000-regression-runner**. Build the pinned upstream
-client/test tools and prove the runner against an isolated PostgreSQL reference
-instance. The first engine milestone then connects with unmodified `psql` and
+`make build-reference` builds the pinned upstream tools locally with two jobs.
+Runs own an isolated loopback server and data directory, ignore ambient libpq
+connection settings, and retain logs, diffs and a JSON report in `evidence/runs/`.
+The runner checks a build manifest and compares the regression fixture tree
+directly with the checksum-pinned source archive before execution. `--negative-control`
+deliberately changes a disposable expected-output copy and must fail.
+`--profile core` selects the entire schedule, verified against the reference server.
+Run commands from this repository root. The first implementation targets Linux.
+
+Next implementation slice: **001-wire-session**, a bounded Rust protocol server.
+The first engine milestone then connects with unmodified `psql` and
 passes a whole, unchanged upstream SQL regression test through `pg_regress`.
 
 ## Scope

@@ -1,32 +1,48 @@
-# Bootstrap status
+# Implementation status
 
-Recorded 2026-11-26.
+Recorded 2026-11-26. Active branch: `feat/regression-runner`.
 
-- Source target: PostgreSQL 18.7, official archive SHA-256 verified.
-- Reference source extracted locally to .cache/postgresql-18.7.
-- Pinned parallel_schedule contains 235 distinct test entries.
-- Squeal engine: not implemented.
-- Rust regression runner: not implemented.
-- Upstream tests executed against Squeal: 0; all 235 remain not run.
-- Reference-server baseline run: not yet performed.
-- Nine implementation specs are planned, not complete.
+- Target: PostgreSQL 18.7, official archive SHA-256 verified.
+- Rust runner inventories all 235 tests with schedule stages, conservative
+  prerequisites and known Squeal blockers.
+- Reference standalone boolean: passed unchanged without test_setup.
+- Full reference schedule: **235/235 passed unchanged**.
+- Squeal engine: not implemented. Squeal upstream passes: **0**.
 
-Validation performed:
+Full reference artifacts:
+`evidence/runs/1795745627637598652-1747041-reference/`.
+Raw runs and built tools remain local ignored artifacts.
 
-```text
-nix-shell --run 'make test && make lint && make fetch-upstream'
-  9 ARF specs validated, including dependency graph and existing source paths
-  6 bootstrap tests passed
-  diff whitespace check passed
-  cached source archive SHA-256 verified
-arf spec list
-arf spec show 000-regression-runner
+## Validation
+
+```sh
+nix-shell --run 'make test && make lint && make test-reference'
+nix-shell --run 'cargo run -- run --engine reference --profile core --timeout-secs 180'
 ```
 
-Bootstrap tests cover missing dependencies, dependency cycles, completion without
-evidence, upstream version drift and corrupt archives. These are repository
-maintenance checks, not database compatibility tests.
+Nine spec validations, six bootstrap tests, three Rust tests, formatting and
+Clippy pass. Twelve integration cases cover unchanged boolean under hostile
+connection settings, deliberate output mismatch, missing executable, startup
+exit/timeout, wrong version, fixture tampering despite a rewritten manifest,
+connection timeout/refusal, mid-regression timeout, server crash and SIGTERM.
+The first expanded run exposed a readiness race: TCP acceptance preceded SQL
+readiness. The runner now retries only PostgreSQL's explicit startup response;
+the affected boolean and crash cases were rerun after this correction.
 
-The source acquisition command preserves an existing extracted tree and says so;
-it does not certify that someone has not edited that tree. Slice 000 must verify
-inputs for every scored run. No upstream source files are committed here.
+## Scope and remaining limitations
+
+[Dependency audit](DEPENDENCIES.md) records conservative schedule requirements,
+the standalone boolean audit and unsupported facilities. Minimal independent
+prerequisites for the other 234 tests are not claimed. The original schedule
+preserves concurrency restrictions as well as ordering.
+
+Every run checks the archive checksum and compares the complete regression
+fixture inventory and contents with that archive. A regenerated local manifest
+cannot bless modified SQL or expectations. Compiled tool hashes and versions
+are recorded, but this does not verify the provenance of every compiled server
+instruction. Nixpkgs itself is not yet pinned.
+
+The reference build passes an absolute SHELL path to pg_regress for Nix. It does
+not change upstream SQL or expected output. Reports distinguish reference runs,
+negative controls and future Squeal runs. Passing the reference suite establishes
+the harness baseline, not engine compatibility or production readiness.

@@ -1,7 +1,8 @@
 # Squeal implementation slices
 
-All slices are planned. Bootstrap specifications are present; no engine or
-regression runner has been implemented. Start with 000.
+Slice 000 is complete: the reference baseline passes all 235 unchanged upstream
+tests. Slice 001 is next. The database engine is not implemented.
+See [current evidence](../docs/STATUS.md).
 
 | Slice | Work | Dependencies |
 | --- | --- | --- |
