@@ -37,7 +37,6 @@ fn statements_are_atomic_and_names_are_not_fixture_specific() {
     assert!(values(&mut catalog, "SELECT * FROM broken").is_empty());
     assert!(run("INSERT INTO broken VALUES (7), (2147483648)", &mut catalog).is_err());
     assert!(values(&mut catalog, "SELECT * FROM broken").is_empty());
-    assert!(run("BEGIN", &mut catalog).is_err());
 }
 
 #[test]

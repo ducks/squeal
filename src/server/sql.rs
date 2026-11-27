@@ -3,11 +3,14 @@ mod engine;
 mod parser;
 #[cfg(test)]
 mod tests;
+mod transaction;
 mod types;
 
 pub use engine::{Catalog, Output};
+pub use transaction::Session;
 pub use types::SqlError;
 
+#[cfg(test)]
 pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
     let statement = parser::parse(query)?;
     engine::execute(statement, catalog)

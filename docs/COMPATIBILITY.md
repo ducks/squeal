@@ -28,6 +28,12 @@ adapted, differential, engine correctness) and status (passed, failed, blocked,
 unsupported, not run). Only unchanged upstream passes enter the exact score.
 No tests are counted as passing until an actual Squeal process runs them.
 
+`--profile transactions-probe` runs the unchanged transactions file without its
+full prerequisite schedule. Its origin is `upstream_diagnostic_missing_prerequisites`
+and it cannot contribute to the exact score, even if a future probe exits zero.
+Use its retained errors and diff to classify missing behavior, not as proof that
+the stock transaction suite or its prerequisites are supported.
+
 ## Setup matters
 
 The pinned parallel_schedule starts with test_setup. Its SQL creates shared

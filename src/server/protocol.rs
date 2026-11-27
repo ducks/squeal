@@ -187,11 +187,7 @@ async fn startup(
     bail!("too many encryption negotiation requests")
 }
 
-async fn query(
-    stream: &mut TcpStream,
-    data: &[u8],
-    catalog: &Arc<Mutex<sql::Catalog>>,
-) -> Result<()> {
+async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) -> Result<()> {
     ensure!(data.last() == Some(&0), "query missing terminator");
     ensure!(
         !data[..data.len() - 1].contains(&0),
@@ -200,19 +196,24 @@ async fn query(
     let text = match std::str::from_utf8(&data[..data.len() - 1]) {
         Ok(text) => text,
         Err(_) => {
+            session.fail();
             error(stream, false, "22021", "query is not valid UTF8").await?;
-            return send(stream, b'Z', b"I").await;
+            return send(stream, b'Z', &[session.status()]).await;
         }
     };
     if text.trim().is_empty() {
         send(stream, b'I', &[]).await?;
     } else {
-        let result = {
-            let mut catalog = catalog.lock().await;
-            sql::run(text, &mut catalog)
-        };
+        let result = session.query(text).await;
         match result {
-            Ok(result) => {
+            Ok((result, notice)) => {
+                if let Some(notice) = notice {
+                    let fields = format!(
+                        "SWARNING\0VWARNING\0C{}\0M{}\0\0",
+                        notice.code, notice.message
+                    );
+                    send(stream, b'N', fields.as_bytes()).await?;
+                }
                 if result.tag.is_empty() {
                     send(stream, b'I', &[]).await?;
                 } else {
@@ -257,7 +258,7 @@ async fn query(
             }
         }
     }
-    send(stream, b'Z', b"I").await
+    send(stream, b'Z', &[session.status()]).await
 }
 
 pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) -> Result<()> {
@@ -265,6 +266,7 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
     let Some(catalog) = startup(&mut stream, &databases).await? else {
         return Ok(());
     };
+    let mut session = sql::Session::new(catalog);
     loop {
         let frame = timeout(DEADLINE, async {
             let tag = stream.read_u8().await?;
@@ -274,7 +276,7 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
         .await??;
         match frame {
             (b'X', data) if data.is_empty() => return Ok(()),
-            (b'Q', data) => query(&mut stream, &data, &catalog).await?,
+            (b'Q', data) => query(&mut stream, &data, &mut session).await?,
             _ => {
                 error(
                     &mut stream,

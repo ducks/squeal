@@ -2,9 +2,14 @@
 
 Slice 000 is complete: the reference baseline passes all 235 unchanged upstream
 tests. Slices 001 and 002 are complete: Squeal serves psql, stores volatile tables,
-and passes the complete unchanged boolean test (1/235). Next is slice 003,
-explicit transactions. Persistence remains a separate milestone in slice 004.
+and passes the complete unchanged boolean test (1/235). Slice 003 is complete:
+explicit transactions use a documented serialized model. Next is slice 004,
+durable storage. The upstream transaction file does not pass yet.
 See [current evidence](../docs/STATUS.md).
+
+The [Discourse demo audit](../docs/DISCOURSE-DEMO.md) defines application-specific
+measurement gates. Use actual boot/read query traces to prioritize later SQL and
+protocol work rather than treating broad PostgreSQL parity as the demo gate.
 
 | Slice | Work | Dependencies |
 | --- | --- | --- |

@@ -7,7 +7,7 @@ is the reference implementation and test source, not the execution backend.
 
 **Current state: Squeal passes the complete unchanged upstream `boolean` test,
 1 of 235 scheduled tests. Tables, inserts, filters, cross joins and boolean/NULL
-expressions work in memory. All data is volatile. The separate reference
+expressions and serialized transactions work in memory. All data is volatile. The separate reference
 PostgreSQL server passes all 235 tests.**
 
 The initial compatibility target is PostgreSQL **18.7**, pinned in
@@ -40,6 +40,7 @@ make lint
 make test-reference
 make test-wire
 make test-sql
+make test-transactions
 make test-upstream
 cargo run -- run --engine reference --profile boolean
 ```
@@ -65,7 +66,8 @@ Only loopback connections, development trust authentication and simple queries
 are supported. See [wire-session scope](docs/WIRE-PROTOCOL.md).
 
 Completed milestone: **002-first-upstream-pass**, with [recorded clean-revision evidence](evidence/milestones/002-boolean.json).
-Next is **003-transactions**. See the [SQL subset](docs/SQL-SUBSET.md)
+**003-transactions** is also complete: [transaction semantics](docs/TRANSACTIONS.md).
+Next is **004-durable-storage**. See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
 ## Scope

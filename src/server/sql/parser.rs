@@ -34,6 +34,9 @@ pub struct Select {
 }
 #[derive(Debug)]
 pub enum Statement {
+    Begin,
+    Commit,
+    Rollback,
     Empty,
     Select(Select),
     Create(String, Vec<(String, Type)>),
@@ -416,6 +419,25 @@ impl Parser {
         })
     }
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("start") {
+            self.expect("transaction")?;
+            return Ok(Statement::Begin);
+        }
+        let control = if self.eat("begin") {
+            Some(Statement::Begin)
+        } else if self.eat("commit") || self.eat("end") {
+            Some(Statement::Commit)
+        } else if self.eat("rollback") || self.eat("abort") {
+            Some(Statement::Rollback)
+        } else {
+            None
+        };
+        if let Some(control) = control {
+            if !self.eat("work") {
+                self.eat("transaction");
+            }
+            return Ok(control);
+        }
         if self.cursor == self.tokens.len() {
             return Ok(Statement::Empty);
         }

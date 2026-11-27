@@ -85,7 +85,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile boolean|core] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile boolean|core|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -119,7 +119,7 @@ fn options() -> Result<Options> {
         "choose --engine reference or --engine squeal explicitly"
     );
     ensure!(
-        ["boolean", "core"].contains(&opt.profile.as_str()),
+        ["boolean", "core", "transactions-probe"].contains(&opt.profile.as_str()),
         "unknown profile"
     );
     ensure!(!opt.timeout.is_zero(), "timeout must be positive");
@@ -294,7 +294,10 @@ fn apply_results(text: &str, report: &mut Report) {
     for (name, status) in text.lines().filter_map(parse_result) {
         if let Some(test) = report.tests.iter_mut().find(|t| t.name == name) {
             test.status = status.into();
-            if status == "passed" && report.engine == "squeal" {
+            if status == "passed"
+                && report.engine == "squeal"
+                && report.origin == "unchanged_upstream"
+            {
                 test.squeal_blockers.clear();
             }
         }
@@ -498,7 +501,14 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             source.join(&report.upstream.schedule).display()
         ));
     } else {
-        args.push("boolean".into());
+        args.push(
+            if opt.profile == "transactions-probe" {
+                "transactions"
+            } else {
+                "boolean"
+            }
+            .into(),
+        );
     }
     let log = output.join("pg_regress.log");
     let result = run(
@@ -545,7 +555,14 @@ fn main() -> Result<()> {
     let selected = if opt.profile == "core" {
         tests.iter().map(|t| t.name.clone()).collect()
     } else {
-        vec!["boolean".into()]
+        vec![
+            if opt.profile == "transactions-probe" {
+                "transactions"
+            } else {
+                "boolean"
+            }
+            .into(),
+        ]
     };
     let name = format!(
         "{}-{}-{}",
@@ -561,6 +578,8 @@ fn main() -> Result<()> {
         engine: opt.engine.clone(),
         origin: if opt.negative {
             "negative_control"
+        } else if opt.profile == "transactions-probe" {
+            "upstream_diagnostic_missing_prerequisites"
         } else {
             "unchanged_upstream"
         }
@@ -586,7 +605,7 @@ fn main() -> Result<()> {
         elapsed_ms: 0,
         invocations: Vec::new(),
         squeal_upstream_passes: 0,
-        database_provisioning: if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
+        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
         storage_mode: if opt.engine == "squeal" { "volatile in-memory; no durability" } else { "reference PostgreSQL disposable data directory" }.into(),
         server_sha256: None,
     };
@@ -604,7 +623,7 @@ fn main() -> Result<()> {
             }
         }
     }
-    if report.success && opt.engine == "squeal" && !opt.negative {
+    if report.success && opt.engine == "squeal" && report.origin == "unchanged_upstream" {
         report.squeal_upstream_passes =
             report.tests.iter().filter(|t| t.status == "passed").count();
     }
