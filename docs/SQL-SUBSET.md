@@ -9,6 +9,8 @@ full PostgreSQL compatibility.
 - In-memory tables with boolean, int4, int8 and text columns, including NULL.
 - CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
   DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.
+- LIMIT/OFFSET with NULL/ALL and row-independent int8 count expressions;
+  see [pagination semantics and limits](PAGINATION.md).
 - Column and table qualification, explicit AS aliases, quoted identifiers,
   escaped string literals, line comments and nested block comments.
 - Boolean literals/input prefixes, casts among the initial scalar types,

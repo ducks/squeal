@@ -1,0 +1,16 @@
+what = "Implement SELECT LIMIT and OFFSET for the supported SQL subset"
+why = "Application topic lists need bounded pages with PostgreSQL-compatible ordering and count semantics."
+how = "Bind row-independent count expressions to int8, reject invalid counts, and apply pagination after filtering and ordering. Compare real queries with the pinned PostgreSQL server; retain execution resource limits."
+backup = "Revert the feature branch if acceptance fails and retain diagnostic evidence."
+
+[context]
+id = "005a-select-pagination"
+status = "complete"
+evidence = ["docs/PAGINATION.md", "docs/STATUS.md", "tests/sql_differential.py", "src/server/sql/tests.rs", "evidence/runs/1795823202242492330-13981-squeal/report.json"]
+depends_on = ["004-durable-storage"]
+branch = "feat/select-pagination"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeLimit.c", "src/backend/parser/parse_clause.c", "src/test/regress/sql/limit.sql"]
+acceptance = ["Differential tests cover filtered and sorted pages, both clause orders, NULL and ALL, zero and negative counts, int8 boundaries and counts beyond available rows.", "Invalid count types and row-dependent counts fail explicitly; LIMIT zero retains schema and performs no runtime row expression evaluation.", "Pagination does not bypass existing intermediate row and memory limits; unsupported FETCH and WITH TIES are rejected.", "Document upstream limit.sql prerequisites and remaining blockers without claiming a complete upstream pass."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions and make test-upstream; record results and limits."]

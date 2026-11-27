@@ -31,6 +31,8 @@ pub struct Select {
     pub sources: Vec<Source>,
     pub filter: Option<Expr>,
     pub order: Vec<(Expr, bool)>,
+    pub limit: Option<Expr>,
+    pub offset: Option<Expr>,
 }
 #[derive(Debug)]
 pub enum Statement {
@@ -411,11 +413,30 @@ impl Parser {
                 }
             }
         }
+        let mut limit = None;
+        let mut offset = None;
+        let mut seen_limit = false;
+        let mut seen_offset = false;
+        loop {
+            if !seen_limit && self.eat("limit") {
+                seen_limit = true;
+                if !self.eat("all") {
+                    limit = Some(self.expr(0)?);
+                }
+            } else if !seen_offset && self.eat("offset") {
+                seen_offset = true;
+                offset = Some(self.expr(0)?);
+            } else {
+                break;
+            }
+        }
         Ok(Select {
             items,
             sources,
             filter,
             order,
+            limit,
+            offset,
         })
     }
     fn statement(&mut self) -> Result<Statement> {

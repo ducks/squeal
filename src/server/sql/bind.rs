@@ -52,6 +52,44 @@ pub fn boolean_expr(expr: Bound) -> Result<Bound> {
     coerce(expr, Type::Bool)
 }
 
+pub fn pagination(expr: &Expr, columns: &[Column], clause: &str) -> Result<Bound> {
+    let bound = bind(expr, columns)?;
+    if ![Type::Int4, Type::Int8, Type::Unknown].contains(&bound.ty) {
+        let name = if bound.ty == Type::Bool {
+            "boolean"
+        } else {
+            bound.ty.name()
+        };
+        return Err(SqlError::new(
+            "42804",
+            format!("argument of {clause} must be type bigint, not type {name}"),
+        )
+        .at(expr.position));
+    }
+    if let Some(position) = variable_position(expr) {
+        return Err(SqlError::new(
+            "42P10",
+            format!("argument of {clause} must not contain variables"),
+        )
+        .at(position));
+    }
+    coerce(bound, Type::Int8).map_err(|error| error.at(expr.position))
+}
+
+fn variable_position(expr: &Expr) -> Option<usize> {
+    match &expr.kind {
+        ExprKind::Column(..) => Some(expr.position),
+        ExprKind::Cast(inner, _) | ExprKind::Not(inner) | ExprKind::Is(inner, ..) => {
+            variable_position(inner)
+        }
+        ExprKind::Binary(_, left, right) => {
+            variable_position(left).or_else(|| variable_position(right))
+        }
+        ExprKind::Call(_, args) => args.iter().find_map(variable_position),
+        ExprKind::Literal(..) => None,
+    }
+}
+
 pub fn bind(expr: &Expr, columns: &[Column]) -> Result<Bound> {
     bind_depth(expr, columns, 0)
 }

@@ -71,6 +71,8 @@ Completed milestone: **002-first-upstream-pass**, with [recorded clean-revision 
 **003-transactions** is also complete: [transaction semantics](docs/TRANSACTIONS.md).
 **004-durable-storage** adds [versioned storage and recovery](docs/STORAGE.md).
 Pass `--data-dir PATH` to persist data; without it, operation remains volatile.
+**005a-select-pagination** adds [LIMIT/OFFSET](docs/PAGINATION.md), with
+PostgreSQL differential checks for count semantics and evaluation order.
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
