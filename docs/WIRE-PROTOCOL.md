@@ -27,7 +27,8 @@ The default database is `postgres`; --database creates additional separate
 volatile catalogs. Startup accepts user, application_name and UTF8
 encoding. Unsupported startup settings fail explicitly. SSL and GSS requests
 receive N; this service is plaintext. Extended queries, cancellation,
-transactions and persistence are not yet implemented. The initial SQL subset
+persistence and extended isolation modes are not yet implemented. Explicit
+transactions report ReadyForQuery I/T/E and roll back on disconnect. The initial SQL subset
 and volatile data-directory contract are documented in SQL-SUBSET.md.
 The advertised server version is the compatibility target, not a
 claim that Squeal implements PostgreSQL 18.7's full feature set.

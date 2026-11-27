@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Catalog {
     tables: BTreeMap<String, Table>,
 }
+#[derive(Clone)]
 struct Table {
     columns: Vec<Column>,
     rows: Vec<Vec<Value>>,
@@ -19,7 +20,7 @@ pub struct Output {
     pub tag: String,
 }
 impl Output {
-    fn command(tag: impl Into<String>) -> Self {
+    pub(super) fn command(tag: impl Into<String>) -> Self {
         Self {
             columns: vec![],
             rows: vec![],
@@ -50,6 +51,10 @@ fn text_argument(expr: &Expr) -> Result<Option<String>> {
 
 pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
     match statement {
+        Statement::Begin | Statement::Commit | Statement::Rollback => Err(SqlError::new(
+            "0A000",
+            "transaction control requires a session",
+        )),
         Statement::Empty => Ok(Output::command("")),
         Statement::Create(name, definitions) => {
             if catalog.tables.contains_key(&name) {

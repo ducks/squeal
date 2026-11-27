@@ -1,4 +1,4 @@
-.PHONY: check test lint fetch-upstream build-reference test-reference test-wire test-sql test-upstream install-hooks release
+.PHONY: check test lint fetch-upstream build-reference test-reference test-wire test-sql test-upstream test-transactions install-hooks release
 
 check:
 	python3 scripts/check-specs.py
@@ -20,6 +20,10 @@ test-wire:
 test-sql:
 	cargo build --bin squeal
 	python3 tests/sql_differential.py
+
+test-transactions:
+	cargo build --bin squeal
+	python3 tests/transactions.py
 
 test-upstream:
 	cargo build

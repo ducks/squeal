@@ -113,7 +113,7 @@ class WireTest(unittest.TestCase):
     def test_typed_rows_and_recovery(self):
         sock = self.connect()
         self.startup(sock)
-        sock.sendall(packet(b'Q', b'BEGIN\0'))
+        sock.sendall(packet(b'Q', b'SAVEPOINT unsupported\0'))
         errors = until_ready(sock)
         self.assertEqual(errors[0][0], b'E')
         self.assertIn(b'C0A000\0', errors[0][1])

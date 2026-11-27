@@ -28,11 +28,11 @@ def check():
                         '--encoding=UTF8', '--auth=trust', '--username=tester'],
                        env=env, stdout=subprocess.DEVNULL, check=True)
 
-        def query(number, sql):
+        def query(number, sql, script=False):
             result = subprocess.run(
                 [str(BIN / 'psql'), '-X', '-w', '-At', '-h', '127.0.0.1',
-                 '-p', str(number), '-U', 'tester', '-d', 'postgres', '-c', sql],
-                env=env, capture_output=True, text=True, timeout=10,
+                 '-p', str(number), '-U', 'tester', '-d', 'postgres'] + ([] if script else ['-c', sql]),
+                input=sql if script else None, env=env, capture_output=True, text=True, timeout=10,
             )
             return result.returncode, result.stdout, result.stderr
 
@@ -81,6 +81,29 @@ def check():
                 if expected != actual:
                     raise AssertionError(f'{sql}\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print(f'{len(queries)} differential statements matched PostgreSQL exactly.')
+            transaction_script = '''BEGIN;
+CREATE TABLE tx_compare (n int);
+INSERT INTO tx_compare VALUES (11);
+COMMIT;
+BEGIN;
+INSERT INTO tx_compare VALUES (12);
+DROP TABLE tx_compare;
+ROLLBACK;
+SELECT n FROM tx_compare;
+BEGIN;
+INSERT INTO tx_compare VALUES (13);
+SELECT 'bad'::text::bool;
+SELECT n FROM tx_compare;
+COMMIT;
+SELECT n FROM tx_compare;
+ROLLBACK;
+DROP TABLE tx_compare;
+'''
+            expected = query(reference_port, transaction_script, script=True)
+            actual = query(squeal_port, transaction_script, script=True)
+            if actual != expected:
+                raise AssertionError(f'Transaction script mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
+            print('Persistent-session transaction script matched PostgreSQL exactly.')
         finally:
             for process in processes:
                 if process.poll() is None:

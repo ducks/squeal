@@ -23,9 +23,11 @@ forwarded to PostgreSQL and no results are selected by fixture text or table nam
 
 Writes are statement-atomic: all inserted rows bind, evaluate and pass resource
 checks before publication. Each database serializes statements through a mutex.
-Connections to the same database see the same catalog. This is not transactional
-isolation or MVCC. Explicit transactions and multiple statements in one query
-message are rejected. Existing data remains unchanged on a rejected statement.
+Connections to the same database see the same committed catalog. Explicit
+transactions now use a private working copy under a database-wide lock, with
+commit, rollback and aborted-state behavior described in TRANSACTIONS.md.
+This is serialized execution, not MVCC. Multiple statements in one query message,
+savepoints and isolation-level declarations remain unsupported.
 
 ## Volatile operation
 

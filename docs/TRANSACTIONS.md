@@ -1,0 +1,64 @@
+# Initial transaction model
+
+BEGIN (including BEGIN WORK and START TRANSACTION), COMMIT/END and ROLLBACK/ABORT
+work over the supported in-memory SQL subset. ReadyForQuery reports I outside a
+transaction, T inside one and E after a transaction error.
+
+BEGIN acquires the database's exclusive mutex and clones the committed catalog.
+Statements operate on this private working catalog. COMMIT publishes it in one
+step. ROLLBACK drops it. Both rows and schema participate: table creation, drops
+and inserts can be rolled back. INSERT remains statement-atomic inside and
+outside explicit transactions.
+
+An error marks an explicit transaction aborted. Further supported ordinary
+statements return SQLSTATE 25P02. ROLLBACK clears the state; COMMIT in the aborted
+state performs a rollback and returns a ROLLBACK command tag. Repeated BEGIN and
+transaction-ending commands outside a transaction produce warnings, matching the
+implemented PostgreSQL behavior. Invalid UTF8 query text also aborts a transaction.
+
+## Serialization and disconnects
+
+Only one statement or explicit transaction operates on a database at a time.
+Readers and writers on other sessions wait, including readers of unrelated tables.
+They cannot see the private working catalog. A waiting transaction takes its
+snapshot only after acquiring the lock. Different configured databases have
+separate mutexes and catalogs.
+
+Lock waits are bounded at 30 seconds. The existing 30-second frame deadline also
+ends idle sessions, including idle transactions. Disconnect, malformed/fatal
+protocol messages, task cancellation and shutdown drop the transaction state and
+release its lock without publishing the private catalog. A disconnected session
+waiting for a lock holds no catalog lock; it is cleaned up when the bounded wait
+ends or a response detects disconnect. This is a coarse serialized model, not
+PostgreSQL MVCC or table/row-level locking. SQL isolation-level declarations,
+read-only/deferrable modes, savepoints, transaction chaining and multi-statement
+query messages are explicitly unsupported.
+
+Catalog cloning adds one working copy while an explicit transaction is active.
+This favors simple, inspectable semantics over throughput. Commit is an in-memory
+publication only: no WAL, fsync, crash recovery or durability is claimed.
+
+## Validation
+
+`make test-transactions` runs seven real-TCP tests covering rows and transactional
+DDL, commit/rollback, failed transactions, warnings, protocol states, blocked
+readers, connection loss and unsupported forms. `make test-sql` compares a
+persistent-session transaction script with reference PostgreSQL in addition to
+29 independent SQL statements. Both exit status and client stdout/stderr match.
+The unchanged upstream boolean test still passes, preserving the 1/235 exact score.
+
+## Upstream transaction diagnostic
+
+The whole unchanged `transactions.sql` file was attempted through pg_regress:
+`evidence/runs/1795804052701641164-3637076-squeal/`.
+It failed as expected and is classified as
+`upstream_diagnostic_missing_prerequisites`, never an exact compatibility score.
+The diagnostic provisions an empty database, not the prerequisite schedule or
+its tenk1 fixture. Expected output was not edited and the file was not truncated.
+
+Observed blockers include smallint/real types and decimal expressions, pg_class
+and other catalog queries, UPDATE/DELETE, temporary tables, SQL and PL/pgSQL
+functions, aggregates, cursor behavior, savepoints, isolation/read-only settings,
+prepared statements, chaining, and multi-statement query messages. Missing
+prerequisite tables also affect later sections. The supported transaction state
+machine is a milestone, not a pass of PostgreSQL's transaction regression file.
