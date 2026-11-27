@@ -1,19 +1,35 @@
 # Implementation status
 
-Recorded 2026-11-26. Active branch: `feat/regression-runner`.
+Updated 2026-11-27. Runner merged as `6d910f9`; wire-session work on
+`feat/wire-session`.
 
 - Target: PostgreSQL 18.7, official archive SHA-256 verified.
 - Rust runner inventories all 235 tests with schedule stages, conservative
   prerequisites and known Squeal blockers.
 - Reference standalone boolean: passed unchanged without test_setup.
 - Full reference schedule: **235/235 passed unchanged**.
-- Squeal engine: not implemented. Squeal upstream passes: **0**.
+- Squeal serves typed integer SELECT expressions over PostgreSQL protocol 3.0.
+- Squeal upstream passes: **0**. Tables, transactions and storage are not implemented.
 
 Full reference artifacts:
 `evidence/runs/1795745627637598652-1747041-reference/`.
 Raw runs and built tools remain local ignored artifacts.
 
 ## Validation
+
+Wire-session slice: `nix-shell --run 'make test-wire && make test && make lint'`.
+Ten TCP integration tests pass, including actual pinned psql, protocol 3.2
+downgrade and minimum-version rejection, SSL/GSS rejection, typed rows, SQL error
+recovery, UTF8 errors, independent sessions, 64-connection cap, fragmented and
+coalesced frames, invalid lengths, early EOF, unsupported major versions and
+startup parameters. Four Rust tests and six bootstrap tests pass; formatting
+and Clippy pass. SIGTERM shuts down the listener and active sessions cleanly.
+
+The wire milestone does not implement cancellation, extended queries, persistence
+or the runner's data-directory interface. These limitations are documented in
+the wire scope; the whole unchanged boolean milestone remains slice 002.
+
+Reference runner validation:
 
 ```sh
 nix-shell --run 'make test && make lint && make test-reference'

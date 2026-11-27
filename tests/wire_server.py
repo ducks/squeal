@@ -1,0 +1,198 @@
+"""Exercise Squeal with real upstream psql and wire frames over TCP."""
+import os
+import socket
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def packet(tag, data=b''):
+    return tag + struct.pack('!I', len(data) + 4) + data
+
+
+def exact(sock, count):
+    data = b''
+    while len(data) < count:
+        part = sock.recv(count - len(data))
+        if not part:
+            raise EOFError('peer closed')
+        data += part
+    return data
+
+
+def message(sock):
+    tag = exact(sock, 1)
+    size = struct.unpack('!I', exact(sock, 4))[0]
+    if not 4 <= size <= 1048576:
+        raise AssertionError(f'invalid response size {size}')
+    return tag, exact(sock, size - 4)
+
+
+def until_ready(sock):
+    messages = []
+    while True:
+        item = message(sock)
+        messages.append(item)
+        if item[0] == b'Z':
+            return messages
+
+
+class WireTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.log = open(Path(cls.tmp.name) / 'server.log', 'w')
+        cls.process = subprocess.Popen(
+            [str(ROOT / 'target/debug/squeal'), '--listen', '127.0.0.1:0'],
+            stdout=subprocess.PIPE, stderr=cls.log, text=True,
+        )
+        line = cls.process.stdout.readline().strip()
+        if not line.startswith('Squeal listening on '):
+            raise AssertionError(line)
+        cls.port = int(line.rsplit(':', 1)[1])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.process.terminate()
+        cls.process.wait(timeout=10)
+        cls.process.stdout.close()
+        cls.log.close()
+        cls.tmp.cleanup()
+        if cls.process.returncode != 0:
+            raise AssertionError(f'server exit {cls.process.returncode}')
+
+    def connect(self):
+        sock = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+        self.addCleanup(sock.close)
+        return sock
+
+    def startup(self, sock, version=196608, extra=b'', fragmented=False):
+        data = struct.pack('!I', version) + b'user\0tester\0database\0postgres\0' + extra + b'\0'
+        frame = struct.pack('!I', len(data) + 4) + data
+        if fragmented:
+            for byte in frame:
+                sock.sendall(bytes([byte]))
+        else:
+            sock.sendall(frame)
+        return until_ready(sock)
+
+    def psql(self, version='3.0', query='SELECT 1', minimum='3.0'):
+        env = {key: value for key, value in os.environ.items() if not key.startswith('PG')}
+        env.update(HOME=self.tmp.name, LC_ALL='C')
+        return subprocess.run(
+            [str(ROOT / '.cache/reference/install/bin/psql'), '-X', '-w', '-At',
+             '-d', f'host=127.0.0.1 port={self.port} user=tester dbname=postgres '
+                   f'sslmode=disable gssencmode=disable connect_timeout=3 '
+                   f'max_protocol_version={version} min_protocol_version={minimum}',
+             '-c', query], capture_output=True, text=True, timeout=10, env=env,
+        )
+
+    def test_real_psql_and_negotiation(self):
+        for version in ['3.0', '3.2']:
+            result = self.psql(version, 'SELECT -2147483649;')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, '-2147483649\n')
+        result = self.psql('3.2', minimum='3.2')
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_connection_limit(self):
+        connections = [self.connect() for _ in range(64)]
+        try:
+            for sock in connections:
+                self.startup(sock)
+            extra = self.connect()
+            self.assertEqual(extra.recv(1), b'')
+        finally:
+            for sock in connections:
+                sock.close()
+
+    def test_typed_rows_and_recovery(self):
+        sock = self.connect()
+        self.startup(sock)
+        sock.sendall(packet(b'Q', b'CREATE TABLE x (i int)\0'))
+        errors = until_ready(sock)
+        self.assertEqual(errors[0][0], b'E')
+        self.assertIn(b'C0A000\0', errors[0][1])
+        sock.sendall(packet(b'Q', b'SELECT 42\0'))
+        result = until_ready(sock)
+        self.assertEqual([tag for tag, _ in result], [b'T', b'D', b'C', b'Z'])
+        self.assertEqual(struct.unpack('!i', result[0][1][17:21])[0], 23)
+        self.assertEqual(result[1][1], struct.pack('!hi', 1, 2) + b'42')
+        sock.sendall(packet(b'X'))
+        self.assertEqual(sock.recv(1), b'')
+
+    def test_fragmented_startup_and_coalesced_queries(self):
+        sock = self.connect()
+        self.startup(sock, fragmented=True)
+        sock.sendall(packet(b'Q', b'SELECT 7\0') + packet(b'Q', b'SELECT 8\0'))
+        for value in [b'7', b'8']:
+            rows = [data for tag, data in until_ready(sock) if tag == b'D']
+            self.assertEqual(rows, [struct.pack('!hi', 1, 1) + value])
+
+    def test_ssl_gss_and_protocol_options(self):
+        sock = self.connect()
+        for code in [80877104, 80877103]:
+            sock.sendall(struct.pack('!II', 8, code))
+            self.assertEqual(exact(sock, 1), b'N')
+        replies = self.startup(sock, version=196610, extra=b'_pq_.unknown\0yes\0')
+        self.assertEqual(replies[0], (b'v', struct.pack('!II', 196608, 1) + b'_pq_.unknown\0'))
+
+    def test_unknown_startup_parameter(self):
+        sock = self.connect()
+        data = struct.pack('!I', 196608) + b'user\0tester\0options\0-c foo=bar\0\0'
+        sock.sendall(struct.pack('!I', len(data) + 4) + data)
+        tag, data = message(sock)
+        self.assertEqual(tag, b'E')
+        self.assertIn(b'C0A000\0', data)
+        self.assertEqual(sock.recv(1), b'')
+
+    def test_invalid_frames_and_early_eof_do_not_break_listener(self):
+        for size in [0, 3, 10001, 0xffffffff]:
+            sock = self.connect()
+            sock.sendall(struct.pack('!I', size))
+            self.assertEqual(sock.recv(1), b'')
+            sock.close()
+        sock = self.connect()
+        sock.sendall(b'\x00\x00')
+        sock.close()
+        for size in [0, 3, 1048577, 0xffffffff]:
+            sock = self.connect()
+            self.startup(sock)
+            sock.sendall(b'Q' + struct.pack('!I', size))
+            self.assertEqual(sock.recv(1), b'')
+            sock.close()
+        self.assertEqual(self.psql().stdout, '1\n')
+
+    def test_unsupported_protocol_major(self):
+        sock = self.connect()
+        sock.sendall(struct.pack('!II', 8, 262144))
+        tag, data = message(sock)
+        self.assertEqual(tag, b'E')
+        self.assertIn(b'C0A000\0', data)
+        self.assertEqual(sock.recv(1), b'')
+
+    def test_independent_sessions(self):
+        first, second = self.connect(), self.connect()
+        a, b = self.startup(first), self.startup(second)
+        keys = [[data for tag, data in replies if tag == b'K'][0] for replies in [a, b]]
+        self.assertNotEqual(keys[0], keys[1])
+        first.close()
+        second.sendall(packet(b'Q', b'SELECT 2\0'))
+        self.assertEqual([data for tag, data in until_ready(second) if tag == b'D'],
+                         [struct.pack('!hi', 1, 1) + b'2'])
+
+    def test_invalid_query_encoding_recovers(self):
+        sock = self.connect()
+        self.startup(sock)
+        sock.sendall(packet(b'Q', b'\xff\0'))
+        self.assertIn(b'C22021\0', until_ready(sock)[0][1])
+        sock.sendall(packet(b'Q', b'SELECT 3\0'))
+        self.assertEqual(until_ready(sock)[-1], (b'Z', b'I'))
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

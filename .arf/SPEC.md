@@ -1,7 +1,8 @@
 # Squeal specification
 
-Status: reference runner complete, database engine planned. The reference server
-passes 235/235 upstream tests; there are no Squeal compatibility results yet.
+Status: reference runner and initial wire session complete. The reference server
+passes 235/235 upstream tests. Squeal serves integer SELECT expressions to psql;
+there are no Squeal upstream regression passes yet.
 
 ## Product
 

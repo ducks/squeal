@@ -1,7 +1,8 @@
 # Squeal implementation slices
 
 Slice 000 is complete: the reference baseline passes all 235 unchanged upstream
-tests. Slice 001 is next. The database engine is not implemented.
+tests. Slice 001 is complete: pinned psql connects to Squeal and executes typed
+integer SELECT expressions. Slice 002 is next: tables and the boolean SQL subset.
 See [current evidence](../docs/STATUS.md).
 
 | Slice | Work | Dependencies |

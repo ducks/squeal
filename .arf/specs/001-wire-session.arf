@@ -5,7 +5,8 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 
 [context]
 id = "001-wire-session"
-status = "planned"
+status = "complete"
+evidence = ["docs/WIRE-PROTOCOL.md", "docs/STATUS.md", "tests/wire_server.py"]
 depends_on = ["000-regression-runner"]
 branch = "feat/wire-session"
 spec = ".arf/SPEC.md"
