@@ -1,0 +1,490 @@
+use super::types::*;
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub position: usize,
+}
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Literal(Value, Type),
+    Column(Option<String>, String),
+    Cast(Box<Expr>, Type),
+    Not(Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>),
+    Is(Box<Expr>, Option<bool>, bool, bool),
+    Call(String, Vec<Expr>),
+}
+#[derive(Debug)]
+pub enum Item {
+    Star(Option<String>),
+    Expr(Expr, Option<String>),
+}
+#[derive(Debug)]
+pub enum Source {
+    Table(String, Option<String>),
+    Function(String, Vec<Expr>),
+}
+#[derive(Debug)]
+pub struct Select {
+    pub items: Vec<Item>,
+    pub sources: Vec<Source>,
+    pub filter: Option<Expr>,
+    pub order: Vec<(Expr, bool)>,
+}
+#[derive(Debug)]
+pub enum Statement {
+    Empty,
+    Select(Select),
+    Create(String, Vec<(String, Type)>),
+    Insert(String, Option<Vec<String>>, Vec<Vec<Expr>>),
+    Drop(String),
+}
+#[derive(Clone, Debug)]
+enum TokenKind {
+    Word(String),
+    Quoted(String),
+    String(String),
+    Number(String),
+    Symbol(String),
+}
+#[derive(Clone, Debug)]
+struct Token {
+    kind: TokenKind,
+    position: usize,
+}
+
+fn tokenize(sql: &str) -> Result<Vec<Token>> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if chars[i..].starts_with(&['-', '-']) {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if chars[i..].starts_with(&['/', '*']) {
+            let mut depth = 1;
+            i += 2;
+            while i < chars.len() && depth > 0 {
+                if chars[i..].starts_with(&['/', '*']) {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i..].starts_with(&['*', '/']) {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if depth != 0 {
+                return Err(SqlError::new("42601", "unterminated comment"));
+            }
+            continue;
+        }
+        let position = i + 1;
+        let kind = if chars[i] == '\'' || chars[i] == '"' {
+            let quote = chars[i];
+            i += 1;
+            let mut value = String::new();
+            loop {
+                if i == chars.len() {
+                    return Err(SqlError::new("42601", "unterminated quoted value").at(position));
+                }
+                if chars[i] == quote {
+                    i += 1;
+                    if i < chars.len() && chars[i] == quote {
+                        value.push(quote);
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    value.push(chars[i]);
+                    i += 1;
+                }
+            }
+            if quote == '\'' {
+                TokenKind::String(value)
+            } else {
+                TokenKind::Quoted(value)
+            }
+        } else if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            TokenKind::Number(chars[start..i].iter().collect())
+        } else if chars[i].is_alphabetic() || chars[i] == '_' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_alphanumeric() || ['_', '$'].contains(&chars[i]))
+            {
+                i += 1;
+            }
+            TokenKind::Word(chars[start..i].iter().collect::<String>().to_lowercase())
+        } else {
+            let mut symbol = chars[i].to_string();
+            i += 1;
+            if i < chars.len()
+                && ["::", "<=", ">=", "<>", "!="]
+                    .contains(&format!("{symbol}{}", chars[i]).as_str())
+            {
+                symbol.push(chars[i]);
+                i += 1;
+            }
+            TokenKind::Symbol(symbol)
+        };
+        tokens.push(Token { kind, position });
+        if tokens.len() > 10000 {
+            return Err(SqlError::new("54000", "too many SQL tokens"));
+        }
+    }
+    Ok(tokens)
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    cursor: usize,
+    depth: usize,
+}
+impl Parser {
+    fn is(&self, value: &str) -> bool {
+        self.tokens.get(self.cursor).is_some_and(|t| match &t.kind {
+            TokenKind::Word(s) | TokenKind::Symbol(s) => s == value,
+            _ => false,
+        })
+    }
+    fn eat(&mut self, value: &str) -> bool {
+        if self.is(value) {
+            self.cursor += 1;
+            true
+        } else {
+            false
+        }
+    }
+    fn fail(&self, message: &str) -> SqlError {
+        SqlError::new("42601", message).at(self.tokens.get(self.cursor).map_or(1, |t| t.position))
+    }
+    fn expect(&mut self, value: &str) -> Result<()> {
+        if self.eat(value) {
+            Ok(())
+        } else {
+            Err(self.fail(&format!("expected {value}")))
+        }
+    }
+    fn identifier(&mut self) -> Result<String> {
+        match self.tokens.get(self.cursor).map(|t| &t.kind) {
+            Some(TokenKind::Word(value) | TokenKind::Quoted(value)) => {
+                let value = value.clone();
+                self.cursor += 1;
+                Ok(value)
+            }
+            _ => Err(self.fail("expected identifier")),
+        }
+    }
+    fn datatype(&mut self) -> Result<Type> {
+        Type::named(&self.identifier()?)
+    }
+    fn expr(&mut self, minimum: u8) -> Result<Expr> {
+        self.depth += 1;
+        if self.depth > 64 {
+            return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+        }
+        let token = self
+            .tokens
+            .get(self.cursor)
+            .cloned()
+            .ok_or_else(|| self.fail("expected expression"))?;
+        self.cursor += 1;
+        let position = token.position;
+        let kind = match token.kind {
+            TokenKind::Quoted(s) => {
+                if self.eat("(") {
+                    ExprKind::Call(s, self.arguments()?)
+                } else if self.eat(".") {
+                    ExprKind::Column(Some(s), self.identifier()?)
+                } else {
+                    ExprKind::Column(None, s)
+                }
+            }
+            TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
+            TokenKind::Number(s) => Self::integer(&s)?,
+            TokenKind::Symbol(s) if s == "-" || s == "+" => {
+                let Some(Token {
+                    kind: TokenKind::Number(number),
+                    ..
+                }) = self.tokens.get(self.cursor)
+                else {
+                    return Err(self.fail("expected integer after sign"));
+                };
+                let number = format!("{s}{number}");
+                self.cursor += 1;
+                Self::integer(&number)?
+            }
+            TokenKind::Symbol(s) if s == "(" => {
+                let e = self.expr(0)?;
+                self.expect(")")?;
+                e.kind
+            }
+            TokenKind::Word(s) if s == "not" => ExprKind::Not(Box::new(self.expr(3)?)),
+            TokenKind::Word(s) if s == "true" || s == "false" => {
+                ExprKind::Literal(Value::Bool(s == "true"), Type::Bool)
+            }
+            TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
+            TokenKind::Word(s) => {
+                if self.eat("(") {
+                    ExprKind::Call(s, self.arguments()?)
+                } else if matches!(
+                    self.tokens.get(self.cursor).map(|t| &t.kind),
+                    Some(TokenKind::String(_))
+                ) && Type::named(&s).is_ok()
+                {
+                    let value = self.expr(6)?;
+                    ExprKind::Cast(Box::new(value), Type::named(&s)?)
+                } else if self.eat(".") {
+                    ExprKind::Column(Some(s), self.identifier()?)
+                } else {
+                    ExprKind::Column(None, s)
+                }
+            }
+            _ => return Err(self.fail("unsupported expression")),
+        };
+        let mut left = Expr { kind, position };
+        loop {
+            if self.is("::") && minimum <= 6 {
+                self.cursor += 1;
+                left = Expr {
+                    position,
+                    kind: ExprKind::Cast(Box::new(left), self.datatype()?),
+                };
+                continue;
+            }
+            if self.is("is") && minimum <= 3 {
+                self.cursor += 1;
+                let negate = self.eat("not");
+                let null_test = self.is("null");
+                let target = if self.eat("true") {
+                    Some(true)
+                } else if self.eat("false") {
+                    Some(false)
+                } else if self.eat("unknown") || self.eat("null") {
+                    None
+                } else {
+                    return Err(self.fail("expected boolean test"));
+                };
+                left = Expr {
+                    position,
+                    kind: ExprKind::Is(Box::new(left), target, negate, null_test),
+                };
+                continue;
+            }
+            let operator = ["or", "and", "=", "<>", "!=", "<", ">", "<=", ">="]
+                .iter()
+                .find(|op| self.is(op))
+                .copied();
+            let Some(operator) = operator else {
+                break;
+            };
+            let precedence = match operator {
+                "or" => 1,
+                "and" => 2,
+                _ => 4,
+            };
+            if precedence < minimum {
+                break;
+            }
+            self.cursor += 1;
+            let right = self.expr(precedence + 1)?;
+            left = Expr {
+                position,
+                kind: ExprKind::Binary(operator.into(), Box::new(left), Box::new(right)),
+            };
+        }
+        self.depth -= 1;
+        Ok(left)
+    }
+    fn integer(s: &str) -> Result<ExprKind> {
+        let value = s.parse::<i64>().map_err(|_| {
+            SqlError::new(
+                "22003",
+                "integer literal is outside the supported int8 range",
+            )
+        })?;
+        Ok(ExprKind::Literal(
+            Value::Integer(value),
+            if i32::try_from(value).is_ok() {
+                Type::Int4
+            } else {
+                Type::Int8
+            },
+        ))
+    }
+    fn arguments(&mut self) -> Result<Vec<Expr>> {
+        let mut values = Vec::new();
+        if self.eat(")") {
+            return Ok(values);
+        }
+        loop {
+            values.push(self.expr(0)?);
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        Ok(values)
+    }
+    fn select(&mut self) -> Result<Select> {
+        let mut items = Vec::new();
+        loop {
+            if self.eat("*") {
+                items.push(Item::Star(None));
+            } else if self
+                .tokens
+                .get(self.cursor + 1)
+                .is_some_and(|t| matches!(&t.kind, TokenKind::Symbol(s) if s == "."))
+                && self
+                    .tokens
+                    .get(self.cursor + 2)
+                    .is_some_and(|t| matches!(&t.kind, TokenKind::Symbol(s) if s == "*"))
+            {
+                let name = self.identifier()?;
+                self.cursor += 2;
+                items.push(Item::Star(Some(name)));
+            } else {
+                let expr = self.expr(0)?;
+                let alias = if self.eat("as") {
+                    Some(self.identifier()?)
+                } else {
+                    None
+                };
+                items.push(Item::Expr(expr, alias));
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        let mut sources = Vec::new();
+        if self.eat("from") {
+            loop {
+                let name = self.identifier()?;
+                if self.eat("(") {
+                    sources.push(Source::Function(name, self.arguments()?));
+                } else {
+                    let alias = if self.eat("as") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
+                    sources.push(Source::Table(name, alias));
+                }
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        let filter = if self.eat("where") {
+            Some(self.expr(0)?)
+        } else {
+            None
+        };
+        let mut order = Vec::new();
+        if self.eat("order") {
+            self.expect("by")?;
+            loop {
+                let expr = self.expr(0)?;
+                let desc = self.eat("desc");
+                if !desc {
+                    self.eat("asc");
+                }
+                order.push((expr, desc));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        Ok(Select {
+            items,
+            sources,
+            filter,
+            order,
+        })
+    }
+    fn statement(&mut self) -> Result<Statement> {
+        if self.cursor == self.tokens.len() {
+            return Ok(Statement::Empty);
+        }
+        if self.eat("select") {
+            return Ok(Statement::Select(self.select()?));
+        }
+        if self.eat("create") {
+            self.expect("table")?;
+            let name = self.identifier()?;
+            self.expect("(")?;
+            let mut columns = Vec::new();
+            loop {
+                columns.push((self.identifier()?, self.datatype()?));
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+            return Ok(Statement::Create(name, columns));
+        }
+        if self.eat("insert") {
+            self.expect("into")?;
+            let name = self.identifier()?;
+            let columns = if self.eat("(") {
+                let mut cols = Vec::new();
+                loop {
+                    cols.push(self.identifier()?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+                Some(cols)
+            } else {
+                None
+            };
+            self.expect("values")?;
+            let mut rows = Vec::new();
+            loop {
+                self.expect("(")?;
+                rows.push(self.arguments()?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            return Ok(Statement::Insert(name, columns, rows));
+        }
+        if self.eat("drop") {
+            self.expect("table")?;
+            return Ok(Statement::Drop(self.identifier()?));
+        }
+        Err(SqlError::new("0A000", "statement is not supported"))
+    }
+}
+
+pub fn parse(sql: &str) -> Result<Statement> {
+    let mut parser = Parser {
+        tokens: tokenize(sql)?,
+        cursor: 0,
+        depth: 0,
+    };
+    let result = parser.statement()?;
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(SqlError::new(
+            "0A000",
+            "trailing clauses or multiple statements are not supported",
+        )
+        .at(parser.tokens[parser.cursor].position));
+    }
+    Ok(result)
+}

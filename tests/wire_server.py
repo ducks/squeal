@@ -113,7 +113,7 @@ class WireTest(unittest.TestCase):
     def test_typed_rows_and_recovery(self):
         sock = self.connect()
         self.startup(sock)
-        sock.sendall(packet(b'Q', b'CREATE TABLE x (i int)\0'))
+        sock.sendall(packet(b'Q', b'BEGIN\0'))
         errors = until_ready(sock)
         self.assertEqual(errors[0][0], b'E')
         self.assertIn(b'C0A000\0', errors[0][1])
@@ -192,6 +192,21 @@ class WireTest(unittest.TestCase):
         self.assertIn(b'C22021\0', until_ready(sock)[0][1])
         sock.sendall(packet(b'Q', b'SELECT 3\0'))
         self.assertEqual(until_ready(sock)[-1], (b'Z', b'I'))
+
+    def test_tables_visible_across_sessions_and_failed_inserts_atomic(self):
+        statements = [
+            'CREATE TABLE "Switch Board" ("true" bool, label text, weight int)',
+            "INSERT INTO \"Switch Board\" VALUES (true, 'alpha', 7), (null, 'beta', 2)",
+        ]
+        for statement in statements:
+            result = self.psql(query=statement)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.psql(query="INSERT INTO \"Switch Board\" VALUES (false, 'must roll back', 1), (bool 'wrong', 'invalid', 4)")
+        self.assertNotEqual(result.returncode, 0)
+        result = self.psql(query='SELECT label, "true" IS UNKNOWN FROM "Switch Board" ORDER BY weight')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'beta|t\nalpha|f\n')
+        self.assertEqual(self.psql(query='DROP TABLE "Switch Board"').returncode, 0)
 
 
 if __name__ == '__main__':

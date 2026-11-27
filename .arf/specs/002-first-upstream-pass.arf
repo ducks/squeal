@@ -5,7 +5,7 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 
 [context]
 id = "002-first-upstream-pass"
-status = "planned"
+status = "in_progress"
 depends_on = ["001-wire-session"]
 branch = "feat/first-upstream-pass"
 spec = ".arf/SPEC.md"

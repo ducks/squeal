@@ -59,12 +59,17 @@ struct Report {
     locale: String,
     encoding: String,
     timezone: String,
+    date_style: String,
+    interval_style: String,
     endpoint: Option<String>,
     server_program: Option<String>,
     server_args: Vec<String>,
     elapsed_ms: u128,
     invocations: Vec<Invocation>,
     squeal_upstream_passes: usize,
+    database_provisioning: String,
+    storage_mode: String,
+    server_sha256: Option<String>,
 }
 
 struct Options {
@@ -171,7 +176,8 @@ fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
                 let c_module = sql.contains("regresslib")
                     || sql.contains("LANGUAGE C")
                     || sql.contains("LANGUAGE c");
-                let mut blockers = vec!["SQL engine not implemented".into()];
+                let mut blockers =
+                    vec!["No Squeal compatibility pass recorded for this test".into()];
                 if c_module {
                     blockers.push("PostgreSQL C module ABI unsupported".into());
                 }
@@ -288,6 +294,9 @@ fn apply_results(text: &str, report: &mut Report) {
     for (name, status) in text.lines().filter_map(parse_result) {
         if let Some(test) = report.tests.iter_mut().find(|t| t.name == name) {
             test.status = status.into();
+            if status == "passed" && report.engine == "squeal" {
+                test.squeal_blockers.clear();
+            }
         }
     }
 }
@@ -379,9 +388,14 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             endpoint.clone(),
             "--data-dir".into(),
             data.display().to_string(),
+            "--database".into(),
+            "regression".into(),
         ]
     };
     report.server_program = Some(server.display().to_string());
+    if server.is_file() {
+        report.server_sha256 = Some(digest(&server)?);
+    }
     report.server_args = args.clone();
     let mut server_process = Process::spawn(
         &mut command(&server, &args, &home),
@@ -475,6 +489,9 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         "--dbname=regression".into(),
         "--encoding=UTF8".into(),
     ];
+    if opt.engine == "squeal" {
+        args.push("--use-existing".into());
+    }
     if opt.profile == "core" {
         args.push(format!(
             "--schedule={}",
@@ -560,13 +577,18 @@ fn main() -> Result<()> {
         tool_manifest_sha256: None,
         locale: "C".into(),
         encoding: "UTF8".into(),
-        timezone: "UTC".into(),
+        timezone: "America/Los_Angeles".into(),
+        date_style: "Postgres, MDY".into(),
+        interval_style: "postgres_verbose".into(),
         endpoint: None,
         server_program: None,
         server_args: Vec::new(),
         elapsed_ms: 0,
         invocations: Vec::new(),
         squeal_upstream_passes: 0,
+        database_provisioning: if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
+        storage_mode: if opt.engine == "squeal" { "volatile in-memory; no durability" } else { "reference PostgreSQL disposable data directory" }.into(),
+        server_sha256: None,
     };
     let started = Instant::now();
     let result = execute(&root, &output, &opt, &mut report);

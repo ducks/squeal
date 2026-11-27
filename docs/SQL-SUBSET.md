@@ -1,0 +1,61 @@
+# Initial SQL subset
+
+Squeal now executes the complete unchanged PostgreSQL 18.7 `boolean.sql` test.
+The first pass is one test out of the 235-test pinned core schedule. It is not
+full PostgreSQL compatibility.
+
+## Implemented
+
+- In-memory tables with boolean, int4, int8 and text columns, including NULL.
+- CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
+  DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.
+- Column and table qualification, explicit AS aliases, quoted identifiers,
+  escaped string literals, line comments and nested block comments.
+- Boolean literals/input prefixes, casts among the initial scalar types,
+  comparisons, AND/OR/NOT, IS TRUE/FALSE/UNKNOWN and IS NULL.
+- Three-valued logic and runtime short-circuiting; WHERE retains only true rows.
+- booleq, boolne, pg_input_is_valid, and the pg_input_error_info table function.
+- Typed wire schemas, SQL NULLs, command tags and boolean input-error positions.
+
+The parser produces an AST. Binding resolves columns and scalar types into typed
+expressions; the executor evaluates those expressions over table rows. No SQL is
+forwarded to PostgreSQL and no results are selected by fixture text or table name.
+
+Writes are statement-atomic: all inserted rows bind, evaluate and pass resource
+checks before publication. Each database serializes statements through a mutex.
+Connections to the same database see the same catalog. This is not transactional
+isolation or MVCC. Explicit transactions and multiple statements in one query
+message are rejected. Existing data remains unchanged on a rejected statement.
+
+## Volatile operation
+
+`--database NAME` creates an additional empty in-memory database at startup.
+`postgres` always exists. Catalogs are separate per database. `--data-dir PATH`
+requires a new directory and writes a VOLATILE marker; it does not persist table
+data. All data is lost when the process exits. No WAL, recovery or restart
+preservation is implemented.
+
+Initial limits: 128 tables per database, 64 columns per table, 10,000 rows per
+table or intermediate cross join, and 32 MiB budgets for stored value payloads
+and intermediate/result rows. These are execution limits, not a total process-RSS
+guarantee. Frames, connection counts and expression depth are separately bounded.
+
+Startup accepts the timezone, datestyle and intervalstyle selections used by
+pg_regress and reports them back as session parameters. The current SQL types
+have no date/time/interval behavior; that behavior remains unimplemented. Other
+startup options fail explicitly. SQL SET is not accepted as a no-op.
+
+## Validation and exclusions
+
+`make test-wire` checks real TCP/psql behavior and cross-session table visibility.
+`make test-sql` compares independent SQL statements with reference PostgreSQL,
+including errors, NULL logic, quoted names, joins, casts and atomic failed inserts.
+`make test-upstream` runs the entire unmodified boolean file through pg_regress.
+
+The runner provisions empty postgres/regression catalogs via the server CLI and
+uses pg_regress --use-existing. No fixture tables are injected. The audited boolean
+file needs no test_setup or C helpers. Other schedule prerequisites still apply.
+
+No claim is made for general SQL, catalogs, constraints, arbitrary functions,
+subqueries, aggregates, arithmetic, UPDATE/DELETE, full cast/error parity outside
+the tested subset, extensions, extended protocol, cancellation or persistence.
