@@ -1,0 +1,167 @@
+use super::types::Value;
+use super::*;
+
+fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
+    run(query, catalog).unwrap().rows
+}
+
+#[test]
+fn statements_are_atomic_and_names_are_not_fixture_specific() {
+    let mut catalog = Catalog::default();
+    run("/* nested /* comment */ works */ CREATE TABLE switches (label text, enabled boolean, rank int)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO switches VALUES ('first', true, 8), ('second', false, 3)",
+        &mut catalog,
+    )
+    .unwrap();
+    let error = run(
+        "INSERT INTO switches VALUES ('third', true, 4), ('bad', bool 'perhaps', 5)",
+        &mut catalog,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.code, "22P02");
+    assert_eq!(
+        values(
+            &mut catalog,
+            "SELECT label FROM switches WHERE enabled IS NOT UNKNOWN ORDER BY rank DESC"
+        ),
+        vec![
+            vec![Value::Text("first".into())],
+            vec![Value::Text("second".into())]
+        ]
+    );
+    assert!(run("CREATE TABLE broken (x int, x text)", &mut catalog).is_err());
+    run("CREATE TABLE broken (x int)", &mut catalog).unwrap();
+    assert!(run("INSERT INTO broken VALUES (7); SELECT 1", &mut catalog).is_err());
+    assert!(values(&mut catalog, "SELECT * FROM broken").is_empty());
+    assert!(run("INSERT INTO broken VALUES (7), (2147483648)", &mut catalog).is_err());
+    assert!(values(&mut catalog, "SELECT * FROM broken").is_empty());
+    assert!(run("BEGIN", &mut catalog).is_err());
+}
+
+#[test]
+fn all_three_valued_truth_table_combinations() {
+    let mut catalog = Catalog::default();
+    let cases = [("false", Some(false)), ("true", Some(true)), ("null", None)];
+    for (a_sql, a) in cases {
+        for (b_sql, b) in cases {
+            let and = match (a, b) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            };
+            let or = match (a, b) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            };
+            let expected = [and, or]
+                .into_iter()
+                .map(|v| v.map(Value::Bool).unwrap_or(Value::Null))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                values(
+                    &mut catalog,
+                    &format!("SELECT (({a_sql}) AND ({b_sql})), (({a_sql}) OR ({b_sql}))")
+                ),
+                vec![expected]
+            );
+        }
+    }
+    assert_eq!(
+        values(
+            &mut catalog,
+            "SELECT false AND 'bad'::text::bool, true OR 'bad'::text::bool"
+        ),
+        vec![vec![Value::Bool(false), Value::Bool(true)]]
+    );
+    assert!(run("SELECT true AND 'bad'::text::bool", &mut catalog).is_err());
+}
+
+#[test]
+fn casts_functions_and_cross_joins() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE colors (active bool, n int)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO colors VALUES (true, 2), (false, 1), (null, 3)",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        values(
+            &mut catalog,
+            "SELECT a.n, b.n FROM colors AS a, colors AS b WHERE a.active <> b.active ORDER BY a.n, b.n"
+        ),
+        vec![
+            vec![Value::Integer(1), Value::Integer(2)],
+            vec![Value::Integer(2), Value::Integer(1)]
+        ]
+    );
+    assert!(run("SELECT active FROM colors AS a, colors AS b", &mut catalog).is_err());
+    assert!(run("SELECT missing FROM colors WHERE false", &mut catalog).is_err());
+    assert_eq!(
+        values(
+            &mut catalog,
+            "SELECT 'oF'::boolean, (false OR true)::text, 17::boolean, pg_input_is_valid('maybe', 'boolean')"
+        ),
+        vec![vec![
+            Value::Bool(false),
+            Value::Text("true".into()),
+            Value::Bool(true),
+            Value::Bool(false)
+        ]]
+    );
+    assert_eq!(
+        values(
+            &mut catalog,
+            "SELECT * FROM pg_input_error_info('yes', 'boolean')"
+        ),
+        vec![vec![Value::Null; 4]]
+    );
+    assert_eq!(
+        run("SELECT bool 'maybe'", &mut catalog)
+            .err()
+            .unwrap()
+            .position,
+        Some(13)
+    );
+    assert_eq!(
+        run("SELECT 'maybe'::text::boolean", &mut catalog)
+            .err()
+            .unwrap()
+            .position,
+        None
+    );
+    run("DROP TABLE colors", &mut catalog).unwrap();
+    assert!(run("SELECT * FROM colors", &mut catalog).is_err());
+}
+
+#[test]
+fn empty_results_keep_typed_schema_and_nulls_sort_last() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE readings (b bool, i bigint)", &mut catalog).unwrap();
+    let result = run("SELECT b, i FROM readings", &mut catalog).unwrap();
+    assert!(result.rows.is_empty());
+    assert_eq!(
+        result
+            .columns
+            .iter()
+            .map(|c| c.ty.oid())
+            .collect::<Vec<_>>(),
+        vec![16, 20]
+    );
+    run(
+        "INSERT INTO readings (i) VALUES (3), (null), (-2)",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        values(&mut catalog, "SELECT i FROM readings ORDER BY i"),
+        vec![
+            vec![Value::Integer(-2)],
+            vec![Value::Integer(3)],
+            vec![Value::Null]
+        ]
+    );
+}

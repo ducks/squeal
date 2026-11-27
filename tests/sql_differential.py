@@ -1,0 +1,100 @@
+"""Compare generic SQL behavior with independent real PostgreSQL and Squeal servers."""
+import os
+import socket
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / '.cache/reference/install/bin'
+
+
+def port():
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        return listener.getsockname()[1]
+
+
+def check():
+    processes = []
+    logs = []
+    with tempfile.TemporaryDirectory(prefix='squeal-differential-') as tmp:
+        env = {k: v for k, v in os.environ.items() if not k.startswith('PG')}
+        env.update(HOME=tmp, LC_ALL='C', TZ='UTC', PGTZ='UTC', PGCONNECT_TIMEOUT='1')
+        reference_port, squeal_port = port(), port()
+        data = Path(tmp) / 'reference'
+        subprocess.run([str(BIN / 'initdb'), '-D', str(data), '--no-locale',
+                        '--encoding=UTF8', '--auth=trust', '--username=tester'],
+                       env=env, stdout=subprocess.DEVNULL, check=True)
+
+        def query(number, sql):
+            result = subprocess.run(
+                [str(BIN / 'psql'), '-X', '-w', '-At', '-h', '127.0.0.1',
+                 '-p', str(number), '-U', 'tester', '-d', 'postgres', '-c', sql],
+                env=env, capture_output=True, text=True, timeout=10,
+            )
+            return result.returncode, result.stdout, result.stderr
+
+        try:
+            commands = [
+                [str(BIN / 'postgres'), '-D', str(data), '-h', '127.0.0.1', '-p', str(reference_port), '-c', 'unix_socket_directories='],
+                [str(ROOT / 'target/debug/squeal'), '--listen', f'127.0.0.1:{squeal_port}'],
+            ]
+            for index, command in enumerate(commands):
+                log = open(Path(tmp) / f'{index}.log', 'w')
+                logs.append(log)
+                processes.append(subprocess.Popen(command, env=env, stdout=log, stderr=log))
+            for number in [reference_port, squeal_port]:
+                deadline = time.monotonic() + 10
+                while query(number, 'SELECT 1')[0] != 0:
+                    if time.monotonic() >= deadline:
+                        raise AssertionError('server did not become ready')
+                    time.sleep(0.05)
+            queries = [
+                'CREATE TABLE sensors (name text, enabled bool, seq int)',
+                "INSERT INTO sensors VALUES ('A', true, 9), ('B', false, 4), ('C', null, 2)",
+                'SELECT name, enabled IS UNKNOWN, NOT enabled FROM sensors ORDER BY seq',
+                'SELECT name FROM sensors WHERE enabled OR enabled IS UNKNOWN ORDER BY name DESC',
+                'SELECT a.name, b.name FROM sensors AS a, sensors AS b WHERE a.enabled <> b.enabled ORDER BY a.name, b.name',
+                "INSERT INTO sensors VALUES ('rolled back', false, 1), ('invalid', bool 'bogus', 8)",
+                'SELECT * FROM sensors ORDER BY seq',
+                "SELECT 'ye'::boolean, 'of'::boolean, true::text, 23::boolean",
+                "SELECT 'not really'::text::boolean",
+                "SELECT pg_input_is_valid('perhaps', 'bool')",
+                "SELECT * FROM pg_input_error_info('perhaps', 'bool')",
+                "SELECT * FROM pg_input_error_info(null, 'bool')",
+                "SELECT pg_input_is_valid(null, 'bool')",
+                "SELECT false AND 'invalid'::text::bool, true OR 'invalid'::text::bool",
+                'SELECT 8 IS NULL, null IS NULL, null IS NOT UNKNOWN',
+                'CREATE TABLE "Odd Name" ("true" boolean, "a b" text)',
+                "INSERT INTO \"Odd Name\" VALUES (false, 'O''Reilly')",
+                'SELECT "true", "a b" FROM "Odd Name"',
+                'DROP TABLE "Odd Name"',
+                'DROP TABLE sensors',
+            ]
+            for a in ['true', 'false', 'null']:
+                for b in ['true', 'false', 'null']:
+                    queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
+            for sql in queries:
+                expected, actual = query(reference_port, sql), query(squeal_port, sql)
+                if expected != actual:
+                    raise AssertionError(f'{sql}\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
+            print(f'{len(queries)} differential statements matched PostgreSQL exactly.')
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.terminate()
+            for process in processes:
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                    raise
+            for log in logs:
+                log.close()
+
+
+if __name__ == '__main__':
+    check()

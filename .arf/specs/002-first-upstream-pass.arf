@@ -5,7 +5,8 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 
 [context]
 id = "002-first-upstream-pass"
-status = "planned"
+status = "complete"
+evidence = ["evidence/milestones/002-boolean.json", "docs/SQL-SUBSET.md", "tests/sql_differential.py", "src/server/sql/tests.rs"]
 depends_on = ["001-wire-session"]
 branch = "feat/first-upstream-pass"
 spec = ".arf/SPEC.md"

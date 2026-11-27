@@ -26,7 +26,8 @@ of C independence. The complete reference schedule passed 235/235 unchanged on
 built-in types/operators. It passed unchanged in a fresh database without
 `test_setup`, imported fixtures, external provisioned tables, or C modules.
 
-Every test currently has an explicit Squeal SQL-engine blocker. Direct C-module,
+The boolean test now passes against Squeal; the other 234 tests have no recorded
+Squeal compatibility pass. Direct C-module,
 collation, XML and logical-replication requirements receive additional labels.
 These labels document known blockers, not an exhaustive feature taxonomy. No test
 is removed from the 235-test denominator. Engine support and minimal prerequisites

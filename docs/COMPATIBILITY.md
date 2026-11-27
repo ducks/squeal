@@ -4,12 +4,18 @@ The reference is the archive in upstream.toml. Never use whichever psql happens
 to be on PATH for a scored run. Build upstream psql, libpq, pg_regress, fixtures
 and reference postgres from the same source pin, and record tool identities.
 
-## Runner contract (planned)
+## Runner contract
 
 The Rust runner owns a disposable directory, loopback endpoint, database and
 server lifecycle. It distinguishes `reference` and `squeal` modes in both paths
 and report data. It must never default to a production connection URL or inherit
 ambient PGHOST, PGPORT, PGDATABASE, PGSERVICE or PGOPTIONS without control.
+
+Squeal's boolean profile creates an empty regression catalog through the server
+CLI and passes --use-existing to pg_regress. Its report labels this provisioning
+and volatile storage explicitly. The original SQL and expected outputs are
+unchanged. Reports include the actual server executable SHA-256 and the upstream
+driver's session settings: America/Los_Angeles, Postgres/MDY and postgres_verbose.
 
 A report contains the upstream version/checksum, engine revision, dirty state,
 build fingerprint, platform, locale/timezone/encoding, selection and prerequisite

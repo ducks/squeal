@@ -1,0 +1,256 @@
+use super::parser::{Expr, ExprKind};
+use super::types::*;
+
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub qualifier: Option<String>,
+    pub name: String,
+    pub ty: Type,
+}
+#[derive(Clone, Debug)]
+pub struct Bound {
+    pub kind: Kind,
+    pub ty: Type,
+    pub label: String,
+}
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Literal(Value),
+    Column(usize),
+    Cast(Box<Bound>),
+    Not(Box<Bound>),
+    Binary(String, Box<Bound>, Box<Bound>),
+    Is(Box<Bound>, Option<bool>, bool),
+    Valid(Box<Bound>, Box<Bound>),
+}
+
+pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
+    if expr.ty == target {
+        return Ok(expr);
+    }
+    if expr.ty == Type::Unknown {
+        if let Kind::Literal(value) = &expr.kind {
+            return Ok(Bound {
+                kind: Kind::Literal(cast(value.clone(), expr.ty, target)?),
+                ty: target,
+                label: expr.label,
+            });
+        }
+    }
+    Ok(Bound {
+        label: expr.label.clone(),
+        ty: target,
+        kind: Kind::Cast(Box::new(expr)),
+    })
+}
+
+pub fn boolean_expr(expr: Bound) -> Result<Bound> {
+    if ![Type::Bool, Type::Unknown].contains(&expr.ty) {
+        return Err(SqlError::new("42804", "boolean expression required"));
+    }
+    coerce(expr, Type::Bool)
+}
+
+pub fn bind(expr: &Expr, columns: &[Column]) -> Result<Bound> {
+    bind_depth(expr, columns, 0)
+}
+fn bind_depth(expr: &Expr, columns: &[Column], depth: usize) -> Result<Bound> {
+    if depth > 64 {
+        return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+    }
+    let child = |e: &Expr| bind_depth(e, columns, depth + 1);
+    let (kind, ty, label) = match &expr.kind {
+        ExprKind::Literal(value, ty) => (Kind::Literal(value.clone()), *ty, "?column?".into()),
+        ExprKind::Column(qualifier, name) => {
+            let matches: Vec<_> = columns
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    c.name == *name
+                        && qualifier
+                            .as_ref()
+                            .is_none_or(|q| c.qualifier.as_ref() == Some(q))
+                })
+                .collect();
+            if matches.len() > 1 {
+                return Err(SqlError::new(
+                    "42702",
+                    format!("column reference \"{name}\" is ambiguous"),
+                )
+                .at(expr.position));
+            }
+            let Some((index, column)) = matches.first() else {
+                return Err(
+                    SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                        .at(expr.position),
+                );
+            };
+            (Kind::Column(*index), column.ty, name.clone())
+        }
+        ExprKind::Cast(inner, target) => {
+            let input = child(inner)?;
+            let original_unknown = input.ty == Type::Unknown;
+            let label = if matches!(inner.kind, ExprKind::Column(..)) {
+                input.label.clone()
+            } else {
+                target.name().into()
+            };
+            let mut result = coerce(input, *target).map_err(|error| {
+                if original_unknown {
+                    error.at(inner.position)
+                } else {
+                    error
+                }
+            })?;
+            result.label = label;
+            return Ok(result);
+        }
+        ExprKind::Not(inner) => (
+            Kind::Not(Box::new(boolean_expr(child(inner)?)?)),
+            Type::Bool,
+            "?column?".into(),
+        ),
+        ExprKind::Is(inner, value, negate, null_test) => (
+            Kind::Is(
+                Box::new(if *null_test {
+                    child(inner)?
+                } else {
+                    boolean_expr(child(inner)?)?
+                }),
+                *value,
+                *negate,
+            ),
+            Type::Bool,
+            "?column?".into(),
+        ),
+        ExprKind::Binary(op, a, b) => {
+            let mut a = child(a)?;
+            let mut b = child(b)?;
+            if ["and", "or"].contains(&op.as_str()) {
+                a = boolean_expr(a)?;
+                b = boolean_expr(b)?;
+            } else {
+                let target = match (a.ty, b.ty) {
+                    (Type::Unknown, Type::Unknown) => Type::Text,
+                    (Type::Unknown, t) | (t, Type::Unknown) => t,
+                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
+                    (a, b) if a == b => a,
+                    _ => {
+                        return Err(SqlError::new(
+                            "42883",
+                            "operator does not exist for these types",
+                        ));
+                    }
+                };
+                a = coerce(a, target)?;
+                b = coerce(b, target)?;
+            }
+            (
+                Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                Type::Bool,
+                "?column?".into(),
+            )
+        }
+        ExprKind::Call(name, args) => {
+            if args.len() != 2 {
+                return Err(SqlError::new(
+                    "42883",
+                    format!("unsupported function signature: {name}"),
+                ));
+            }
+            let a = child(&args[0])?;
+            let b = child(&args[1])?;
+            let kind = match name.as_str() {
+                "booleq" | "boolne" => Kind::Binary(
+                    if name == "booleq" { "=" } else { "<>" }.into(),
+                    Box::new(boolean_expr(a)?),
+                    Box::new(boolean_expr(b)?),
+                ),
+                "pg_input_is_valid" => {
+                    if ![Type::Text, Type::Unknown].contains(&a.ty)
+                        || ![Type::Text, Type::Unknown].contains(&b.ty)
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            "pg_input_is_valid requires text arguments",
+                        ));
+                    }
+                    Kind::Valid(
+                        Box::new(coerce(a, Type::Text)?),
+                        Box::new(coerce(b, Type::Text)?),
+                    )
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function {name} is not supported"),
+                    ));
+                }
+            };
+            (kind, Type::Bool, name.clone())
+        }
+    };
+    Ok(Bound { kind, ty, label })
+}
+
+pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
+    let result = match &expr.kind {
+        Kind::Literal(value) => value.clone(),
+        Kind::Column(index) => row[*index].clone(),
+        Kind::Cast(inner) => cast(evaluate(inner, row)?, inner.ty, expr.ty)?,
+        Kind::Not(inner) => match evaluate(inner, row)? {
+            Value::Bool(v) => Value::Bool(!v),
+            _ => Value::Null,
+        },
+        Kind::Is(inner, target, negate) => {
+            let value = evaluate(inner, row)?;
+            Value::Bool(
+                (match target {
+                    Some(v) => value == Value::Bool(*v),
+                    None => value == Value::Null,
+                }) != *negate,
+            )
+        }
+        Kind::Binary(op, a, b) => {
+            let a = evaluate(a, row)?;
+            match op.as_str() {
+                "and" if a == Value::Bool(false) => Value::Bool(false),
+                "or" if a == Value::Bool(true) => Value::Bool(true),
+                "and" | "or" => {
+                    let b = evaluate(b, row)?;
+                    let decisive = Value::Bool(op == "or");
+                    if b == decisive {
+                        decisive
+                    } else if a == Value::Null || b == Value::Null {
+                        Value::Null
+                    } else {
+                        Value::Bool(op == "and")
+                    }
+                }
+                _ => {
+                    let b = evaluate(b, row)?;
+                    if a == Value::Null || b == Value::Null {
+                        Value::Null
+                    } else {
+                        Value::Bool(match op.as_str() {
+                            "=" => a == b,
+                            "<>" | "!=" => a != b,
+                            "<" => a < b,
+                            ">" => a > b,
+                            "<=" => a <= b,
+                            ">=" => a >= b,
+                            _ => unreachable!(),
+                        })
+                    }
+                }
+            }
+        }
+        Kind::Valid(input, datatype) => match (evaluate(input, row)?, evaluate(datatype, row)?) {
+            (Value::Text(input), Value::Text(datatype)) => Value::Bool(
+                cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).is_ok(),
+            ),
+            _ => Value::Null,
+        },
+    };
+    Ok(result)
+}

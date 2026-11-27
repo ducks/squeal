@@ -5,10 +5,10 @@ A relational database in Rust. Going the whole hog.
 Squeal will be an independent engine targeting PostgreSQL behavior. PostgreSQL
 is the reference implementation and test source, not the execution backend.
 
-**Current state: the Rust server accepts pinned psql connections and executes
-integer SELECT expressions. All 235 unchanged upstream tests pass against the
-separate reference PostgreSQL server. Squeal has no tables or persistence yet,
-and no upstream SQL tests have passed against Squeal.**
+**Current state: Squeal passes the complete unchanged upstream `boolean` test,
+1 of 235 scheduled tests. Tables, inserts, filters, cross joins and boolean/NULL
+expressions work in memory. All data is volatile. The separate reference
+PostgreSQL server passes all 235 tests.**
 
 The initial compatibility target is PostgreSQL **18.7**, pinned in
 [upstream.toml](upstream.toml). This is a deliberate fixed baseline, not a claim
@@ -39,6 +39,8 @@ make test
 make lint
 make test-reference
 make test-wire
+make test-sql
+make test-upstream
 cargo run -- run --engine reference --profile boolean
 ```
 
@@ -62,9 +64,9 @@ Connect using `.cache/reference/install/bin/psql -X -h 127.0.0.1 -p 55432 -U tes
 Only loopback connections, development trust authentication and simple queries
 are supported. See [wire-session scope](docs/WIRE-PROTOCOL.md).
 
-Next implementation slice: **002-first-upstream-pass**, the boolean SQL subset.
-The first engine milestone then connects with unmodified `psql` and
-passes a whole, unchanged upstream SQL regression test through `pg_regress`.
+Completed milestone: **002-first-upstream-pass**, with [recorded clean-revision evidence](evidence/milestones/002-boolean.json).
+Next is **003-transactions**. See the [SQL subset](docs/SQL-SUBSET.md)
+for supported behavior, execution limits and remaining gaps.
 
 ## Scope
 

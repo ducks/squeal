@@ -1,64 +1,68 @@
 # Implementation status
 
-Updated 2026-11-27. Runner merged as `6d910f9`; wire-session work on
-`feat/wire-session`.
+Updated 2026-11-27. Slice 002 is complete on `feat/first-upstream-pass`.
 
-- Target: PostgreSQL 18.7, official archive SHA-256 verified.
-- Rust runner inventories all 235 tests with schedule stages, conservative
-  prerequisites and known Squeal blockers.
-- Reference standalone boolean: passed unchanged without test_setup.
-- Full reference schedule: **235/235 passed unchanged**.
-- Squeal serves typed integer SELECT expressions over PostgreSQL protocol 3.0.
-- Squeal upstream passes: **0**. Tables, transactions and storage are not implemented.
+- Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
+- Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
+- Squeal: **1/235 unchanged upstream tests passed**, the complete boolean file.
+- In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
+  boolean casts and three-valued logic work. All table data is volatile.
+- Explicit transactions, durable storage and extended protocol remain unsupported.
 
-Full reference artifacts:
+The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
+is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
+[Committed milestone evidence](../evidence/milestones/002-boolean.json) records
+the original report hash, binary fingerprint and identical SHA-256 hashes for
+the upstream expected output and Squeal output. The reference baseline is under
 `evidence/runs/1795745627637598652-1747041-reference/`.
 Raw runs and built tools remain local ignored artifacts.
 
+The Squeal negative-control run at
+`evidence/runs/1795800265446647696-3527350-squeal/` deliberately changed only a
+disposable expectation, failed with the expected diff, and recorded zero passes.
+
 ## Validation
 
-Wire-session slice: `nix-shell --run 'make test-wire && make test && make lint'`.
-Ten TCP integration tests pass, including actual pinned psql, protocol 3.2
-downgrade and minimum-version rejection, SSL/GSS rejection, typed rows, SQL error
-recovery, UTF8 errors, independent sessions, 64-connection cap, fragmented and
-coalesced frames, invalid lengths, early EOF, unsupported major versions and
-startup parameters. Four Rust tests and six bootstrap tests pass; formatting
-and Clippy pass. SIGTERM shuts down the listener and active sessions cleanly.
-
-The wire milestone does not implement cancellation, extended queries, persistence
-or the runner's data-directory interface. These limitations are documented in
-the wire scope; the whole unchanged boolean milestone remains slice 002.
-
-Reference runner validation:
-
 ```sh
-nix-shell --run 'make test && make lint && make test-reference'
-nix-shell --run 'cargo run -- run --engine reference --profile core --timeout-secs 180'
+nix-shell --run 'make test && make lint && make test-wire && make test-sql'
+nix-shell --run 'make test-upstream'
 ```
 
-Nine spec validations, six bootstrap tests, three Rust tests, formatting and
-Clippy pass. Twelve integration cases cover unchanged boolean under hostile
-connection settings, deliberate output mismatch, missing executable, startup
-exit/timeout, wrong version, fixture tampering despite a rewritten manifest,
-connection timeout/refusal, mid-regression timeout, server crash and SIGTERM.
-The first expanded run exposed a readiness race: TCP acceptance preceded SQL
-readiness. The runner now retries only PostgreSQL's explicit startup response;
-the affected boolean and crash cases were rerun after this correction.
+Seven Rust tests, six bootstrap tests and eleven wire integration tests pass.
+Twenty-nine independent SQL statements match real PostgreSQL's exit status,
+stdout and stderr exactly. Checks cover the full boolean truth table, runtime
+short-circuiting, NULL input validation, aliases, different table names and values,
+quoted identifiers, cross joins, sorting, cross-session visibility and failed
+multi-row inserts leaving the table unchanged. Formatting and Clippy pass.
 
-## Scope and remaining limitations
+The complete unchanged upstream boolean file passed through unmodified pg_regress
+and psql. Squeal starts empty postgres and regression catalogs and the driver uses
+--use-existing. No fixture tables or query results are injected. Boolean was
+independently audited as not requiring test_setup, external data or C helpers.
 
-[Dependency audit](DEPENDENCIES.md) records conservative schedule requirements,
-the standalone boolean audit and unsupported facilities. Minimal independent
-prerequisites for the other 234 tests are not claimed. The original schedule
-preserves concurrency restrictions as well as ordering.
+Reports include the server executable hash, engine revision, source pin, selected
+and full-suite counts, explicit database provisioning and volatile storage mode.
+Session settings reflect pg_regress's own overrides, including Los Angeles time,
+Postgres/MDY dates and postgres_verbose intervals.
 
-Every run checks the archive checksum and compares the complete regression
-fixture inventory and contents with that archive. A regenerated local manifest
-cannot bless modified SQL or expectations. Compiled tool hashes and versions
-are recorded, but this does not verify the provenance of every compiled server
-instruction. Nixpkgs itself is not yet pinned.
+## Earlier milestones
 
-The reference build passes an absolute SHELL path to pg_regress for Nix. It does
-not change upstream SQL or expected output. Reports distinguish reference runs,
-negative controls and future Squeal runs. Passing the reference suite establishes
-the harness baseline, not engine compatibility or production readiness.
+Runner merged as `6d910f9`; wire-session server merged as `bfa0d87`.
+The runner's twelve fault cases cover startup failure, missing executables,
+wrong versions, modified fixtures, output mismatches, refused connections,
+timeouts, crashes and SIGTERM. The original 235-test reference baseline passed.
+The wire suite checks psql, protocol negotiation, malformed frames, connection
+limits, independent sessions and SQL error recovery.
+
+## Limits
+
+See [SQL subset](SQL-SUBSET.md), [wire scope](WIRE-PROTOCOL.md) and
+[dependency audit](DEPENDENCIES.md). The other 234 tests remain unattempted against
+Squeal. Conservative prerequisites preserve earlier schedule stages; minimal
+standalone prerequisites for those tests are not claimed. PostgreSQL C-module
+compatibility is unsupported.
+
+Every scored run compares regression fixtures directly with the checksum-pinned
+archive. Compiled tool hashes are recorded, but this does not establish every
+instruction's build provenance. Nixpkgs is not pinned. The upstream-pass score
+says nothing about crash recovery, production safety or general SQL compatibility.
