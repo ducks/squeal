@@ -127,12 +127,32 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         (Value::Integer(i), Type::Text) => Value::Text(i.to_string()),
         (Value::Bool(b), Type::Int4 | Type::Int8) => Value::Integer(i64::from(b)),
         (Value::Text(s), Type::Int4 | Type::Int8) => {
-            Value::Integer(s.trim().parse().map_err(|_| {
+            let name = if target == Type::Int4 {
+                "integer"
+            } else {
+                "bigint"
+            };
+            let range_error = || {
                 SqlError::new(
-                    "22P02",
-                    format!("invalid input syntax for type {}: \"{s}\"", target.name()),
+                    "22003",
+                    format!("value \"{s}\" is out of range for type {name}"),
                 )
-            })?)
+            };
+            let number =
+                s.trim()
+                    .parse::<i64>()
+                    .map_err(|error| match error.kind() {
+                        std::num::IntErrorKind::PosOverflow
+                        | std::num::IntErrorKind::NegOverflow => range_error(),
+                        _ => SqlError::new(
+                            "22P02",
+                            format!("invalid input syntax for type {name}: \"{s}\""),
+                        ),
+                    })?;
+            if target == Type::Int4 && i32::try_from(number).is_err() {
+                return Err(range_error());
+            }
+            Value::Integer(number)
         }
         (v, t)
             if source == t

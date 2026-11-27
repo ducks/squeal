@@ -47,7 +47,9 @@ Without --data-dir, publication is in memory only. See [storage](STORAGE.md).
 DDL, commit/rollback, failed transactions, warnings, protocol states, blocked
 readers, connection loss and unsupported forms. `make test-sql` compares a
 persistent-session transaction script with reference PostgreSQL in addition to
-29 independent SQL statements. Both exit status and client stdout/stderr match.
+70 independent SQL statements. Both exit status and client stdout/stderr match.
+The script also verifies that an invalid pagination count aborts a transaction
+and COMMIT rolls back its pending writes.
 The unchanged upstream boolean test still passes, preserving the 1/235 exact score.
 
 ## Upstream transaction diagnostic

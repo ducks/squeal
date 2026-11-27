@@ -5,7 +5,8 @@ tests. Slices 001 and 002 are complete: Squeal serves psql, stores volatile tabl
 and passes the complete unchanged boolean test (1/235). Slice 003 is complete:
 explicit transactions use a documented serialized model. Slice 004 adds versioned
 WAL, checkpoints and process-crash recovery. The upstream transaction file does
-not pass yet. Next, bound the SQL/catalog work in 005 using real query evidence.
+not pass yet. Slice 005a implements SELECT pagination as the first bounded part
+of the SQL/catalog work in 005. Further SQL work follows real query evidence.
 See [current evidence](../docs/STATUS.md).
 
 The [Discourse demo audit](../docs/DISCOURSE-DEMO.md) defines application-specific
@@ -20,6 +21,7 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [003-transactions](specs/003-transactions.arf) | Implement explicit transactions and catalog changes atomically | 002-first-upstream-pass |
 | [004-durable-storage](specs/004-durable-storage.arf) | Persist committed state and recover after process death | 003-transactions |
 | [005-sql-and-catalogs](specs/005-sql-and-catalogs.arf) | Expand relational SQL and PostgreSQL catalog compatibility | 003-transactions |
+| [005a-select-pagination](specs/005a-select-pagination.arf) | SELECT LIMIT/OFFSET semantics and boundary checks | 004-durable-storage |
 | [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
 | [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |

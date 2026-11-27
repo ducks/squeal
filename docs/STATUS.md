@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-27. Slice 004 is complete on `feat/durable-storage`.
+Updated 2026-11-27. Slice 005a is complete on `feat/select-pagination`.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -11,6 +11,8 @@ Updated 2026-11-27. Slice 004 is complete on `feat/durable-storage`.
   under a database-wide serialization lock. Extended protocol remains unsupported.
 - Optional --data-dir storage uses synced snapshot WAL and checkpoints, with
   process-crash recovery tests. Without --data-dir, operation remains volatile.
+- SELECT LIMIT/OFFSET supports sorted/filtered pages, NULL/ALL and int8 count
+  boundaries. The broader SQL/catalog epic remains in progress.
 
 The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
 is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
@@ -25,6 +27,21 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Pagination slice: 70 independent statements and the persistent transaction script
+match PostgreSQL's exit status, stdout and stderr exactly. Unit checks assert
+count-error SQLSTATEs, retained empty-result schema and resource bounds. See
+[pagination behavior and upstream blockers](PAGINATION.md).
+
+```sh
+nix-shell --run 'make test && make lint && make test-sql && make test-wire && make test-transactions && make test-storage && make test-upstream'
+```
+
+This command exited 0. Eight Rust tests, six bootstrap tests, eleven wire cases,
+seven transaction cases and fourteen storage cases passed. The unchanged boolean
+test passed at `evidence/runs/1795823202242492330-13981-squeal/`; no new whole-test
+pass is claimed for the pagination subset. Upstream limit.sql remains unsupported
+and was not run as a standalone scored test.
 
 Storage slice: `make test-storage` covers 14 real-process cases, including nine
 crash boundaries and three injected I/O failures. Acknowledged rows and schema
@@ -64,8 +81,8 @@ nix-shell --run 'make test-transactions'
 nix-shell --run 'make test-upstream'
 ```
 
-Seven Rust tests, six bootstrap tests and eleven wire integration tests pass.
-Twenty-nine independent SQL statements match real PostgreSQL's exit status,
+The earlier SQL/transaction baseline had seven Rust tests, six bootstrap tests
+and eleven wire integration tests. Its twenty-nine independent SQL statements matched real PostgreSQL's exit status,
 stdout and stderr exactly. Checks cover the full boolean truth table, runtime
 short-circuiting, NULL input validation, aliases, different table names and values,
 quoted identifiers, cross joins, sorting, cross-session visibility and failed

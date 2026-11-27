@@ -6,6 +6,54 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn pagination_preserves_schema_errors_and_resource_limits() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE pages (n int, value text)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO pages VALUES (2, 'invalid'), (1, '1')",
+        &mut catalog,
+    )
+    .unwrap();
+    let output = run(
+        "SELECT value::int FROM pages ORDER BY n LIMIT 0",
+        &mut catalog,
+    )
+    .unwrap();
+    assert!(output.rows.is_empty());
+    assert_eq!(output.columns[0].ty.oid(), 23);
+    assert_eq!(output.tag, "SELECT 0");
+    for (query, code) in [
+        ("SELECT * FROM pages LIMIT -1", "2201W"),
+        ("SELECT * FROM pages OFFSET -1", "2201X"),
+        ("SELECT * FROM pages LIMIT true", "42804"),
+        ("SELECT * FROM pages LIMIT n", "42P10"),
+        ("SELECT * FROM pages LIMIT 1 LIMIT 2", "0A000"),
+        ("SELECT * FROM pages FETCH FIRST 1 ROW ONLY", "0A000"),
+        ("SELECT * FROM pages LIMIT 1 WITH TIES", "0A000"),
+        ("SELECT missing FROM pages LIMIT 0", "42703"),
+    ] {
+        assert_eq!(
+            run(query, &mut catalog).err().unwrap().code,
+            code,
+            "{query}"
+        );
+    }
+    run("CREATE TABLE many (n int)", &mut catalog).unwrap();
+    let rows = (0..101)
+        .map(|n| format!("({n})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    run(&format!("INSERT INTO many VALUES {rows}"), &mut catalog).unwrap();
+    assert_eq!(
+        run("SELECT a.n FROM many AS a, many AS b LIMIT 1", &mut catalog)
+            .err()
+            .unwrap()
+            .code,
+        "54000"
+    );
+}
+
+#[test]
 fn statements_are_atomic_and_names_are_not_fixture_specific() {
     let mut catalog = Catalog::default();
     run("/* nested /* comment */ works */ CREATE TABLE switches (label text, enabled boolean, rank int)", &mut catalog).unwrap();

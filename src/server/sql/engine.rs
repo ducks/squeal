@@ -233,6 +233,18 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
     }
 }
 
+fn page_count(bound: Option<&Bound>, clause: &str) -> Result<Option<u64>> {
+    match bound.map(|bound| bind::evaluate(bound, &[])).transpose()? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Integer(n)) if n >= 0 => Ok(Some(n as u64)),
+        Some(Value::Integer(_)) => Err(SqlError::new(
+            if clause == "OFFSET" { "2201X" } else { "2201W" },
+            format!("{clause} must not be negative"),
+        )),
+        _ => unreachable!("pagination count bound as int8"),
+    }
+}
+
 fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
     let mut columns = Vec::new();
     let mut rows = vec![vec![]];
@@ -359,8 +371,23 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
         .map(|(expr, desc)| Ok((bind::bind(expr, &columns)?, *desc)))
         .collect::<Result<_>>()?;
     let mut results = Vec::new();
+    let offset = select
+        .offset
+        .as_ref()
+        .map(|e| bind::pagination(e, &columns, "OFFSET"))
+        .transpose()?;
+    let count = select
+        .limit
+        .as_ref()
+        .map(|e| bind::pagination(e, &columns, "LIMIT"))
+        .transpose()?;
+    let offset = page_count(offset.as_ref(), "OFFSET")?.unwrap_or(0);
+    let count = page_count(count.as_ref(), "LIMIT")?;
     let mut bytes = 0;
     for row in rows {
+        if count == Some(0) {
+            break;
+        }
         if let Some(filter) = &filter {
             if bind::evaluate(filter, &row)? != Value::Bool(true) {
                 continue;
@@ -383,6 +410,11 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
             return Err(limit("query result memory limit exceeded"));
         }
         results.push((projected, keys));
+        if order.is_empty()
+            && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
+        {
+            break;
+        }
     }
     results.sort_by(|(_, a), (_, b)| {
         for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {
@@ -403,7 +435,18 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
         }
         std::cmp::Ordering::Equal
     });
-    let tag = format!("SELECT {}", results.len());
+    // Clamp before converting to usize or adding: SQL int8 counts can exceed row counts.
+    let start = offset.min(results.len() as u64) as usize;
+    let length = count
+        .unwrap_or(u64::MAX)
+        .min((results.len() - start) as u64) as usize;
+    let output: Vec<_> = results
+        .into_iter()
+        .skip(start)
+        .take(length)
+        .map(|(row, _)| row)
+        .collect();
+    let tag = format!("SELECT {}", output.len());
     Ok(Output {
         columns: projections
             .into_iter()
@@ -413,7 +456,7 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
                 ty: p.ty,
             })
             .collect(),
-        rows: results.into_iter().map(|(row, _)| row).collect(),
+        rows: output,
         tag,
     })
 }

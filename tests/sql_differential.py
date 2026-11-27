@@ -72,6 +72,47 @@ def check():
                 'SELECT "true", "a b" FROM "Odd Name"',
                 'DROP TABLE "Odd Name"',
                 'DROP TABLE sensors',
+                'CREATE TABLE pages (n int, label text)',
+                "INSERT INTO pages VALUES (4, 'four'), (2, 'two'), (2, 'second'), (9, 'nine'), (NULL, 'null')",
+                'SELECT * FROM pages ORDER BY n, label LIMIT 2',
+                'SELECT * FROM pages ORDER BY n, label LIMIT 2 OFFSET 1',
+                'SELECT * FROM pages ORDER BY n, label OFFSET 1 LIMIT 2',
+                'SELECT * FROM pages WHERE n > 2 ORDER BY n DESC LIMIT 1',
+                'SELECT * FROM pages ORDER BY n DESC, label LIMIT ALL OFFSET 2',
+                'SELECT * FROM pages ORDER BY n, label LIMIT NULL OFFSET NULL',
+                'SELECT * FROM pages ORDER BY n, label LIMIT NULL::bigint OFFSET 2::bigint',
+                "SELECT * FROM pages ORDER BY n, label LIMIT '2' OFFSET '1'",
+                'SELECT * FROM pages ORDER BY n, label LIMIT 0',
+                'SELECT * FROM pages ORDER BY n, label OFFSET 100',
+                'SELECT * FROM pages ORDER BY n, label LIMIT 9223372036854775807 OFFSET 9223372036854775807',
+                'SELECT * FROM pages ORDER BY n, label LIMIT 9223372036854775807 OFFSET 1',
+                'SELECT 8 LIMIT 1 OFFSET 0',
+                'SELECT 8 LIMIT 0',
+                'SELECT 8 OFFSET 1',
+                'SELECT * FROM pages LIMIT -1',
+                'SELECT * FROM pages LIMIT -9223372036854775808',
+                'SELECT * FROM pages OFFSET -1',
+                'SELECT * FROM pages LIMIT 0 OFFSET -1',
+                'SELECT * FROM pages WHERE false LIMIT -1',
+                'SELECT * FROM pages LIMIT true',
+                'SELECT * FROM pages LIMIT NULL::boolean',
+                "SELECT * FROM pages OFFSET '1'::text",
+                'SELECT * FROM pages LIMIT n',
+                'SELECT * FROM pages OFFSET n::bigint',
+                "SELECT * FROM pages LIMIT 'invalid'",
+                "SELECT * FROM pages LIMIT '9223372036854775808'",
+                "SELECT * FROM pages OFFSET '-9223372036854775809'",
+                "SELECT label::int FROM pages LIMIT 0",
+                "SELECT n FROM pages WHERE label::int = 1 LIMIT 0",
+                'SELECT a.n, b.n FROM pages AS a, pages AS b WHERE a.n < b.n ORDER BY a.n, b.n LIMIT 2 OFFSET 1',
+                'DROP TABLE pages',
+                'CREATE TABLE lazy_page (n int, value text)',
+                "INSERT INTO lazy_page VALUES (1, '1'), (2, 'invalid')",
+                'SELECT value::int FROM lazy_page ORDER BY n LIMIT 1',
+                'SELECT value::int FROM lazy_page ORDER BY n DESC LIMIT 1 OFFSET 1',
+                'SELECT value::int FROM lazy_page ORDER BY n DESC OFFSET 10',
+                'SELECT value FROM lazy_page WHERE value::int = 1 LIMIT 1',
+                'DROP TABLE lazy_page',
             ]
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
@@ -96,6 +137,12 @@ SELECT 'bad'::text::bool;
 SELECT n FROM tx_compare;
 COMMIT;
 SELECT n FROM tx_compare;
+BEGIN;
+INSERT INTO tx_compare VALUES (14);
+SELECT n FROM tx_compare LIMIT -1;
+SELECT n FROM tx_compare;
+COMMIT;
+SELECT n FROM tx_compare ORDER BY n LIMIT 1;
 ROLLBACK;
 DROP TABLE tx_compare;
 '''
