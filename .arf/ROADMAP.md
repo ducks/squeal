@@ -1,7 +1,8 @@
 # Squeal implementation slices
 
-All slices are planned. Bootstrap specifications are present; no engine or
-regression runner has been implemented. Start with 000.
+Slice 000 is in progress on `feat/regression-runner`. The Rust runner executes
+the unchanged upstream boolean test against reference PostgreSQL. The database
+engine is not implemented. See [current evidence](../docs/STATUS.md).
 
 | Slice | Work | Dependencies |
 | --- | --- | --- |

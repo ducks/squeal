@@ -44,7 +44,7 @@ class SpecsTest(unittest.TestCase):
             validator.validate(self.root)
 
     def test_unsubstantiated_completion(self):
-        self.replace('status = "planned"', 'status = "complete"')
+        self.replace('status = "in_progress"', 'status = "complete"')
         with self.assertRaisesRegex(ValueError, "complete without evidence"):
             validator.validate(self.root)
 

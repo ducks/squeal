@@ -1,4 +1,4 @@
-.PHONY: check test lint fetch-upstream install-hooks release
+.PHONY: check test lint fetch-upstream build-reference test-reference install-hooks release
 
 check:
 	python3 scripts/check-specs.py
@@ -6,10 +6,20 @@ check:
 fetch-upstream:
 	python3 scripts/fetch-upstream.py
 
+build-reference: fetch-upstream
+	python3 scripts/build-reference.py
+
+test-reference:
+	cargo build
+	python3 tests/reference_runner.py
+
 test: check
+	cargo test
 	python3 -m unittest discover -s tests -p 'test_*.py'
 
 lint: check
+	cargo fmt --check
+	cargo clippy --all-targets -- -D warnings
 	git diff --check
 
 install-hooks:

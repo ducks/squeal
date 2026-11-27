@@ -5,7 +5,7 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 
 [context]
 id = "000-regression-runner"
-status = "planned"
+status = "in_progress"
 depends_on = []
 branch = "feat/regression-runner"
 spec = ".arf/SPEC.md"
