@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+import minmax_cases
+import nullif_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -143,6 +145,8 @@ def check():
                 'SELECT coalesce, COALESCE(coalesce, 0) FROM keyword_columns',
                 'DROP TABLE keyword_columns',
             ]
+            queries.extend(nullif_cases.QUERIES)
+            queries.extend(minmax_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
@@ -190,6 +194,16 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
+            for cases in [nullif_cases, minmax_cases]:
+                for script in cases.SCRIPTS:
+                    if script.startswith('\\'):
+                        assert script.startswith('\\t off\n'), repr(script)
+                    expected, actual = query(reference_port, script, script=True), query(squeal_port, script, script=True)
+                    if script.startswith('\\') and (expected[0] != 0 or expected[2] or not expected[1]):
+                        raise AssertionError(f'Invalid reference header probe: {expected!r}')
+                    if actual != expected:
+                        raise AssertionError(f'{cases.__name__} script mismatch\n{script}\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
+                print(f'{cases.__name__}: {len(cases.SCRIPTS)} scripts matched PostgreSQL exactly.')
         finally:
             for process in processes:
                 if process.poll() is None:

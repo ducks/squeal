@@ -1,0 +1,16 @@
+what = "Implement NULLIF and GREATEST/LEAST for supported scalar types"
+why = "Application SQL needs NULL-aware comparisons with correct type resolution and evaluation semantics."
+how = "Develop isolated expression modules and differential cases in parallel, integrate through the shared parser/binder, and compare full results and errors against pinned PostgreSQL. Reuse common-type resolution for COALESCE and extrema, but preserve NULLIF's equality-operator semantics."
+backup = "Revert the branch if acceptance fails; preserve diagnostics and leave the slice incomplete."
+
+[context]
+id = "005c-null-comparison-expressions"
+status = "complete"
+evidence = ["docs/STATUS.md", "docs/NULLIF.md", "docs/MINMAX.md", "docs/NEXT-COMPATIBILITY.md", "tests/nullif_cases.py", "tests/minmax_cases.py", "tests/wire_server.py", "tests/storage.py", "evidence/runs/1795890988923507321-1705499-squeal/report.json"]
+depends_on = ["005b-coalesce"]
+branch = "feat/null-comparison-expressions"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/parser/parse_coerce.c", "src/backend/executor/execExprInterp.c", "src/test/regress/sql/case.sql"]
+acceptance = ["Differential tests match NULL handling, type choice, argument evaluation, errors and transaction/statement atomicity for supported types.", "Wire metadata matches PostgreSQL return types and labels, including empty results and casts.", "Special SQL syntax preserves bare column identifiers and rejects unsupported forms; nesting and resource bounds remain enforced.", "COALESCE and pagination regressions remain green after shared common-type refactoring.", "Record compatibility audit blockers without claiming new whole-test passes or editing upstream fixtures."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions, make test-storage and make test-upstream; record evidence and gaps."]

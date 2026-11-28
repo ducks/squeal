@@ -1,0 +1,29 @@
+use super::bind::{self, Bound, Kind};
+use super::types::*;
+
+pub fn bind(greatest: bool, args: Vec<Bound>, positions: &[usize]) -> Result<Bound> {
+    let name = if greatest { "GREATEST" } else { "LEAST" };
+    let (ty, args) = bind::common_type(args, positions, name)?;
+    Ok(Bound {
+        kind: Kind::MinMax(greatest, args),
+        ty,
+        label: name.to_ascii_lowercase(),
+    })
+}
+
+pub fn evaluate(greatest: bool, args: &[Bound], row: &[Value]) -> Result<Value> {
+    let mut selected = Value::Null;
+    for arg in args {
+        let value = bind::evaluate(arg, row)?;
+        if value == Value::Null {
+            continue;
+        }
+        if selected == Value::Null
+            || (greatest && value > selected)
+            || (!greatest && value < selected)
+        {
+            selected = value;
+        }
+    }
+    Ok(selected)
+}

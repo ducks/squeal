@@ -24,6 +24,8 @@ pub enum Kind {
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
     Coalesce(Vec<Bound>),
+    NullIf(Box<Bound>, Box<Bound>),
+    MinMax(bool, Vec<Bound>),
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
@@ -51,6 +53,42 @@ pub fn boolean_expr(expr: Bound) -> Result<Bound> {
         return Err(SqlError::new("42804", "boolean expression required"));
     }
     coerce(expr, Type::Bool)
+}
+
+pub fn common_type(
+    args: Vec<Bound>,
+    positions: &[usize],
+    context: &str,
+) -> Result<(Type, Vec<Bound>)> {
+    let mut target = Type::Unknown;
+    for (position, bound) in positions.iter().zip(&args) {
+        target = match (target, bound.ty) {
+            (Type::Unknown, t) => t,
+            (t, Type::Unknown) => t,
+            (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
+            (a, b) if a == b => a,
+            (a, b) => {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "{context} types {} and {} cannot be matched",
+                        a.display_name(),
+                        b.display_name()
+                    ),
+                )
+                .at(*position));
+            }
+        };
+    }
+    if target == Type::Unknown {
+        target = Type::Text;
+    }
+    let coerced = args
+        .into_iter()
+        .zip(positions)
+        .map(|(bound, position)| coerce(bound, target).map_err(|error| error.at(*position)))
+        .collect::<Result<_>>()?;
+    Ok((target, coerced))
 }
 
 pub fn pagination(expr: &Expr, columns: &[Column], clause: &str) -> Result<Bound> {
@@ -86,9 +124,10 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Binary(_, left, right) => {
             variable_position(left).or_else(|| variable_position(right))
         }
-        ExprKind::Call(_, args) | ExprKind::Coalesce(args) => {
-            args.iter().find_map(variable_position)
-        }
+        ExprKind::Call(_, args)
+        | ExprKind::Coalesce(args)
+        | ExprKind::NullIf(args)
+        | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
         ExprKind::Literal(..) => None,
     }
 }
@@ -98,7 +137,11 @@ pub fn bind(expr: &Expr, columns: &[Column]) -> Result<Bound> {
 }
 fn preserves_label(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Column(..) | ExprKind::Call(..) | ExprKind::Coalesce(..) => true,
+        ExprKind::Column(..)
+        | ExprKind::Call(..)
+        | ExprKind::Coalesce(..)
+        | ExprKind::NullIf(..)
+        | ExprKind::MinMax(..) => true,
         ExprKind::Cast(inner, _) => preserves_label(inner),
         _ => false,
     }
@@ -202,35 +245,25 @@ fn bind_depth(expr: &Expr, columns: &[Column], depth: usize) -> Result<Bound> {
         }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
-            let mut target = Type::Unknown;
-            for (arg, bound) in args.iter().zip(&args_bound) {
-                target = match (target, bound.ty) {
-                    (Type::Unknown, t) => t,
-                    (t, Type::Unknown) => t,
-                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
-                    (a, b) if a == b => a,
-                    (a, b) => {
-                        return Err(SqlError::new(
-                            "42804",
-                            format!(
-                                "COALESCE types {} and {} cannot be matched",
-                                a.display_name(),
-                                b.display_name()
-                            ),
-                        )
-                        .at(arg.position));
-                    }
-                };
-            }
-            if target == Type::Unknown {
-                target = Type::Text;
-            }
-            let coerced = args_bound
-                .into_iter()
-                .zip(args)
-                .map(|(bound, expr)| coerce(bound, target).map_err(|error| error.at(expr.position)))
-                .collect::<Result<_>>()?;
+            let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
+            let (target, coerced) = common_type(args_bound, &positions, "COALESCE")?;
             (Kind::Coalesce(coerced), target, "coalesce".into())
+        }
+        ExprKind::NullIf(args) => {
+            let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
+            return super::nullif::bind(
+                args.iter().map(child).collect::<Result<_>>()?,
+                &positions,
+                expr.position,
+            );
+        }
+        ExprKind::MinMax(greatest, args) => {
+            let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
+            return super::minmax::bind(
+                *greatest,
+                args.iter().map(child).collect::<Result<_>>()?,
+                &positions,
+            );
         }
         ExprKind::Call(name, args) => {
             if args.len() != 2 {
@@ -279,6 +312,8 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
         Kind::Literal(value) => value.clone(),
         Kind::Column(index) => row[*index].clone(),
         Kind::Cast(inner) => cast(evaluate(inner, row)?, inner.ty, expr.ty)?,
+        Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row)?,
+        Kind::MinMax(greatest, args) => super::minmax::evaluate(*greatest, args, row)?,
         Kind::Coalesce(args) => {
             let mut value = Value::Null;
             for arg in args {

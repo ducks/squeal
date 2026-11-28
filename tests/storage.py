@@ -135,6 +135,14 @@ class StorageTest(unittest.TestCase):
         restored = self.start(root)
         self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|persisted\n')
 
+    def test_null_comparison_values_survive_restart(self):
+        root = self.copy('null-comparison')
+        server = self.start(root)
+        self.ok(server, "INSERT INTO ledger VALUES (NULLIF(2, 3), LEAST('a', 'z')), (NULLIF(3, 3), GREATEST(NULL, 'z'))")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|a\n|z\n')
+
     def test_crash_boundaries(self):
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write', 'after_wal_sync',
                   'after_checkpoint_sync', 'after_checkpoint_rename',
