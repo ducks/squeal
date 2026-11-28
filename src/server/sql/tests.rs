@@ -6,6 +6,31 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn null_comparison_syntax_and_resource_bounds() {
+    let mut catalog = Catalog::default();
+    for name in ["NULLIF", "GREATEST", "LEAST"] {
+        assert_eq!(
+            run(&format!("SELECT {name}()"), &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "42601"
+        );
+        let query = format!(
+            "SELECT {}1{}",
+            format!("{name}(1, ").repeat(65),
+            ")".repeat(65)
+        );
+        assert_eq!(run(&query, &mut catalog).err().unwrap().code, "54000");
+        let query = format!("SELECT \"{}\"(1, 2)", name.to_lowercase());
+        assert_eq!(run(&query, &mut catalog).err().unwrap().code, "42883");
+    }
+    for sql in ["SELECT NULLIF(1)", "SELECT NULLIF(1, 2, 3)"] {
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42601");
+    }
+}
+
+#[test]
 fn coalesce_binding_and_nesting_are_bounded() {
     let mut catalog = Catalog::default();
     for (query, code) in [

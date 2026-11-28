@@ -18,6 +18,8 @@ full PostgreSQL compatibility.
 - Three-valued logic and runtime short-circuiting; WHERE retains only true rows.
 - COALESCE with common-type binding and lazy NULL fallbacks; see
   [supported types and evaluation rules](COALESCE.md).
+- [NULLIF](NULLIF.md) preserves equality operand types, while
+  [GREATEST/LEAST](MINMAX.md) use common-type comparisons and ignore NULL values.
 - booleq, boolne, pg_input_is_valid, and the pg_input_error_info table function.
 - Typed wire schemas, SQL NULLs, command tags and boolean input-error positions.
 

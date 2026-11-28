@@ -3,6 +3,7 @@ pub struct SqlError {
     pub code: &'static str,
     pub message: String,
     pub position: Option<usize>,
+    pub hint: Option<String>,
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
 impl SqlError {
@@ -11,10 +12,15 @@ impl SqlError {
             code,
             message: message.into(),
             position: None,
+            hint: None,
         }
     }
     pub fn at(mut self, position: usize) -> Self {
         self.position = Some(position);
+        self
+    }
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 }

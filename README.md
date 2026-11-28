@@ -74,6 +74,8 @@ Pass `--data-dir PATH` to persist data; without it, operation remains volatile.
 **005a-select-pagination** adds [LIMIT/OFFSET](docs/PAGINATION.md), with
 PostgreSQL differential checks for count semantics and evaluation order.
 **005b-coalesce** adds [typed NULL fallbacks](docs/COALESCE.md) with lazy evaluation.
+**005c-null-comparison-expressions** adds [NULLIF](docs/NULLIF.md) and
+[GREATEST/LEAST](docs/MINMAX.md), preserving their distinct type and evaluation rules.
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 

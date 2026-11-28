@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+import minmax_cases
+import nullif_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -148,6 +150,23 @@ class WireTest(unittest.TestCase):
                 rows = [data for tag, data in result if tag == b'D']
                 expected = struct.pack('!hi', 1, -1 if value is None else len(value)) + (value or b'')
                 self.assertEqual(rows, [] if empty else [expected])
+
+    def test_null_comparison_result_types(self):
+        sock = self.connect()
+        self.startup(sock)
+        for expression, oid, value, label in nullif_cases.WIRE_CASES + minmax_cases.WIRE_CASES:
+            for empty in [False, True]:
+                query = f'SELECT {expression}' + (' WHERE false' if empty else '')
+                sock.sendall(packet(b'Q', query.encode() + b'\0'))
+                result = until_ready(sock)
+                self.assertEqual(result[0][0], b'T', (query, result))
+                description = result[0][1]
+                start = description.index(b'\0', 2) + 1
+                self.assertEqual(description[2:start - 1], label.encode(), query)
+                self.assertEqual(struct.unpack('!i', description[start + 6:start + 10])[0], oid, query)
+                rows = [data for tag, data in result if tag == b'D']
+                expected = struct.pack('!hi', 1, -1 if value is None else len(value)) + (value or b'')
+                self.assertEqual(rows, [] if empty else [expected], query)
 
     def test_fragmented_startup_and_coalesced_queries(self):
         sock = self.connect()

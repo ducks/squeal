@@ -1,5 +1,7 @@
 mod bind;
 mod engine;
+mod minmax;
+mod nullif;
 mod parser;
 #[cfg(test)]
 mod tests;

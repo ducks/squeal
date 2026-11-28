@@ -1,6 +1,7 @@
 # Implementation status
 
-Updated 2026-11-28. Slice 005b is complete on `feat/coalesce`.
+Updated 2026-11-28. Slice 005c is complete on
+`feat/null-comparison-expressions`.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -15,6 +16,9 @@ Updated 2026-11-28. Slice 005b is complete on `feat/coalesce`.
   boundaries. The broader SQL/catalog epic remains in progress.
 - COALESCE selects a common scalar type, preserves result metadata and evaluates
   only through the first non-NULL argument. See [scope](COALESCE.md).
+- NULLIF preserves equality operand types and evaluates both arguments.
+  GREATEST/LEAST choose a common type, evaluate every argument and ignore NULLs.
+  Unsupported-operator errors include PostgreSQL's wire hint field.
 
 The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
 is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
@@ -29,6 +33,27 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+NULL comparison slice: 168 differential statements, the existing transaction and
+header scripts, and four new transaction/header scripts match PostgreSQL exactly.
+Thirteen wire cases include new expression types, NULL encoding and column labels
+for populated and empty results. Common-type extraction preserves COALESCE checks.
+Ten Rust tests and six bootstrap tests pass, along with formatting and Clippy.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && make test-sql && make test-wire'
+nix-shell --run 'make test-transactions && make test-storage && make test-upstream'
+```
+
+Both commands exited 0. Seven transaction cases and sixteen storage cases passed,
+including persisted NULLIF and extrema results after SIGKILL. The unchanged boolean
+test passed at `evidence/runs/1795890988923507321-1705499-squeal/`; the exact
+whole-test score remains 1/235.
+
+The [next compatibility audit](NEXT-COMPATIBILITY.md) identifies candidate whole
+tests and fixture dependencies. It also records a follow-up reporting gap for
+full-suite diagnostics: raw TAP matches must be kept separate from passes with
+satisfied prerequisites. No full-suite Squeal run or new whole-test pass is claimed.
 
 COALESCE slice: the differential suite now contains 99 independent statements,
 plus a persistent-session transaction script and a result-label comparison.

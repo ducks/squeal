@@ -253,6 +253,9 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
                 if let Some(position) = failure.position {
                     fields.push_str(&format!("P{position}\0"));
                 }
+                if let Some(hint) = failure.hint {
+                    fields.push_str(&format!("H{hint}\0"));
+                }
                 fields.push('\0');
                 send(stream, b'E', fields.as_bytes()).await?;
             }

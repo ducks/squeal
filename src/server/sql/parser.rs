@@ -15,6 +15,8 @@ pub enum ExprKind {
     Is(Box<Expr>, Option<bool>, bool, bool),
     Call(String, Vec<Expr>),
     Coalesce(Vec<Expr>),
+    NullIf(Vec<Expr>),
+    MinMax(bool, Vec<Expr>),
 }
 #[derive(Debug)]
 pub enum Item {
@@ -249,6 +251,23 @@ impl Parser {
                     return Err(self.fail("syntax error at or near \")\""));
                 }
                 ExprKind::Coalesce(self.arguments()?)
+            }
+            TokenKind::Word(s)
+                if ["nullif", "greatest", "least"].contains(&s.as_str()) && self.is("(") =>
+            {
+                self.expect("(")?;
+                if self.is(")") {
+                    return Err(self.fail("syntax error at or near \")\""));
+                }
+                let args = self.arguments()?;
+                if s == "nullif" {
+                    if args.len() != 2 {
+                        return Err(self.fail("NULLIF requires two arguments"));
+                    }
+                    ExprKind::NullIf(args)
+                } else {
+                    ExprKind::MinMax(s == "greatest", args)
+                }
             }
             TokenKind::Word(s) => {
                 if self.eat("(") {
