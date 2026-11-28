@@ -35,6 +35,10 @@ struct Manifest {
 struct TestResult {
     name: String,
     status: String,
+    raw_status: String,
+    qualified_pass: bool,
+    unmet_prerequisites: Vec<String>,
+    score_exclusion_reason: Option<String>,
     dependency_audit: String,
     possible_c_dependency: bool,
     schedule_stage: usize,
@@ -67,6 +71,9 @@ struct Report {
     elapsed_ms: u128,
     invocations: Vec<Invocation>,
     squeal_upstream_passes: usize,
+    raw_output_matches: usize,
+    regression_completed: bool,
+    regression_working_directory: Option<String>,
     database_provisioning: String,
     storage_mode: String,
     server_sha256: Option<String>,
@@ -85,7 +92,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile boolean|core|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile boolean|core|core-diagnostic|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -119,8 +126,13 @@ fn options() -> Result<Options> {
         "choose --engine reference or --engine squeal explicitly"
     );
     ensure!(
-        ["boolean", "core", "transactions-probe"].contains(&opt.profile.as_str()),
+        ["boolean", "core", "core-diagnostic", "transactions-probe"]
+            .contains(&opt.profile.as_str()),
         "unknown profile"
+    );
+    ensure!(
+        opt.profile != "core-diagnostic" || opt.engine == "squeal",
+        "core-diagnostic requires --engine squeal"
     );
     ensure!(!opt.timeout.is_zero(), "timeout must be positive");
     ensure!(
@@ -191,7 +203,8 @@ fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
                     blockers.push("XML facilities unsupported".into());
                 }
                 tests.push(TestResult {
-                    name: name.into(), status: "not_run".into(),
+                    name: name.into(), status: "not_run".into(), raw_status: "not_run".into(),
+                    qualified_pass: false, unmet_prerequisites: vec![], score_exclusion_reason: None,
                     dependency_audit: if name == "boolean" { "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules" } else { "conservative: all prior schedule stages required; minimal standalone prerequisites not established" }.into(),
                     possible_c_dependency: c_module,
                     schedule_stage: stage,
@@ -290,18 +303,77 @@ fn parse_result(line: &str) -> Option<(&str, &str)> {
     }
 }
 
-fn apply_results(text: &str, report: &mut Report) {
+fn apply_results(text: &str, report: &mut Report) -> Result<()> {
     for (name, status) in text.lines().filter_map(parse_result) {
-        if let Some(test) = report.tests.iter_mut().find(|t| t.name == name) {
-            test.status = status.into();
-            if status == "passed"
-                && report.engine == "squeal"
-                && report.origin == "unchanged_upstream"
-            {
+        ensure!(
+            report.selected.iter().any(|selected| selected == name),
+            "unexpected TAP result: {name}"
+        );
+        let test = report
+            .tests
+            .iter_mut()
+            .find(|t| t.name == name)
+            .context("TAP test missing from inventory")?;
+        ensure!(test.raw_status == "not_run", "duplicate TAP result: {name}");
+        test.raw_status = status.into();
+    }
+    Ok(())
+}
+
+fn qualify_results(report: &mut Report) {
+    use std::collections::BTreeSet;
+    let mut qualified = BTreeSet::new();
+    let scoring_origin =
+        ["unchanged_upstream", "unchanged_upstream_diagnostic"].contains(&report.origin.as_str());
+    for test in &mut report.tests {
+        if !report.selected.contains(&test.name) {
+            continue;
+        }
+        test.unmet_prerequisites = test
+            .prerequisite_tests
+            .iter()
+            .filter(|name| !qualified.contains(*name))
+            .cloned()
+            .collect();
+        test.score_exclusion_reason = if test.raw_status == "not_run" {
+            Some("not_observed: no completed TAP result; inspect run error and invocations".into())
+        } else if !report.source_verified {
+            Some("source_not_verified".into())
+        } else if !report.regression_completed {
+            Some("runner_incomplete: raw outcomes retained but no compatibility credit".into())
+        } else if !scoring_origin {
+            Some("non_scoring_profile".into())
+        } else if !test.unmet_prerequisites.is_empty() {
+            Some("missing_prerequisites: recorded conservative closure did not qualify".into())
+        } else if test.raw_status != "passed" {
+            Some("output_mismatch: cause not inferred from SQL diagnostics".into())
+        } else {
+            None
+        };
+        test.qualified_pass = test.score_exclusion_reason.is_none();
+        test.status = if test.qualified_pass {
+            qualified.insert(test.name.clone());
+            if report.engine == "squeal" {
                 test.squeal_blockers.clear();
             }
+            "passed"
+        } else if test.raw_status == "failed" && test.unmet_prerequisites.is_empty() {
+            "failed"
+        } else {
+            "blocked"
         }
+        .into();
     }
+    report.raw_output_matches = report
+        .tests
+        .iter()
+        .filter(|t| t.raw_status == "passed")
+        .count();
+    report.squeal_upstream_passes = if report.engine == "squeal" {
+        qualified.len()
+    } else {
+        0
+    };
 }
 
 fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Result<()> {
@@ -495,7 +567,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
     if opt.engine == "squeal" {
         args.push("--use-existing".into());
     }
-    if opt.profile == "core" {
+    if ["core", "core-diagnostic"].contains(&opt.profile.as_str()) {
         args.push(format!(
             "--schedule={}",
             source.join(&report.upstream.schedule).display()
@@ -511,23 +583,33 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         );
     }
     let log = output.join("pg_regress.log");
+    let mut regression_command = command(
+        &base.join("build/src/test/regress/pg_regress"),
+        &args,
+        &home,
+    );
+    regression_command.current_dir(&regress_output);
+    report.regression_working_directory = Some(regress_output.display().to_string());
     let result = run(
-        command(
-            &base.join("build/src/test/regress/pg_regress"),
-            &args,
-            &home,
-        ),
+        regression_command,
         &log,
         opt.timeout,
         &mut report.invocations,
     );
-    apply_results(&fs::read_to_string(&log).unwrap_or_default(), report);
+    apply_results(&fs::read_to_string(&log)?, report)?;
     let status = result?;
     ensure!(
         server_process.poll()?.is_none(),
         "server crashed during regression run"
     );
     server_process.stop()?;
+    report.regression_completed = matches!(status.code(), Some(0 | 1))
+        && report.selected.iter().all(|name| {
+            report
+                .tests
+                .iter()
+                .any(|test| &test.name == name && test.raw_status != "not_run")
+        });
     ensure!(
         status.success(),
         "pg_regress failed ({status}); inspect retained regression.diffs"
@@ -536,7 +618,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
         report.selected.iter().all(|name| report
             .tests
             .iter()
-            .any(|t| &t.name == name && t.status == "passed")),
+            .any(|t| &t.name == name && t.raw_status == "passed")),
         "upstream output missing selected test results"
     );
     ensure!(!opt.negative, "negative control unexpectedly passed");
@@ -552,7 +634,7 @@ fn main() -> Result<()> {
         &root.join(".cache").join(&pin.postgresql.source_directory),
         &pin.postgresql.schedule,
     )?;
-    let selected = if opt.profile == "core" {
+    let selected = if ["core", "core-diagnostic"].contains(&opt.profile.as_str()) {
         tests.iter().map(|t| t.name.clone()).collect()
     } else {
         vec![
@@ -574,12 +656,14 @@ fn main() -> Result<()> {
     fs::create_dir_all(&output)?;
     println!("Run artifacts: {}", output.display());
     let mut report = Report {
-        format_version: 1,
+        format_version: 2,
         engine: opt.engine.clone(),
         origin: if opt.negative {
             "negative_control"
         } else if opt.profile == "transactions-probe" {
             "upstream_diagnostic_missing_prerequisites"
+        } else if opt.engine == "squeal" && ["core", "core-diagnostic"].contains(&opt.profile.as_str()) {
+            "unchanged_upstream_diagnostic"
         } else {
             "unchanged_upstream"
         }
@@ -605,7 +689,10 @@ fn main() -> Result<()> {
         elapsed_ms: 0,
         invocations: Vec::new(),
         squeal_upstream_passes: 0,
-        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
+        raw_output_matches: 0,
+        regression_completed: false,
+        regression_working_directory: None,
+        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" && ["core", "core-diagnostic"].contains(&opt.profile.as_str()) { "Server CLI creates empty postgres and regression catalogs; original schedule attempts fixture setup; per-test eligibility requires successful conservative prerequisite closure" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
         storage_mode: if opt.engine == "squeal" { "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions" } else { "reference PostgreSQL disposable data directory" }.into(),
         server_sha256: None,
     };
@@ -616,25 +703,17 @@ fn main() -> Result<()> {
         Ok(()) => report.success = true,
         Err(error) => {
             report.error = Some(format!("{error:#}"));
-            for test in &mut report.tests {
-                if report.selected.contains(&test.name) && test.status == "not_run" {
-                    test.status = "blocked".into();
-                }
-            }
         }
     }
-    if report.success && opt.engine == "squeal" && report.origin == "unchanged_upstream" {
-        report.squeal_upstream_passes =
-            report.tests.iter().filter(|t| t.status == "passed").count();
-    }
+    qualify_results(&mut report);
     fs::write(
         output.join("report.json"),
         serde_json::to_string_pretty(&report)?,
     )?;
     println!(
-        "{}: {} of {} scheduled tests passed in this run; Squeal exact passes: {}",
+        "{}: {} raw output matches of {} scheduled tests; Squeal dependency-qualified passes: {}",
         opt.engine,
-        report.tests.iter().filter(|t| t.status == "passed").count(),
+        report.raw_output_matches,
         report.tests.len(),
         report.squeal_upstream_passes
     );
@@ -644,6 +723,145 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_report(records: &[(&str, &[&str])]) -> Report {
+        Report {
+            format_version: 2,
+            engine: "squeal".into(),
+            origin: "unchanged_upstream_diagnostic".into(),
+            success: false,
+            error: Some("pg_regress exited 1 after output mismatches".into()),
+            upstream: Pin {
+                version: "18.7".into(),
+                source_sha256: String::new(),
+                source_directory: String::new(),
+                schedule: String::new(),
+            },
+            engine_revision: String::new(),
+            dirty: false,
+            profile: "core-diagnostic".into(),
+            selected: records.iter().map(|(name, _)| (*name).into()).collect(),
+            tests: records
+                .iter()
+                .map(|(name, deps)| TestResult {
+                    name: (*name).into(),
+                    status: "not_run".into(),
+                    raw_status: "not_run".into(),
+                    qualified_pass: false,
+                    unmet_prerequisites: vec![],
+                    score_exclusion_reason: None,
+                    dependency_audit: "test dependency graph".into(),
+                    possible_c_dependency: false,
+                    schedule_stage: 0,
+                    prerequisite_tests: deps.iter().map(|name| (*name).into()).collect(),
+                    squeal_blockers: vec!["no pass recorded".into()],
+                })
+                .collect(),
+            source_verified: true,
+            tool_manifest_sha256: None,
+            locale: "C".into(),
+            encoding: "UTF8".into(),
+            timezone: "UTC".into(),
+            date_style: String::new(),
+            interval_style: String::new(),
+            endpoint: None,
+            server_program: None,
+            server_args: vec![],
+            elapsed_ms: 0,
+            invocations: vec![],
+            squeal_upstream_passes: 0,
+            raw_output_matches: 0,
+            regression_completed: true,
+            regression_working_directory: None,
+            database_provisioning: String::new(),
+            storage_mode: String::new(),
+            server_sha256: None,
+        }
+    }
+
+    #[test]
+    fn qualifies_independent_passes_without_qualifying_failed_dependencies() {
+        let mut report = test_report(&[
+            ("setup", &[]),
+            ("dependent", &["setup"]),
+            ("transitive", &["dependent"]),
+            ("boolean", &[]),
+        ]);
+        apply_results("not ok 1 - setup 1 ms\nok 2 - dependent 1 ms\nok 3 - transitive 1 ms\nok 4 - boolean 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert!(!report.success);
+        assert_eq!(report.raw_output_matches, 3);
+        assert_eq!(report.squeal_upstream_passes, 1);
+        assert_eq!(report.tests[0].status, "failed");
+        assert_eq!(report.tests[1].raw_status, "passed");
+        assert_eq!(report.tests[1].status, "blocked");
+        assert_eq!(report.tests[1].unmet_prerequisites, ["setup"]);
+        assert_eq!(report.tests[2].unmet_prerequisites, ["dependent"]);
+        assert!(!report.tests[1].squeal_blockers.is_empty());
+        assert!(report.tests[3].squeal_blockers.is_empty());
+    }
+
+    #[test]
+    fn requires_complete_prerequisites_and_verified_completed_run() {
+        let mut report = test_report(&[("setup", &[]), ("dependent", &["setup"])]);
+        apply_results("ok 1 - setup 1 ms\nok 2 - dependent 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.squeal_upstream_passes, 2);
+
+        for source_verified in [false, true] {
+            let mut report = test_report(&[("boolean", &[])]);
+            report.source_verified = source_verified;
+            report.regression_completed = false;
+            apply_results("ok 1 - boolean 1 ms", &mut report).unwrap();
+            qualify_results(&mut report);
+            assert_eq!(report.raw_output_matches, 1);
+            assert_eq!(report.squeal_upstream_passes, 0);
+            assert_eq!(report.tests[0].status, "blocked");
+        }
+        let mut report = test_report(&[("dependent", &["omitted"])]);
+        apply_results("ok 1 - dependent 1 ms", &mut report).unwrap();
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].unmet_prerequisites, ["omitted"]);
+        assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn diagnostic_only_and_negative_profiles_never_score() {
+        for origin in [
+            "negative_control",
+            "upstream_diagnostic_missing_prerequisites",
+        ] {
+            let mut report = test_report(&[("boolean", &[])]);
+            report.origin = origin.into();
+            apply_results("ok 1 - boolean 1 ms", &mut report).unwrap();
+            qualify_results(&mut report);
+            assert_eq!(report.raw_output_matches, 1);
+            assert_eq!(report.squeal_upstream_passes, 0);
+            assert_eq!(
+                report.tests[0].score_exclusion_reason.as_deref(),
+                Some("non_scoring_profile")
+            );
+        }
+    }
+
+    #[test]
+    fn unobserved_duplicate_and_unselected_tap_results_are_not_passes() {
+        let mut report = test_report(&[("boolean", &[])]);
+        report.regression_completed = false;
+        qualify_results(&mut report);
+        assert_eq!(report.tests[0].raw_status, "not_run");
+        assert_eq!(report.tests[0].status, "blocked");
+        assert!(
+            report.tests[0]
+                .score_exclusion_reason
+                .as_ref()
+                .unwrap()
+                .starts_with("not_observed:")
+        );
+        assert!(apply_results("ok 1 - unknown 1 ms", &mut report).is_err());
+        assert!(apply_results("ok 1 - boolean 1 ms\nok 2 - boolean 1 ms", &mut report).is_err());
+    }
+
     #[test]
     fn parses_upstream_tap_without_counting_diagnostics() {
         assert_eq!(

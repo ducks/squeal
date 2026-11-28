@@ -36,6 +36,7 @@ class ReferenceRunnerTest(unittest.TestCase):
         self.assertEqual(report['success'], success)
         self.assertEqual(len(report['tests']), 235)
         self.assertEqual(report['squeal_upstream_passes'], 0)
+        self.assertEqual(report['format_version'], 2)
         # Cleanup must reap the real server, including when startup times out.
         self.assertFalse((directory / 'data/postmaster.pid').exists()
                          and self.server_alive(directory))
@@ -53,10 +54,17 @@ class ReferenceRunnerTest(unittest.TestCase):
         env = dict(os.environ, PGHOST='192.0.2.1', PGPORT='1',
                    PGDATABASE='do_not_connect', PGUSER='wrong',
                    PGSERVICE='absent', PGOPTIONS='invalid')
-        report, _ = self.run_case(success=True, env=env)
+        report, directory = self.run_case(success=True, env=env)
         self.assertTrue(report['source_verified'])
         self.assertEqual([t['name'] for t in report['tests']
                           if t['status'] == 'passed'], ['boolean'])
+        self.assertTrue(report['regression_completed'])
+        self.assertEqual(report['raw_output_matches'], 1)
+        test = next(t for t in report['tests'] if t['name'] == 'boolean')
+        self.assertEqual(test['raw_status'], 'passed')
+        self.assertTrue(test['qualified_pass'])
+        self.assertEqual(test['unmet_prerequisites'], [])
+        self.assertEqual(report['regression_working_directory'], str(directory / 'regress'))
 
     def test_negative_control(self):
         report, directory = self.run_case('--negative-control')
@@ -65,10 +73,38 @@ class ReferenceRunnerTest(unittest.TestCase):
                       (directory / 'regress/regression.diffs').read_text())
         self.assertEqual(next(t['status'] for t in report['tests']
                               if t['name'] == 'boolean'), 'failed')
+        self.assertEqual(report['raw_output_matches'], 0)
+        self.assertFalse(any(t['qualified_pass'] for t in report['tests']))
+
+    def test_squeal_boolean_and_negative_control(self):
+        for negative in [False, True]:
+            with self.subTest(negative=negative):
+                result = subprocess.run(
+                    [str(ROOT / 'target/debug/squeal-regress'), 'run', '--engine', 'squeal',
+                     '--server', str(ROOT / 'target/debug/squeal'), '--profile', 'boolean']
+                    + (['--negative-control'] if negative else []),
+                    cwd=ROOT, capture_output=True, text=True, timeout=120,
+                )
+                self.assertEqual(result.returncode == 0, not negative, result.stdout + result.stderr)
+                line = next(line for line in result.stdout.splitlines() if line.startswith('Run artifacts: '))
+                directory = Path(line.removeprefix('Run artifacts: '))
+                report = json.loads((directory / 'report.json').read_text())
+                test = next(test for test in report['tests'] if test['name'] == 'boolean')
+                self.assertTrue(report['source_verified'])
+                self.assertTrue(report['regression_completed'])
+                self.assertEqual(report['raw_output_matches'], 0 if negative else 1)
+                self.assertEqual(report['squeal_upstream_passes'], 0 if negative else 1)
+                self.assertEqual(test['qualified_pass'], not negative)
+                self.assertEqual(test['unmet_prerequisites'], [])
 
     def test_missing_server(self):
         report, _ = self.run_case('--server', '/nonexistent/squeal-test-server')
         self.assertIn('spawn', report['error'])
+        self.assertFalse(report['regression_completed'])
+        test = next(t for t in report['tests'] if t['name'] == 'boolean')
+        self.assertEqual(test['raw_status'], 'not_run')
+        self.assertEqual(test['status'], 'blocked')
+        self.assertTrue(test['score_exclusion_reason'].startswith('not_observed:'))
 
     def test_startup_exit(self):
         report, _ = self.run_case('--server', shutil.which('false'))
@@ -143,6 +179,8 @@ time.sleep(30)
             invocation = report['invocations'][-1]
             self.assertTrue(invocation['program'].endswith('/pg_regress'))
             self.assertIn('timed out', invocation['error'])
+            self.assertFalse(report['regression_completed'])
+            self.assertFalse(any(t['qualified_pass'] for t in report['tests']))
 
     def interrupted_run(self, crash_server):
         with tempfile.TemporaryDirectory() as tmp:
