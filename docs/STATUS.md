@@ -1,6 +1,7 @@
 # Implementation status
 
-Updated 2026-11-28. Slice 005d is complete on `feat/inner-joins`.
+Updated 2026-11-28. Slices 005d (inner joins) and 009 (compatibility reporting)
+are merged. The first complete Squeal core diagnostic has finished.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -35,6 +36,43 @@ disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
 
+The full unchanged 235-test schedule completed at clean engine revision
+`626e7a992d480a3411d6ae22b14ac44680d94192` in 21.331 seconds. Source and tool
+verification passed; pg_regress returned 1 for mismatches. There was no timeout
+or server crash. Evidence is retained at
+`evidence/runs/1795906000466703071-2553232-squeal/`, with a
+[committed hashed summary](../evidence/milestones/009-core-diagnostic.json).
+
+| Diagnostic outcome | Count |
+| --- | ---: |
+| Completed raw TAP results | 235 |
+| Exact raw output matches | 2 |
+| Raw output mismatches | 233 |
+| Prerequisite-qualified passes | 1 |
+| Independent failures | 1 |
+| Blocked by conservative prerequisites | 233 |
+
+Boolean qualifies. Comments also matches byte-for-byte, but remains blocked by
+its recorded 40 earlier prerequisites. Its six literal SELECTs and comments look
+standalone on inspection; verify the complete unchanged file in fresh reference
+and Squeal databases before replacing that conservative dependency closure.
+This diagnostic is not a claim of 233 independent SQL failures.
+
+test_setup is the independent failure. Its retained output directly shows missing
+SET, schema privileges, tablespaces, char/float8/int2/point types and VACUUM, with
+missing fixture tables following failed creation. Later tests also contain real
+feature gaps, but this run does not disentangle every mismatch from failed setup.
+For example, join.sql reaches its own initial tables and inserts, then reports
+unsupported temporary tables, DEFAULT VALUES and ANALYZE before broader join
+coverage. Do not implement those commands as no-ops to advance the score.
+
+The exact invocation, file/address-space limits, 120-second subprocess timeout
+and 600-second outer timeout are in the committed summary. Client output runs
+under its owned directory; this is not a complete filesystem/network sandbox.
+Reporting validation covered 13 real reference-runner scenarios, including
+Squeal positive/negative controls. Combined code validation passed 15 Rust tests,
+six bootstrap tests and lint after integration.
+
 Inner-join slice: 214 independent statements and the transaction/header scripts
 match PostgreSQL exactly. Fourteen wire cases include joined type OIDs, duplicate
 rows, empty schemas and command tags. Unit checks cover unsupported join forms,
@@ -68,10 +106,10 @@ including persisted NULLIF and extrema results after SIGKILL. The unchanged bool
 test passed at `evidence/runs/1795890988923507321-1705499-squeal/`; the exact
 whole-test score remains 1/235.
 
-The [next compatibility audit](NEXT-COMPATIBILITY.md) identifies candidate whole
-tests and fixture dependencies. It also records a follow-up reporting gap for
-full-suite diagnostics: raw TAP matches must be kept separate from passes with
-satisfied prerequisites. No full-suite Squeal run or new whole-test pass is claimed.
+The [next compatibility audit](NEXT-COMPATIBILITY.md) identified candidate whole
+tests and fixture dependencies. Its reporting gap was subsequently addressed by
+slice 009, and the full diagnostic is recorded above. The expression slice itself
+did not establish a new whole-test pass.
 
 COALESCE slice: the differential suite now contains 99 independent statements,
 plus a persistent-session transaction script and a result-label comparison.

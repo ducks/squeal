@@ -6,7 +6,7 @@ backup = "Revert the branch if acceptance fails and preserve failing reports."
 [context]
 id = "009-compatibility-reporting"
 status = "complete"
-evidence = ["docs/COMPATIBILITY-REPORTING.md", "src/main.rs", "tests/reference_runner.py", "evidence/runs/1795905782501018858-2544327-squeal/report.json"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md", "src/main.rs", "tests/reference_runner.py", "evidence/runs/1795905782501018858-2544327-squeal/report.json", "evidence/milestones/009-core-diagnostic.json"]
 depends_on = ["000-regression-runner", "005c-null-comparison-expressions"]
 branch = "feat/compatibility-reporting"
 spec = ".arf/SPEC.md"
