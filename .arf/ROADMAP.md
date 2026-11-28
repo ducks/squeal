@@ -22,6 +22,7 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [004-durable-storage](specs/004-durable-storage.arf) | Persist committed state and recover after process death | 003-transactions |
 | [005-sql-and-catalogs](specs/005-sql-and-catalogs.arf) | Expand relational SQL and PostgreSQL catalog compatibility | 003-transactions |
 | [005a-select-pagination](specs/005a-select-pagination.arf) | SELECT LIMIT/OFFSET semantics and boundary checks | 004-durable-storage |
+| [005b-coalesce](specs/005b-coalesce.arf) | Common-type NULL fallbacks with lazy evaluation | 005a-select-pagination |
 | [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
 | [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |

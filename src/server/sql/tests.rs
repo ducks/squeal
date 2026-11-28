@@ -6,6 +6,26 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn coalesce_binding_and_nesting_are_bounded() {
+    let mut catalog = Catalog::default();
+    for (query, code) in [
+        ("SELECT COALESCE(1, true)", "42804"),
+        ("SELECT COALESCE(1, missing)", "42703"),
+        ("SELECT COALESCE(1, 'bad')", "22P02"),
+        ("SELECT COALESCE()", "42601"),
+        ("SELECT \"coalesce\"(NULL, 1)", "42883"),
+    ] {
+        assert_eq!(
+            run(query, &mut catalog).err().unwrap().code,
+            code,
+            "{query}"
+        );
+    }
+    let query = format!("SELECT {}1{}", "COALESCE(NULL, ".repeat(65), ")".repeat(65));
+    assert_eq!(run(&query, &mut catalog).err().unwrap().code, "54000");
+}
+
+#[test]
 fn pagination_preserves_schema_errors_and_resource_limits() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE pages (n int, value text)", &mut catalog).unwrap();

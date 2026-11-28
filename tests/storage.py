@@ -127,6 +127,14 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, 'SELECT * FROM ledger'), '1|seed\n')
         self.assertNotEqual(restored.query('SELECT * FROM uncommitted').returncode, 0)
 
+    def test_coalesce_computed_values_survive_restart(self):
+        root = self.copy('coalesce')
+        server = self.start(root)
+        self.ok(server, "INSERT INTO ledger VALUES (COALESCE(NULL, 2), COALESCE(NULL, 'persisted'))")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|persisted\n')
+
     def test_crash_boundaries(self):
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write', 'after_wal_sync',
                   'after_checkpoint_sync', 'after_checkpoint_rename',

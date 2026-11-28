@@ -113,6 +113,35 @@ def check():
                 'SELECT value::int FROM lazy_page ORDER BY n DESC OFFSET 10',
                 'SELECT value FROM lazy_page WHERE value::int = 1 LIMIT 1',
                 'DROP TABLE lazy_page',
+                'SELECT COALESCE(NULL), COALESCE(NULL, NULL)',
+                "SELECT COALESCE(NULL, 'fallback'), COALESCE('first', 'second')",
+                'SELECT COALESCE(NULL, false, true), COALESCE(NULL, 0, 9)',
+                'SELECT COALESCE(NULL::int, 2147483648), COALESCE(1, NULL::bigint)',
+                'SELECT COALESCE(NULL::bigint, 1), COALESCE(NULL::int, NULL::bigint)',
+                "SELECT COALESCE('2', 1), COALESCE(NULL, 't', false)",
+                'SELECT COALESCE(NULL, COALESCE(NULL, 12))',
+                'SELECT COALESCE(1, true)',
+                "SELECT COALESCE(NULL::text, 1)",
+                "SELECT COALESCE(1, 'bad')",
+                'SELECT COALESCE(1, missing)',
+                'SELECT COALESCE()',
+                'SELECT 9 LIMIT COALESCE(NULL::bigint, 1)',
+                'CREATE TABLE fallbacks (n int, a int, b bigint, label text)',
+                "INSERT INTO fallbacks VALUES (1, NULL, 9, 'first'), (2, 0, NULL, 'bad'), (3, NULL, NULL, NULL)",
+                'SELECT n, COALESCE(a, b, -1) FROM fallbacks ORDER BY n',
+                "SELECT n FROM fallbacks WHERE COALESCE(a, b, 0) = 0 ORDER BY n",
+                'SELECT n FROM fallbacks ORDER BY COALESCE(a, b, -1), n LIMIT 2',
+                "SELECT COALESCE(a, label::int) FROM fallbacks WHERE n = 2",
+                "SELECT COALESCE(a, label::int) FROM fallbacks WHERE n = 1",
+                'SELECT * FROM fallbacks LIMIT COALESCE(a, 1)',
+                'SELECT COALESCE(a, b) FROM fallbacks WHERE false',
+                "INSERT INTO fallbacks VALUES (4, COALESCE(NULL, 8), NULL, 'ok'), (5, COALESCE(NULL, 'bad'::text::int), NULL, 'no')",
+                'SELECT n FROM fallbacks ORDER BY n',
+                'DROP TABLE fallbacks',
+                'CREATE TABLE keyword_columns (coalesce int)',
+                'INSERT INTO keyword_columns VALUES (7)',
+                'SELECT coalesce, COALESCE(coalesce, 0) FROM keyword_columns',
+                'DROP TABLE keyword_columns',
             ]
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
@@ -143,6 +172,11 @@ SELECT n FROM tx_compare LIMIT -1;
 SELECT n FROM tx_compare;
 COMMIT;
 SELECT n FROM tx_compare ORDER BY n LIMIT 1;
+BEGIN;
+INSERT INTO tx_compare VALUES (COALESCE(NULL, 15));
+SELECT COALESCE(NULL::int, 'bad'::text::int);
+COMMIT;
+SELECT n FROM tx_compare ORDER BY n;
 ROLLBACK;
 DROP TABLE tx_compare;
 '''
@@ -151,6 +185,11 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Transaction script mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('Persistent-session transaction script matched PostgreSQL exactly.')
+            labels = '\\t off\nSELECT COALESCE(NULL, 1), COALESCE(NULL, 1)::bigint::text;\n'
+            expected, actual = query(reference_port, labels, script=True), query(squeal_port, labels, script=True)
+            if actual != expected:
+                raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
+            print('COALESCE result labels matched PostgreSQL exactly.')
         finally:
             for process in processes:
                 if process.poll() is None:

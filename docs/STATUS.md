@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-27. Slice 005a is complete on `feat/select-pagination`.
+Updated 2026-11-28. Slice 005b is complete on `feat/coalesce`.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -13,6 +13,8 @@ Updated 2026-11-27. Slice 005a is complete on `feat/select-pagination`.
   process-crash recovery tests. Without --data-dir, operation remains volatile.
 - SELECT LIMIT/OFFSET supports sorted/filtered pages, NULL/ALL and int8 count
   boundaries. The broader SQL/catalog epic remains in progress.
+- COALESCE selects a common scalar type, preserves result metadata and evaluates
+  only through the first non-NULL argument. See [scope](COALESCE.md).
 
 The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
 is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
@@ -27,6 +29,25 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+COALESCE slice: the differential suite now contains 99 independent statements,
+plus a persistent-session transaction script and a result-label comparison.
+Wire checks cover common-type OIDs, default labels and NULL data for empty and
+nonempty results. Storage checks include computed values surviving SIGKILL.
+The full upstream case.sql remains unsupported and is not counted as a pass.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && make test-sql && make test-wire && make test-transactions && make test-storage && make test-upstream'
+nix-shell --run 'cargo fmt && make test && make lint && make test-sql && make test-wire'
+nix-shell --run 'make test && make lint && make test-upstream'
+```
+
+The first command passed the transaction and 15-case storage suites, including
+the new recovery case. After result-label and bare-column parsing corrections,
+the second command passed all 99 statements, the transaction and label scripts,
+and 12 wire cases. Unit checks total nine Rust tests and six bootstrap tests.
+All three commands exited 0. The final unchanged boolean run passed at
+`evidence/runs/1795877154858054216-1308635-squeal/`, preserving the 1/235 score.
 
 Pagination slice: 70 independent statements and the persistent transaction script
 match PostgreSQL's exit status, stdout and stderr exactly. Unit checks assert

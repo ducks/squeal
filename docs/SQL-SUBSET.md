@@ -16,6 +16,8 @@ full PostgreSQL compatibility.
 - Boolean literals/input prefixes, casts among the initial scalar types,
   comparisons, AND/OR/NOT, IS TRUE/FALSE/UNKNOWN and IS NULL.
 - Three-valued logic and runtime short-circuiting; WHERE retains only true rows.
+- COALESCE with common-type binding and lazy NULL fallbacks; see
+  [supported types and evaluation rules](COALESCE.md).
 - booleq, boolne, pg_input_is_valid, and the pg_input_error_info table function.
 - Typed wire schemas, SQL NULLs, command tags and boolean input-error positions.
 
