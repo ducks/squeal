@@ -73,6 +73,7 @@ Completed milestone: **002-first-upstream-pass**, with [recorded clean-revision 
 Pass `--data-dir PATH` to persist data; without it, operation remains volatile.
 **005a-select-pagination** adds [LIMIT/OFFSET](docs/PAGINATION.md), with
 PostgreSQL differential checks for count semantics and evaluation order.
+**005b-coalesce** adds [typed NULL fallbacks](docs/COALESCE.md) with lazy evaluation.
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 

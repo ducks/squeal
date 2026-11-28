@@ -23,6 +23,7 @@ pub enum Kind {
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
+    Coalesce(Vec<Bound>),
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
@@ -85,13 +86,22 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Binary(_, left, right) => {
             variable_position(left).or_else(|| variable_position(right))
         }
-        ExprKind::Call(_, args) => args.iter().find_map(variable_position),
+        ExprKind::Call(_, args) | ExprKind::Coalesce(args) => {
+            args.iter().find_map(variable_position)
+        }
         ExprKind::Literal(..) => None,
     }
 }
 
 pub fn bind(expr: &Expr, columns: &[Column]) -> Result<Bound> {
     bind_depth(expr, columns, 0)
+}
+fn preserves_label(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Column(..) | ExprKind::Call(..) | ExprKind::Coalesce(..) => true,
+        ExprKind::Cast(inner, _) => preserves_label(inner),
+        _ => false,
+    }
 }
 fn bind_depth(expr: &Expr, columns: &[Column], depth: usize) -> Result<Bound> {
     if depth > 64 {
@@ -129,7 +139,7 @@ fn bind_depth(expr: &Expr, columns: &[Column], depth: usize) -> Result<Bound> {
         ExprKind::Cast(inner, target) => {
             let input = child(inner)?;
             let original_unknown = input.ty == Type::Unknown;
-            let label = if matches!(inner.kind, ExprKind::Column(..)) {
+            let label = if preserves_label(inner) {
                 input.label.clone()
             } else {
                 target.name().into()
@@ -190,6 +200,38 @@ fn bind_depth(expr: &Expr, columns: &[Column], depth: usize) -> Result<Bound> {
                 "?column?".into(),
             )
         }
+        ExprKind::Coalesce(args) => {
+            let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+            let mut target = Type::Unknown;
+            for (arg, bound) in args.iter().zip(&args_bound) {
+                target = match (target, bound.ty) {
+                    (Type::Unknown, t) => t,
+                    (t, Type::Unknown) => t,
+                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
+                    (a, b) if a == b => a,
+                    (a, b) => {
+                        return Err(SqlError::new(
+                            "42804",
+                            format!(
+                                "COALESCE types {} and {} cannot be matched",
+                                a.display_name(),
+                                b.display_name()
+                            ),
+                        )
+                        .at(arg.position));
+                    }
+                };
+            }
+            if target == Type::Unknown {
+                target = Type::Text;
+            }
+            let coerced = args_bound
+                .into_iter()
+                .zip(args)
+                .map(|(bound, expr)| coerce(bound, target).map_err(|error| error.at(expr.position)))
+                .collect::<Result<_>>()?;
+            (Kind::Coalesce(coerced), target, "coalesce".into())
+        }
         ExprKind::Call(name, args) => {
             if args.len() != 2 {
                 return Err(SqlError::new(
@@ -237,6 +279,16 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
         Kind::Literal(value) => value.clone(),
         Kind::Column(index) => row[*index].clone(),
         Kind::Cast(inner) => cast(evaluate(inner, row)?, inner.ty, expr.ty)?,
+        Kind::Coalesce(args) => {
+            let mut value = Value::Null;
+            for arg in args {
+                value = evaluate(arg, row)?;
+                if value != Value::Null {
+                    break;
+                }
+            }
+            value
+        }
         Kind::Not(inner) => match evaluate(inner, row)? {
             Value::Bool(v) => Value::Bool(!v),
             _ => Value::Null,

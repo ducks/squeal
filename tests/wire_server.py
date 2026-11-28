@@ -125,6 +125,30 @@ class WireTest(unittest.TestCase):
         sock.sendall(packet(b'X'))
         self.assertEqual(sock.recv(1), b'')
 
+    def test_coalesce_result_types(self):
+        sock = self.connect()
+        self.startup(sock)
+        for expression, oid, value in [
+            ('COALESCE(NULL, NULL)', 25, None),
+            ('COALESCE(NULL, false)', 16, b'f'),
+            ('COALESCE(NULL, 0)', 23, b'0'),
+            ('COALESCE(1, NULL::bigint)', 20, b'1'),
+            ('COALESCE(NULL::bigint, 1)', 20, b'1'),
+            ('COALESCE(NULL, 1)::bigint::text', 25, b'1'),
+        ]:
+            for empty in [False, True]:
+                query = f'SELECT {expression}' + (' WHERE false' if empty else '')
+                sock.sendall(packet(b'Q', query.encode() + b'\0'))
+                result = until_ready(sock)
+                self.assertEqual(result[0][0], b'T', result)
+                description = result[0][1]
+                start = description.index(b'\0', 2) + 1
+                self.assertEqual(description[2:start - 1], b'coalesce')
+                self.assertEqual(struct.unpack('!i', description[start + 6:start + 10])[0], oid)
+                rows = [data for tag, data in result if tag == b'D']
+                expected = struct.pack('!hi', 1, -1 if value is None else len(value)) + (value or b'')
+                self.assertEqual(rows, [] if empty else [expected])
+
     def test_fragmented_startup_and_coalesced_queries(self):
         sock = self.connect()
         self.startup(sock, fragmented=True)

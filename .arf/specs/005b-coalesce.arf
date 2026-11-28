@@ -1,0 +1,16 @@
+what = "Implement COALESCE with common-type binding and lazy evaluation"
+why = "Application queries need NULL fallbacks with predictable result types and evaluation semantics."
+how = "Represent COALESCE as a SQL expression, select a common type over the supported scalar types, coerce every argument during binding, and evaluate left to right until a non-NULL result. Compare actual PostgreSQL behavior, including errors and wire types."
+backup = "Revert the feature branch if acceptance fails; retain failing evidence."
+
+[context]
+id = "005b-coalesce"
+status = "complete"
+evidence = ["docs/COALESCE.md", "docs/STATUS.md", "tests/sql_differential.py", "tests/wire_server.py", "tests/storage.py", "evidence/runs/1795877154858054216-1308635-squeal/report.json"]
+depends_on = ["005a-select-pagination"]
+branch = "feat/coalesce"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/parser/parse_coerce.c", "src/backend/parser/parse_target.c", "src/backend/executor/execExpr.c", "src/test/regress/sql/case.sql"]
+acceptance = ["Differential tests cover all-NULL and unknown arguments, mixed int4/int8, incompatible types, column fallbacks, nested expressions, runtime short circuit and binding errors in unused arguments.", "Empty results retain the common result type; NULL/false/zero are distinguished and column references inside pagination counts are rejected.", "Failed inserts and transactions remain atomic when a COALESCE argument errors; storage recovery preserves computed values.", "Document the supported type subset and remaining upstream case.sql blockers without claiming a whole-test pass."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions, make test-storage and make test-upstream; record results."]

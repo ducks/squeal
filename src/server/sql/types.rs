@@ -48,6 +48,15 @@ impl Type {
             Self::Text | Self::Unknown => "text",
         }
     }
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Bool => "boolean",
+            Self::Int4 => "integer",
+            Self::Int8 => "bigint",
+            Self::Text => "text",
+            Self::Unknown => "unknown",
+        }
+    }
     pub fn oid(self) -> i32 {
         match self {
             Self::Bool => 16,

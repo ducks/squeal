@@ -14,6 +14,7 @@ pub enum ExprKind {
     Binary(String, Box<Expr>, Box<Expr>),
     Is(Box<Expr>, Option<bool>, bool, bool),
     Call(String, Vec<Expr>),
+    Coalesce(Vec<Expr>),
 }
 #[derive(Debug)]
 pub enum Item {
@@ -242,6 +243,13 @@ impl Parser {
                 ExprKind::Literal(Value::Bool(s == "true"), Type::Bool)
             }
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
+            TokenKind::Word(s) if s == "coalesce" && self.is("(") => {
+                self.expect("(")?;
+                if self.is(")") {
+                    return Err(self.fail("syntax error at or near \")\""));
+                }
+                ExprKind::Coalesce(self.arguments()?)
+            }
             TokenKind::Word(s) => {
                 if self.eat("(") {
                     ExprKind::Call(s, self.arguments()?)
