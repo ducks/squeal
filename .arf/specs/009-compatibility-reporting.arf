@@ -1,0 +1,16 @@
+what = "Separate raw regression outcomes from prerequisite-qualified compatibility evidence"
+why = "A full diagnostic run can match output despite failed fixture setup, while independent passes should survive unrelated mismatches."
+how = "Record raw TAP results and conservative unmet prerequisites separately, count eligible passes per test after a complete normal regression exit, and expose an explicit full-core diagnostic profile. Retain raw outcomes without compatibility credit after runner failure. Run client processes from an owned output directory."
+backup = "Revert the branch if acceptance fails and preserve failing reports."
+
+[context]
+id = "009-compatibility-reporting"
+status = "complete"
+evidence = ["docs/COMPATIBILITY-REPORTING.md", "src/main.rs", "tests/reference_runner.py", "evidence/runs/1795905782501018858-2544327-squeal/report.json"]
+depends_on = ["000-regression-runner", "005c-null-comparison-expressions"]
+branch = "feat/compatibility-reporting"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/pg_regress.c", "src/test/regress/parallel_schedule", "src/test/regress/sql/psql.sql"]
+acceptance = ["Raw output matches cannot erase unmet prerequisite blockers, including transitive failures and omitted prerequisites.", "An independent whole-test pass receives credit despite unrelated output mismatches, but negative-control and missing-prerequisite probe profiles never count.", "Timeouts, crashes, missing and duplicate TAP results remain explicit and cannot produce unsupported compatibility credit.", "Reference and standalone boolean integration checks remain valid with unchanged SQL and expected files.", "Document bounded full-suite invocation, client side effects and the limits of owned working-directory isolation."]
+validation = ["Run make test, make lint, real reference_runner scenarios and standalone Squeal boolean checks; record evidence."]

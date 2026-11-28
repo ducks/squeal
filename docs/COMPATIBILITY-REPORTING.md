@@ -1,0 +1,110 @@
+# Prerequisite-aware regression reports
+
+Report format 2 separates a test's raw TAP outcome from compatibility eligibility.
+The original SQL, expected output, schedule and pinned tool/source verification
+remain unchanged. Older format-1 milestone files retain their historical meaning.
+
+Each test records:
+
+| Field | Meaning |
+| --- | --- |
+| raw_status | passed, failed or not_run according to completed pg_regress TAP lines |
+| qualified_pass | Whether this run establishes an unchanged whole-test pass with its recorded prerequisites satisfied |
+| unmet_prerequisites | Names from the conservative prerequisite closure that did not themselves qualify in this run |
+| score_exclusion_reason | Unobserved result, unverified source, incomplete runner, non-scoring profile, missing prerequisites or output mismatch |
+| status | passed for qualified results, failed for observed mismatches without unmet prerequisites, otherwise blocked; unselected tests remain not_run |
+
+Raw output matches never clear blockers on their own. Qualification walks the
+upstream schedule order, so a raw match whose setup failed cannot establish a
+prerequisite for a later test. An omitted prerequisite also blocks qualification.
+Boolean keeps its separately audited standalone exception. All other tests retain
+the conservative closure of all earlier schedule stages; no new minimal closures
+are inferred from an output match.
+
+`raw_output_matches` counts output matches regardless of eligibility.
+`squeal_upstream_passes` counts qualified Squeal tests individually. Thus an
+independent boolean match still counts when unrelated tests mismatch. Reference
+PostgreSQL passes never increment the Squeal counter. Negative controls and the
+transactions-probe profile never qualify, even if their raw output matches.
+
+`success` still describes the complete command outcome. A normal pg_regress exit
+1 with every selected TAP result and a live server sets `regression_completed`
+true, retains a nonzero command exit, and may contain qualified independent
+passes. A timeout, interruption, crash, missing selected TAP result, duplicate or
+unselected TAP record, fatal pg_regress exit, source verification failure or
+cleanup failure cannot establish compatibility credit. Raw records that were
+observed are retained, while the report error and invocation logs explain the
+runner failure. This intentionally treats incomplete runs conservatively.
+
+An output mismatch is not automatically classified as unsupported SQL. When its
+prerequisites failed, the result is blocked with the raw mismatch retained. When
+they succeeded, the result is failed with cause unspecified. Read the retained
+diffs to distinguish unsupported constructs, engine bugs and other differences;
+the runner does not guess those causes from SQL error strings.
+
+## Full-core diagnostic
+
+```sh
+nix-shell --run 'cargo build && cargo run -- run --engine squeal --server target/debug/squeal --profile core-diagnostic --timeout-secs 120'
+```
+
+This profile selects the complete original schedule and reports origin
+unchanged_upstream_diagnostic. Existing `--engine squeal --profile core` also
+uses that origin, so the older spelling cannot bypass qualification. Reference
+`--profile core` remains the reference baseline. A diagnostic is expected to
+return nonzero while most SQL is unsupported; inspect report.json rather than
+treating that exit as proof that no independent tests passed.
+
+The timeout bounds each subprocess, including pg_regress, not archive verification
+or the total command. For a bounded host run, an outer wall-time limit and ordinary
+shell file-size/address-space limits may be applied as additional safeguards.
+They must be recorded with the run; a limit-induced failure is an incomplete
+diagnostic, not an SQL compatibility result. Do not remove timeouts merely to
+force the schedule to finish.
+
+## Client file and process boundaries
+
+pg_regress now starts in its owned `evidence/runs/.../regress` directory, recorded
+as regression_working_directory. Relative client output no longer starts in the
+repository checkout. The existing isolated HOME, cleared ambient libpq variables,
+loopback server ownership, process groups and timeout cleanup remain in force.
+This is process ownership and working-directory isolation, not a filesystem or
+network sandbox.
+
+The pinned src/test/regress/pg_regress.c initialize_environment sets
+PG_ABS_BUILDDIR to outputdir and PG_ABS_SRCDIR to inputdir. Inspected psql.sql file
+output at lines 1507 onward derives paths from PG_ABS_BUILDDIR/results. Its literal
+shell command at line 1107 is inside a false conditional. Backticks at lines
+1034, 1041 and 1042 test ignored extra arguments or false conditionals; upstream
+psql, not Squeal, interprets those client commands. A source-wide search found
+no additional backtick shell commands except literal XML text. No fixtures were
+modified to suppress client behavior. Arbitrary future fixture changes need a
+fresh review; this inspection does not grant a general client-command sandbox.
+
+## Validation
+
+Pure reporting tests cover failed and omitted prerequisites, transitive blockers,
+independent passes in an unsuccessful run, unverified/incomplete runs, non-scoring
+profiles, absent TAP records, and duplicate/unselected records. These exercise
+the actual classification code without modifying upstream fixtures.
+
+The real reference runner suite checks success, negative controls, invalid source
+and version pins, missing/exiting servers, startup and regression timeouts,
+refused connections, server crash and SIGTERM cleanup. Standalone Squeal boolean
+checks verify that valid existing compatibility evidence still scores.
+
+Validation on 2026-11-28:
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && cargo build && python3 tests/reference_runner.py && cargo run -- run --engine squeal --server target/debug/squeal --profile boolean'
+nix-shell --run 'python3 tests/reference_runner.py ReferenceRunnerTest.test_squeal_boolean_and_negative_control'
+```
+
+Both commands exited 0. Fourteen Rust tests, six bootstrap tests, formatting and
+Clippy passed. The twelve existing real reference scenarios passed; the new
+Squeal positive/negative scenario passed separately after it was added, giving
+thirteen scenarios in the resulting suite. The standalone Squeal boolean run at
+evidence/runs/1795905782501018858-2544327-squeal/report.json records one raw match,
+one qualified pass and source verification. Raw artifacts remain local to this
+worktree and are not committed. No full-core Squeal diagnostic was run as part
+of this isolated implementation; the integrated diagnostic uses the final engine.
