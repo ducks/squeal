@@ -108,3 +108,9 @@ evidence/runs/1795905782501018858-2544327-squeal/report.json records one raw mat
 one qualified pass and source verification. Raw artifacts remain local to this
 worktree and are not committed. No full-core Squeal diagnostic was run as part
 of this isolated implementation; the integrated diagnostic uses the final engine.
+
+The subsequent integrated full-core diagnostic completed all 235 tests at clean
+revision 626e7a992d480a3411d6ae22b14ac44680d94192. It retained two raw matches
+(boolean and comments), one qualified pass (boolean), and a normal mismatch exit.
+See STATUS.md and evidence/milestones/009-core-diagnostic.json for the exact
+invocation, hashes, resource limits and prerequisite-qualified interpretation.

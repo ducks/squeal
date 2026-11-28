@@ -1,0 +1,54 @@
+{
+  "kind": "unchanged full-core Squeal diagnostic",
+  "report_path": "evidence/runs/1795906000466703071-2553232-squeal/report.json",
+  "report_sha256": "88668aadf44a0db85f317c2823c483e7107b7af221d7a2f9dc24dea23589188f",
+  "engine_revision": "626e7a992d480a3411d6ae22b14ac44680d94192",
+  "dirty": false,
+  "server_sha256": "f9992791f17b563ff7adfb75a3aee498e724eb0eebe7468977068170871ec861",
+  "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+  "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+  "origin": "unchanged_upstream_diagnostic",
+  "regression_completed": true,
+  "source_verified": true,
+  "command_exit_code": 1,
+  "pg_regress_exit_code": 1,
+  "elapsed_ms": 21331,
+  "scheduled_tests": 235,
+  "raw_counts": {
+    "failed": 233,
+    "passed": 2
+  },
+  "qualified_status_counts": {
+    "failed": 1,
+    "passed": 1,
+    "blocked": 233
+  },
+  "qualified_passes": [
+    "boolean"
+  ],
+  "raw_matches": [
+    {
+      "name": "boolean",
+      "qualified_pass": true,
+      "unmet_prerequisite_count": 0,
+      "expected_sha256": "d26265fe1695de91e102b575dd88806078568f2c42b39fc9bd2defb472250307",
+      "actual_sha256": "d26265fe1695de91e102b575dd88806078568f2c42b39fc9bd2defb472250307"
+    },
+    {
+      "name": "comments",
+      "qualified_pass": false,
+      "unmet_prerequisite_count": 40,
+      "expected_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56",
+      "actual_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56"
+    }
+  ],
+  "bounds": {
+    "pg_regress_timeout_seconds": 120,
+    "outer_timeout_seconds": 600,
+    "outer_kill_after_seconds": 10,
+    "bash_ulimit_f": 262144,
+    "address_space_kib_per_process": 2097152
+  },
+  "command": "nix-shell --run 'ulimit -f 262144; ulimit -v 2097152; timeout --kill-after=10s 600s target/debug/squeal-regress run --engine squeal --server target/debug/squeal --profile core-diagnostic --timeout-secs 120'",
+  "limits": "Conservative prerequisite closure blocks later tests after test_setup failure. Raw mismatches do not establish 233 independent SQL failures. Owned working directory/process cleanup and resource limits are not a complete filesystem/network sandbox."
+}
