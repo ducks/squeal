@@ -28,6 +28,12 @@ adapted, differential, engine correctness) and status (passed, failed, blocked,
 unsupported, not run). Only unchanged upstream passes enter the exact score.
 No tests are counted as passing until an actual Squeal process runs them.
 
+Report format 2 retains raw TAP outcomes separately from prerequisite-qualified
+passes. Use `--profile core-diagnostic` for the complete schedule against Squeal.
+A completed run with mismatches can still credit independent tests; failed or
+omitted setup blocks dependent matches. Incomplete runs retain observations but
+receive no credit. See [report fields](COMPATIBILITY-REPORTING.md).
+
 `--profile transactions-probe` runs the unchanged transactions file without its
 full prerequisite schedule. Its origin is `upstream_diagnostic_missing_prerequisites`
 and it cannot contribute to the exact score, even if a future probe exits zero.

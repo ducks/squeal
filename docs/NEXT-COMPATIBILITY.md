@@ -5,6 +5,10 @@ Static audit on 2026-11-28 against the pinned PostgreSQL 18.7 source under
 changed, and no new pass is claimed. These are bounded candidates based on the
 constructs in each complete file, not an exhaustive ranking of all 235 tests.
 
+The reporting changes identified below were subsequently implemented in slice
+009. See [current report semantics](COMPATIBILITY-REPORTING.md); the reporting
+analysis below describes the implementation at audit time.
+
 The current recorded baseline is one complete boolean pass plus independent SQL,
 wire, transaction and recovery tests. More scalar expressions help applications,
 but do not make the much broader upstream case.sql a pass.
@@ -89,7 +93,7 @@ scheduled client command stays under that directory. Run a full diagnostic in an
 isolated working directory with bounded disk/resources, and retain logs for
 timeout or server death. Do not remove the timeout simply to force completion.
 
-Reporting needs care before treating such a run as a compatibility matrix:
+The audit identified these reporting gaps, subsequently addressed by slice 009:
 
 1. The current core profile uses origin unchanged_upstream. Only transactions-probe
    has the explicit missing-prerequisite diagnostic origin. Add an explicit core
@@ -110,5 +114,5 @@ Reporting needs care before treating such a run as a compatibility matrix:
    not reached, timeout, server crash, unsupported behavior and missing fixtures
    when interpreting the report. Keep the full 235-test denominator.
 
-The executable and reporting changes above are follow-up work, not implemented
-by this audit. No full-suite Squeal result or calendar estimate is inferred here.
+The audit itself did not implement those changes or execute a full suite.
+See STATUS.md for subsequent implementation and diagnostic results.

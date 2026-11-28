@@ -92,12 +92,15 @@ fn table<'a>(catalog: &'a Catalog, name: &str) -> Result<&'a Table> {
         .get(name)
         .ok_or_else(|| SqlError::new("42P01", format!("relation \"{name}\" does not exist")))
 }
-fn text_argument(expr: &Expr) -> Result<Option<String>> {
+fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     let bound = bind::bind(expr, &[])?;
     if ![Type::Text, Type::Unknown].contains(&bound.ty) {
         return Err(SqlError::new("42883", "function requires text arguments"));
     }
-    match bind::evaluate(&bound, &[])? {
+    Ok(bound)
+}
+fn text_argument(bound: &Bound) -> Result<Option<String>> {
+    match bind::evaluate(bound, &[])? {
         Value::Text(text) => Ok(Some(text)),
         Value::Null => Ok(None),
         _ => unreachable!("text argument bound above"),
@@ -245,90 +248,188 @@ fn page_count(bound: Option<&Bound>, clause: &str) -> Result<Option<u64>> {
     }
 }
 
-fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
-    let mut columns = Vec::new();
-    let mut rows = vec![vec![]];
-    let mut qualifiers = BTreeSet::new();
-    for source in select.sources {
-        let (source_columns, source_rows) = match source {
-            Source::Table(name, alias) => {
-                let table = table(catalog, &name)?;
-                let qualifier = alias.unwrap_or(name);
-                if !qualifiers.insert(qualifier.clone()) {
-                    return Err(SqlError::new(
-                        "42712",
-                        "table name specified more than once",
-                    ));
-                }
-                let columns: Vec<_> = table
+struct SourcePlan<'a> {
+    columns: Vec<Column>,
+    kind: SourceKind<'a>,
+}
+
+enum SourceKind<'a> {
+    Table(&'a [Vec<Value>]),
+    InputErrorInfo(Box<[Bound; 2]>),
+    Join(Box<SourcePlan<'a>>, Box<SourcePlan<'a>>, Bound),
+}
+
+fn add_qualifier(qualifiers: &mut BTreeSet<String>, qualifier: &str) -> Result<()> {
+    if !qualifiers.insert(qualifier.to_owned()) {
+        return Err(SqlError::new(
+            "42712",
+            format!("table name \"{qualifier}\" specified more than once"),
+        ));
+    }
+    Ok(())
+}
+
+fn bind_source<'a>(
+    source: Source,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    aliases: &mut BTreeMap<String, String>,
+    originals: &mut BTreeSet<String>,
+    depth: usize,
+) -> Result<SourcePlan<'a>> {
+    if depth > 64 {
+        return Err(limit("join nesting limit exceeded"));
+    }
+    match source {
+        Source::Table(name, alias) => {
+            let table = table(catalog, &name)?;
+            if !originals.insert(name.clone()) {
+                aliases.remove(&name);
+            } else if let Some(alias) = &alias {
+                aliases.insert(name.clone(), alias.clone());
+            }
+            let qualifier = alias.unwrap_or(name);
+            add_qualifier(qualifiers, &qualifier)?;
+            Ok(SourcePlan {
+                columns: table
                     .columns
                     .iter()
-                    .map(|c| Column {
+                    .map(|column| Column {
                         qualifier: Some(qualifier.clone()),
-                        ..c.clone()
+                        ..column.clone()
                     })
-                    .collect();
-                (columns, table.rows.clone())
+                    .collect(),
+                kind: SourceKind::Table(&table.rows),
+            })
+        }
+        Source::Function(name, args) => {
+            if name != "pg_input_error_info" || args.len() != 2 {
+                return Err(SqlError::new(
+                    "42883",
+                    format!("unsupported table function: {name}"),
+                ));
             }
-            Source::Function(name, args) => {
-                if name != "pg_input_error_info" || args.len() != 2 {
-                    return Err(SqlError::new(
-                        "42883",
-                        format!("unsupported table function: {name}"),
-                    ));
-                }
-                let failure = match (text_argument(&args[0])?, text_argument(&args[1])?) {
-                    (Some(input), Some(datatype)) => {
-                        cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).err()
-                    }
-                    _ => None,
-                };
-                let columns = ["message", "detail", "hint", "sql_error_code"]
+            add_qualifier(qualifiers, &name)?;
+            Ok(SourcePlan {
+                columns: ["message", "detail", "hint", "sql_error_code"]
                     .into_iter()
                     .map(|column| Column {
                         qualifier: Some(name.clone()),
                         name: column.into(),
                         ty: Type::Text,
                     })
-                    .collect();
-                let row = match failure {
-                    Some(error) => vec![
-                        Value::Text(error.message),
-                        Value::Null,
-                        Value::Null,
-                        Value::Text(error.code.into()),
-                    ],
-                    None => vec![Value::Null; 4],
-                };
-                (columns, vec![row])
-            }
-        };
-        if rows.len().saturating_mul(source_rows.len()) > MAX_ROWS {
-            return Err(limit("cross join row limit exceeded"));
+                    .collect(),
+                kind: SourceKind::InputErrorInfo(Box::new([
+                    bind_text_argument(&args[0])?,
+                    bind_text_argument(&args[1])?,
+                ])),
+            })
         }
-        if columns.len() + source_columns.len() > 128 {
+        Source::Join(left, right, on) => {
+            let inaccessible = qualifiers.clone();
+            let left = bind_source(*left, catalog, qualifiers, aliases, originals, depth + 1)?;
+            let right = bind_source(*right, catalog, qualifiers, aliases, originals, depth + 1)?;
+            if left.columns.len() + right.columns.len() > 128 {
+                return Err(limit("join column limit exceeded"));
+            }
+            let mut columns = left.columns.clone();
+            columns.extend(right.columns.clone());
+            let on = bind::join_condition(&on, &columns, &inaccessible, aliases)?;
+            Ok(SourcePlan {
+                columns,
+                kind: SourceKind::Join(Box::new(left), Box::new(right), on),
+            })
+        }
+    }
+}
+
+fn join_rows(
+    left: Vec<Vec<Value>>,
+    right: &[Vec<Value>],
+    on: Option<&Bound>,
+) -> Result<Vec<Vec<Value>>> {
+    if left.len().saturating_mul(right.len()) > MAX_ROWS {
+        return Err(limit("cross join row limit exceeded"));
+    }
+    let mut joined = Vec::new();
+    let mut bytes = 0;
+    for left in left {
+        for right in right {
+            let mut row = left.clone();
+            row.extend(right.clone());
+            // Bound candidate work, not only retained matches; restrictive ON cannot bypass the budget.
+            bytes += row.iter().map(Value::bytes).sum::<usize>();
+            if bytes > MAX_BYTES {
+                return Err(limit("cross join memory limit exceeded"));
+            }
+            if let Some(on) = on {
+                if bind::evaluate(on, &row)? != Value::Bool(true) {
+                    continue;
+                }
+            }
+            joined.push(row);
+        }
+    }
+    Ok(joined)
+}
+
+fn source_rows(plan: &SourcePlan<'_>, depth: usize) -> Result<Vec<Vec<Value>>> {
+    if depth > 64 {
+        return Err(limit("join nesting limit exceeded"));
+    }
+    match &plan.kind {
+        SourceKind::Table(rows) => Ok(rows.to_vec()),
+        SourceKind::InputErrorInfo(args) => {
+            let failure = match (text_argument(&args[0])?, text_argument(&args[1])?) {
+                (Some(input), Some(datatype)) => {
+                    cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).err()
+                }
+                _ => None,
+            };
+            let row = match failure {
+                Some(error) => vec![
+                    Value::Text(error.message),
+                    Value::Null,
+                    Value::Null,
+                    Value::Text(error.code.into()),
+                ],
+                None => vec![Value::Null; 4],
+            };
+            Ok(vec![row])
+        }
+        SourceKind::Join(left, right, on) => {
+            let left = source_rows(left, depth + 1)?;
+            let right = source_rows(right, depth + 1)?;
+            join_rows(left, &right, Some(on))
+        }
+    }
+}
+
+fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
+    let mut columns = Vec::new();
+    let mut qualifiers = BTreeSet::new();
+    let mut aliases = BTreeMap::new();
+    let mut originals = BTreeSet::new();
+    let mut plans = Vec::new();
+    for source in select.sources {
+        let plan = bind_source(
+            source,
+            catalog,
+            &mut qualifiers,
+            &mut aliases,
+            &mut originals,
+            0,
+        )?;
+        if columns.len() + plan.columns.len() > 128 {
             return Err(limit("cross join column limit exceeded"));
         }
-        let mut joined = Vec::new();
-        let mut bytes = 0;
-        for left in rows {
-            for right in &source_rows {
-                let mut row = left.clone();
-                row.extend(right.clone());
-                bytes += row.iter().map(Value::bytes).sum::<usize>();
-                if bytes > MAX_BYTES {
-                    return Err(limit("cross join memory limit exceeded"));
-                }
-                joined.push(row);
-            }
-        }
-        rows = joined;
-        columns.extend(source_columns);
+        columns.extend(plan.columns.clone());
+        plans.push(plan);
     }
     let filter = select
         .filter
         .as_ref()
-        .map(|e| bind::bind(e, &columns).and_then(bind::boolean_expr))
+        .map(|e| bind::bind_with_aliases(e, &columns, &aliases).and_then(bind::boolean_expr))
         .transpose()?;
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
@@ -351,7 +452,7 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
                 }
             }
             Item::Expr(expr, alias) => {
-                let mut bound = bind::bind(&expr, &columns)?;
+                let mut bound = bind::bind_with_aliases(&expr, &columns, &aliases)?;
                 if bound.ty == Type::Unknown {
                     bound = bind::coerce(bound, Type::Text)?;
                 }
@@ -368,21 +469,28 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
     let order: Vec<_> = select
         .order
         .iter()
-        .map(|(expr, desc)| Ok((bind::bind(expr, &columns)?, *desc)))
+        .map(|(expr, desc)| Ok((bind::bind_with_aliases(expr, &columns, &aliases)?, *desc)))
         .collect::<Result<_>>()?;
     let mut results = Vec::new();
     let offset = select
         .offset
         .as_ref()
-        .map(|e| bind::pagination(e, &columns, "OFFSET"))
+        .map(|e| bind::pagination_with_aliases(e, &columns, "OFFSET", &aliases))
         .transpose()?;
     let count = select
         .limit
         .as_ref()
-        .map(|e| bind::pagination(e, &columns, "LIMIT"))
+        .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases))
         .transpose()?;
     let offset = page_count(offset.as_ref(), "OFFSET")?.unwrap_or(0);
     let count = page_count(count.as_ref(), "LIMIT")?;
+    let mut rows = Vec::new();
+    if count != Some(0) {
+        rows.push(vec![]);
+        for plan in &plans {
+            rows = join_rows(rows, &source_rows(plan, 0)?, None)?;
+        }
+    }
     let mut bytes = 0;
     for row in rows {
         if count == Some(0) {

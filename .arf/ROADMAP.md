@@ -25,9 +25,11 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [005a-select-pagination](specs/005a-select-pagination.arf) | SELECT LIMIT/OFFSET semantics and boundary checks | 004-durable-storage |
 | [005b-coalesce](specs/005b-coalesce.arf) | Common-type NULL fallbacks with lazy evaluation | 005a-select-pagination |
 | [005c-null-comparison-expressions](specs/005c-null-comparison-expressions.arf) | NULLIF and GREATEST/LEAST with typed comparison semantics | 005b-coalesce |
+| [005d-inner-joins](specs/005d-inner-joins.arf) | Explicit INNER JOIN ON with scoped predicates | 005c-null-comparison-expressions |
 | [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
 | [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
+| [009-compatibility-reporting](specs/009-compatibility-reporting.arf) | Separate raw matches from prerequisite-qualified passes | 000-regression-runner, 005c-null-comparison-expressions |
 
 Slices 005 onward are direction-setting epics. Break them into concrete, bounded
 implementation slices after the first regression pass and transaction work.

@@ -6,6 +6,55 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn joins_are_bounded_and_reject_unsupported_forms() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE join_bound (n int)", &mut catalog).unwrap();
+    let rows = (0..101)
+        .map(|n| format!("({n})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    run(
+        &format!("INSERT INTO join_bound VALUES {rows}"),
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        run(
+            "SELECT a.n FROM join_bound AS a JOIN join_bound AS b ON false LIMIT 1",
+            &mut catalog
+        )
+        .err()
+        .unwrap()
+        .code,
+        "54000"
+    );
+    assert!(
+        run(
+            "SELECT a.n FROM join_bound AS a JOIN join_bound AS b ON false LIMIT 0",
+            &mut catalog
+        )
+        .unwrap()
+        .rows
+        .is_empty()
+    );
+    for sql in [
+        "SELECT * FROM join_bound AS a LEFT JOIN join_bound AS b ON true",
+        "SELECT * FROM join_bound AS a RIGHT JOIN join_bound AS b ON true",
+        "SELECT * FROM join_bound AS a FULL JOIN join_bound AS b ON true",
+        "SELECT * FROM join_bound AS a NATURAL JOIN join_bound AS b",
+        "SELECT * FROM join_bound AS a CROSS JOIN join_bound AS b",
+        "SELECT * FROM join_bound AS a JOIN join_bound AS b USING (n)",
+    ] {
+        assert!(run(sql, &mut catalog).is_err(), "{sql}");
+    }
+    let mut deep = "SELECT * FROM join_bound AS a0".to_string();
+    for n in 1..=65 {
+        deep.push_str(&format!(" JOIN join_bound AS a{n} ON true"));
+    }
+    assert_eq!(run(&deep, &mut catalog).err().unwrap().code, "54000");
+}
+
+#[test]
 fn null_comparison_syntax_and_resource_bounds() {
     let mut catalog = Catalog::default();
     for name in ["NULLIF", "GREATEST", "LEAST"] {

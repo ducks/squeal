@@ -67,6 +67,10 @@ Connect using `.cache/reference/install/bin/psql -X -h 127.0.0.1 -p 55432 -U tes
 Only loopback connections, development trust authentication and simple queries
 are supported. See [wire-session scope](docs/WIRE-PROTOCOL.md).
 
+Full-suite diagnostics use `--profile core-diagnostic`. Reports keep raw output
+matches separate from passes whose prerequisites succeeded; see
+[report fields and bounded invocation](docs/COMPATIBILITY-REPORTING.md).
+
 Completed milestone: **002-first-upstream-pass**, with [recorded clean-revision evidence](evidence/milestones/002-boolean.json).
 **003-transactions** is also complete: [transaction semantics](docs/TRANSACTIONS.md).
 **004-durable-storage** adds [versioned storage and recovery](docs/STORAGE.md).
@@ -76,6 +80,8 @@ PostgreSQL differential checks for count semantics and evaluation order.
 **005b-coalesce** adds [typed NULL fallbacks](docs/COALESCE.md) with lazy evaluation.
 **005c-null-comparison-expressions** adds [NULLIF](docs/NULLIF.md) and
 [GREATEST/LEAST](docs/MINMAX.md), preserving their distinct type and evaluation rules.
+**005d-inner-joins** adds [explicit INNER JOIN ON](docs/JOINS.md), with bounded
+execution and operand-local predicate scope.
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
