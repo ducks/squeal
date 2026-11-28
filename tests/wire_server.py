@@ -168,6 +168,35 @@ class WireTest(unittest.TestCase):
                 expected = struct.pack('!hi', 1, -1 if value is None else len(value)) + (value or b'')
                 self.assertEqual(rows, [] if empty else [expected], query)
 
+    def test_join_schema_and_duplicate_matches(self):
+        sock = self.connect()
+        self.startup(sock)
+        for sql in [
+            'CREATE TABLE wire_join_a (n int)', 'CREATE TABLE wire_join_b (n bigint)',
+            'INSERT INTO wire_join_a VALUES (1), (1), (NULL)',
+            'INSERT INTO wire_join_b VALUES (1), (1), (2)',
+        ]:
+            sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+            result = until_ready(sock)
+            self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+        for predicate, count in [('a.n = b.n', 4), ('false', 0), ('NULL', 0)]:
+            query = f'SELECT a.n, b.n FROM wire_join_a AS a INNER JOIN wire_join_b AS b ON {predicate}'
+            sock.sendall(packet(b'Q', query.encode() + b'\0'))
+            result = until_ready(sock)
+            self.assertEqual(result[0][0], b'T', result)
+            description = result[0][1]
+            self.assertEqual(struct.unpack('!h', description[:2])[0], 2)
+            position = 2
+            for oid in [23, 20]:
+                start = description.index(b'\0', position) + 1
+                self.assertEqual(description[position:start - 1], b'n')
+                self.assertEqual(struct.unpack('!i', description[start + 6:start + 10])[0], oid)
+                position = start + 18
+            rows = [data for tag, data in result if tag == b'D']
+            expected = struct.pack('!hi', 2, 1) + b'1' + struct.pack('!i', 1) + b'1'
+            self.assertEqual(rows, [expected] * count)
+            self.assertIn((b'C', f'SELECT {count}\0'.encode()), result)
+
     def test_fragmented_startup_and_coalesced_queries(self):
         sock = self.connect()
         self.startup(sock, fragmented=True)

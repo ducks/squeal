@@ -27,6 +27,7 @@ pub enum Item {
 pub enum Source {
     Table(String, Option<String>),
     Function(String, Vec<Expr>),
+    Join(Box<Source>, Box<Source>, Expr),
 }
 #[derive(Debug)]
 pub struct Select {
@@ -371,6 +372,37 @@ impl Parser {
         }
         Ok(values)
     }
+    fn source_atom(&mut self) -> Result<Source> {
+        let name = self.identifier()?;
+        if self.eat("(") {
+            Ok(Source::Function(name, self.arguments()?))
+        } else {
+            let alias = if self.eat("as") {
+                Some(self.identifier()?)
+            } else {
+                None
+            };
+            Ok(Source::Table(name, alias))
+        }
+    }
+
+    fn joined_source(&mut self) -> Result<Source> {
+        let mut source = self.source_atom()?;
+        let mut depth = 0;
+        while self.is("join") || self.is("inner") {
+            depth += 1;
+            if depth > 64 {
+                return Err(SqlError::new("54000", "join nesting limit exceeded"));
+            }
+            self.eat("inner");
+            self.expect("join")?;
+            let right = self.source_atom()?;
+            self.expect("on")?;
+            source = Source::Join(Box::new(source), Box::new(right), self.expr(0)?);
+        }
+        Ok(source)
+    }
+
     fn select(&mut self) -> Result<Select> {
         let mut items = Vec::new();
         loop {
@@ -404,17 +436,7 @@ impl Parser {
         let mut sources = Vec::new();
         if self.eat("from") {
             loop {
-                let name = self.identifier()?;
-                if self.eat("(") {
-                    sources.push(Source::Function(name, self.arguments()?));
-                } else {
-                    let alias = if self.eat("as") {
-                        Some(self.identifier()?)
-                    } else {
-                        None
-                    };
-                    sources.push(Source::Table(name, alias));
-                }
+                sources.push(self.joined_source()?);
                 if !self.eat(",") {
                     break;
                 }

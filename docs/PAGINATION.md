@@ -24,9 +24,10 @@ enough qualifying rows for OFFSET plus LIMIT. OFFSET rows still evaluate output
 expressions. Counts are clamped before usize conversion and slicing, avoiding
 overflow for int8-sized offsets/counts.
 
-Source rows and cross joins are still materialized under existing limits before
-pagination. LIMIT cannot bypass the 10,000 intermediate-row or 32 MiB memory
-budgets. This does not yet provide an index scan, streaming executor, bounded
+For nonzero LIMIT, source rows and joins are materialized under existing limits
+before pagination. A small page cannot bypass the 10,000 candidate-row or 32 MiB
+memory budgets. LIMIT 0 binds source metadata but skips runtime source execution.
+This does not yet provide an index scan, streaming executor, bounded
 sort, or a large-table performance claim. Ties require an explicit secondary
 sort key for deterministic paging; no order is promised without ORDER BY.
 

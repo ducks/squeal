@@ -1,0 +1,16 @@
+what = "Implement explicit INNER JOIN ON with scoped predicates"
+why = "Application queries need explicit joins with correct name visibility, NULL behavior and bounded execution."
+how = "Parse left-associative join trees with tighter precedence than comma joins, bind ON against its two operands, then execute bounded nested loops. Validate independent SQL, result metadata, errors and transaction behavior against pinned PostgreSQL."
+backup = "Revert the feature branch if acceptance fails; preserve diagnostic evidence."
+
+[context]
+id = "005d-inner-joins"
+status = "complete"
+evidence = ["docs/JOINS.md", "docs/STATUS.md", "tests/join_cases.py", "tests/wire_server.py", "src/server/sql/tests.rs", "evidence/runs/1795905826464923222-2546585-squeal/report.json"]
+depends_on = ["005c-null-comparison-expressions"]
+branch = "feat/inner-joins"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parse_clause.c", "src/backend/executor/nodeNestloop.c", "src/test/regress/sql/join.sql"]
+acceptance = ["JOIN and INNER JOIN ON preserve duplicate matches, NULL predicate behavior, column order, explicit aliases, sorting and pagination.", "ON cannot access preceding comma sources or later join sources; ambiguous and missing names fail even for empty inputs.", "Empty results retain types; failed joins abort explicit transactions without publishing writes.", "Join depth, candidate work, row and memory limits remain enforced; unsupported outer, natural, cross and USING joins fail explicitly.", "Existing SQL, wire, storage and unchanged boolean tests pass; no whole join.sql pass is claimed."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions, make test-storage and make test-upstream; record exit statuses and evidence."]

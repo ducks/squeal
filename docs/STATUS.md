@@ -1,7 +1,6 @@
 # Implementation status
 
-Updated 2026-11-28. Slice 005c is complete on
-`feat/null-comparison-expressions`.
+Updated 2026-11-28. Slice 005d is complete on `feat/inner-joins`.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -19,6 +18,8 @@ Updated 2026-11-28. Slice 005c is complete on
 - NULLIF preserves equality operand types and evaluates both arguments.
   GREATEST/LEAST choose a common type, evaluate every argument and ignore NULLs.
   Unsupported-operator errors include PostgreSQL's wire hint field.
+- Explicit JOIN and INNER JOIN ON bind predicates against their two operands,
+  preserve duplicate matches and apply bounded nested-loop execution.
 
 The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
 is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
@@ -33,6 +34,23 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Inner-join slice: 214 independent statements and the transaction/header scripts
+match PostgreSQL exactly. Fourteen wire cases include joined type OIDs, duplicate
+rows, empty schemas and command tags. Unit checks cover unsupported join forms,
+depth limits, candidate bounds and LIMIT 0 binding without runtime source work.
+
+```sh
+nix-shell --run 'cargo fmt && make test-sql && make test-wire'
+nix-shell --run 'make test && make lint && make test-transactions && make test-storage && make test-upstream'
+```
+
+Source subtrees remain materialized for nonzero LIMIT; general optimizer-dependent
+error order is not claimed. An empty comma source does not suppress runtime errors
+in another subtree. See [join scope](JOINS.md).
+Both commands exited 0. Eleven Rust tests, six bootstrap tests, seven transaction
+cases and sixteen storage cases passed. The unchanged boolean test passed at
+`evidence/runs/1795905826464923222-2546585-squeal/`.
 
 NULL comparison slice: 168 differential statements, the existing transaction and
 header scripts, and four new transaction/header scripts match PostgreSQL exactly.

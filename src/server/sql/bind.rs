@@ -1,5 +1,6 @@
 use super::parser::{Expr, ExprKind};
 use super::types::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,8 +92,13 @@ pub fn common_type(
     Ok((target, coerced))
 }
 
-pub fn pagination(expr: &Expr, columns: &[Column], clause: &str) -> Result<Bound> {
-    let bound = bind(expr, columns)?;
+pub fn pagination_with_aliases(
+    expr: &Expr,
+    columns: &[Column],
+    clause: &str,
+    aliases: &BTreeMap<String, String>,
+) -> Result<Bound> {
+    let bound = bind_with_aliases(expr, columns, aliases)?;
     if ![Type::Int4, Type::Int8, Type::Unknown].contains(&bound.ty) {
         let name = if bound.ty == Type::Bool {
             "boolean"
@@ -133,7 +139,33 @@ fn variable_position(expr: &Expr) -> Option<usize> {
 }
 
 pub fn bind(expr: &Expr, columns: &[Column]) -> Result<Bound> {
-    bind_depth(expr, columns, 0)
+    bind_depth(expr, columns, 0, None, None)
+}
+pub fn bind_with_aliases(
+    expr: &Expr,
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+) -> Result<Bound> {
+    bind_depth(expr, columns, 0, None, Some(aliases))
+}
+pub fn join_condition(
+    expr: &Expr,
+    columns: &[Column],
+    inaccessible: &BTreeSet<String>,
+    aliases: &BTreeMap<String, String>,
+) -> Result<Bound> {
+    let bound = bind_depth(expr, columns, 0, Some(inaccessible), Some(aliases))?;
+    if ![Type::Bool, Type::Unknown].contains(&bound.ty) {
+        return Err(SqlError::new(
+            "42804",
+            format!(
+                "argument of JOIN/ON must be type boolean, not type {}",
+                bound.ty.display_name()
+            ),
+        )
+        .at(expr.position));
+    }
+    coerce(bound, Type::Bool).map_err(|error| error.at(expr.position))
 }
 fn preserves_label(expr: &Expr) -> bool {
     match &expr.kind {
@@ -146,14 +178,48 @@ fn preserves_label(expr: &Expr) -> bool {
         _ => false,
     }
 }
-fn bind_depth(expr: &Expr, columns: &[Column], depth: usize) -> Result<Bound> {
+fn bind_depth(
+    expr: &Expr,
+    columns: &[Column],
+    depth: usize,
+    inaccessible: Option<&BTreeSet<String>>,
+    aliases: Option<&BTreeMap<String, String>>,
+) -> Result<Bound> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
     }
-    let child = |e: &Expr| bind_depth(e, columns, depth + 1);
+    let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases);
     let (kind, ty, label) = match &expr.kind {
         ExprKind::Literal(value, ty) => (Kind::Literal(value.clone()), *ty, "?column?".into()),
         ExprKind::Column(qualifier, name) => {
+            if let Some(qualifier) = qualifier {
+                if !columns
+                    .iter()
+                    .any(|column| column.qualifier.as_ref() == Some(qualifier))
+                {
+                    let error = if let Some(alias) = aliases.and_then(|names| names.get(qualifier))
+                    {
+                        SqlError::new(
+                            "42P01",
+                            format!(
+                                "invalid reference to FROM-clause entry for table \"{qualifier}\""
+                            ),
+                        )
+                        .hint(format!(
+                            "Perhaps you meant to reference the table alias \"{alias}\"."
+                        ))
+                    } else if inaccessible.is_some_and(|names| names.contains(qualifier)) {
+                        SqlError::new("42P01", format!("invalid reference to FROM-clause entry for table \"{qualifier}\""))
+                            .detail(format!("There is an entry for table \"{qualifier}\", but it cannot be referenced from this part of the query."))
+                    } else {
+                        SqlError::new(
+                            "42P01",
+                            format!("missing FROM-clause entry for table \"{qualifier}\""),
+                        )
+                    };
+                    return Err(error.at(expr.position));
+                }
+            }
             let matches: Vec<_> = columns
                 .iter()
                 .enumerate()

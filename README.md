@@ -76,6 +76,8 @@ PostgreSQL differential checks for count semantics and evaluation order.
 **005b-coalesce** adds [typed NULL fallbacks](docs/COALESCE.md) with lazy evaluation.
 **005c-null-comparison-expressions** adds [NULLIF](docs/NULLIF.md) and
 [GREATEST/LEAST](docs/MINMAX.md), preserving their distinct type and evaluation rules.
+**005d-inner-joins** adds [explicit INNER JOIN ON](docs/JOINS.md), with bounded
+execution and operand-local predicate scope.
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
