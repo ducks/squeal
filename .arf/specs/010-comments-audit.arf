@@ -1,0 +1,15 @@
+what = "Verify the unchanged comments test as an independent compatibility pass"
+why = "The full diagnostic matched comments, but its conservative prerequisite closure has not been discharged."
+how = "Audit the complete pinned file, run unchanged pg_regress against fresh reference and Squeal databases, and prove a modified disposable expectation fails. Add an explicit standalone profile and record original hashes without engine changes."
+backup = "Retain the conservative dependency closure if standalone validation fails."
+
+[context]
+id = "010-comments-audit"
+status = "in_progress"
+depends_on = ["009-compatibility-reporting"]
+branch = "feat/comments-audit"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/comments.sql", "src/test/regress/expected/comments.out", "src/test/regress/parallel_schedule"]
+acceptance = ["The whole unchanged comments test passes in fresh reference and Squeal databases without fixture setup.", "A negative control changes only a disposable expected-output copy and fails without receiving compatibility credit.", "Record source/output/report hashes and narrow interpretation: this validates the upstream psql/server pipeline, not general SQL or full lexer correctness.", "Existing boolean, report qualification, and failure-handling checks remain valid."]
+validation = ["Run make test, make lint, and real reference_runner scenarios for positive and negative boolean/comments profiles.", "Retain clean-revision standalone evidence and update coverage without rewriting the earlier full diagnostic report."]

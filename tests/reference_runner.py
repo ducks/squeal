@@ -77,11 +77,28 @@ class ReferenceRunnerTest(unittest.TestCase):
         self.assertFalse(any(t['qualified_pass'] for t in report['tests']))
 
     def test_squeal_boolean_and_negative_control(self):
+        self.check_squeal_standalone('boolean')
+
+    def test_comments_standalone_reference_and_squeal(self):
+        for negative in [False, True]:
+            with self.subTest(engine='reference', negative=negative):
+                args = ['--profile', 'comments'] + (['--negative-control'] if negative else [])
+                report, directory = self.run_case(*args, success=not negative)
+                self.assertEqual(report['selected'], ['comments'])
+                test = next(t for t in report['tests'] if t['name'] == 'comments')
+                self.assertEqual(test['prerequisite_tests'], [])
+                self.assertEqual(test['qualified_pass'], not negative)
+                self.assertEqual(report['raw_output_matches'], 0 if negative else 1)
+                if negative:
+                    self.assertIn('SQUEAL NEGATIVE CONTROL', (directory / 'regress/regression.diffs').read_text())
+        self.check_squeal_standalone('comments')
+
+    def check_squeal_standalone(self, profile):
         for negative in [False, True]:
             with self.subTest(negative=negative):
                 result = subprocess.run(
                     [str(ROOT / 'target/debug/squeal-regress'), 'run', '--engine', 'squeal',
-                     '--server', str(ROOT / 'target/debug/squeal'), '--profile', 'boolean']
+                     '--server', str(ROOT / 'target/debug/squeal'), '--profile', profile]
                     + (['--negative-control'] if negative else []),
                     cwd=ROOT, capture_output=True, text=True, timeout=120,
                 )
@@ -89,13 +106,20 @@ class ReferenceRunnerTest(unittest.TestCase):
                 line = next(line for line in result.stdout.splitlines() if line.startswith('Run artifacts: '))
                 directory = Path(line.removeprefix('Run artifacts: '))
                 report = json.loads((directory / 'report.json').read_text())
-                test = next(test for test in report['tests'] if test['name'] == 'boolean')
+                self.assertEqual(report['selected'], [profile])
+                test = next(test for test in report['tests'] if test['name'] == profile)
                 self.assertTrue(report['source_verified'])
                 self.assertTrue(report['regression_completed'])
                 self.assertEqual(report['raw_output_matches'], 0 if negative else 1)
                 self.assertEqual(report['squeal_upstream_passes'], 0 if negative else 1)
                 self.assertEqual(test['qualified_pass'], not negative)
                 self.assertEqual(test['unmet_prerequisites'], [])
+                if negative:
+                    self.assertIn('SQUEAL NEGATIVE CONTROL', (directory / 'regress/regression.diffs').read_text())
+                else:
+                    expected = ROOT / '.cache/reference/postgresql-18.7/src/test/regress/expected' / f'{profile}.out'
+                    actual = directory / 'regress/results' / f'{profile}.out'
+                    self.assertEqual(hashlib.sha256(actual.read_bytes()).digest(), hashlib.sha256(expected.read_bytes()).digest())
 
     def test_missing_server(self):
         report, _ = self.run_case('--server', '/nonexistent/squeal-test-server')

@@ -92,7 +92,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile boolean|core|core-diagnostic|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile boolean|comments|core|core-diagnostic|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -126,8 +126,14 @@ fn options() -> Result<Options> {
         "choose --engine reference or --engine squeal explicitly"
     );
     ensure!(
-        ["boolean", "core", "core-diagnostic", "transactions-probe"]
-            .contains(&opt.profile.as_str()),
+        [
+            "boolean",
+            "comments",
+            "core",
+            "core-diagnostic",
+            "transactions-probe"
+        ]
+        .contains(&opt.profile.as_str()),
         "unknown profile"
     );
     ensure!(
@@ -136,8 +142,8 @@ fn options() -> Result<Options> {
     );
     ensure!(!opt.timeout.is_zero(), "timeout must be positive");
     ensure!(
-        !opt.negative || opt.profile == "boolean",
-        "negative control supports only boolean"
+        !opt.negative || ["boolean", "comments"].contains(&opt.profile.as_str()),
+        "negative control supports only standalone boolean/comments profiles"
     );
     ensure!(
         opt.engine != "squeal" || opt.server.is_some(),
@@ -205,10 +211,14 @@ fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
                 tests.push(TestResult {
                     name: name.into(), status: "not_run".into(), raw_status: "not_run".into(),
                     qualified_pass: false, unmet_prerequisites: vec![], score_exclusion_reason: None,
-                    dependency_audit: if name == "boolean" { "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules" } else { "conservative: all prior schedule stages required; minimal standalone prerequisites not established" }.into(),
+                    dependency_audit: match name {
+                        "boolean" => "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules",
+                        "comments" => "standalone: six literal SELECTs with aliases and SQL comments; no fixture tables, functions, or modules",
+                        _ => "conservative: all prior schedule stages required; minimal standalone prerequisites not established",
+                    }.into(),
                     possible_c_dependency: c_module,
                     schedule_stage: stage,
-                    prerequisite_tests: if name == "boolean" { vec![] } else { prior.clone() },
+                    prerequisite_tests: if ["boolean", "comments"].contains(&name) { vec![] } else { prior.clone() },
                     squeal_blockers: blockers,
                 });
             }
@@ -540,9 +550,11 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
     if opt.negative {
         let expected = regress_output.join("expected");
         fs::create_dir(&expected)?;
-        let mut content = fs::read_to_string(source.join("src/test/regress/expected/boolean.out"))?;
+        let filename = format!("{}.out", opt.profile);
+        let mut content =
+            fs::read_to_string(source.join("src/test/regress/expected").join(&filename))?;
         content.push_str("\nSQUEAL NEGATIVE CONTROL: EXPECTED MISMATCH\n");
-        fs::write(expected.join("boolean.out"), content)?;
+        fs::write(expected.join(filename), content)?;
     }
     let mut args = vec![
         format!("--bindir={}", bin.display()),
@@ -577,7 +589,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             if opt.profile == "transactions-probe" {
                 "transactions"
             } else {
-                "boolean"
+                &opt.profile
             }
             .into(),
         );
@@ -641,7 +653,7 @@ fn main() -> Result<()> {
             if opt.profile == "transactions-probe" {
                 "transactions"
             } else {
-                "boolean"
+                &opt.profile
             }
             .into(),
         ]
@@ -692,7 +704,7 @@ fn main() -> Result<()> {
         raw_output_matches: 0,
         regression_completed: false,
         regression_working_directory: None,
-        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" && ["core", "core-diagnostic"].contains(&opt.profile.as_str()) { "Server CLI creates empty postgres and regression catalogs; original schedule attempts fixture setup; per-test eligibility requires successful conservative prerequisite closure" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; boolean is standalone" } else { "pg_regress creates and configures regression database" }.into(),
+        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" && ["core", "core-diagnostic"].contains(&opt.profile.as_str()) { "Server CLI creates empty postgres and regression catalogs; original schedule attempts fixture setup; per-test eligibility requires successful conservative prerequisite closure" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; selected profile has audited standalone prerequisites" } else { "pg_regress creates and configures regression database" }.into(),
         storage_mode: if opt.engine == "squeal" { "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions" } else { "reference PostgreSQL disposable data directory" }.into(),
         server_sha256: None,
     };
