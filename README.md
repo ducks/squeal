@@ -89,6 +89,9 @@ for supported behavior, execution limits and remaining gaps.
 
 ## Scope
 
+Releases follow [Date-Ver](docs/VERSIONING.md), using UTC dates rather than
+semantic versioning. Implementation merges do not automatically cut releases.
+
 Compatibility and correctness are separate obligations. Matching regression
 output does not establish transaction isolation, crash recovery, operational
 safety, extension compatibility, or PostgreSQL data-directory compatibility.
