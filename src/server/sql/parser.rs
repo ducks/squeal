@@ -32,6 +32,7 @@ pub enum Source {
 }
 #[derive(Debug)]
 pub struct Select {
+    pub distinct: bool,
     pub items: Vec<Item>,
     pub sources: Vec<Source>,
     pub filter: Option<Expr>,
@@ -413,6 +414,14 @@ impl Parser {
     }
 
     fn select(&mut self) -> Result<Select> {
+        let distinct = self.eat("distinct");
+        if distinct {
+            if self.eat("on") {
+                return Err(SqlError::new("0A000", "DISTINCT ON is not supported"));
+            }
+        } else {
+            self.eat("all");
+        }
         let mut items = Vec::new();
         loop {
             if self.eat("*") {
@@ -489,6 +498,7 @@ impl Parser {
             }
         }
         Ok(Select {
+            distinct,
             items,
             sources,
             filter,

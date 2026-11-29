@@ -7,6 +7,9 @@ brings current whole-test coverage to 2/235 without changing the engine.
 
 ## Implemented
 
+- [SELECT DISTINCT](DISTINCT.md) removes duplicate projected rows before
+  pagination; explicit SELECT ALL retains duplicates.
+
 - In-memory tables with boolean, int4, int8 and text columns, including NULL.
 - CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
   DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.

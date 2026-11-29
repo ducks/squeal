@@ -48,12 +48,25 @@ pub fn bind(
         }
         _ => {}
     }
-    Ok(Key::Expression(bind::bind_with_aliases(
-        expr, columns, aliases,
-    )?))
+    let bound = bind::bind_with_aliases(expr, columns, aliases)?;
+    Ok(match projections.iter().position(|p| *p == bound) {
+        Some(index) => Key::Output(index),
+        None => Key::Expression(bound),
+    })
 }
 
 impl Key {
+    pub fn require_output(self, position: usize) -> Result<Self> {
+        match self {
+            Self::Output(_) => Ok(self),
+            Self::Expression(_) => Err(SqlError::new(
+                "42P10",
+                "for SELECT DISTINCT, ORDER BY expressions must appear in select list",
+            )
+            .at(position)),
+        }
+    }
+
     pub fn evaluate(&self, row: &[Value], projected: &[Value]) -> Result<Value> {
         match self {
             Self::Output(index) => Ok(projected[*index].clone()),

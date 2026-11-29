@@ -1,0 +1,16 @@
+what = "Implement whole-row SELECT DISTINCT"
+why = "Relational queries need duplicate elimination with correct NULL, sorting and pagination behavior."
+how = "Bind DISTINCT ordering to selected expressions, materialize within existing row and payload limits, deduplicate typed projected rows in place, then order and paginate. Verify real PostgreSQL behavior independently."
+backup = "Revert the feature branch if validation fails; retain failing evidence."
+
+[context]
+id = "005f-select-distinct"
+status = "complete"
+evidence = ["docs/DISTINCT.md", "docs/STATUS.md", "tests/distinct_cases.py", "src/server/sql/tests.rs", "evidence/runs/1795972855352581409-965209-squeal/report.json"]
+depends_on = ["005e-order-by-output"]
+branch = "feat/select-distinct"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/executor/nodeUnique.c", "src/test/regress/sql/select_distinct.sql"]
+acceptance = ["DISTINCT removes duplicate complete projections with NULLs equal for duplicate elimination, preserving typed metadata.", "ORDER BY must refer to selected expressions, aliases or ordinals; invalid names and hidden expressions fail even on empty inputs and LIMIT 0.", "Deduplication precedes pagination and preserves execution bounds; SELECT ALL retains duplicates.", "DISTINCT ON remains explicitly unsupported; no whole upstream select_distinct pass is claimed."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions, make test-storage and make test-upstream; retain commands and outcomes."]

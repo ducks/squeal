@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-29. Slice 005e adds ORDER BY output aliases and positions.
+Updated 2026-11-29. Slice 005f adds whole-row SELECT DISTINCT and explicit ALL.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -35,6 +35,16 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 005f removes duplicate projected rows before sorting and pagination while
+retaining input work and payload bounds. NULLs compare equal during duplicate
+removal; ordering expressions must be selected. See [DISTINCT](DISTINCT.md) for
+the exact command, behavior and exclusions. Validation passed: 17 Rust tests,
+six bootstrap tests, 308 differential statements and comparison scripts, 14 wire
+checks, seven transaction checks, 16 storage checks, formatting and Clippy.
+The unchanged boolean test passed at
+`evidence/runs/1795972855352581409-965209-squeal/` before commit. Upstream fixture
+files and the qualified whole-test score are unchanged.
 
 Slice 005e follows PostgreSQL's output-name and ordinal ORDER BY resolution.
 Bare aliases take precedence over input names, while qualified and compound
