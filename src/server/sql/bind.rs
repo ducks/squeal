@@ -15,11 +15,12 @@ pub struct Bound {
     pub ty: Type,
     pub label: String,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Literal(Value),
     Column(usize),
     Cast(Box<Bound>),
+    UnaryPlus(Box<Bound>),
     Not(Box<Bound>),
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
@@ -27,6 +28,13 @@ pub enum Kind {
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
+}
+
+impl PartialEq for Bound {
+    fn eq(&self, other: &Self) -> bool {
+        // Output labels do not change expression identity during ORDER BY binding.
+        self.ty == other.ty && self.kind == other.kind
+    }
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
@@ -124,9 +132,10 @@ pub fn pagination_with_aliases(
 fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
         ExprKind::Column(..) => Some(expr.position),
-        ExprKind::Cast(inner, _) | ExprKind::Not(inner) | ExprKind::Is(inner, ..) => {
-            variable_position(inner)
-        }
+        ExprKind::Cast(inner, _)
+        | ExprKind::UnaryPlus(inner)
+        | ExprKind::Not(inner)
+        | ExprKind::Is(inner, ..) => variable_position(inner),
         ExprKind::Binary(_, left, right) => {
             variable_position(left).or_else(|| variable_position(right))
         }
@@ -191,6 +200,11 @@ fn bind_depth(
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases);
     let (kind, ty, label) = match &expr.kind {
         ExprKind::Literal(value, ty) => (Kind::Literal(value.clone()), *ty, "?column?".into()),
+        ExprKind::UnaryPlus(inner) => {
+            let bound = child(inner)?;
+            let ty = bound.ty;
+            (Kind::UnaryPlus(Box::new(bound)), ty, "?column?".into())
+        }
         ExprKind::Column(qualifier, name) => {
             if let Some(qualifier) = qualifier {
                 if !columns
@@ -378,6 +392,7 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
         Kind::Literal(value) => value.clone(),
         Kind::Column(index) => row[*index].clone(),
         Kind::Cast(inner) => cast(evaluate(inner, row)?, inner.ty, expr.ty)?,
+        Kind::UnaryPlus(inner) => evaluate(inner, row)?,
         Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row)?,
         Kind::MinMax(greatest, args) => super::minmax::evaluate(*greatest, args, row)?,
         Kind::Coalesce(args) => {

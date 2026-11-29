@@ -27,6 +27,7 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [005b-coalesce](specs/005b-coalesce.arf) | Common-type NULL fallbacks with lazy evaluation | 005a-select-pagination |
 | [005c-null-comparison-expressions](specs/005c-null-comparison-expressions.arf) | NULLIF and GREATEST/LEAST with typed comparison semantics | 005b-coalesce |
 | [005d-inner-joins](specs/005d-inner-joins.arf) | Explicit INNER JOIN ON with scoped predicates | 005c-null-comparison-expressions |
+| [005e-order-by-output](specs/005e-order-by-output.arf) | ORDER BY output aliases and positions | 005d-inner-joins |
 | [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
 | [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |

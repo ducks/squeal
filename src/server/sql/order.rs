@@ -1,0 +1,63 @@
+use super::bind::{self, Bound, Column};
+use super::parser::{Expr, ExprKind};
+use super::types::*;
+use std::collections::BTreeMap;
+
+pub enum Key {
+    Output(usize),
+    Expression(Bound),
+}
+
+pub fn bind(
+    expr: &Expr,
+    projections: &[Bound],
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+) -> Result<Key> {
+    match &expr.kind {
+        ExprKind::Column(None, name) => {
+            let mut matches = projections
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.label == *name);
+            if let Some((index, first)) = matches.next() {
+                if matches.any(|(_, p)| p != first) {
+                    return Err(SqlError::new(
+                        "42702",
+                        format!("ORDER BY \"{name}\" is ambiguous"),
+                    )
+                    .at(expr.position));
+                }
+                return Ok(Key::Output(index));
+            }
+        }
+        ExprKind::Literal(value, ty) => {
+            if let (Value::Integer(n), Type::Int4) = (value, ty) {
+                if *n > 0 && (*n as usize) <= projections.len() {
+                    return Ok(Key::Output(*n as usize - 1));
+                }
+                return Err(SqlError::new(
+                    "42P10",
+                    format!("ORDER BY position {n} is not in select list"),
+                )
+                .at(expr.position));
+            }
+            return Err(
+                SqlError::new("42601", "non-integer constant in ORDER BY").at(expr.position)
+            );
+        }
+        _ => {}
+    }
+    Ok(Key::Expression(bind::bind_with_aliases(
+        expr, columns, aliases,
+    )?))
+}
+
+impl Key {
+    pub fn evaluate(&self, row: &[Value], projected: &[Value]) -> Result<Value> {
+        match self {
+            Self::Output(index) => Ok(projected[*index].clone()),
+            Self::Expression(expr) => bind::evaluate(expr, row),
+        }
+    }
+}

@@ -6,6 +6,25 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn order_output_binding_reports_sqlstates_before_execution() {
+    let mut catalog = Catalog::default();
+    for (sql, code) in [
+        ("SELECT 1 AS x, 2 AS x ORDER BY x LIMIT 0", "42702"),
+        ("SELECT 1 ORDER BY 0 LIMIT 0", "42P10"),
+        ("SELECT 1 ORDER BY '1' LIMIT 0", "42601"),
+    ] {
+        let error = run(sql, &mut catalog).err().unwrap();
+        assert_eq!(error.code, code);
+        assert!(error.position.is_some());
+    }
+    let expressions = (0..129).map(|_| "1").collect::<Vec<_>>().join(",");
+    let error = run(&format!("SELECT {expressions} ORDER BY 129"), &mut catalog)
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "54000");
+}
+
+#[test]
 fn joins_are_bounded_and_reject_unsupported_forms() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE join_bound (n int)", &mut catalog).unwrap();

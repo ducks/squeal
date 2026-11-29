@@ -1,0 +1,16 @@
+what = "Resolve ORDER BY output names and positions"
+why = "Application queries and later DISTINCT support require correct target-list ordering semantics."
+how = "Resolve bare names against output projections before input columns, accept identical repeated expressions, reject ambiguous aliases and invalid ordinals, and reuse evaluated projection values as sort keys. Compare behavior against PostgreSQL SQL92 target-list resolution."
+backup = "Revert the branch if validation fails; preserve differential evidence."
+
+[context]
+id = "005e-order-by-output"
+status = "complete"
+evidence = ["docs/ORDERING.md", "docs/STATUS.md", "tests/order_cases.py", "src/server/sql/tests.rs", "evidence/runs/1795963953330116868-608923-squeal/report.json"]
+depends_on = ["005d-inner-joins"]
+branch = "feat/order-by-output"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/test/regress/sql/select.sql", "src/test/regress/sql/select_distinct.sql"]
+acceptance = ["Bare output names take precedence, qualified and compound expressions retain input-column scope, and wildcards expand before ordinal resolution.", "Ambiguity and invalid constants fail with matching SQLSTATE and diagnostics even on empty inputs and LIMIT 0.", "NULL ordering, DESC, pagination, output metadata and transaction failure behavior match the reference for the supported types.", "No whole-test score increase or DISTINCT support is claimed."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions and make test-upstream; record results."]

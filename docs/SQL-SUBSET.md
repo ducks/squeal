@@ -16,6 +16,8 @@ brings current whole-test coverage to 2/235 without changing the engine.
   see [pagination semantics and limits](PAGINATION.md).
 - Column and table qualification, explicit AS aliases, quoted identifiers,
   escaped string literals, line comments and nested block comments.
+- ORDER BY output aliases and one-based positions, with ambiguity checks;
+  see [ordering scope](ORDERING.md).
 - Boolean literals/input prefixes, casts among the initial scalar types,
   comparisons, AND/OR/NOT, IS TRUE/FALSE/UNKNOWN and IS NULL.
 - Three-valued logic and runtime short-circuiting; WHERE retains only true rows.
