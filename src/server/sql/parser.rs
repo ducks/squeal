@@ -18,6 +18,7 @@ pub enum ExprKind {
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
+    Case(Vec<(Expr, Expr)>, Box<Expr>),
 }
 #[derive(Debug)]
 pub enum Item {
@@ -256,6 +257,28 @@ impl Parser {
                 ExprKind::Literal(Value::Bool(s == "true"), Type::Bool)
             }
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
+            TokenKind::Word(s) if s == "case" => {
+                if !self.is("when") {
+                    return Err(SqlError::new("0A000", "simple CASE is not supported").at(position));
+                }
+                let mut branches = Vec::new();
+                while self.eat("when") {
+                    let condition = self.expr(0)?;
+                    self.expect("then")?;
+                    let result = self.expr(0)?;
+                    branches.push((condition, result));
+                }
+                let fallback = if self.eat("else") {
+                    self.expr(0)?
+                } else {
+                    Expr {
+                        kind: ExprKind::Literal(Value::Null, Type::Unknown),
+                        position,
+                    }
+                };
+                self.expect("end")?;
+                ExprKind::Case(branches, Box::new(fallback))
+            }
             TokenKind::Word(s) if s == "coalesce" && self.is("(") => {
                 self.expect("(")?;
                 if self.is(")") {

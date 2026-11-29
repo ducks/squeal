@@ -1,4 +1,5 @@
 mod bind;
+mod case;
 mod engine;
 mod minmax;
 mod nullif;

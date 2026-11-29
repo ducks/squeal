@@ -7,6 +7,9 @@ brings current whole-test coverage to 2/235 without changing the engine.
 
 ## Implemented
 
+- [Searched CASE](CASE.md) selects a typed result from ordered predicates,
+  with lazy runtime branches and optional ELSE.
+
 - [SELECT DISTINCT](DISTINCT.md) removes duplicate projected rows before
   pagination; explicit SELECT ALL retains duplicates.
 

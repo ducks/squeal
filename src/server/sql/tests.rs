@@ -6,6 +6,30 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn searched_case_rejects_excessive_depth_and_binds_unreachable_branches() {
+    let mut catalog = Catalog::default();
+    let query = format!(
+        "SELECT {}1{}",
+        "CASE WHEN true THEN ".repeat(65),
+        " END".repeat(65)
+    );
+    assert_eq!(run(&query, &mut catalog).err().unwrap().code, "54000");
+    for (query, code) in [
+        (
+            "SELECT CASE WHEN true THEN 1 ELSE missing END LIMIT 0",
+            "42703",
+        ),
+        ("SELECT CASE WHEN 1 THEN 1 END LIMIT 0", "42804"),
+        ("SELECT CASE 1 WHEN 1 THEN 2 END", "0A000"),
+    ] {
+        assert_eq!(run(query, &mut catalog).err().unwrap().code, code);
+    }
+    let output = run("SELECT CASE WHEN false THEN 1::bigint END", &mut catalog).unwrap();
+    assert_eq!(output.columns[0].ty.oid(), 20);
+    assert_eq!(output.rows, vec![vec![Value::Null]]);
+}
+
+#[test]
 fn distinct_preserves_limits_and_deduplicates_before_pagination() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE duplicates (n int)", &mut catalog).unwrap();
