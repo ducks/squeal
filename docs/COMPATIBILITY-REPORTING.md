@@ -17,7 +17,7 @@ Each test records:
 Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
-Boolean keeps its separately audited standalone exception. All other tests retain
+Boolean and comments have separately audited standalone exceptions. Other tests retain
 the conservative closure of all earlier schedule stages; no new minimal closures
 are inferred from an output match.
 

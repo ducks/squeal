@@ -1,0 +1,133 @@
+{
+  "milestone": "010-comments-audit",
+  "scope": "Whole unchanged upstream client/server pipeline test; psql processes comments. Not general server lexer coverage.",
+  "validation_command": "nix-shell --run 'cargo fmt && make test && make lint && make test-reference'",
+  "validation": "Exit 0: 15 Rust tests, 6 bootstrap tests, 14 real reference-runner scenarios including reference/Squeal comments negative controls, formatting and Clippy.",
+  "clean_evidence_command": "nix-shell --run 'target/debug/squeal-regress run --engine reference --profile comments && target/debug/squeal-regress run --engine squeal --server target/debug/squeal --profile comments && (ulimit -f 262144; ulimit -v 2097152; timeout --kill-after=10s 600s target/debug/squeal-regress run --engine squeal --server target/debug/squeal --profile core-diagnostic --timeout-secs 120)'",
+  "runs": [
+    {
+      "engine": "reference",
+      "engine_revision": "52b8c63722e41d9d29c33a551bd82e0eb566cc80",
+      "dirty": false,
+      "profile": "comments",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+      "regression_completed": true,
+      "success": true,
+      "error": null,
+      "elapsed_ms": 7890,
+      "squeal_upstream_passes": 0,
+      "raw_output_matches": 1,
+      "database_provisioning": "pg_regress creates and configures regression database",
+      "report": "evidence/runs/1795913296075685770-2804999-reference/report.json",
+      "report_sha256": "087f740840f6a92fb6270c7dfcc5c4ea99b685d1c6b433a0ed50a539c358f7e7",
+      "selected_count": 1,
+      "status_counts": {
+        "not_run": 234,
+        "passed": 1
+      },
+      "qualified_tests": [
+        "comments"
+      ],
+      "output_hashes": {
+        "comments": {
+          "sql_sha256": "721fe9f78605294b1d633dda7e968146c35b08744cff8dd7ce91a5ac511179b9",
+          "expected_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56",
+          "actual_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56"
+        }
+      }
+    },
+    {
+      "engine": "squeal",
+      "engine_revision": "52b8c63722e41d9d29c33a551bd82e0eb566cc80",
+      "dirty": false,
+      "profile": "comments",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "f9992791f17b563ff7adfb75a3aee498e724eb0eebe7468977068170871ec861",
+      "regression_completed": true,
+      "success": true,
+      "error": null,
+      "elapsed_ms": 7682,
+      "squeal_upstream_passes": 1,
+      "raw_output_matches": 1,
+      "database_provisioning": "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; selected profile has audited standalone prerequisites",
+      "report": "evidence/runs/1795913304090873018-2805344-squeal/report.json",
+      "report_sha256": "ea94a0e88f58236f30a7b105d2d8a83ff96b27fb89b7f8a32e6535de828b0265",
+      "selected_count": 1,
+      "status_counts": {
+        "not_run": 234,
+        "passed": 1
+      },
+      "qualified_tests": [
+        "comments"
+      ],
+      "output_hashes": {
+        "comments": {
+          "sql_sha256": "721fe9f78605294b1d633dda7e968146c35b08744cff8dd7ce91a5ac511179b9",
+          "expected_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56",
+          "actual_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56"
+        }
+      }
+    },
+    {
+      "engine": "squeal",
+      "engine_revision": "52b8c63722e41d9d29c33a551bd82e0eb566cc80",
+      "dirty": false,
+      "profile": "core-diagnostic",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "f9992791f17b563ff7adfb75a3aee498e724eb0eebe7468977068170871ec861",
+      "regression_completed": true,
+      "success": false,
+      "error": "pg_regress failed (exit status: 1); inspect retained regression.diffs",
+      "elapsed_ms": 11789,
+      "squeal_upstream_passes": 2,
+      "raw_output_matches": 2,
+      "database_provisioning": "Server CLI creates empty postgres and regression catalogs; original schedule attempts fixture setup; per-test eligibility requires successful conservative prerequisite closure",
+      "report": "evidence/runs/1795913311897001746-2805652-squeal/report.json",
+      "report_sha256": "05d5c2018f8f8df88724a4b5ac635205919618feade2441dc20e776856c96905",
+      "selected_count": 235,
+      "status_counts": {
+        "failed": 1,
+        "passed": 2,
+        "blocked": 232
+      },
+      "qualified_tests": [
+        "boolean",
+        "comments"
+      ],
+      "output_hashes": {
+        "boolean": {
+          "sql_sha256": "d87b3e67963421c4a3867c6dbdda83ad209a412515a6a0e304b60b38aff59a9b",
+          "expected_sha256": "d26265fe1695de91e102b575dd88806078568f2c42b39fc9bd2defb472250307",
+          "actual_sha256": "d26265fe1695de91e102b575dd88806078568f2c42b39fc9bd2defb472250307"
+        },
+        "comments": {
+          "sql_sha256": "721fe9f78605294b1d633dda7e968146c35b08744cff8dd7ce91a5ac511179b9",
+          "expected_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56",
+          "actual_sha256": "1188a7df8cf8291482b54fa9e5c53851128cdb901eb4b82fc2b37033077e0c56"
+        }
+      }
+    }
+  ]
+}
