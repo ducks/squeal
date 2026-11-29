@@ -3,7 +3,7 @@
 Target: PostgreSQL 18.7, `src/test/regress/parallel_schedule` from the pinned archive.
 
 The runner records each test's schedule stage and conservative prerequisite list.
-Except for the independently verified boolean test, prerequisites include every
+Except for the independently verified boolean and comments tests, prerequisites include every
 previous stage. This preserves all upstream ordering constraints without claiming
 that those are minimal dependencies. Tests within a stage may execute together.
 
@@ -22,12 +22,16 @@ other tests may inherit them through setup, so a missing direct flag is not proo
 of C independence. The complete reference schedule passed 235/235 unchanged on
 2026-11-26, including setup and final tablespace cleanup.
 
-`boolean` is the sole standalone profile. It creates and drops BOOLTBL1-4 and uses
+`boolean` is an audited standalone profile. It creates and drops BOOLTBL1-4 and uses
 built-in types/operators. It passed unchanged in a fresh database without
 `test_setup`, imported fixtures, external provisioned tables, or C modules.
 
-The boolean test now passes against Squeal; the other 234 tests have no recorded
-Squeal compatibility pass. Direct C-module,
+`comments` is also standalone: six literal SELECTs need no external fixtures.
+Fresh reference and Squeal runs passed, with negative controls rejecting modified
+expectations. See [the audit](COMMENTS-AUDIT.md) for the client/server scope.
+
+Both tests now pass against Squeal; the other 233 tests have no recorded
+qualified Squeal compatibility pass. Direct C-module,
 collation, XML and logical-replication requirements receive additional labels.
 These labels document known blockers, not an exhaustive feature taxonomy. No test
 is removed from the 235-test denominator. Engine support and minimal prerequisites

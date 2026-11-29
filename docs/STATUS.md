@@ -1,11 +1,11 @@
 # Implementation status
 
-Updated 2026-11-28. Slices 005d (inner joins) and 009 (compatibility reporting)
-are merged. The first complete Squeal core diagnostic has finished.
+Updated 2026-11-28. Slice 010 audits comments as a standalone upstream pass.
+Fresh reference and Squeal runs and the complete core diagnostic have finished.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **1/235 unchanged upstream tests passed**, the complete boolean file.
+- Squeal: **2/235 unchanged upstream tests passed**, the complete boolean and comments files.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
@@ -36,6 +36,21 @@ disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
 
+The [comments audit](COMMENTS-AUDIT.md) establishes an additional standalone
+pass at clean revision `52b8c63`, using fresh reference and Squeal databases.
+Both engines reject the negative control. All 14 reference-runner scenarios,
+15 Rust tests, six bootstrap tests and lint pass.
+[Hashed evidence](../evidence/milestones/010-comments.json) records the exact
+commands, report hashes, original SQL hashes and matching output hashes.
+
+The new full diagnostic completed all 235 results in 11.789 seconds: two raw
+matches and qualified passes (boolean, comments), one independent failure
+(test_setup), and 232 prerequisite-blocked results. It exited 1 for mismatches
+without timeout or crash. This is client/server pipeline coverage, not proof
+of general comment lexing or broader SQL compatibility.
+
+### Historical first full diagnostic
+
 The full unchanged 235-test schedule completed at clean engine revision
 `626e7a992d480a3411d6ae22b14ac44680d94192` in 21.331 seconds. Source and tool
 verification passed; pg_regress returned 1 for mismatches. There was no timeout
@@ -52,10 +67,9 @@ or server crash. Evidence is retained at
 | Independent failures | 1 |
 | Blocked by conservative prerequisites | 233 |
 
-Boolean qualifies. Comments also matches byte-for-byte, but remains blocked by
-its recorded 40 earlier prerequisites. Its six literal SELECTs and comments look
-standalone on inspection; verify the complete unchanged file in fresh reference
-and Squeal databases before replacing that conservative dependency closure.
+In this historical report, boolean qualified and comments matched byte-for-byte
+but remained blocked by 40 conservative prerequisites. Slice 010 subsequently
+verified its independence; the historical report retains its original score.
 This diagnostic is not a claim of 233 independent SQL failures.
 
 test_setup is the independent failure. Its retained output directly shows missing
@@ -214,9 +228,9 @@ limits, independent sessions and SQL error recovery.
 
 See [SQL subset](SQL-SUBSET.md), [wire scope](WIRE-PROTOCOL.md),
 [transaction scope](TRANSACTIONS.md), [storage scope](STORAGE.md) and
-[dependency audit](DEPENDENCIES.md). The other 234 tests remain unattempted against
-Squeal in scored runs. The transactions file has only the failed diagnostic
-attempt above. Conservative prerequisites preserve earlier schedule stages; minimal
+[dependency audit](DEPENDENCIES.md). The other 233 tests have no qualified Squeal pass. All 235 were attempted in
+the full diagnostic, where failed prerequisites prevent independent conclusions
+about most mismatches. Conservative prerequisites preserve earlier schedule stages; minimal
 standalone prerequisites for those tests are not claimed. PostgreSQL C-module
 compatibility is unsupported.
 

@@ -2,7 +2,8 @@
 
 Squeal now executes the complete unchanged PostgreSQL 18.7 `boolean.sql` test.
 The first pass is one test out of the 235-test pinned core schedule. It is not
-full PostgreSQL compatibility.
+full PostgreSQL compatibility. The subsequent [comments audit](COMMENTS-AUDIT.md)
+brings current whole-test coverage to 2/235 without changing the engine.
 
 ## Implemented
 

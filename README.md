@@ -5,8 +5,8 @@ A relational database in Rust. Going the whole hog.
 Squeal will be an independent engine targeting PostgreSQL behavior. PostgreSQL
 is the reference implementation and test source, not the execution backend.
 
-**Current state: Squeal passes the complete unchanged upstream `boolean` test,
-1 of 235 scheduled tests. Tables, inserts, filters, cross joins and boolean/NULL
+**Current state: Squeal passes the complete unchanged upstream `boolean` and `comments`
+tests, 2 of 235 scheduled tests. Tables, inserts, filters, cross joins and boolean/NULL
 expressions and serialized transactions work. With `--data-dir`, committed rows
 and schema survive process crashes using synced WAL and checkpoints. The separate reference
 PostgreSQL server passes all 235 tests.**

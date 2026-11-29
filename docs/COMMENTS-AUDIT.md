@@ -45,7 +45,12 @@ nix-shell --run 'cargo fmt && make test && make lint && make test-reference'
 The reference-runner suite includes fresh reference and Squeal positive/negative
 comments runs, the existing boolean profiles, tampered-fixture rejection, invalid
 pins, startup failures, timeouts, server crash and signal cleanup. Clean-revision
-reports and output hashes are recorded separately when validation completes.
+reports and source/output hashes are retained in
+[evidence/milestones/010-comments.json](../evidence/milestones/010-comments.json).
+All three reports identify clean implementation revision `52b8c63`. Fresh
+reference and Squeal comments runs passed. The full diagnostic completed all
+235 results in 11.789 seconds: two qualified passes, one independent failure and
+232 blocked results. Its normal mismatch exit was 1. Historical reports are unchanged.
 
 The validation command exited 0: 15 Rust tests, six bootstrap tests, all 14 real
 reference-runner scenarios, formatting and Clippy passed. Both engines matched
