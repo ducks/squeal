@@ -1,5 +1,25 @@
 # Discourse demo: first dependency audit
 
+## Accepted next milestone
+
+Actual Discourse serving anonymous category, topic and post pages from a small
+synthetic dataset is the next application milestone. Visitor read-only mode does
+not eliminate internal writes. Those writes must execute correctly, not be ignored.
+First qualify the real Ruby pg driver and ActiveRecord; next capture and replay
+the application's reference workload; finally boot and exercise Discourse against
+Squeal. Keep schema adaptations and disabled optional features explicit. Do not
+replace the app with a custom reader to claim this milestone.
+
+The source audit below is historical. COALESCE, DISTINCT, pagination and inner
+joins have since been implemented for the documented subset, but no application
+boot/request compatibility follows from those features alone.
+
+## Original source inspection
+
+Current follow-up audits: [client protocol](CLIENT-COMPATIBILITY-AUDIT.md) and
+[workload capture](DISCOURSE-WORKLOAD-AUDIT.md). Neither audit establishes a
+successful ActiveRecord or Discourse boot against Squeal.
+
 This is a static source audit, not a measured completion estimate. No Discourse
 server was changed or launched. Inspected local checkout:
 `~/discourse/discourse`, revision `089c685aaea75328943b822f900ce374cca694b5`.

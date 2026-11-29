@@ -1,0 +1,108 @@
+# Real ruby-pg operations. No SQL substitution for parameterized calls.
+require 'json'
+require 'pg'
+
+report = {
+  ruby_version: RUBY_VERSION,
+  pg_version: PG::VERSION,
+  libpq_version: PG.library_version,
+  probes: []
+}
+port = Integer(ARGV.fetch(0))
+raise 'invalid loopback port' unless (1..65_535).cover?(port)
+
+def connect(port)
+  PG.connect(host: '127.0.0.1', port: port, user: 'tester', dbname: 'postgres',
+             connect_timeout: 3, sslmode: 'disable', gssencmode: 'disable')
+end
+
+def rows(connection, query)
+  connection.exec(query) do |result|
+    { fields: result.fields, types: result.nfields.times.map { |n| result.ftype(n) },
+      values: result.values, command: result.cmd_status }
+  end
+end
+
+def check_error(connection, query, code)
+  begin
+    connection.exec(query).clear
+  rescue PG::Error => error
+    actual = error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE)
+    raise "expected SQLSTATE #{code}, got #{actual.inspect}" unless actual == code
+    return actual
+  end
+  raise "query unexpectedly succeeded: #{query}"
+end
+
+connection = nil
+begin
+  connection = connect(port)
+  report[:server_version] = connection.server_version
+  connection.exec('CREATE TABLE ruby_probe (n int, label text, enabled bool)').clear
+  connection.exec("INSERT INTO ruby_probe VALUES (2, 'two', true), (1, NULL, false)").clear
+  selected = rows(connection, 'SELECT n, label, enabled FROM ruby_probe ORDER BY n')
+  expected = { fields: %w[n label enabled], types: [23, 25, 16],
+               values: [['1', nil, 'f'], ['2', 'two', 't']], command: 'SELECT 2' }
+  raise "simple result mismatch: #{selected.inspect}" unless selected == expected
+  raise 'UTF-8 result mismatch' unless rows(connection, "SELECT 'café 東京'::text")[:values] == [['café 東京']]
+  report[:probes] << { name: 'simple_query_typed_null_rows', status: 'passed', result: selected }
+
+  connection.exec('BEGIN').clear
+  connection.exec("INSERT INTO ruby_probe VALUES (3, 'rollback', true)").clear
+  raise 'not in transaction' unless connection.transaction_status == PG::PQTRANS_INTRANS
+  connection.exec('ROLLBACK').clear
+  raise 'rollback changed rows' unless rows(connection, 'SELECT n, label, enabled FROM ruby_probe ORDER BY n') == expected
+  connection.exec('BEGIN').clear
+  connection.exec("INSERT INTO ruby_probe VALUES (4, 'commit', true)").clear
+  connection.exec('COMMIT').clear
+  raise 'commit missing row' unless rows(connection, 'SELECT n FROM ruby_probe WHERE n = 4')[:values] == [['4']]
+  report[:probes] << { name: 'commit_and_rollback', status: 'passed' }
+
+  connection.exec('BEGIN').clear
+  connection.exec("INSERT INTO ruby_probe VALUES (5, 'aborted', true)").clear
+  check_error(connection, 'SELECT absent FROM ruby_probe', '42703')
+  raise 'missing failed transaction state' unless connection.transaction_status == PG::PQTRANS_INERROR
+  check_error(connection, 'SELECT 1', '25P02')
+  connection.exec('ROLLBACK').clear
+  raise 'failed transaction leaked row' unless rows(connection, 'SELECT n FROM ruby_probe WHERE n = 5')[:values].empty?
+  check_error(connection, 'SELECT absent FROM ruby_probe', '42703')
+  raise 'simple-query recovery failed' unless rows(connection, 'SELECT 1')[:values] == [['1']]
+  connection.exec('DROP TABLE ruby_probe').clear
+  report[:probes] << { name: 'sql_error_and_transaction_recovery', status: 'passed' }
+
+  begin
+    connection.exec_params('SELECT $1::int AS n, $2::text AS label', [7, nil]) do |result|
+      raise 'parameter result mismatch' unless result.values == [['7', nil]] && result.fields == %w[n label] &&
+                                                 result.ftype(0) == 23 && result.ftype(1) == 25
+    end
+    report[:probes] << { name: 'extended_exec_params', status: 'passed' }
+  rescue PG::Error => error
+    code = error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE)
+    message = error.result&.error_field(PG::Result::PG_DIAG_MESSAGE_PRIMARY)
+    severity = error.result&.error_field(PG::Result::PG_DIAG_SEVERITY_NONLOCALIZED)
+    structured_rejection = code == '0A000' && message == 'only simple-query protocol is supported' && severity == 'FATAL'
+    # libpq may discard the PGresult after the server closes this connection.
+    # Preserve that observation rather than inventing a SQLSTATE from text.
+    connection_rejection = error.is_a?(PG::ConnectionBad) && error.result.nil? &&
+                           error.message.lines.any? do |line|
+                             ['FATAL:  only simple-query protocol is supported',
+                              'PQconsumeInput() FATAL:  only simple-query protocol is supported'].include?(line.strip)
+                           end
+    raise unless structured_rejection || connection_rejection
+    report[:probes] << { name: 'extended_exec_params', status: 'unsupported', sqlstate: code,
+                        message: message || error.message, severity: severity,
+                        error_class: error.class.name, connection_recovery: 'requires_reconnect' }
+  end
+  connection.finish unless connection.finished?
+  connection = connect(port)
+  raise 'server unavailable after extended probe' unless rows(connection, 'SELECT 1')[:values] == [['1']]
+  report[:probes] << { name: 'fresh_connection_after_extended_probe', status: 'passed' }
+  report[:qualified] = report[:probes].all? { |probe| probe[:status] == 'passed' }
+rescue StandardError => error
+  report[:error] = { class: error.class.name, message: error.message }
+  report[:qualified] = false
+ensure
+  connection.finish if connection && !connection.finished?
+  puts JSON.pretty_generate(report)
+end
+exit(report.key?(:error) ? 2 : 0)

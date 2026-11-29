@@ -1,0 +1,16 @@
+what = "Measure real Ruby pg simple-query behavior and extended-protocol gaps"
+why = "Discourse uses Ruby pg, and psql-only evidence does not establish driver compatibility."
+how = "Run the actual pg gem against fresh reference PostgreSQL and Squeal processes, recording simple queries, transactions, metadata, recovery and extended-query probes. Keep diagnostic execution separate from a passing extended-client gate."
+backup = "Record failures and keep the client gate incomplete; do not alter client traffic or silently fall back to simple queries."
+
+[context]
+id = "007a-ruby-client-baseline"
+status = "complete"
+evidence = ["docs/RUBY-CLIENT.md", "docs/CLIENT-COMPATIBILITY-AUDIT.md", "tests/ruby_client_probe.rb", "tests/ruby_client_probe.py", "evidence/runs/1795983174954940028-1528347-ruby-client/report.json", "evidence/runs/1795983182167265087-1529282-ruby-client/report.json"]
+depends_on = ["005g-searched-case"]
+branch = "feat/discourse-demo-gates"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/interfaces/libpq/fe-exec.c", "src/backend/tcop/postgres.c", "src/backend/access/transam/xact.c"]
+acceptance = ["A real Ruby pg driver compares simple-query results, transaction states and error recovery with the pinned reference server.", "Extended-query probes record unsupported behavior explicitly; normal qualification fails until required operations work.", "Reports record client versions and engine revisions; subprocesses and disposable servers have bounded lifetimes and cleanup.", "Document measured results separately from source audits and unmeasured ActiveRecord/Discourse behavior."]
+validation = ["Run the isolated Ruby client diagnostic against both engines, verify normal qualification rejects the extended gap, and run make test and make lint."]
