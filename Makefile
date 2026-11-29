@@ -1,4 +1,4 @@
-.PHONY: check test lint fetch-upstream build-reference test-reference test-wire test-sql test-upstream test-transactions test-storage bench-storage install-hooks release
+.PHONY: check test lint fetch-upstream build-reference test-reference test-wire test-ruby-client diagnose-ruby-client test-sql test-upstream test-transactions test-storage bench-storage install-hooks release
 
 check:
 	python3 scripts/check-specs.py
@@ -16,6 +16,14 @@ test-reference:
 test-wire:
 	cargo build --bin squeal
 	python3 tests/wire_server.py
+
+test-ruby-client:
+	cargo build --bin squeal
+	python3 tests/ruby_client_probe.py
+
+diagnose-ruby-client:
+	cargo build --bin squeal
+	python3 tests/ruby_client_probe.py --diagnostic
 
 test-sql:
 	cargo build --bin squeal

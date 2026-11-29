@@ -31,10 +31,12 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [005f-select-distinct](specs/005f-select-distinct.arf) | Whole-row DISTINCT with bounded execution | 005e-order-by-output |
 | [005g-searched-case](specs/005g-searched-case.arf) | Typed searched CASE with lazy execution | 005f-select-distinct |
 | [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
-| [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
+| [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005g-searched-case |
+| [007a-ruby-client-baseline](specs/007a-ruby-client-baseline.arf) | Measure real pg driver behavior and protocol gaps | 005g-searched-case |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
 | [009-compatibility-reporting](specs/009-compatibility-reporting.arf) | Separate raw matches from prerequisite-qualified passes | 000-regression-runner, 005c-null-comparison-expressions |
 | [010-comments-audit](specs/010-comments-audit.arf) | Verify standalone comments compatibility in fresh databases | 009-compatibility-reporting |
+| [011-discourse-read-only](specs/011-discourse-read-only.arf) | Actual Discourse with a small read-only visitor workload | 007-client-protocol |
 
 Slices 005 onward are direction-setting epics. Break them into concrete, bounded
 implementation slices after the first regression pass and transaction work.

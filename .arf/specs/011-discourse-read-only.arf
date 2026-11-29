@@ -1,0 +1,14 @@
+what = "Run a small read-only Discourse instance on Squeal"
+why = "The next visible application milestone is real Discourse serving categories, topics and posts from the independent engine."
+how = "First qualify Ruby pg and ActiveRecord behavior, then capture a reproducible boot/request workload against reference PostgreSQL with a synthetic snapshot. Implement measured protocol, SQL and catalog gaps with real semantics before booting Discourse against Squeal."
+backup = "Keep the milestone incomplete and retain failing workloads; do not substitute a custom reader or fabricated catalogs."
+
+[context]
+id = "011-discourse-read-only"
+status = "planned"
+depends_on = ["007-client-protocol"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/interfaces/libpq/", "src/backend/tcop/postgres.c"]
+acceptance = ["Real Ruby pg and ActiveRecord connect, bind parameters, transact and recover from errors.", "A versioned synthetic snapshot and captured application workload reproduce boot plus anonymous category, topic and post reads.", "Actual Discourse serves those pages against Squeal; visitor read-only mode does not exempt internal writes from correct semantics.", "No ignored SQL, fixture-specific behavior, fake catalogs or custom-reader substitution; protocol, storage and deployment limits remain explicit."]
+validation = ["Compare the captured SQL/protocol workload with reference PostgreSQL, then validate real HTTP requests and restart recovery on the same dataset."]

@@ -75,6 +75,15 @@ that milestone. There is no promised pass count before the audit.
 
 ## Scope after the first milestone
 
+The next application milestone is actual Discourse serving anonymous categories,
+topics and posts from a small synthetic dataset, with visitors in read-only mode.
+Qualify real Ruby pg and ActiveRecord first, then capture and replay boot/request
+traffic against the reference engine before implementing measured gaps. Internal
+application writes still require correct semantics. A custom reader, fabricated
+catalogs, ignored statements or fixture-dependent execution cannot satisfy this
+milestone. See slice 011 and docs/DISCOURSE-DEMO.md. Broad PostgreSQL parity is
+not a prerequisite, and the demo is not a reason to weaken correctness or bounds.
+
 Expand types, DDL/DML, joins, subqueries, aggregates, catalogs, extended protocol,
 COPY, indexes, constraints, privileges and concurrency incrementally. Use actual
 upstream failures to set priorities. Preserve stable SQLSTATEs and diagnostic

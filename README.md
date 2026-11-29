@@ -90,6 +90,10 @@ for supported behavior, execution limits and remaining gaps.
 
 ## Scope
 
+The next application milestone is a small **read-only Discourse instance**,
+preceded by real Ruby/ActiveRecord client checks and a reproducible application
+workload. See [demo gates](docs/DISCOURSE-DEMO.md). This is not operational yet.
+
 Releases follow [Date-Ver](docs/VERSIONING.md), using UTC dates rather than
 semantic versioning. Implementation merges do not automatically cut releases.
 

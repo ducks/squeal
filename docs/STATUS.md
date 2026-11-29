@@ -1,6 +1,7 @@
 # Implementation status
 
-Updated 2026-11-29. Slice 005g adds searched CASE conditional expressions.
+Updated 2026-11-29. Read-only Discourse is the next application milestone;
+slice 007a measures real Ruby pg client behavior and protocol gaps.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -35,6 +36,23 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+The [client audit](CLIENT-COMPATIBILITY-AUDIT.md) and
+[Discourse workload audit](DISCOURSE-WORKLOAD-AUDIT.md) separate source findings
+from actual application execution. No Discourse or ActiveRecord boot against
+Squeal is claimed. The [Ruby client probe](RUBY-CLIENT.md) measures simple-query
+behavior with the actual pg gem and explicitly fails extended-query qualification
+until parameterized protocol operations work. None of this increments the
+unchanged-upstream score. Next implementation needs typed parameters and a
+nonexecuting prepare/describe interface, then proper extended-cycle transactions.
+
+Slice 007a's real Ruby pg baseline is measured: simple query results and metadata,
+UTF8, transactions and SQL-error recovery matched reference PostgreSQL. Squeal
+exec_params was rejected fatally; normal qualification correctly exited 1.
+Diagnostic and qualification reports are linked in RUBY-CLIENT.md. The baseline
+measurement is complete, but the client gate remains unqualified. All 18 Rust
+tests, six bootstrap tests, formatting and Clippy passed. No engine behavior was
+changed in this audit/probe slice.
 
 Slice 005g adds typed searched CASE, binding all branches and evaluating only
 through the first true predicate at runtime. ELSE-first type selection, output

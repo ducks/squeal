@@ -5,8 +5,9 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 
 [context]
 id = "007-client-protocol"
-status = "planned"
-depends_on = ["005-sql-and-catalogs"]
+status = "in_progress"
+children = ["007a-ruby-client-baseline"]
+depends_on = ["005g-searched-case"]
 branch = "feat/client-protocol"
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
