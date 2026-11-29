@@ -82,6 +82,7 @@ PostgreSQL differential checks for count semantics and evaluation order.
 [GREATEST/LEAST](docs/MINMAX.md), preserving their distinct type and evaluation rules.
 **005d-inner-joins** adds [explicit INNER JOIN ON](docs/JOINS.md), with bounded
 execution and operand-local predicate scope.
+**005e-order-by-output** adds [ordering by output names and positions](docs/ORDERING.md).
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 

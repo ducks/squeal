@@ -10,6 +10,7 @@ pub enum ExprKind {
     Literal(Value, Type),
     Column(Option<String>, String),
     Cast(Box<Expr>, Type),
+    UnaryPlus(Box<Expr>),
     Not(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     Is(Box<Expr>, Option<bool>, bool, bool),
@@ -234,7 +235,15 @@ impl Parser {
                 };
                 let number = format!("{s}{number}");
                 self.cursor += 1;
-                Self::integer(&number)?
+                let literal = Self::integer(&number)?;
+                if s == "+" {
+                    ExprKind::UnaryPlus(Box::new(Expr {
+                        kind: literal,
+                        position,
+                    }))
+                } else {
+                    literal
+                }
             }
             TokenKind::Symbol(s) if s == "(" => {
                 let e = self.expr(0)?;

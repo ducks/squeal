@@ -1,7 +1,7 @@
 # Implementation status
 
-Updated 2026-11-28. Slice 010 audits comments as a standalone upstream pass.
-Fresh reference and Squeal runs and the complete core diagnostic have finished.
+Updated 2026-11-29. Slice 005e adds ORDER BY output aliases and positions.
+The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
@@ -35,6 +35,18 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 005e follows PostgreSQL's output-name and ordinal ORDER BY resolution.
+Bare aliases take precedence over input names, while qualified and compound
+expressions retain input scope. Duplicate aliases require identical expressions.
+Ordinal errors bind before execution, including on empty inputs and LIMIT 0.
+See [ordering scope and exact validation command](ORDERING.md).
+
+Validation exited 0: 16 Rust tests, six bootstrap tests, 251 differential SQL
+statements and comparison scripts, 14 wire checks, seven transaction checks,
+formatting and Clippy. The unchanged boolean test passed at
+`evidence/runs/1795963953330116868-608923-squeal/` before commit. No storage format,
+transaction model, upstream fixtures or compatibility qualification changed.
 
 The [comments audit](COMMENTS-AUDIT.md) establishes an additional standalone
 pass at clean revision `52b8c63`, using fresh reference and Squeal databases.

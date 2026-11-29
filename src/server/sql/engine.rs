@@ -469,7 +469,12 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
     let order: Vec<_> = select
         .order
         .iter()
-        .map(|(expr, desc)| Ok((bind::bind_with_aliases(expr, &columns, &aliases)?, *desc)))
+        .map(|(expr, desc)| {
+            Ok((
+                super::order::bind(expr, &projections, &columns, &aliases)?,
+                *desc,
+            ))
+        })
         .collect::<Result<_>>()?;
     let mut results = Vec::new();
     let offset = select
@@ -507,7 +512,7 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
             .collect::<Result<_>>()?;
         let keys: Vec<_> = order
             .iter()
-            .map(|(e, _)| bind::evaluate(e, &row))
+            .map(|(e, _)| e.evaluate(&row, &projected))
             .collect::<Result<_>>()?;
         bytes += projected
             .iter()
