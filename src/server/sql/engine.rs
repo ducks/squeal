@@ -453,9 +453,6 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
             }
             Item::Expr(expr, alias) => {
                 let mut bound = bind::bind_with_aliases(&expr, &columns, &aliases)?;
-                if bound.ty == Type::Unknown {
-                    bound = bind::coerce(bound, Type::Text)?;
-                }
                 if let Some(alias) = alias {
                     bound.label = alias;
                 }
@@ -470,12 +467,41 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
         .order
         .iter()
         .map(|(expr, desc)| {
-            Ok((
-                super::order::bind(expr, &projections, &columns, &aliases)?,
-                *desc,
-            ))
+            let key = super::order::bind(expr, &projections, &columns, &aliases)?;
+            if let super::order::Key::Output(index) = &key {
+                if projections[*index].ty == Type::Unknown {
+                    projections[*index] = bind::coerce(projections[*index].clone(), Type::Text)?;
+                }
+            }
+            Ok((key, *desc))
         })
         .collect::<Result<_>>()?;
+    let order = order
+        .into_iter()
+        .zip(&select.order)
+        .map(|((key, desc), (expr, _))| {
+            Ok((
+                if select.distinct {
+                    key.require_output(expr.position)?
+                } else {
+                    key
+                },
+                desc,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // PostgreSQL matches ORDER BY against target expressions before resolving
+    // unknown output literals to text. Early coercion can hide ambiguity.
+    let projections = projections
+        .into_iter()
+        .map(|p| {
+            if p.ty == Type::Unknown {
+                bind::coerce(p, Type::Text)
+            } else {
+                Ok(p)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut results = Vec::new();
     let offset = select
         .offset
@@ -523,11 +549,18 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
             return Err(limit("query result memory limit exceeded"));
         }
         results.push((projected, keys));
-        if order.is_empty()
+        if !select.distinct
+            && order.is_empty()
             && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
         {
             break;
         }
+    }
+    if select.distinct {
+        // All values in a column have one bound type. NULLs compare equal here,
+        // unlike SQL predicate equality. Sort in place to avoid a second row set.
+        results.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        results.dedup_by(|(a, _), (b, _)| a == b);
     }
     results.sort_by(|(_, a), (_, b)| {
         for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {

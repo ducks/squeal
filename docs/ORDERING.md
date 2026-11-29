@@ -28,7 +28,8 @@ No ordering is promised without ORDER BY, or among equal sort keys.
 This implements the supported subset of PostgreSQL 18.7
 src/backend/parser/parse_clause.c:findTargetlistEntrySQL92. DISTINCT, DISTINCT ON,
 GROUP BY, explicit NULLS FIRST/LAST and collation selection remain unsupported.
-The whole upstream compatibility score remains 2/235.
+Whole-row DISTINCT was added in [slice 005f](DISTINCT.md); the exclusions above
+describe the original ordering slice. The whole upstream score remains 2/235.
 
 ## Validation
 

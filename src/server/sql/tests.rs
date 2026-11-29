@@ -6,6 +6,64 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn distinct_preserves_limits_and_deduplicates_before_pagination() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE duplicates (n int)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO duplicates VALUES (1), (1), (2), (NULL), (NULL)",
+        &mut catalog,
+    )
+    .unwrap();
+    let result = run(
+        "SELECT DISTINCT n FROM duplicates ORDER BY 1 LIMIT 2 OFFSET 1",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        result.rows,
+        vec![vec![Value::Integer(2)], vec![Value::Null]]
+    );
+    assert_eq!(result.tag, "SELECT 2");
+    assert_eq!(
+        run(
+            "SELECT DISTINCT n FROM duplicates ORDER BY n::bigint LIMIT 0",
+            &mut catalog
+        )
+        .err()
+        .unwrap()
+        .code,
+        "42P10"
+    );
+    assert_eq!(
+        run("SELECT DISTINCT ON (n) n FROM duplicates", &mut catalog)
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    run("CREATE TABLE distinct_bound (n int)", &mut catalog).unwrap();
+    let rows = vec!["(1)"; 101].join(",");
+    run(
+        &format!("INSERT INTO distinct_bound VALUES {rows}"),
+        &mut catalog,
+    )
+    .unwrap();
+    let query = "SELECT DISTINCT a.n FROM distinct_bound AS a, distinct_bound AS b LIMIT 1";
+    assert_eq!(run(query, &mut catalog).err().unwrap().code, "54000");
+    assert!(
+        run(&query.replace("LIMIT 1", "LIMIT 0"), &mut catalog)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+
+    // A single final distinct row must not bypass the pre-dedup payload budget.
+    let large = "x".repeat(400_000);
+    let query = format!("SELECT DISTINCT '{large}' FROM distinct_bound LIMIT 1");
+    assert_eq!(run(&query, &mut catalog).err().unwrap().code, "54000");
+}
+
+#[test]
 fn order_output_binding_reports_sqlstates_before_execution() {
     let mut catalog = Catalog::default();
     for (sql, code) in [
