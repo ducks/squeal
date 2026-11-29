@@ -6,7 +6,7 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 [context]
 id = "005-sql-and-catalogs"
 status = "in_progress"
-children = ["005a-select-pagination", "005b-coalesce", "005c-null-comparison-expressions", "005d-inner-joins", "005e-order-by-output", "005f-select-distinct"]
+children = ["005a-select-pagination", "005b-coalesce", "005c-null-comparison-expressions", "005d-inner-joins", "005e-order-by-output", "005f-select-distinct", "005g-searched-case"]
 depends_on = ["003-transactions"]
 branch = "feat/sql-and-catalogs"
 spec = ".arf/SPEC.md"

@@ -28,6 +28,7 @@ pub enum Kind {
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
+    Case(Vec<(Bound, Bound)>, Box<Bound>),
 }
 
 impl PartialEq for Bound {
@@ -144,6 +145,12 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
         ExprKind::Literal(..) => None,
+        ExprKind::Case(branches, fallback) => branches
+            .iter()
+            .find_map(|(condition, result)| {
+                variable_position(condition).or_else(|| variable_position(result))
+            })
+            .or_else(|| variable_position(fallback)),
     }
 }
 
@@ -184,6 +191,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
         ExprKind::Cast(inner, _) => preserves_label(inner),
+        ExprKind::Case(_, fallback) => preserves_label(fallback),
         _ => false,
     }
 }
@@ -329,6 +337,33 @@ fn bind_depth(
             let (target, coerced) = common_type(args_bound, &positions, "COALESCE")?;
             (Kind::Coalesce(coerced), target, "coalesce".into())
         }
+        ExprKind::Case(branches, fallback) => {
+            let mut conditions = Vec::new();
+            let mut results = Vec::new();
+            let mut positions = Vec::new();
+            for (condition, result) in branches {
+                conditions.push(super::case::condition(
+                    child(condition)?,
+                    condition.position,
+                )?);
+                results.push(child(result)?);
+                positions.push(result.position);
+            }
+            let fallback_bound = child(fallback)?;
+            let label = if preserves_label(fallback) {
+                fallback_bound.label.clone()
+            } else {
+                "case".into()
+            };
+            return super::case::bind(
+                conditions,
+                results,
+                positions,
+                fallback_bound,
+                fallback.position,
+                label,
+            );
+        }
         ExprKind::NullIf(args) => {
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
             return super::nullif::bind(
@@ -395,6 +430,7 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
         Kind::UnaryPlus(inner) => evaluate(inner, row)?,
         Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row)?,
         Kind::MinMax(greatest, args) => super::minmax::evaluate(*greatest, args, row)?,
+        Kind::Case(branches, fallback) => super::case::evaluate(branches, fallback, row)?,
         Kind::Coalesce(args) => {
             let mut value = Value::Null;
             for arg in args {

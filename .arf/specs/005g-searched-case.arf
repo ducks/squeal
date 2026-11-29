@@ -1,0 +1,16 @@
+what = "Implement searched CASE conditional expressions"
+why = "Application projections and filters need typed conditional results with lazy branch evaluation."
+how = "Parse CASE WHEN predicates THEN results with optional ELSE, bind all branches and select a common result type, then evaluate only through the first true predicate and its result. Compare against pinned PostgreSQL and preserve expression resource limits."
+backup = "Revert the implementation branch if validation fails; retain failing evidence."
+
+[context]
+id = "005g-searched-case"
+status = "complete"
+evidence = ["docs/CASE.md", "docs/STATUS.md", "tests/case_cases.py", "src/server/sql/tests.rs", "evidence/runs/1795982680188071041-1501501-squeal/report.json"]
+depends_on = ["005f-select-distinct"]
+branch = "feat/searched-case"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/parser/parse_coerce.c", "src/test/regress/sql/case.sql"]
+acceptance = ["Searched CASE preserves result types, NULL fallback, branch order, and runtime laziness across supported scalar types.", "Every condition and result binds before execution, including unreachable branches and empty inputs; predicates require boolean-compatible types.", "CASE participates in aliases, DISTINCT, ordering, inserts and transaction errors; nesting and payload limits remain enforced.", "Simple CASE operand form remains explicitly unsupported; no whole upstream case.sql pass is claimed."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions, make test-storage and make test-upstream; retain exact results and commands."]

@@ -29,6 +29,7 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [005d-inner-joins](specs/005d-inner-joins.arf) | Explicit INNER JOIN ON with scoped predicates | 005c-null-comparison-expressions |
 | [005e-order-by-output](specs/005e-order-by-output.arf) | ORDER BY output aliases and positions | 005d-inner-joins |
 | [005f-select-distinct](specs/005f-select-distinct.arf) | Whole-row DISTINCT with bounded execution | 005e-order-by-output |
+| [005g-searched-case](specs/005g-searched-case.arf) | Typed searched CASE with lazy execution | 005f-select-distinct |
 | [006-isolation-and-concurrency](specs/006-isolation-and-concurrency.arf) | Establish multi-session transaction and locking behavior | 004-durable-storage |
 | [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005-sql-and-catalogs |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |

@@ -10,6 +10,7 @@ import nullif_cases
 import join_cases
 import order_cases
 import distinct_cases
+import case_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -153,6 +154,7 @@ def check():
             queries.extend(join_cases.QUERIES)
             queries.extend(order_cases.QUERIES)
             queries.extend(distinct_cases.QUERIES)
+            queries.extend(case_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
@@ -200,7 +202,7 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
-            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases]:
+            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases]:
                 for script in cases.SCRIPTS:
                     if script.startswith('\\'):
                         assert script.startswith('\\t off\n'), repr(script)

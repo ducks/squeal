@@ -84,6 +84,7 @@ PostgreSQL differential checks for count semantics and evaluation order.
 execution and operand-local predicate scope.
 **005e-order-by-output** adds [ordering by output names and positions](docs/ORDERING.md).
 **005f-select-distinct** adds [whole-row duplicate elimination](docs/DISTINCT.md).
+**005g-searched-case** adds [typed conditional expressions](docs/CASE.md).
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
