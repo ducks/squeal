@@ -41,6 +41,7 @@ make lint
 make test-reference
 make test-wire
 make test-extended-wire
+make test-named-wire
 make test-sql
 make test-transactions
 make test-storage
@@ -66,7 +67,7 @@ Run commands from this repository root. The first implementation targets Linux.
 Run the development server with `cargo run --bin squeal -- --listen 127.0.0.1:55432`.
 Connect using `.cache/reference/install/bin/psql -X -h 127.0.0.1 -p 55432 -U tester -d postgres`.
 Only loopback connections and development trust authentication are supported.
-Simple queries and bounded unnamed extended queries work. See
+Simple queries and bounded named/unnamed extended queries work. See
 [wire-session scope](docs/WIRE-PROTOCOL.md).
 
 Full-suite diagnostics use `--profile core-diagnostic`. Reports keep raw output
@@ -92,8 +93,10 @@ for supported behavior, execution limits and remaining gaps.
 
 The client protocol has a [SELECT prepare/describe boundary](docs/SELECT-PREPARATION.md)
 and [typed parameters](docs/PARAMETERS.md). These now support
-[unnamed extended queries](docs/EXTENDED-PROTOCOL.md), including real Ruby
+[extended queries](docs/EXTENDED-PROTOCOL.md), including real Ruby
 `pg.exec_params`, text/binary values and synchronization/error recovery.
+[Named preparation and portals](docs/NAMED-STATEMENTS.md) also support
+`pg.prepare`/`exec_prepared`, bounded Bind snapshots and schema revalidation.
 The variable-parameter path also supports [type inference](docs/PARAMETER-INFERENCE.md)
 for the existing SELECT expression subset. The ordered remaining client and
 read-only Discourse gates are tracked in [.arf/ROADMAP.md](.arf/ROADMAP.md).

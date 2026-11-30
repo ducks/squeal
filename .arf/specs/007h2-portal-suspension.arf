@@ -1,0 +1,14 @@
+what = "Suspend and resume portal execution without changing evaluation semantics"
+why = "Row limits must not evaluate later erroring rows or rerun prior writes."
+how = "Introduce bounded resumable execution state with stable snapshots, command counts and resource cleanup, grounded in PostgreSQL probes."
+backup = "Continue explicitly rejecting positive Execute limits until genuine resumable execution is validated."
+
+[context]
+id = "007h2-portal-suspension"
+status = "planned"
+depends_on = ["007h1-named-statements"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/pquery.c", "src/backend/executor/execMain.c", "src/backend/utils/mmgr/portalmem.c"]
+acceptance = ["Execute row limits return PortalSuspended and resume with correct per-execution counts.", "Later-row errors occur when those rows are evaluated, not during an eager full-result cache.", "Snapshots remain stable across interleaved operations and all retained state is bounded and released at transaction boundaries."]
+validation = ["Use pinned source and real wire probes for boundaries, errors and visibility; run all relevant regression suites before completion."]

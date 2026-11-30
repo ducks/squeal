@@ -1,14 +1,17 @@
 # Implementation status
 
 Updated 2026-11-30. Read-only Discourse is the next application milestone.
-Slice 007g enables unnamed extended queries and real Ruby pg parameterized calls,
+Slice 007h1 enables named prepared statements/portals, bounded Bind-time SELECT
+snapshots, DROP protection, and real Ruby prepared-statement reuse.
+Slice 007g enabled unnamed extended queries and real Ruby pg parameterized calls,
 with text/binary values, synchronization and same-connection error recovery.
 Slice 007f added ownership for extended transaction cycles, Sync
 publication and error rollback. Slice 007e added nonexecuting INSERT preparation
 with typed parameters and atomic execution. Supported utilities describe without
 executing. Slice 007d added SELECT parameter inference.
 The remaining client and application gates are queued in .arf/ROADMAP.md.
-Named statements, suspended portals and ActiveRecord qualification remain queued.
+Portal suspension remains queued separately. The actual ActiveRecord probe is
+blocked at its first SET; settings and catalog discovery are the next adapter work.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -43,6 +46,38 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007h1 passes 70 Rust tests (63 server, seven runner), six bootstrap tests,
+17 named-wire cases, 23 unnamed extended-wire cases, 378 exact SQL comparisons
+plus scripts, 14 simple-wire cases, seven transaction cases and 18 storage cases.
+Formatting and Clippy pass. Real Ruby prepare/exec_prepared qualifies against
+both engines; the final working-tree report is preserved in
+`evidence/milestones/007h1-ruby-client.json`, originating at
+`evidence/runs/1796063552072480656-2081859-ruby-client/report.json`.
+The unchanged boolean file passed at
+`evidence/runs/1796063543472567501-2075766-squeal/`. Whole-file credit remains 2/235.
+
+Twenty-six independent PostgreSQL portal conversations are preserved in
+`evidence/milestones/007h-portal-reference.json`. Their Bind visibility and DROP
+protection findings resulted in snapshots and weak lifetime tracking before this
+slice was completed. A test fixture initially used unsupported implicit aliases;
+it was corrected to explicit AS. A later lint failure identified a now-test-only
+execution helper, which was scoped accordingly; lint and remaining checks passed.
+The final aggregate-snapshot-budget case was added after the full chain, and all
+17 named-wire cases passed again, including capacity recovery after an error.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && make test-named-wire && make test-extended-wire && make test-sql && make test-wire && make test-transactions && make test-storage && make test-upstream'
+nix-shell --run '~/discourse/bin/discourse-env python3 tests/ruby_client_probe.py'
+nix-shell --run '~/discourse/bin/discourse-env python3 tests/activerecord_probe.py > evidence/runs/activerecord-next-gate.json'
+```
+
+The last command is a diagnostic, not a passing adapter gate: PostgreSQL
+initializes and executes named reads; Squeal rejects
+`SET client_min_messages TO 'warning'` with 0A000. Its report explicitly says
+qualified=false and is retained in `evidence/milestones/007i-activerecord-baseline.json`.
+The adapter's observed max_rows-zero path permits 007i to follow named retention
+without waiting for 007h2 suspension. The parent 007h remains incomplete.
 
 Slice 007g passes 65 Rust tests (58 server, seven runner), six bootstrap tests,
 23 raw extended-wire cases, 378 exact SQL differential statements plus scripts,

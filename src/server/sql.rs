@@ -26,7 +26,7 @@ mod types;
 mod write_prepare_tests;
 
 pub use bind::Column;
-pub use engine::{Catalog, Output};
+pub use engine::{Catalog, Output, SelectSnapshot};
 pub use prepared::PreparedStatement;
 pub use transaction::{Database, Session};
 pub use types::{SqlError, Type, Value};

@@ -112,6 +112,39 @@ begin
   end
   connection.exec_params('DROP TABLE ruby_extended', []).clear
   report[:probes] << { name: 'extended_transactions_and_same_connection_recovery', status: 'passed' }
+  connection.prepare('ruby_reused', 'SELECT $1::int AS n, $2::text AS label').clear
+  [[12, 'first'], [13, 'second']].each do |n, label|
+    connection.exec_prepared('ruby_reused', [n, label]) do |result|
+      raise 'named parameter mismatch' unless result.values == [[n.to_s, label]]
+    end
+    raise 'simple query between named calls failed' unless rows(connection, 'SELECT 1')[:values] == [['1']]
+  end
+  begin
+    connection.prepare('ruby_reused', 'SELECT 2').clear
+    raise 'duplicate prepared name unexpectedly succeeded'
+  rescue PG::Error => error
+    raise 'wrong duplicate name error' unless error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE) == '42P05'
+  end
+  connection.exec_prepared('ruby_reused', [14, nil]) do |result|
+    raise 'duplicate replaced original statement' unless result.values == [['14', nil]]
+  end
+  connection.exec('CREATE TABLE ruby_named (n int)').clear
+  connection.prepare('ruby_insert', 'INSERT INTO ruby_named VALUES ($1)').clear
+  connection.exec('BEGIN').clear
+  connection.exec_prepared('ruby_insert', [15]).clear
+  connection.exec('ROLLBACK').clear
+  raise 'named insert escaped rollback' unless rows(connection, 'SELECT * FROM ruby_named')[:values].empty?
+  connection.exec_prepared('ruby_insert', [16]).clear
+  raise 'named insert did not commit' unless rows(connection, 'SELECT * FROM ruby_named')[:values] == [['16']]
+  connection.exec('DROP TABLE ruby_named').clear
+  begin
+    connection.exec_prepared('ruby_insert', [17]).clear
+    raise 'dropped named target unexpectedly succeeded'
+  rescue PG::Error => error
+    raise 'wrong dropped target error' unless error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE) == '42P01'
+  end
+  raise 'named error did not recover' unless rows(connection, 'SELECT 1')[:values] == [['1']]
+  report[:probes] << { name: 'named_prepare_reuse_transactions_and_revalidation', status: 'passed' }
   connection.finish unless connection.finished?
   connection = connect(port)
   raise 'server unavailable after extended probe' unless rows(connection, 'SELECT 1')[:values] == [['1']]

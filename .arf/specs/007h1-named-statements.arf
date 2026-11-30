@@ -1,0 +1,16 @@
+what = "Retain named prepared statements and portals safely"
+why = "Application adapters reuse named plans across transactions."
+how = "Add bounded registries, shared plan ownership, independent portal bindings and nonexecuting schema revalidation."
+backup = "Preserve failures and leave the gate incomplete; do not silently evict plans or rerun writes."
+
+[context]
+id = "007h1-named-statements"
+status = "complete"
+evidence = ["docs/NAMED-STATEMENTS.md", "docs/STATEMENT-PORTALS-AUDIT.md", "tests/named_wire.py", "src/server/sql/prepared_statement_tests.rs", "evidence/milestones/007h-portal-reference.json", "evidence/milestones/007h1-ruby-client.json", "evidence/runs/1796063543472567501-2075766-squeal/report.json"]
+branch = "feat/named-statements"
+depends_on = ["007g-extended-protocol"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/backend/utils/mmgr/portalmem.c", "src/backend/utils/cache/plancache.c"]
+acceptance = ["Named statements survive transaction completion and simple queries; duplicate names and Close preserve independent portals.", "Retained statements, portals, snapshots and parameter payloads have explicit aggregate limits, including plans pinned after Close.", "Bind captures referenced-table snapshots without evaluation and prevents DROP while a live portal uses them.", "Describe and Bind revalidate supported schemas without executing expressions; errors and transaction exits clean up correctly.", "Real pg prepare/exec_prepared and independent TCP tests pass."]
+validation = ["Record pinned PostgreSQL probes; run engine, raw protocol, real client, SQL, transaction, storage and upstream regression checks."]

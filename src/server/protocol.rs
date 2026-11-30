@@ -336,12 +336,15 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
                 extended.simple_query();
                 query(&mut stream, &data, &mut session).await?;
                 extended.reap(&mut session);
+                if session.status() == b'I' {
+                    extended.clear_portal();
+                }
             }
             (b'S', data) if data.is_empty() => {
                 extended.discard = false;
                 let status = match session.sync().await {
                     Ok(outcome) => {
-                        if outcome.transaction_ended {
+                        if outcome.transaction_ended && outcome.status != b'E' {
                             extended.clear_portal();
                         }
                         outcome.status

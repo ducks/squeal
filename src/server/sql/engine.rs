@@ -20,6 +20,129 @@ struct Table {
     rows: Vec<Vec<Value>>,
 }
 
+pub struct SelectSnapshot {
+    inner: std::sync::Arc<SnapshotData>,
+}
+
+pub(super) struct SnapshotData {
+    catalog: Catalog,
+    payload_bytes: usize,
+}
+
+impl SnapshotData {
+    pub(super) fn references_table(&self, name: &str) -> bool {
+        self.catalog.tables.contains_key(name)
+    }
+}
+
+impl SelectSnapshot {
+    pub fn payload_bytes(&self) -> usize {
+        self.inner.payload_bytes
+    }
+
+    pub(super) fn catalog(&self) -> &Catalog {
+        &self.inner.catalog
+    }
+
+    pub(super) fn lease(&self) -> std::sync::Weak<SnapshotData> {
+        std::sync::Arc::downgrade(&self.inner)
+    }
+}
+
+impl Catalog {
+    pub(super) fn snapshot_for_select(
+        &self,
+        select: &Select,
+        budget: usize,
+    ) -> Result<SelectSnapshot> {
+        fn sources<'a>(
+            source: &'a Source,
+            names: &mut BTreeSet<&'a str>,
+            depth: usize,
+        ) -> Result<()> {
+            if depth > 64 {
+                return Err(limit("join nesting limit exceeded"));
+            }
+            match source {
+                Source::Table(name, _) => {
+                    names.insert(name);
+                }
+                Source::Function(..) => {}
+                Source::Join(left, right, _) => {
+                    sources(left, names, depth + 1)?;
+                    sources(right, names, depth + 1)?;
+                }
+            }
+            Ok(())
+        }
+        fn charge(bytes: &mut usize, amount: usize, budget: usize) -> Result<()> {
+            *bytes = bytes
+                .checked_add(amount)
+                .filter(|total| *total <= budget)
+                .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
+            Ok(())
+        }
+        let mut names = BTreeSet::new();
+        for source in &select.sources {
+            sources(source, &mut names, 0)?;
+        }
+        let mut bytes = 0;
+        charge(
+            &mut bytes,
+            std::mem::size_of::<SelectSnapshot>()
+                + std::mem::size_of::<SnapshotData>()
+                + 2 * std::mem::size_of::<usize>(),
+            budget,
+        )?;
+        // Account retained values, vectors, identifiers, and conservative map-node
+        // overhead before cloning any table. Multiple aliases share one copy.
+        for name in &names {
+            let table = table(self, name)?;
+            charge(
+                &mut bytes,
+                std::mem::size_of::<Table>() + 1024 + name.len(),
+                budget,
+            )?;
+            for column in &table.columns {
+                charge(
+                    &mut bytes,
+                    std::mem::size_of::<Column>()
+                        + column.name.len()
+                        + column.qualifier.as_ref().map_or(0, String::len),
+                    budget,
+                )?;
+            }
+            for row in &table.rows {
+                charge(&mut bytes, std::mem::size_of::<Vec<Value>>(), budget)?;
+                for value in row {
+                    charge(
+                        &mut bytes,
+                        std::mem::size_of::<Value>()
+                            + if let Value::Text(text) = value {
+                                text.len()
+                            } else {
+                                0
+                            },
+                        budget,
+                    )?;
+                }
+            }
+        }
+        let mut catalog = Catalog::default();
+        for name in names {
+            catalog
+                .tables
+                .insert(name.to_owned(), table(self, name)?.clone());
+        }
+        Ok(SelectSnapshot {
+            inner: std::sync::Arc::new(SnapshotData {
+                catalog,
+                payload_bytes: bytes,
+            }),
+        })
+    }
+}
+
 impl Catalog {
     pub fn validate(&self) -> Result<()> {
         if self.tables.len() > 128 {

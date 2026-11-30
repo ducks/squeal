@@ -26,8 +26,8 @@ leave a simple-query session usable. No responses are keyed to test fixtures.
 The default database is `postgres`; --database creates additional separate
 catalogs (persisted when --data-dir is supplied). Startup accepts user, application_name and UTF8
 encoding. Unsupported startup settings fail explicitly. SSL and GSS requests
-receive N; this service is plaintext. Bounded [unnamed extended queries](EXTENDED-PROTOCOL.md)
-are implemented; named statements, suspension, cancellation,
+receive N; this service is plaintext. Bounded [extended queries](EXTENDED-PROTOCOL.md)
+and [named preparation](NAMED-STATEMENTS.md) are implemented; suspension, cancellation,
 and extended isolation modes are not yet implemented. Explicit
 transactions report ReadyForQuery I/T/E and roll back on disconnect. The initial SQL subset
 and storage modes are documented in SQL-SUBSET.md.

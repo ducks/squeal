@@ -36,11 +36,21 @@ and timeouts fail in either mode. Processes
 and temporary data directories are cleaned up; reports and logs remain under
 evidence/runs. No existing database or container is used.
 
-This does not establish ActiveRecord compatibility, named preparation, portal
+This does not establish ActiveRecord compatibility, portal
 suspension, cancellation, authentication or remote readiness.
 The [protocol audit](CLIENT-COMPATIBILITY-AUDIT.md) explains why the next slice
 needs typed parameters and a nonexecuting binding/description interface before
 implementing the extended-query state machine and its transaction boundaries.
+
+## Qualified named preparation, 2026-11-30
+
+The named probe now also qualifies: `prepare` and repeated `exec_prepared`,
+interleaved simple queries, duplicate-name recovery, parameterized writes and
+rollback, and revalidation after a target is dropped. The final report is
+`evidence/runs/1796063552072480656-2081859-ruby-client/report.json`, preserved in
+[named-client evidence](../evidence/milestones/007h1-ruby-client.json).
+It grants no upstream-file credit. The independent ActiveRecord probe remains
+blocked during initialization; see [the next gate](ACTIVERECORD-NEXT-GATE.md).
 
 ## Qualified unnamed client path, 2026-11-30
 

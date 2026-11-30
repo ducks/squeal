@@ -1,9 +1,10 @@
-# Bounded unnamed extended queries
+# Bounded extended queries
 
 Squeal accepts Parse, Bind, Describe, Execute, Close, Flush and Sync for the
-unnamed statement and portal. Real Ruby `pg.exec_params` uses this path without
-SQL substitution. Named statements/portals and nonzero Execute row limits fail
-explicitly with 0A000; portal suspension belongs to 007h.
+unnamed statement and portal. Named statements and portals now use the same
+path with [bounded retention and snapshots](NAMED-STATEMENTS.md). Real Ruby
+`pg.exec_params` and `pg.exec_prepared` use these paths without SQL substitution.
+Nonzero Execute row limits still fail with 0A000; suspension belongs to 007h2.
 
 Parse resolves parameter types and result columns without evaluating rows or
 publishing writes. Describe statement returns parameter OIDs and RowDescription
@@ -42,15 +43,17 @@ allow transaction-exit preparation and execution. Empty preparation and NoData
 description are also allowed there; binding an empty statement still fails.
 
 SELECT statements retain syntax, original parameter declarations and expected
-metadata. Execution reanalyzes with those original declarations, preserving
+metadata. Portals capture referenced-table snapshots at Bind. Execution
+reanalyzes against that snapshot with the original declarations, preserving
 inference order, and rejects changed parameter/result shapes. INSERT plans retain
-their target schema signature. Neither plan captures a copy of table rows.
+their target schema signature. Statements do not retain table rows; their SELECT
+portals retain bounded snapshots until Close or transaction cleanup.
 This is a bounded revalidation strategy, not PostgreSQL dependency tracking or a
 general cached-plan implementation.
 
 ## Deliberate remaining gaps
 
-- Named statements, retained named portals, suspension and general invalidation.
+- Portal suspension and general dependency invalidation.
 - ActiveRecord initialization, catalog discovery and session SET semantics.
 - PostgreSQL optimizer phase parity: constant expressions that PostgreSQL folds
   at Bind may fail at Execute in Squeal. Parse/Describe still do not evaluate them.
