@@ -1,4 +1,6 @@
 use crate::sql::{self, Column, PreparedStatement, SqlError, Type, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, SqlError>;
 const MAX_PARAMETERS: usize = 128;
@@ -64,13 +66,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn unnamed(name: &str) -> Result<()> {
-    if name.is_empty() {
+fn name_limit(name: &str) -> Result<()> {
+    if name.len() <= 1024 {
         Ok(())
     } else {
         Err(SqlError::new(
-            "0A000",
-            "named statements and portals are not supported yet",
+            "54000",
+            "statement or portal name limit exceeded",
         ))
     }
 }
@@ -150,8 +152,16 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
     })
 }
 
+struct StoredStatement {
+    plan: PreparedStatement,
+    columns: Arc<[Column]>,
+    source_bytes: usize,
+}
+
 struct Portal {
-    statement: PreparedStatement,
+    statement: Option<Arc<StoredStatement>>,
+    columns: Arc<[Column]>,
+    snapshot: Option<sql::SelectSnapshot>,
     values: Vec<Value>,
     formats: Vec<i16>,
     completed: Option<String>,
@@ -159,8 +169,8 @@ struct Portal {
 
 #[derive(Default)]
 pub(super) struct State {
-    statement: Option<PreparedStatement>,
-    portal: Option<Portal>,
+    statements: BTreeMap<String, Arc<StoredStatement>>,
+    portals: BTreeMap<String, Portal>,
     pub discard: bool,
 }
 
@@ -181,20 +191,42 @@ pub(super) enum Reply {
 
 impl State {
     pub fn clear_portal(&mut self) {
-        self.portal = None;
+        self.portals.clear();
     }
     pub fn simple_query(&mut self) {
-        self.statement = None;
-        self.portal = None;
+        self.statements.remove("");
+        self.portals.remove("");
     }
     pub fn reap(&mut self, session: &mut sql::Session) {
         if session.take_transaction_ended() {
-            self.portal = None;
+            self.end_transaction(session.status());
         }
+    }
+    fn end_transaction(&mut self, status: u8) {
+        if status == b'E' {
+            // Failed blocks retain portal identity and description, not executable resources.
+            for portal in self.portals.values_mut() {
+                portal.statement = None;
+                portal.values.clear();
+                portal.snapshot = None;
+                portal.completed = None;
+            }
+        } else {
+            self.portals.clear();
+        }
+    }
+    fn retained_source_bytes(&self) -> usize {
+        let mut seen = BTreeSet::new();
+        self.statements
+            .values()
+            .chain(self.portals.values().filter_map(|p| p.statement.as_ref()))
+            .filter(|plan| seen.insert(Arc::as_ptr(plan) as usize))
+            .map(|plan| plan.source_bytes)
+            .sum()
     }
     pub fn fail(&mut self, session: &mut sql::Session) {
         session.extended_error();
-        self.portal = None;
+        self.end_transaction(session.status());
         self.discard = true;
     }
     pub async fn handle(
@@ -206,8 +238,16 @@ impl State {
         let mut reader = Reader(data);
         match tag {
             b'P' => {
-                unnamed(reader.string()?)?;
-                self.statement = None;
+                let name = reader.string()?;
+                name_limit(name)?;
+                if name.is_empty() {
+                    self.statements.remove(name);
+                } else if self.statements.contains_key(name) {
+                    return Err(SqlError::new(
+                        "42P05",
+                        format!("prepared statement \"{name}\" already exists"),
+                    ));
+                }
                 let query = reader.string()?;
                 let count = reader.u16()?;
                 if count > MAX_PARAMETERS {
@@ -218,18 +258,49 @@ impl State {
                     types.push(type_oid(reader.i32()?)?);
                 }
                 reader.finish()?;
-                self.statement = Some(session.prepare_statement(query, &types).await?);
+                let source_bytes = query.len() + types.len() * 4;
+                if self.statements.len() >= 64
+                    || self.retained_source_bytes() + source_bytes > 4 * 1024 * 1024
+                {
+                    return Err(SqlError::new("54000", "retained statement limit exceeded"));
+                }
+                let plan = session.prepare_statement(query, &types).await?;
+                let columns = plan.describe().into();
+                self.statements.insert(
+                    name.to_owned(),
+                    Arc::new(StoredStatement {
+                        plan,
+                        columns,
+                        source_bytes,
+                    }),
+                );
                 Ok(Reply::Complete(b'1'))
             }
             b'B' => {
-                unnamed(reader.string()?)?;
-                unnamed(reader.string()?)?;
-                self.portal = None;
-                let statement = self.statement.as_ref().ok_or_else(|| {
-                    SqlError::new("26000", "unnamed prepared statement does not exist")
+                let portal_name = reader.string()?;
+                let statement_name = reader.string()?;
+                name_limit(portal_name)?;
+                name_limit(statement_name)?;
+                let stored = self.statements.get(statement_name).ok_or_else(|| {
+                    SqlError::new(
+                        "26000",
+                        format!("prepared statement \"{statement_name}\" does not exist"),
+                    )
                 })?;
+                let statement = &stored.plan;
                 if !statement.is_transaction_exit() {
                     session.start_extended_command().await?;
+                }
+                if portal_name.is_empty() {
+                    self.portals.remove(portal_name);
+                } else if self.portals.contains_key(portal_name) {
+                    return Err(SqlError::new(
+                        "42P03",
+                        format!("cursor \"{portal_name}\" already exists"),
+                    ));
+                }
+                if self.portals.len() >= 64 {
+                    return Err(SqlError::new("54000", "retained portal limit exceeded"));
                 }
                 let formats = reader.formats(true)?;
                 let count = reader.u16()?;
@@ -254,26 +325,63 @@ impl State {
                 let formats = expand_formats(&reader.formats(false)?, statement.describe().len())?;
                 reader.finish()?;
                 statement.validate_parameters(&values)?;
-                self.portal = Some(Portal {
-                    statement: statement.clone(),
-                    values,
-                    formats,
-                    completed: None,
-                });
+                let retained: usize = self
+                    .portals
+                    .values()
+                    .flat_map(|p| &p.values)
+                    .map(Value::bytes)
+                    .sum();
+                if retained + values.iter().map(Value::bytes).sum::<usize>() > 8 * 1024 * 1024 {
+                    return Err(SqlError::new(
+                        "54000",
+                        "retained parameter payload limit exceeded",
+                    ));
+                }
+                if !statement.is_transaction_exit() {
+                    session.revalidate_statement(statement).await?;
+                }
+                let retained_snapshots: usize = self
+                    .portals
+                    .values()
+                    .filter_map(|p| p.snapshot.as_ref())
+                    .map(sql::SelectSnapshot::payload_bytes)
+                    .sum();
+                let snapshot = session
+                    .bind_snapshot(
+                        statement,
+                        (64 * 1024 * 1024_usize).saturating_sub(retained_snapshots),
+                    )
+                    .await?;
+                self.portals.insert(
+                    portal_name.to_owned(),
+                    Portal {
+                        columns: stored.columns.clone(),
+                        snapshot,
+                        statement: Some(stored.clone()),
+                        values,
+                        formats,
+                        completed: None,
+                    },
+                );
                 Ok(Reply::Complete(b'2'))
             }
             b'D' => {
                 let kind = reader.byte()?;
-                unnamed(reader.string()?)?;
+                let name = reader.string()?;
+                name_limit(name)?;
                 reader.finish()?;
                 match kind {
                     b'S' => {
-                        let statement = self.statement.as_ref().ok_or_else(|| {
-                            SqlError::new("26000", "unnamed prepared statement does not exist")
+                        let stored = self.statements.get(name).ok_or_else(|| {
+                            SqlError::new(
+                                "26000",
+                                format!("prepared statement \"{name}\" does not exist"),
+                            )
                         })?;
+                        let statement = &stored.plan;
                         let columns = statement.describe();
                         if session.status() != b'E' || !columns.is_empty() {
-                            session.start_extended_command().await?;
+                            session.revalidate_statement(statement).await?;
                         }
                         Ok(Reply::Description {
                             parameters: Some(statement.parameter_types().to_vec()),
@@ -282,15 +390,15 @@ impl State {
                         })
                     }
                     b'P' => {
-                        let portal = self.portal.as_ref().ok_or_else(|| {
-                            SqlError::new("34000", "unnamed portal does not exist")
+                        let portal = self.portals.get(name).ok_or_else(|| {
+                            SqlError::new("34000", format!("portal \"{name}\" does not exist"))
                         })?;
-                        if session.status() != b'E' || !portal.statement.describe().is_empty() {
+                        if session.status() != b'E' || !portal.columns.is_empty() {
                             session.start_extended_command().await?;
                         }
                         Ok(Reply::Description {
                             parameters: None,
-                            columns: portal.statement.describe(),
+                            columns: portal.columns.to_vec(),
                             formats: portal.formats.clone(),
                         })
                     }
@@ -298,7 +406,8 @@ impl State {
                 }
             }
             b'E' => {
-                unnamed(reader.string()?)?;
+                let name = reader.string()?;
+                name_limit(name)?;
                 let max_rows = reader.i32()?;
                 reader.finish()?;
                 if max_rows != 0 {
@@ -307,10 +416,21 @@ impl State {
                         "portal suspension is not supported yet",
                     ));
                 }
-                let portal = self
-                    .portal
-                    .as_mut()
-                    .ok_or_else(|| SqlError::new("34000", "unnamed portal does not exist"))?;
+                let portal = self.portals.get_mut(name).ok_or_else(|| {
+                    SqlError::new("34000", format!("portal \"{name}\" does not exist"))
+                })?;
+                if session.status() == b'E'
+                    && portal
+                        .statement
+                        .as_ref()
+                        .is_none_or(|s| !s.plan.is_transaction_exit())
+                {
+                    session.start_extended_command().await?;
+                }
+                let statement = portal
+                    .statement
+                    .as_ref()
+                    .ok_or_else(|| SqlError::new("55000", "portal cannot be run"))?;
                 if let Some(tag) = &portal.completed {
                     if !tag.is_empty() && !tag.starts_with("SELECT ") {
                         return Err(SqlError::new("55000", "portal cannot be run"));
@@ -326,7 +446,7 @@ impl State {
                     });
                 }
                 let (output, notice) = session
-                    .execute_prepared(&portal.statement, &portal.values)
+                    .execute_bound(&statement.plan, &portal.values, portal.snapshot.as_ref())
                     .await?;
                 if !output.rows.is_empty()
                     && portal.formats.iter().any(|format| ![0, 1].contains(format))
@@ -346,11 +466,16 @@ impl State {
             }
             b'C' => {
                 let kind = reader.byte()?;
-                unnamed(reader.string()?)?;
+                let name = reader.string()?;
+                name_limit(name)?;
                 reader.finish()?;
                 match kind {
-                    b'S' => self.statement = None,
-                    b'P' => self.portal = None,
+                    b'S' => {
+                        self.statements.remove(name);
+                    }
+                    b'P' => {
+                        self.portals.remove(name);
+                    }
                     _ => return Err(malformed("invalid Close target")),
                 }
                 Ok(Reply::Complete(b'3'))

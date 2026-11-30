@@ -306,13 +306,10 @@ class ExtendedWireTest(unittest.TestCase):
         self.error(self.ready(sock, execute()), '34000')
         self.no_error(self.ready(sock, bind() + execute()))
 
-    def test_named_objects_and_suspension_are_explicitly_unsupported(self):
-        for frames in [parse('SELECT 1', name=b'named'),
-                       parse('SELECT 1') + bind(portal=b'named'),
-                       parse('SELECT 1') + bind() + execute(1)]:
-            sock = self.connect()
-            self.error(self.ready(sock, frames), '0A000')
-            self.no_error(self.ready(sock, parse('SELECT 42') + bind() + execute()))
+    def test_suspension_is_explicitly_unsupported(self):
+        sock = self.connect()
+        self.error(self.ready(sock, parse('SELECT 1') + bind() + execute(1)), '0A000')
+        self.no_error(self.ready(sock, parse('SELECT 42') + bind() + execute()))
 
     def test_portal_owns_bound_query_independently_of_statement(self):
         sock = self.connect()

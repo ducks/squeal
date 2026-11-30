@@ -83,9 +83,37 @@ pub struct Session {
     catalog: Arc<Mutex<Database>>,
     ownership: Ownership,
     transaction_ended: bool,
+    snapshot_leases: Vec<std::sync::Weak<engine::SnapshotData>>,
 }
 
 impl Session {
+    pub async fn bind_snapshot(
+        &mut self,
+        statement: &super::PreparedStatement,
+        budget: usize,
+    ) -> Result<Option<super::SelectSnapshot>, SqlError> {
+        if !matches!(statement.plan, super::prepared::Plan::Select { .. }) {
+            return Ok(None);
+        }
+        let snapshot = self
+            .prepare_extended(|catalog| statement.bind_snapshot(catalog, budget))
+            .await?;
+        self.snapshot_leases
+            .retain(|lease| lease.strong_count() > 0);
+        if let Some(snapshot) = &snapshot {
+            self.snapshot_leases.push(snapshot.lease());
+        }
+        Ok(snapshot)
+    }
+
+    pub async fn revalidate_statement(
+        &mut self,
+        statement: &super::PreparedStatement,
+    ) -> Result<(), SqlError> {
+        self.prepare_extended(|catalog| statement.revalidate(catalog))
+            .await
+    }
+
     pub fn take_transaction_ended(&mut self) -> bool {
         std::mem::take(&mut self.transaction_ended)
     }
@@ -115,10 +143,20 @@ impl Session {
         result
     }
 
+    #[cfg(test)]
     pub async fn execute_prepared(
         &mut self,
         statement: &super::PreparedStatement,
         values: &[super::Value],
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        self.execute_bound(statement, values, None).await
+    }
+
+    pub async fn execute_bound(
+        &mut self,
+        statement: &super::PreparedStatement,
+        values: &[super::Value],
+        snapshot: Option<&super::SelectSnapshot>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let result = async {
             statement.validate_parameters(values)?;
@@ -137,7 +175,10 @@ impl Session {
                     self.start_extended_command().await?;
                     match &mut self.ownership {
                         Ownership::Implicit(tx) | Ownership::Explicit(tx) => statement
-                            .execute_select(&tx.working, values)
+                            .execute_select(
+                                snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
+                                values,
+                            )
                             .inspect(|_| tx.executed = true)
                             .map(|output| (output, None)),
                         _ => Err(SqlError::new(
@@ -160,6 +201,7 @@ impl Session {
             catalog,
             ownership: Ownership::Idle,
             transaction_ended: false,
+            snapshot_leases: Vec::new(),
         }
     }
 
@@ -182,6 +224,7 @@ impl Session {
             Ownership::Implicit(_) | Ownership::Idle => Ownership::Idle,
         };
         self.transaction_ended = true;
+        self.snapshot_leases.clear();
     }
 
     async fn lock(&self) -> Result<OwnedMutexGuard<Database>, SqlError> {
@@ -268,6 +311,7 @@ impl Session {
                 unreachable!()
             };
             self.transaction_ended = true;
+            self.snapshot_leases.clear();
             tx.committed.available()?;
             if tx.dirty {
                 tx.committed.publish(tx.working)?;
@@ -339,6 +383,7 @@ impl Session {
             let prepare_only = matches!(&self.ownership, Ownership::Implicit(tx) if !tx.executed);
             let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
             self.transaction_ended = true;
+            self.snapshot_leases.clear();
             return match previous {
                 Ownership::Implicit(mut tx) | Ownership::Explicit(mut tx) => {
                     if commit {
@@ -385,6 +430,23 @@ impl Session {
             };
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
+        }
+        if let Statement::Drop(name) = &statement {
+            self.snapshot_leases
+                .retain(|lease| lease.strong_count() > 0);
+            if self
+                .snapshot_leases
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+                .any(|lease| lease.references_table(name))
+            {
+                return Err(SqlError::new(
+                    "55006",
+                    format!(
+                        "cannot DROP TABLE \"{name}\" because it is being used by active queries in this session"
+                    ),
+                ));
+            }
         }
         let write = matches!(
             statement,

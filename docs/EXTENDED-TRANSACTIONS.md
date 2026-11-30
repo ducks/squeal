@@ -22,7 +22,8 @@ protocol boundary, not a database health check.
 
 This session foundation is now used by the [unnamed extended protocol](EXTENDED-PROTOCOL.md).
 That layer implements discard until Sync and transaction-boundary cleanup.
-Named statement/portal lifetimes and suspension remain later work.
+Named statement/portal lifetimes are now covered by [007h1](NAMED-STATEMENTS.md);
+suspension remains later work.
 A simple query mixed into an active implicit cycle
 is explicitly unsupported here pending its separate protocol implementation.
 The Sync outcome accumulates whether ownership ended since its previous call;

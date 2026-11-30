@@ -144,6 +144,15 @@ impl PreparedInsert {
         values: &[Value],
     ) -> Result<Output> {
         parameters::validate(&self.parameter_types, values)?;
+        self.validate_schema(catalog)?;
+        let target = table(catalog, &self.target)?;
+        if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
+            return Err(limit("table row limit exceeded"));
+        }
+        self.execute_validated(catalog, values)
+    }
+
+    pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
         let target = table(catalog, &self.target)?;
         if target.columns.len() != self.schema.len()
             || target
@@ -157,9 +166,10 @@ impl PreparedInsert {
                 "prepared INSERT target schema changed; prepare the statement again",
             ));
         }
-        if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
-            return Err(limit("table row limit exceeded"));
-        }
+        Ok(())
+    }
+
+    fn execute_validated(self, catalog: &mut Catalog, values: &[Value]) -> Result<Output> {
         let mut bytes: usize = catalog
             .tables
             .values()

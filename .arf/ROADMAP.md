@@ -22,7 +22,7 @@ requires it, preserving real behavior and independent validation.
 2. 007e (complete): prepare writes without executing them.
 3. 007f (complete): internal implicit transaction ownership through Sync/error/disconnect.
 4. 007g (complete): unnamed Parse/Bind/Describe/Execute/Sync with text/binary values.
-5. 007h: named statements, portal lifetimes, suspension and schema invalidation.
+5. 007h1 (complete): named statements, bound snapshots, portal lifetimes and schema revalidation.
 6. 007i: real ActiveRecord initialization and adapter operations.
 7. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
@@ -32,6 +32,12 @@ with client-engine work. Capture must use an isolated environment and preserve
 original SQL, parameters and visibility controls. Captured gaps can change the
 SQL implementation queue; they cannot justify fabricated behavior. Visitor
 read-only mode does not excuse internal writes from transactional correctness.
+
+007h2 tracks genuine portal suspension separately. The measured ActiveRecord
+adapter uses Execute with max_rows zero, so suspension does not block adapter
+initialization. Its later-row error timing and snapshot requirements need a
+resumable executor, not eager result slicing. The parent 007h remains incomplete
+until that separate gate passes. See [adapter evidence](../docs/ACTIVERECORD-NEXT-GATE.md).
 
 The [Discourse demo audit](../docs/DISCOURSE-DEMO.md) defines application-specific
 measurement gates. Use actual boot/read query traces to prioritize later SQL and
@@ -62,7 +68,9 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [007f-extended-transactions](specs/007f-extended-transactions.arf) | Extended-cycle transaction ownership | 007e-write-preparation |
 | [007g-extended-protocol](specs/007g-extended-protocol.arf) | Bounded extended protocol state machine | 007f-extended-transactions |
 | [007h-statement-portals](specs/007h-statement-portals.arf) | Named statement and portal lifetimes | 007g-extended-protocol |
-| [007i-activerecord](specs/007i-activerecord.arf) | Real ActiveRecord adapter qualification | 007h-statement-portals |
+| [007h1-named-statements](specs/007h1-named-statements.arf) | Named retention, bound snapshots and schema revalidation | 007g-extended-protocol |
+| [007h2-portal-suspension](specs/007h2-portal-suspension.arf) | Incremental portal execution and suspension | 007h1-named-statements |
+| [007i-activerecord](specs/007i-activerecord.arf) | Real ActiveRecord adapter qualification | 007h1-named-statements |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
 | [009-compatibility-reporting](specs/009-compatibility-reporting.arf) | Separate raw matches from prerequisite-qualified passes | 000-regression-runner, 005c-null-comparison-expressions |
 | [010-comments-audit](specs/010-comments-audit.arf) | Verify standalone comments compatibility in fresh databases | 009-compatibility-reporting |

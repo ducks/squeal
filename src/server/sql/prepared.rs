@@ -19,6 +19,18 @@ pub(super) enum Plan {
 }
 
 impl PreparedStatement {
+    pub(super) fn bind_snapshot(
+        &self,
+        catalog: &Catalog,
+        budget: usize,
+    ) -> Result<Option<super::SelectSnapshot>, SqlError> {
+        self.revalidate(catalog)?;
+        match &self.plan {
+            Plan::Select { syntax, .. } => catalog.snapshot_for_select(syntax, budget).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     pub fn is_transaction_exit(&self) -> bool {
         matches!(
             self.plan,
@@ -96,6 +108,21 @@ impl PreparedStatement {
         catalog: &Catalog,
         values: &[Value],
     ) -> Result<Output, SqlError> {
+        self.rebind_select(catalog)?.execute_with_parameters(values)
+    }
+
+    pub(super) fn revalidate(&self, catalog: &Catalog) -> Result<(), SqlError> {
+        match &self.plan {
+            Plan::Select { .. } => self.rebind_select(catalog).map(|_| ()),
+            Plan::Insert(plan) => plan.validate_schema(catalog),
+            Plan::Utility(_) => Ok(()),
+        }
+    }
+
+    fn rebind_select<'a>(
+        &self,
+        catalog: &'a Catalog,
+    ) -> Result<engine::PreparedSelect<'a>, SqlError> {
         let Plan::Select {
             syntax,
             initial_types,
@@ -123,6 +150,6 @@ impl PreparedStatement {
                 "cached plan must not change result type",
             ));
         }
-        bound.execute_with_parameters(values)
+        Ok(bound)
     }
 }

@@ -5,7 +5,8 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "007h-statement-portals"
-status = "planned"
+status = "in_progress"
+children = ["007h1-named-statements", "007h2-portal-suspension"]
 depends_on = ["007g-extended-protocol"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
