@@ -4,7 +4,8 @@ This probe uses the actual pg gem against two fresh local processes: the pinned
 reference PostgreSQL server and Squeal. It compares supported simple-query results,
 field OIDs, NULLs, transaction state, commit/rollback and SQL-error recovery.
 It then calls exec_params with real parameters, without substituting a simple
-query. A new connection tests server availability separately from session recovery.
+query, testing text/binary values, writes, rollback and same-connection recovery.
+A new connection tests server availability separately from session recovery.
 
 Run from the repository root after building Squeal and the reference tools, with
 Ruby and the pg gem available in the process environment:
@@ -28,21 +29,34 @@ state and binary hash. They check reference server version 18.7 but do not repea
 the regression runner's full source-archive verification. Results are application
 client evidence and grant zero unchanged-upstream-test credit.
 
-Diagnostic mode exits successfully only when baseline checks complete and the
-extended call either works or encounters the specifically recognized unsupported
-protocol rejection. The report still says qualified=false when extended execution
-is unavailable. Normal mode exits nonzero for that gap. Unexpected exceptions,
-result mismatches, server crashes and timeouts fail in either mode. Processes
+Both normal and diagnostic invocations now require extended calls to succeed.
+The old allowance for the specifically recognized unsupported-protocol rejection
+was removed with 007g. Unexpected exceptions, result mismatches, server crashes
+and timeouts fail in either mode. Processes
 and temporary data directories are cleaned up; reports and logs remain under
 evidence/runs. No existing database or container is used.
 
 This does not establish ActiveRecord compatibility, named preparation, portal
-suspension, binary parameters, cancellation, authentication or remote readiness.
+suspension, cancellation, authentication or remote readiness.
 The [protocol audit](CLIENT-COMPATIBILITY-AUDIT.md) explains why the next slice
 needs typed parameters and a nonexecuting binding/description interface before
 implementing the extended-query state machine and its transaction boundaries.
 
-## Measured baseline, 2026-11-29
+## Qualified unnamed client path, 2026-11-30
+
+Both engines now pass all current probes using Ruby 4.0.9, pg 1.7.0 and libpq
+18.6. This includes real exec_params with inferred and declared parameter types,
+text/binary input and output, NULLs, parameterized writes, explicit rollback,
+implicit commit and recovery on the same connection after an invalid parameter.
+The former fatal unsupported-protocol allowance has been removed.
+
+The final working-tree report is
+`evidence/runs/1796062097066981523-1730657-ruby-client/report.json`, retained as
+[milestone evidence](../evidence/milestones/007g-ruby-client.json).
+It reports `qualified=true` and `upstream_pass_credit=0`. ActiveRecord and named
+prepared statements remain separate gates.
+
+## Historical baseline, 2026-11-29
 
 Using the workstation wrapper, Ruby 4.0.9, pg 1.7.0 and libpq 18.6 completed
 the simple-query, UTF8, typed NULL, transaction and recovery probes on both

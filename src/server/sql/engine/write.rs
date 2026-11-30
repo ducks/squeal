@@ -1,6 +1,7 @@
 use super::super::{inference, parameters};
 use super::*;
 
+#[derive(Clone)]
 pub(crate) struct PreparedInsert {
     target: String,
     schema: Vec<(String, Type)>,
@@ -20,13 +21,6 @@ pub(in super::super) fn prepare_insert(
     prepare_bound(name, columns, inputs, catalog, parameter_types, None)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Internal inferred INSERT preparation precedes wire integration"
-    )
-)]
 pub(in super::super) fn prepare_insert_with_inferred_parameters(
     name: String,
     columns: Option<Vec<String>>,
@@ -136,24 +130,10 @@ fn prepare_bound(
 }
 
 impl PreparedInsert {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Describe is an internal seam before wire integration"
-        )
-    )]
     pub fn parameter_types(&self) -> &[Type] {
         &self.parameter_types
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Describe is an internal seam before wire integration"
-        )
-    )]
     pub fn describe(&self) -> Vec<Column> {
         Vec::new()
     }
@@ -217,15 +197,9 @@ fn budget(bytes: usize, additional: usize) -> Result<usize> {
         .ok_or_else(|| limit("volatile catalog memory limit exceeded"))
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedUtility(Statement);
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Utility preparation is an internal seam before wire integration"
-    )
-)]
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
     match statement {
         Statement::Create(..)
@@ -242,18 +216,10 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
 }
 
 impl PreparedUtility {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Utility Describe precedes wire integration")
-    )]
     pub fn describe(&self) -> Vec<Column> {
         Vec::new()
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Utility execution remains owned by the session")
-    )]
     pub fn into_statement(self) -> Statement {
         self.0
     }

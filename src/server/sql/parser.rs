@@ -22,18 +22,18 @@ pub enum ExprKind {
     MinMax(bool, Vec<Expr>),
     Case(Vec<(Expr, Expr)>, Box<Expr>),
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Item {
     Star(Option<String>),
     Expr(Expr, Option<String>),
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Source {
     Table(String, Option<String>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr),
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Select {
     pub distinct: bool,
     pub items: Vec<Item>,
@@ -43,7 +43,7 @@ pub struct Select {
     pub limit: Option<Expr>,
     pub offset: Option<Expr>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Statement {
     Begin,
     Commit,

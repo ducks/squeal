@@ -15,6 +15,9 @@ mod parameters;
 mod parser;
 #[cfg(test)]
 mod prepare_tests;
+mod prepared;
+#[cfg(test)]
+mod prepared_statement_tests;
 #[cfg(test)]
 mod tests;
 mod transaction;
@@ -22,9 +25,15 @@ mod types;
 #[cfg(test)]
 mod write_prepare_tests;
 
+pub use bind::Column;
 pub use engine::{Catalog, Output};
+pub use prepared::PreparedStatement;
 pub use transaction::{Database, Session};
-pub use types::SqlError;
+pub use types::{SqlError, Type, Value};
+
+pub fn decode_text_value(value: &str, ty: Type) -> Result<Value, SqlError> {
+    types::cast(Value::Text(value.to_owned()), Type::Unknown, ty)
+}
 
 #[cfg(test)]
 pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {

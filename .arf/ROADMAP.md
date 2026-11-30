@@ -21,7 +21,7 @@ requires it, preserving real behavior and independent validation.
 1. 007d (complete): infer SELECT parameter types without runtime values.
 2. 007e (complete): prepare writes without executing them.
 3. 007f (complete): internal implicit transaction ownership through Sync/error/disconnect.
-4. 007g: bounded Parse/Bind/Describe/Execute/Sync and supported value formats.
+4. 007g (complete): unnamed Parse/Bind/Describe/Execute/Sync with text/binary values.
 5. 007h: named statements, portal lifetimes, suspension and schema invalidation.
 6. 007i: real ActiveRecord initialization and adapter operations.
 7. 011b: logical import, captured-query replay, then actual read-only Discourse

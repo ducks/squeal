@@ -4,7 +4,6 @@ use super::parser::{Expr, Item, Select, Source, Statement};
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use write::{PreparedInsert, prepare_insert};
-#[cfg(test)]
 pub(super) use write::{prepare_insert_with_inferred_parameters, prepare_utility};
 
 const MAX_ROWS: usize = 10000;
@@ -377,13 +376,6 @@ pub(super) fn prepare_select_with_parameters<'a>(
     prepare_select_bound(select, catalog, parameter_types, None)
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Internal inference entry is tested before wire protocol integration"
-    )
-)]
 pub(super) fn prepare_select_with_inferred_parameters<'a>(
     mut select: Select,
     catalog: &'a Catalog,

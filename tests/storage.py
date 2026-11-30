@@ -10,7 +10,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from wire_server import packet, until_ready
+from wire_server import message, packet, until_ready
+from extended_wire import bind, execute, parse
 
 ROOT = Path(__file__).resolve().parent.parent
 NORMAL = ROOT / 'target/debug/squeal'
@@ -134,6 +135,51 @@ class StorageTest(unittest.TestCase):
         server.kill()
         restored = self.start(root)
         self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|persisted\n')
+
+    def test_extended_sync_commit_and_unsynchronized_crash_recovery(self):
+        for disconnect_first in [False, True]:
+            with self.subTest(disconnect_first=disconnect_first):
+                root = self.copy(f'extended-recovery-{disconnect_first}')
+                server = self.start(root)
+                with server.client() as sock:
+                    for number, label in [(2, b'synced'), (3, b'unsynchronized')]:
+                        sock.sendall(parse('INSERT INTO ledger VALUES ($1, $2)', [23, 25])
+                                     + bind([str(number).encode(), label]) + execute() + packet(b'H'))
+                        self.assertEqual([message(sock) for _ in range(3)],
+                                         [(b'1', b''), (b'2', b''), (b'C', b'INSERT 0 1\0')])
+                        if number == 2:
+                            sock.sendall(packet(b'S'))
+                            self.assertEqual(until_ready(sock), [(b'Z', b'I')])
+                    if disconnect_first:
+                        sock.close()
+                        # A second connection proves the disconnected owner released its lock.
+                        self.assertEqual(self.ok(server, 'SELECT * FROM ledger ORDER BY n'),
+                                         '1|seed\n2|synced\n')
+                    server.kill()
+                restored = self.start(root)
+                self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'),
+                                 '1|seed\n2|synced\n')
+                restored.kill()
+
+    def test_extended_sync_storage_failure_reports_error_and_poisons_database(self):
+        root = self.copy('extended-sync-failure')
+        server = self.start(root, binary=FAULTS, fault='sync_failure')
+        with server.client() as sock:
+            sock.sendall(parse('INSERT INTO ledger VALUES ($1, $2)', [23, 25])
+                         + bind([b'2', b'uncertain']) + execute() + packet(b'H'))
+            self.assertEqual([message(sock) for _ in range(3)],
+                             [(b'1', b''), (b'2', b''), (b'C', b'INSERT 0 1\0')])
+            sock.sendall(packet(b'S'))
+            result = until_ready(sock)
+            self.assertEqual([tag for tag, _ in result], [b'E', b'Z'])
+            self.assertIn(b'C58030\0', result[0][1])
+            self.assertIn(b'commit outcome uncertain', result[0][1])
+            self.assertEqual(result[-1], (b'Z', b'I'))
+            for sql in ['SELECT * FROM ledger', 'COMMIT']:
+                sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                result = until_ready(sock)
+                self.assertEqual([tag for tag, _ in result], [b'E', b'Z'])
+                self.assertIn(b'C58030\0', result[0][1])
 
     def test_null_comparison_values_survive_restart(self):
         root = self.copy('null-comparison')

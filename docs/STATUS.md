@@ -1,12 +1,14 @@
 # Implementation status
 
 Updated 2026-11-30. Read-only Discourse is the next application milestone.
-Slice 007f adds internal ownership for extended transaction cycles, Sync
+Slice 007g enables unnamed extended queries and real Ruby pg parameterized calls,
+with text/binary values, synchronization and same-connection error recovery.
+Slice 007f added ownership for extended transaction cycles, Sync
 publication and error rollback. Slice 007e added nonexecuting INSERT preparation
 with typed parameters and atomic execution. Supported utilities describe without
 executing. Slice 007d added SELECT parameter inference.
 The remaining client and application gates are queued in .arf/ROADMAP.md.
-Extended protocol remains unimplemented.
+Named statements, suspended portals and ActiveRecord qualification remain queued.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -15,7 +17,7 @@ The verified whole-test score remains 2/235.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
-  under a database-wide serialization lock. Extended protocol remains unsupported.
+  under a database-wide serialization lock. Unnamed extended cycles preserve these semantics.
 - Optional --data-dir storage uses synced snapshot WAL and checkpoints, with
   process-crash recovery tests. Without --data-dir, operation remains volatile.
 - SELECT LIMIT/OFFSET supports sorted/filtered pages, NULL/ALL and int8 count
@@ -41,6 +43,31 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007g passes 65 Rust tests (58 server, seven runner), six bootstrap tests,
+23 raw extended-wire cases, 378 exact SQL differential statements plus scripts,
+14 simple-wire cases, seven transaction cases and 18 storage cases. Formatting
+and Clippy pass. Real Ruby 4.0.9 / pg 1.7.0 / libpq 18.6 qualifies against both
+PostgreSQL 18.7 and Squeal, including text/binary parameters, writes, rollback
+and same-connection recovery. Qualification evidence is retained at
+`evidence/milestones/007g-ruby-client.json`, with the original working-tree run at
+`evidence/runs/1796062097066981523-1730657-ruby-client/report.json`.
+
+Forty independent PostgreSQL protocol conversations are preserved in
+`evidence/milestones/007g-protocol-reference.json`; these are reference evidence,
+not Squeal passes. The unchanged boolean file passed in
+`evidence/runs/1796062066082582318-1728796-squeal/` on the precommit working tree.
+The total unchanged upstream score remains 2/235.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && make test-extended-wire && make test-sql && make test-wire && make test-transactions && make test-storage && make test-upstream'
+nix-shell --run '~/discourse/bin/discourse-env python3 tests/ruby_client_probe.py'
+```
+
+The full chain passed with 22 extended-wire and 16 storage cases. The final
+failed-block description case and two durable extended cases were then added;
+extended-wire, Ruby qualification, storage and lint passed again. See the
+[bounded scope and remaining gaps](EXTENDED-PROTOCOL.md).
 
 Slice 007f adds eleven direct session tests for implicit publication, BEGIN
 promotion, failed explicit lock release, command boundaries, preparation/value
