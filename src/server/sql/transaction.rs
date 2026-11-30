@@ -63,35 +63,62 @@ impl Database {
 struct Transaction {
     committed: OwnedMutexGuard<Database>,
     working: Catalog,
-    failed: bool,
     dirty: bool,
+}
+
+enum Ownership {
+    Idle,
+    Implicit(Transaction),
+    Explicit(Transaction),
+    FailedExplicit,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Extended transaction completion precedes wire integration"
+    )
+)]
+pub struct SyncOutcome {
+    pub status: u8,
+    pub transaction_ended: bool,
 }
 
 pub struct Session {
     catalog: Arc<Mutex<Database>>,
-    transaction: Option<Transaction>,
+    ownership: Ownership,
+    transaction_ended: bool,
 }
 
 impl Session {
     pub fn new(catalog: Arc<Mutex<Database>>) -> Self {
         Self {
             catalog,
-            transaction: None,
+            ownership: Ownership::Idle,
+            transaction_ended: false,
         }
     }
 
     pub fn status(&self) -> u8 {
-        match &self.transaction {
-            None => b'I',
-            Some(tx) if tx.failed => b'E',
-            Some(_) => b'T',
+        match self.ownership {
+            Ownership::Idle => b'I',
+            Ownership::FailedExplicit => b'E',
+            Ownership::Implicit(_) | Ownership::Explicit(_) => b'T',
         }
     }
 
     pub fn fail(&mut self) {
-        if let Some(tx) = &mut self.transaction {
-            tx.failed = true;
-        }
+        self.extended_error();
+    }
+
+    pub fn extended_error(&mut self) {
+        let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+        self.ownership = match previous {
+            Ownership::Explicit(_) | Ownership::FailedExplicit => Ownership::FailedExplicit,
+            Ownership::Implicit(_) | Ownership::Idle => Ownership::Idle,
+        };
+        self.transaction_ended = true;
     }
 
     async fn lock(&self) -> Result<OwnedMutexGuard<Database>, SqlError> {
@@ -103,40 +130,172 @@ impl Session {
         Ok(guard)
     }
 
+    fn aborted() -> SqlError {
+        SqlError::new(
+            "25P02",
+            "current transaction is aborted, commands ignored until end of transaction block",
+        )
+    }
+
+    pub async fn start_extended_command(&mut self) -> Result<(), SqlError> {
+        match &self.ownership {
+            Ownership::FailedExplicit => Err(Self::aborted()),
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available(),
+            Ownership::Idle => {
+                let committed = self.lock().await?;
+                let working = committed.catalog.clone();
+                self.ownership = Ownership::Implicit(Transaction {
+                    committed,
+                    working,
+                    dirty: false,
+                });
+                Ok(())
+            }
+        }
+    }
+
+    // Failed blocks allow separately prepared transaction-exit utilities, not
+    // catalog-backed preparation. Plans must not borrow the working catalog.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Extended preparation precedes wire integration")
+    )]
+    pub async fn prepare_extended<T, F>(&mut self, prepare: F) -> Result<T, SqlError>
+    where
+        F: FnOnce(&Catalog) -> Result<T, SqlError>,
+    {
+        let result = match self.start_extended_command().await {
+            Ok(()) => match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => prepare(&tx.working),
+                _ => unreachable!("successful extended start owns a catalog"),
+            },
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            self.extended_error();
+        }
+        result
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Extended execution precedes wire integration")
+    )]
+    pub async fn execute_prepared_insert(
+        &mut self,
+        plan: engine::PreparedInsert,
+        values: &[super::types::Value],
+    ) -> Result<Output, SqlError> {
+        let result = match self.start_extended_command().await {
+            Ok(()) => match &mut self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => plan
+                    .execute_with_parameters(&mut tx.working, values)
+                    .inspect(|_| tx.dirty = true),
+                _ => unreachable!("successful extended start owns a catalog"),
+            },
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            self.extended_error();
+        }
+        result
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Extended synchronization precedes wire integration"
+        )
+    )]
+    pub async fn sync(&mut self) -> Result<SyncOutcome, SqlError> {
+        if matches!(self.ownership, Ownership::Implicit(_)) {
+            let Ownership::Implicit(mut tx) =
+                std::mem::replace(&mut self.ownership, Ownership::Idle)
+            else {
+                unreachable!()
+            };
+            self.transaction_ended = true;
+            tx.committed.available()?;
+            if tx.dirty {
+                tx.committed.publish(tx.working)?;
+            }
+        }
+        Ok(SyncOutcome {
+            status: self.status(),
+            transaction_ended: std::mem::take(&mut self.transaction_ended),
+        })
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Extended execution precedes wire integration")
+    )]
+    pub async fn extended_query(
+        &mut self,
+        sql: &str,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        let result = async {
+            let statement = parser::parse(sql)?;
+            // Failed blocks still permit transaction-exit commands.
+            if !matches!(statement, Statement::Commit | Statement::Rollback) {
+                self.start_extended_command().await?;
+            }
+            self.execute_statement(statement).await
+        }
+        .await;
+        if result.is_err() {
+            self.extended_error();
+        }
+        result
+    }
+
     pub async fn query(&mut self, sql: &str) -> Result<(Output, Option<SqlError>), SqlError> {
-        let result = self.execute(sql).await;
+        let result = if matches!(self.ownership, Ownership::Implicit(_)) {
+            Err(SqlError::new(
+                "0A000",
+                "simple Query during an unsynchronized extended cycle is not supported",
+            ))
+        } else {
+            match parser::parse(sql) {
+                Ok(statement) => self.execute_statement(statement).await,
+                Err(error) => Err(error),
+            }
+        };
         if result.is_err() {
             self.fail();
         }
         result
     }
 
-    async fn execute(&mut self, sql: &str) -> Result<(Output, Option<SqlError>), SqlError> {
-        let statement = parser::parse(sql)?;
+    async fn execute_statement(
+        &mut self,
+        statement: Statement,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
         if matches!(statement, Statement::Empty) {
             return Ok((Output::command(""), None));
         }
         if matches!(statement, Statement::Commit | Statement::Rollback) {
             let commit = matches!(statement, Statement::Commit);
-            if commit && self.transaction.is_none() {
-                // Do not turn a retry after uncertain storage failure into a successful COMMIT.
+            if commit && matches!(self.ownership, Ownership::Idle | Ownership::FailedExplicit) {
+                // A retry cannot turn an uncertain durable commit into success.
                 let _guard = self.lock().await?;
             }
             let tag = if commit { "COMMIT" } else { "ROLLBACK" };
-            return match self.transaction.take() {
-                Some(mut tx) => {
+            let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+            self.transaction_ended = true;
+            return match previous {
+                Ownership::Implicit(mut tx) | Ownership::Explicit(mut tx) => {
                     if commit {
                         tx.committed.available()?;
+                        if tx.dirty {
+                            tx.committed.publish(tx.working)?;
+                        }
                     }
-                    if commit && !tx.failed && tx.dirty {
-                        tx.committed.publish(tx.working)?;
-                    }
-                    Ok((
-                        Output::command(if commit && tx.failed { "ROLLBACK" } else { tag }),
-                        None,
-                    ))
+                    Ok((Output::command(tag), None))
                 }
-                None => Ok((
+                Ownership::FailedExplicit => Ok((Output::command("ROLLBACK"), None)),
+                Ownership::Idle => Ok((
                     Output::command(tag),
                     Some(SqlError::new(
                         "25P01",
@@ -145,14 +304,11 @@ impl Session {
                 )),
             };
         }
-        if self.transaction.as_ref().is_some_and(|tx| tx.failed) {
-            return Err(SqlError::new(
-                "25P02",
-                "current transaction is aborted, commands ignored until end of transaction block",
-            ));
+        if matches!(self.ownership, Ownership::FailedExplicit) {
+            return Err(Self::aborted());
         }
         if matches!(statement, Statement::Begin) {
-            if self.transaction.is_some() {
+            if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
                     Output::command("BEGIN"),
                     Some(SqlError::new(
@@ -161,28 +317,28 @@ impl Session {
                     )),
                 ));
             }
-            let committed = self.lock().await?;
-            let working = committed.catalog.clone();
-            self.transaction = Some(Transaction {
-                committed,
-                working,
-                failed: false,
-                dirty: false,
-            });
+            if matches!(self.ownership, Ownership::Idle) {
+                self.start_extended_command().await?;
+            }
+            let Ownership::Implicit(tx) = std::mem::replace(&mut self.ownership, Ownership::Idle)
+            else {
+                unreachable!()
+            };
+            self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
         let write = matches!(
             statement,
             Statement::Create(..) | Statement::Insert(..) | Statement::Drop(..)
         );
-        let output = match &mut self.transaction {
-            Some(tx) => {
+        let output = match &mut self.ownership {
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
                 let output = engine::execute(statement, &mut tx.working)?;
                 tx.dirty |= write;
                 output
             }
-            None => {
+            Ownership::Idle => {
                 let mut catalog = self.lock().await?;
                 if write {
                     let mut working = catalog.catalog.clone();
@@ -193,6 +349,7 @@ impl Session {
                     engine::execute(statement, &mut catalog.catalog)?
                 }
             }
+            Ownership::FailedExplicit => return Err(Self::aborted()),
         };
         Ok((output, None))
     }

@@ -98,15 +98,15 @@ class TransactionTest(unittest.TestCase):
         self.assertEqual(self.rows(until_ready(reader)), [])
         self.query(reader, 'INSERT INTO tx_disconnect VALUES (7)')
 
-    def test_failed_session_disconnect_discards_ddl(self):
+    def test_failed_session_releases_lock_and_discards_ddl(self):
         owner, waiter = self.client(), self.client()
         self.query(owner, 'BEGIN', b'T')
         self.query(owner, 'CREATE TABLE tx_abandoned (n int)', b'T')
         self.query(owner, 'SELECT missing', b'E', '42703')
         waiter.sendall(packet(b'Q', b'BEGIN\0'))
-        self.blocked(waiter)
-        owner.close()
         self.assertEqual(until_ready(waiter)[-1], (b'Z', b'T'))
+        self.query(owner, 'SELECT 1', b'E', '25P02')
+        owner.close()
         self.query(waiter, 'SELECT * FROM tx_abandoned', b'E', '42P01')
         self.query(waiter, 'ROLLBACK')
 

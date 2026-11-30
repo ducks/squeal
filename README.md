@@ -99,6 +99,8 @@ read-only Discourse gates are tracked in [.arf/ROADMAP.md](.arf/ROADMAP.md).
 The same separation now covers [INSERT and utility preparation](docs/WRITE-PREPARATION.md),
 including assignment inference and atomic execution. These internal APIs do not
 yet enable extended wire messages.
+Session ownership now also supports [implicit extended transaction cycles](docs/EXTENDED-TRANSACTIONS.md)
+through an internal API, including Sync publication and explicit-block promotion.
 
 ## Scope
 

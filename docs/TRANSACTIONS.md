@@ -10,7 +10,9 @@ step. ROLLBACK drops it. Both rows and schema participate: table creation, drops
 and inserts can be rolled back. INSERT remains statement-atomic inside and
 outside explicit transactions.
 
-An error marks an explicit transaction aborted. Further supported ordinary
+An error discards the working catalog, releases its lock, and marks an explicit
+transaction aborted. Other sessions can proceed while its status remains E.
+Further supported ordinary
 statements return SQLSTATE 25P02. ROLLBACK clears the state; COMMIT in the aborted
 state performs a rollback and returns a ROLLBACK command tag. Repeated BEGIN and
 transaction-ending commands outside a transaction produce warnings, matching the
