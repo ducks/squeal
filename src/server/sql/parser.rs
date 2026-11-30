@@ -45,6 +45,7 @@ pub struct Select {
 }
 #[derive(Clone, Debug)]
 pub enum Statement {
+    Setting(super::settings::SettingsCommand),
     Begin,
     Commit,
     Rollback,
@@ -553,6 +554,55 @@ impl Parser {
         })
     }
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("set") {
+            let local = if self.eat("local") {
+                true
+            } else {
+                self.eat("session");
+                false
+            };
+            let time_zone = self.eat("time");
+            let name = if time_zone {
+                self.expect("zone")?;
+                "timezone".to_owned()
+            } else {
+                self.identifier()?
+            };
+            if !time_zone && !self.eat("to") {
+                self.expect("=")?;
+            }
+            let value = if self.eat("default") {
+                None
+            } else {
+                let quote_identifiers = name.eq_ignore_ascii_case("search_path");
+                let mut values = vec![self.setting_value(quote_identifiers)?];
+                while self.eat(",") {
+                    values.push(self.setting_value(quote_identifiers)?);
+                }
+                Some(values.join(", "))
+            };
+            return Ok(Statement::Setting(super::settings::SettingsCommand::Set {
+                local,
+                name,
+                value,
+            }));
+        }
+        if self.eat("show") {
+            let name = self.identifier()?;
+            return Ok(Statement::Setting(super::settings::SettingsCommand::Show {
+                name,
+            }));
+        }
+        if self.eat("reset") {
+            let name = if self.eat("all") {
+                None
+            } else {
+                Some(self.identifier()?)
+            };
+            return Ok(Statement::Setting(
+                super::settings::SettingsCommand::Reset { name },
+            ));
+        }
         if self.eat("start") {
             self.expect("transaction")?;
             return Ok(Statement::Begin);
@@ -624,6 +674,21 @@ impl Parser {
             return Ok(Statement::Drop(self.identifier()?));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn setting_value(&mut self, quote_identifiers: bool) -> Result<String> {
+        let value = match self.tokens.get(self.cursor).map(|token| &token.kind) {
+            Some(TokenKind::Word(value) | TokenKind::String(value) | TokenKind::Number(value)) => {
+                value.clone()
+            }
+            Some(TokenKind::Quoted(value)) if quote_identifiers => {
+                format!("\"{}\"", value.replace('"', "\"\""))
+            }
+            Some(TokenKind::Quoted(value)) => value.clone(),
+            _ => return Err(self.fail("expected a configuration value")),
+        };
+        self.cursor += 1;
+        Ok(value)
     }
 }
 

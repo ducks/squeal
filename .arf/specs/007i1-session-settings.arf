@@ -1,0 +1,16 @@
+what = "Implement transactional session settings for real clients"
+why = "The unmodified ActiveRecord adapter currently stops at its first SET command."
+how = "Parse SET, SET LOCAL, SHOW and RESET, validate a bounded supported setting set, apply real session and transaction semantics, filter notices and report changes through ParameterStatus."
+backup = "Reject unsupported values and settings explicitly; do not acknowledge ignored SET commands to advance the adapter trace."
+
+[context]
+id = "007i1-session-settings"
+status = "complete"
+evidence = ["docs/SESSION-SETTINGS.md", "docs/SESSION-SETTINGS-AUDIT.md", "tests/settings_wire.py", "evidence/milestones/007i1-settings-reference.json", "evidence/milestones/007i1-activerecord.json", "evidence/milestones/007i1-ruby-client.json"]
+branch = "feat/session-settings"
+depends_on = ["007h1-named-statements"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc.c", "src/backend/utils/misc/guc_funcs.c", "src/backend/tcop/postgres.c"]
+acceptance = ["Supported settings have validated values, per-session state, SHOW and RESET semantics.", "SET and SET LOCAL respect commit, rollback, failed transactions and implicit extended cycles.", "Startup defaults, notice filtering and ParameterStatus reporting reflect effective settings; unsupported modes fail explicitly.", "The real ActiveRecord probe advances past its SET initialization without adapter patches or SQL substitution."]
+validation = ["Record real PostgreSQL setting and protocol probes; run targeted settings tests and all SQL, wire, transaction, storage, client and upstream checks."]

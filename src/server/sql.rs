@@ -18,6 +18,8 @@ mod prepare_tests;
 mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
+mod settings;
+mod settings_state;
 #[cfg(test)]
 mod tests;
 mod transaction;
@@ -28,6 +30,7 @@ mod write_prepare_tests;
 pub use bind::Column;
 pub use engine::{Catalog, Output, SelectSnapshot};
 pub use prepared::PreparedStatement;
+pub use settings::Settings;
 pub use transaction::{Database, Session};
 pub use types::{SqlError, Type, Value};
 

@@ -235,10 +235,9 @@ fn text_argument(bound: &Bound, parameters: &[Value]) -> Result<Option<String>> 
 
 pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
     match statement {
-        Statement::Begin | Statement::Commit | Statement::Rollback => Err(SqlError::new(
-            "0A000",
-            "transaction control requires a session",
-        )),
+        Statement::Begin | Statement::Commit | Statement::Rollback | Statement::Setting(_) => Err(
+            SqlError::new("0A000", "transaction control requires a session"),
+        ),
         Statement::Empty => Ok(Output::command("")),
         Statement::Create(name, definitions) => {
             if name.is_empty() || definitions.iter().any(|(n, _)| n.is_empty()) {

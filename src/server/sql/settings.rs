@@ -1,0 +1,357 @@
+use super::types::{Result, SqlError};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsCommand {
+    Set {
+        local: bool,
+        name: String,
+        value: Option<String>,
+    },
+    Show {
+        name: String,
+    },
+    Reset {
+        name: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    client_min_messages: String,
+    standard_conforming_strings: String,
+    interval_style: String,
+    timezone: String,
+    date_style: String,
+    search_path: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            client_min_messages: "notice".into(),
+            standard_conforming_strings: "on".into(),
+            interval_style: "postgres".into(),
+            timezone: "UTC".into(),
+            date_style: "ISO, MDY".into(),
+            search_path: "\"$user\", public".into(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn canonical_name(name: &str) -> Result<&'static str> {
+        match name.to_ascii_lowercase().as_str() {
+            "client_min_messages" => Ok("client_min_messages"),
+            "standard_conforming_strings" => Ok("standard_conforming_strings"),
+            "intervalstyle" => Ok("IntervalStyle"),
+            "timezone" => Ok("TimeZone"),
+            "datestyle" => Ok("DateStyle"),
+            "search_path" => Ok("search_path"),
+            _ => Err(SqlError::new(
+                "42704",
+                format!("unrecognized configuration parameter \"{name}\""),
+            )),
+        }
+    }
+
+    fn field(&self, name: &str) -> Result<(&'static str, &str)> {
+        let canonical = Self::canonical_name(name)?;
+        let value = match canonical {
+            "client_min_messages" => &self.client_min_messages,
+            "standard_conforming_strings" => &self.standard_conforming_strings,
+            "IntervalStyle" => &self.interval_style,
+            "TimeZone" => &self.timezone,
+            "DateStyle" => &self.date_style,
+            "search_path" => &self.search_path,
+            _ => unreachable!("canonical settings name"),
+        };
+        Ok((canonical, value))
+    }
+
+    pub fn get(&self, name: &str) -> Result<(&'static str, String)> {
+        self.field(name)
+            .map(|(name, value)| (name, value.to_owned()))
+    }
+
+    pub fn assign(&mut self, name: &str, value: &str) -> Result<()> {
+        let name = Self::canonical_name(name)?;
+        let lower = value.trim().to_ascii_lowercase();
+        let invalid = || {
+            SqlError::new(
+                "22023",
+                format!("invalid value for parameter \"{name}\": \"{value}\""),
+            )
+        };
+        match name {
+            "client_min_messages" => {
+                if ![
+                    "debug5", "debug4", "debug3", "debug2", "debug1", "debug", "log", "info",
+                    "notice", "warning", "error",
+                ]
+                .contains(&lower.as_str())
+                {
+                    return Err(invalid());
+                }
+                self.client_min_messages = if lower == "debug" {
+                    "debug2".into()
+                } else {
+                    lower
+                };
+            }
+            "standard_conforming_strings" => match lower.as_str() {
+                "on" | "true" | "yes" | "1" => self.standard_conforming_strings = "on".into(),
+                "off" | "false" | "no" | "0" => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "standard_conforming_strings=off is not supported",
+                    ));
+                }
+                _ => return Err(invalid()),
+            },
+            "IntervalStyle" => {
+                if !["postgres", "postgres_verbose", "sql_standard", "iso_8601"]
+                    .contains(&lower.as_str())
+                {
+                    return Err(invalid());
+                }
+                self.interval_style = lower;
+            }
+            "TimeZone" => {
+                self.timezone = match lower.as_str() {
+                    "utc" => "UTC",
+                    "america/los_angeles" => "America/Los_Angeles",
+                    _ => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only UTC and America/Los_Angeles time zones are supported",
+                        ));
+                    }
+                }
+                .into();
+            }
+            "DateStyle" => {
+                let mut style = None;
+                let mut order = None;
+                for part in lower.split(',').map(str::trim) {
+                    match part {
+                        "iso" | "postgres" | "sql" | "german" => {
+                            if style.replace(part).is_some() {
+                                return Err(invalid());
+                            }
+                        }
+                        "mdy" | "dmy" | "ymd" => {
+                            if order.replace(part).is_some() {
+                                return Err(invalid());
+                            }
+                        }
+                        _ => return Err(invalid()),
+                    }
+                }
+                if order.is_some_and(|order| order != "mdy")
+                    || matches!(style, Some("sql" | "german"))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only ISO, MDY and Postgres, MDY date styles are supported",
+                    ));
+                }
+                let style = match style {
+                    Some("iso") => "ISO",
+                    Some("postgres") => "Postgres",
+                    None if self.date_style.starts_with("ISO") => "ISO",
+                    None => "Postgres",
+                    _ => unreachable!("validated date style"),
+                };
+                self.date_style = format!("{style}, MDY");
+            }
+            "search_path" => {
+                let normalized = value
+                    .split(',')
+                    .map(str::trim)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if !["public", "\"$user\", public"].contains(&normalized.as_str()) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only public and the default search_path are supported",
+                    ));
+                }
+                self.search_path = normalized;
+            }
+            _ => unreachable!("canonical settings name"),
+        }
+        Ok(())
+    }
+
+    pub fn reset(&mut self, name: Option<&str>, defaults: &Self) -> Result<()> {
+        if let Some(name) = name {
+            let (_, value) = defaults.field(name)?;
+            self.assign(name, value)
+        } else {
+            *self = defaults.clone();
+            Ok(())
+        }
+    }
+
+    pub fn parameter_status(&self) -> Vec<(&'static str, &str)> {
+        vec![
+            ("DateStyle", &self.date_style),
+            ("IntervalStyle", &self.interval_style),
+            ("TimeZone", &self.timezone),
+            (
+                "standard_conforming_strings",
+                &self.standard_conforming_strings,
+            ),
+            ("search_path", &self.search_path),
+        ]
+    }
+
+    pub fn allows_notice(&self, severity: &str) -> bool {
+        if ["INFO", "ERROR", "FATAL", "PANIC"].contains(&severity) {
+            return true;
+        }
+        fn rank(value: &str) -> u8 {
+            match value {
+                "debug5" => 0,
+                "debug4" => 1,
+                "debug3" => 2,
+                "debug2" => 3,
+                "debug1" | "debug" => 4,
+                "log" => 5,
+                "info" => 6,
+                "notice" => 7,
+                "warning" => 8,
+                _ => 9,
+            }
+        }
+        rank(&severity.to_ascii_lowercase()) >= rank(&self.client_min_messages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setting_syntax_retains_scope_defaults_and_literal_values() {
+        use super::super::parser::{Statement, parse};
+        let cases = [
+            (
+                "SET LOCAL TimeZone TO 'UTC'",
+                SettingsCommand::Set {
+                    local: true,
+                    name: "timezone".into(),
+                    value: Some("UTC".into()),
+                },
+            ),
+            (
+                "SET SESSION IntervalStyle = DEFAULT",
+                SettingsCommand::Set {
+                    local: false,
+                    name: "intervalstyle".into(),
+                    value: None,
+                },
+            ),
+            (
+                "SET TIME ZONE 'America/Los_Angeles'",
+                SettingsCommand::Set {
+                    local: false,
+                    name: "timezone".into(),
+                    value: Some("America/Los_Angeles".into()),
+                },
+            ),
+            (
+                "SET search_path TO \"$user\", public",
+                SettingsCommand::Set {
+                    local: false,
+                    name: "search_path".into(),
+                    value: Some("\"$user\", public".into()),
+                },
+            ),
+            (
+                "SHOW DateStyle",
+                SettingsCommand::Show {
+                    name: "datestyle".into(),
+                },
+            ),
+            ("RESET ALL", SettingsCommand::Reset { name: None }),
+        ];
+        for (sql, expected) in cases {
+            let Statement::Setting(command) = parse(sql).unwrap() else {
+                panic!("expected setting statement");
+            };
+            assert_eq!(command, expected);
+        }
+        assert!(parse("SET timezone = 'UTC'; DROP TABLE t").is_err());
+        let Statement::Setting(SettingsCommand::Set { value, .. }) =
+            parse("SET timezone = 'UTC; DROP TABLE t'").unwrap()
+        else {
+            panic!("expected literal setting");
+        };
+        assert_eq!(value.as_deref(), Some("UTC; DROP TABLE t"));
+    }
+
+    #[test]
+    fn validated_settings_preserve_state_on_error_and_reset_to_startup_defaults() {
+        let mut defaults = Settings::default();
+        defaults.assign("TimeZone", "America/Los_Angeles").unwrap();
+        let mut current = defaults.clone();
+        current.assign("TimeZone", "UTC").unwrap();
+        current.assign("DateStyle", "Postgres, MDY").unwrap();
+        let before = current.clone();
+        assert_eq!(
+            current.assign("DateStyle", "ISO, DMY").unwrap_err().code,
+            "0A000"
+        );
+        assert_eq!(
+            current
+                .assign("standard_conforming_strings", "off")
+                .unwrap_err()
+                .code,
+            "0A000"
+        );
+        assert_eq!(
+            current.assign("IntervalStyle", "invalid").unwrap_err().code,
+            "22023"
+        );
+        assert_eq!(
+            current.assign("missing_setting", "on").unwrap_err().code,
+            "42704"
+        );
+        assert_eq!(current, before);
+        current.reset(Some("timezone"), &defaults).unwrap();
+        assert_eq!(
+            current.get("TIMEZONE").unwrap(),
+            ("TimeZone", "America/Los_Angeles".into())
+        );
+        current.reset(None, &defaults).unwrap();
+        assert_eq!(current, defaults);
+    }
+
+    #[test]
+    fn message_threshold_filters_notices_but_never_errors_or_info() {
+        let mut settings = Settings::default();
+        assert!(settings.allows_notice("NOTICE"));
+        assert!(!settings.allows_notice("DEBUG"));
+        settings.assign("client_min_messages", "warning").unwrap();
+        assert!(!settings.allows_notice("NOTICE"));
+        assert!(settings.allows_notice("WARNING"));
+        settings.assign("client_min_messages", "error").unwrap();
+        assert!(!settings.allows_notice("WARNING"));
+        for severity in ["INFO", "ERROR", "FATAL", "PANIC"] {
+            assert!(settings.allows_notice(severity));
+        }
+        assert!(
+            settings
+                .parameter_status()
+                .iter()
+                .any(|(name, _)| *name == "search_path")
+        );
+        assert!(
+            !settings
+                .parameter_status()
+                .iter()
+                .any(|(name, _)| *name == "client_min_messages")
+        );
+    }
+}

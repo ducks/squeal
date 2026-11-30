@@ -1,5 +1,10 @@
 # ActiveRecord next-gate audit
 
+Update after 007i1: the first three SET commands now succeed. The current
+failure is IN/type catalog discovery. See [session settings](SESSION-SETTINGS.md)
+and [new evidence](../evidence/milestones/007i1-activerecord.json).
+The original baseline and investigation below are retained for comparison.
+
 The actual installed ActiveRecord adapter now has a measured first blocker:
 `SET client_min_messages TO 'warning'` receives Squeal 0A000 during connection
 configuration. The application SELECT has not reached normal execution yet.

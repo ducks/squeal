@@ -1,0 +1,14 @@
+what = "Expose real supported type metadata to ActiveRecord"
+why = "Adapter initialization discovers types through relational catalog queries."
+how = "Derive pg_type and pg_range metadata from the supported type inventory and implement the required generic relational expressions and joins, then rerun the unchanged adapter."
+backup = "Preserve measured blockers; do not match query strings or fabricate support for unavailable types."
+
+[context]
+id = "007i2-type-catalogs"
+status = "planned"
+depends_on = ["007i1-session-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat", "src/include/catalog/pg_range.h", "src/backend/parser/parse_expr.c", "src/backend/executor/nodeNestloop.c"]
+acceptance = ["Catalog rows describe actual supported types and empty unsupported inventories honestly.", "Captured IN and LEFT JOIN queries execute through generic parsing and relational execution.", "The real ActiveRecord adapter initializes and reads parameterized values without SQL replacement."]
+validation = ["Compare catalog structure and relational semantics against pinned PostgreSQL, then run real adapter and existing regression checks."]

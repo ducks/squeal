@@ -23,7 +23,8 @@ requires it, preserving real behavior and independent validation.
 3. 007f (complete): internal implicit transaction ownership through Sync/error/disconnect.
 4. 007g (complete): unnamed Parse/Bind/Describe/Execute/Sync with text/binary values.
 5. 007h1 (complete): named statements, bound snapshots, portal lifetimes and schema revalidation.
-6. 007i: real ActiveRecord initialization and adapter operations.
+6. 007i: real ActiveRecord initialization and adapter operations. 007i1 session
+   settings is complete; 007i2 type discovery is next (IN, LEFT JOIN, catalogs).
 7. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 

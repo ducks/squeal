@@ -25,6 +25,11 @@ test-named-wire:
 	cargo build --bin squeal
 	python3 tests/named_wire.py
 
+.PHONY: test-settings-wire
+test-settings-wire:
+	cargo build --bin squeal
+	python3 tests/settings_wire.py
+
 test-ruby-client:
 	cargo build --bin squeal
 	python3 tests/ruby_client_probe.py

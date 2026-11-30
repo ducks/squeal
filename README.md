@@ -18,6 +18,10 @@ compatibility review.
 
 ## Start here
 
+Transactional [session settings](docs/SESSION-SETTINGS.md) now let the real
+ActiveRecord adapter pass its initial SET commands. Type catalog discovery is
+the next gate; ActiveRecord and Discourse boot are not qualified yet.
+
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)
 - [Compatibility and evidence rules](docs/COMPATIBILITY.md)
