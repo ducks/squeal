@@ -94,33 +94,50 @@ impl Parameter {
 }
 
 pub fn attach(select: &mut Select, initial: &[Type]) -> Result<Arc<Context>> {
+    let context = new_context(initial)?;
+    attach_select(select, &context)?;
+    Ok(context)
+}
+
+fn new_context(initial: &[Type]) -> Result<Arc<Context>> {
     if initial.len() > super::parameters::MAX_PARAMETERS {
         return Err(SqlError::new("54000", "parameter count limit exceeded"));
     }
-    let context = Arc::new(Context {
+    Ok(Arc::new(Context {
         types: Mutex::new(initial.to_vec()),
-    });
+    }))
+}
+
+pub fn attach_rows(rows: &mut [Vec<Expr>], initial: &[Type]) -> Result<Arc<Context>> {
+    let context = new_context(initial)?;
+    for expr in rows.iter_mut().flatten() {
+        annotate(expr, &context, 0)?;
+    }
+    Ok(context)
+}
+
+fn attach_select(select: &mut Select, context: &Arc<Context>) -> Result<()> {
     for item in &mut select.items {
         if let Item::Expr(e, _) = item {
-            annotate(e, &context, 0)?;
+            annotate(e, context, 0)?;
         }
     }
     for source in &mut select.sources {
-        annotate_source(source, &context, 0)?;
+        annotate_source(source, context, 0)?;
     }
     if let Some(e) = &mut select.filter {
-        annotate(e, &context, 0)?;
+        annotate(e, context, 0)?;
     }
     for (e, _) in &mut select.order {
-        annotate(e, &context, 0)?;
+        annotate(e, context, 0)?;
     }
     if let Some(e) = &mut select.limit {
-        annotate(e, &context, 0)?;
+        annotate(e, context, 0)?;
     }
     if let Some(e) = &mut select.offset {
-        annotate(e, &context, 0)?;
+        annotate(e, context, 0)?;
     }
-    Ok(context)
+    Ok(())
 }
 
 fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) -> Result<()> {

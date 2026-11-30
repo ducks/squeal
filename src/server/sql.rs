@@ -17,6 +17,8 @@ mod prepare_tests;
 mod tests;
 mod transaction;
 mod types;
+#[cfg(test)]
+mod write_prepare_tests;
 
 pub use engine::{Catalog, Output};
 pub use transaction::{Database, Session};

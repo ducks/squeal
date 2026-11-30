@@ -1,0 +1,260 @@
+use super::super::{inference, parameters};
+use super::*;
+
+pub(crate) struct PreparedInsert {
+    target: String,
+    schema: Vec<(String, Type)>,
+    indexes: Vec<usize>,
+    rows: Vec<Vec<Bound>>,
+    parameter_types: Vec<Type>,
+}
+
+pub(in super::super) fn prepare_insert(
+    name: String,
+    columns: Option<Vec<String>>,
+    mut inputs: Vec<Vec<Expr>>,
+    catalog: &Catalog,
+    parameter_types: &[Type],
+) -> Result<PreparedInsert> {
+    parameters::resolve_rows(&mut inputs, parameter_types)?;
+    prepare_bound(name, columns, inputs, catalog, parameter_types, None)
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Internal inferred INSERT preparation precedes wire integration"
+    )
+)]
+pub(in super::super) fn prepare_insert_with_inferred_parameters(
+    name: String,
+    columns: Option<Vec<String>>,
+    mut inputs: Vec<Vec<Expr>>,
+    catalog: &Catalog,
+    initial_types: &[Type],
+) -> Result<PreparedInsert> {
+    let context = inference::attach_rows(&mut inputs, initial_types)?;
+    prepare_bound(name, columns, inputs, catalog, initial_types, Some(context))
+}
+
+fn prepare_bound(
+    name: String,
+    columns: Option<Vec<String>>,
+    inputs: Vec<Vec<Expr>>,
+    catalog: &Catalog,
+    initial_types: &[Type],
+    inference: Option<std::sync::Arc<inference::Context>>,
+) -> Result<PreparedInsert> {
+    let table = table(catalog, &name)?;
+    if inputs.len() > MAX_ROWS {
+        return Err(limit("table row limit exceeded"));
+    }
+    let explicit_columns = columns.is_some();
+    let columns = columns.unwrap_or_else(|| table.columns.iter().map(|c| c.name.clone()).collect());
+    let mut indexes = Vec::new();
+    for column in columns {
+        let index = table
+            .columns
+            .iter()
+            .position(|c| c.name == column)
+            .ok_or_else(|| SqlError::new("42703", format!("column \"{column}\" does not exist")))?;
+        if indexes.contains(&index) {
+            return Err(SqlError::new(
+                "42701",
+                format!("column \"{column}\" specified more than once"),
+            ));
+        }
+        indexes.push(index);
+    }
+    let mut rows = Vec::with_capacity(inputs.len());
+    let width = inputs.first().map_or(0, Vec::len);
+    for input in inputs {
+        if input.len() != width {
+            return Err(SqlError::new(
+                "42601",
+                "VALUES lists must all be the same length",
+            ));
+        }
+        if input.len() > indexes.len() || (explicit_columns && input.len() < indexes.len()) {
+            return Err(SqlError::new(
+                "42601",
+                "INSERT has mismatched target columns and expressions",
+            ));
+        }
+        let mut row = Vec::with_capacity(input.len());
+        // PostgreSQL transforms a whole VALUES row before assigning its target types.
+        let expressions = input
+            .iter()
+            .map(|expr| bind::bind(expr, &[]))
+            .collect::<Result<Vec<_>>>()?;
+        for ((bound, index), expr) in expressions.into_iter().zip(&indexes).zip(&input) {
+            let target = table.columns[*index].ty;
+            if bound.ty != target
+                && bound.ty != Type::Unknown
+                && target != Type::Text
+                && !matches!(
+                    (bound.ty, target),
+                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4)
+                )
+            {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "column \"{}\" is of type {} but expression is of type {}",
+                        table.columns[*index].name,
+                        target.display_name(),
+                        bound.ty.display_name()
+                    ),
+                )
+                .at(expr.position)
+                .hint("You will need to rewrite or cast the expression."));
+            }
+            row.push(bind::coerce(bound, target)?);
+        }
+        rows.push(row);
+    }
+    let parameter_types = if let Some(context) = inference {
+        for expr in rows.iter_mut().flatten() {
+            inference::finish(expr)?;
+        }
+        context.resolved_types()?
+    } else {
+        initial_types.to_vec()
+    };
+    Ok(PreparedInsert {
+        target: name,
+        schema: table
+            .columns
+            .iter()
+            .map(|c| (c.name.clone(), c.ty))
+            .collect(),
+        indexes,
+        rows,
+        parameter_types,
+    })
+}
+
+impl PreparedInsert {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Describe is an internal seam before wire integration"
+        )
+    )]
+    pub fn parameter_types(&self) -> &[Type] {
+        &self.parameter_types
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Describe is an internal seam before wire integration"
+        )
+    )]
+    pub fn describe(&self) -> Vec<Column> {
+        Vec::new()
+    }
+
+    pub fn execute_with_parameters(
+        self,
+        catalog: &mut Catalog,
+        values: &[Value],
+    ) -> Result<Output> {
+        parameters::validate(&self.parameter_types, values)?;
+        let target = table(catalog, &self.target)?;
+        if target.columns.len() != self.schema.len()
+            || target
+                .columns
+                .iter()
+                .zip(&self.schema)
+                .any(|(column, (name, ty))| column.name != *name || column.ty != *ty)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "prepared INSERT target schema changed; prepare the statement again",
+            ));
+        }
+        if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
+            return Err(limit("table row limit exceeded"));
+        }
+        let mut bytes: usize = catalog
+            .tables
+            .values()
+            .flat_map(|t| &t.rows)
+            .flatten()
+            .map(Value::bytes)
+            .sum();
+        let mut staged = Vec::with_capacity(self.rows.len());
+        for input in self.rows {
+            // Count NULL placeholders before allocating, then replace their charge per field.
+            bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
+            let mut row = vec![Value::Null; self.schema.len()];
+            for (expr, index) in input.iter().zip(&self.indexes) {
+                let value = bind::evaluate_with_parameters(expr, &[], values)?;
+                bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
+                row[*index] = value;
+            }
+            staged.push(row);
+        }
+        let count = staged.len();
+        catalog
+            .tables
+            .get_mut(&self.target)
+            .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?
+            .rows
+            .extend(staged);
+        Ok(Output::command(format!("INSERT 0 {count}")))
+    }
+}
+
+fn budget(bytes: usize, additional: usize) -> Result<usize> {
+    bytes
+        .checked_add(additional)
+        .filter(|total| *total <= MAX_BYTES)
+        .ok_or_else(|| limit("volatile catalog memory limit exceeded"))
+}
+
+pub(crate) struct PreparedUtility(Statement);
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Utility preparation is an internal seam before wire integration"
+    )
+)]
+pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
+    match statement {
+        Statement::Create(..)
+        | Statement::Drop(..)
+        | Statement::Begin
+        | Statement::Commit
+        | Statement::Rollback
+        | Statement::Empty => Ok(PreparedUtility(statement)),
+        _ => Err(SqlError::new(
+            "0A000",
+            "statement is not a supported utility",
+        )),
+    }
+}
+
+impl PreparedUtility {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Utility Describe precedes wire integration")
+    )]
+    pub fn describe(&self) -> Vec<Column> {
+        Vec::new()
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Utility execution remains owned by the session")
+    )]
+    pub fn into_statement(self) -> Statement {
+        self.0
+    }
+}

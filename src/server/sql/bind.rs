@@ -439,10 +439,6 @@ fn bind_depth(
     Ok(Bound { kind, ty, label })
 }
 
-pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
-    evaluate_with_parameters(expr, row, &[])
-}
-
 pub fn evaluate_with_parameters(
     expr: &Bound,
     row: &[Value],

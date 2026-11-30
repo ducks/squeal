@@ -1,7 +1,9 @@
 # Implementation status
 
 Updated 2026-11-30. Read-only Discourse is the next application milestone.
-Slice 007d adds variable-parameter type inference to the internal SELECT path.
+Slice 007e adds nonexecuting INSERT preparation with typed parameters and
+atomic execution against the current catalog. Supported utilities describe
+without executing. Slice 007d added SELECT parameter inference.
 The remaining client and application gates are queued in .arf/ROADMAP.md.
 Extended protocol remains unimplemented.
 The verified whole-test score remains 2/235.
@@ -38,6 +40,27 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007e passes 49 Rust tests (42 server, seven runner), six bootstrap tests,
+378 exact PostgreSQL differential statements plus the existing scripts,
+14 wire cases, seven transaction cases and 16 storage cases. Formatting and
+Clippy pass. Eleven new engine tests cover write preparation, parameter
+assignment, atomic failure, schema checks and current row/payload limits.
+The 32 real PostgreSQL preparation observations are committed separately in
+`evidence/milestones/007e-write-reference.json`. Target-list diagnostic text
+and caret parity remain incomplete, documented in [write scope](WRITE-PREPARATION.md).
+The unchanged boolean file passed again in
+`evidence/runs/1796056895139782424-1151937-squeal/` on the precommit working tree.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && make test-sql && make test-wire && make test-transactions && make test-storage && make test-upstream'
+```
+
+The initial chain passed tests/lint then exposed an existing target-list
+diagnostic mismatch in a new exact comparison. Those diagnostics remain
+covered by SQLSTATE engine tests and explicitly outside exact-text parity;
+the final SQL/wire/transaction/storage/upstream chain passed after scoping
+the exact probes to supported diagnostics. No upstream fixtures were altered.
 
 Slice 007d infers supported parameter types in PostgreSQL analysis order, without
 values or global state. Earlier parameter occurrences retain their captured type

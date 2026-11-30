@@ -1,0 +1,621 @@
+{
+  "ruby": "4.0.9",
+  "pg": "1.7.0",
+  "libpq": 180006,
+  "server_version": 180007,
+  "cases": [
+    {
+      "name": "inferred_targets",
+      "sql": "INSERT INTO write_probe VALUES ($1, $2, $3, $4)",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        23,
+        20,
+        16,
+        25
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          "1",
+          "2",
+          "t",
+          "label"
+        ]
+      ]
+    },
+    {
+      "name": "fixed_targets",
+      "sql": "INSERT INTO write_probe VALUES ($1, $2, $3, $4)",
+      "declared_oids": [
+        23,
+        20,
+        16,
+        25
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        23,
+        20,
+        16,
+        25
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          "1",
+          "2",
+          "t",
+          "label"
+        ]
+      ]
+    },
+    {
+      "name": "text_to_int",
+      "sql": "INSERT INTO write_probe (n) VALUES ($1)",
+      "declared_oids": [
+        25
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "column \"n\" is of type integer but expression is of type text",
+      "detail": null,
+      "position": "37",
+      "rows_after": []
+    },
+    {
+      "name": "bool_to_int",
+      "sql": "INSERT INTO write_probe (n) VALUES ($1)",
+      "declared_oids": [
+        16
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "column \"n\" is of type integer but expression is of type boolean",
+      "detail": null,
+      "position": "37",
+      "rows_after": []
+    },
+    {
+      "name": "int_to_bool",
+      "sql": "INSERT INTO write_probe (flag) VALUES ($1)",
+      "declared_oids": [
+        23
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "column \"flag\" is of type boolean but expression is of type integer",
+      "detail": null,
+      "position": "40",
+      "rows_after": []
+    },
+    {
+      "name": "text_to_bool",
+      "sql": "INSERT INTO write_probe (flag) VALUES ($1)",
+      "declared_oids": [
+        25
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "column \"flag\" is of type boolean but expression is of type text",
+      "detail": null,
+      "position": "40",
+      "rows_after": []
+    },
+    {
+      "name": "int4_to_int8",
+      "sql": "INSERT INTO write_probe (big) VALUES ($1)",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        23
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          null,
+          "1",
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "int8_to_int4",
+      "sql": "INSERT INTO write_probe (n) VALUES ($1)",
+      "declared_oids": [
+        20
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        20
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          "1",
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "int8_overflow",
+      "sql": "INSERT INTO write_probe (n) VALUES ($1)",
+      "declared_oids": [
+        20
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        20
+      ],
+      "fields": [],
+      "status": "error",
+      "sqlstate": "22003",
+      "message": "integer out of range",
+      "detail": null,
+      "position": null,
+      "rows_after": []
+    },
+    {
+      "name": "int_to_text",
+      "sql": "INSERT INTO write_probe (label) VALUES ($1)",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        23
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          null,
+          null,
+          null,
+          "42"
+        ]
+      ]
+    },
+    {
+      "name": "bool_to_text",
+      "sql": "INSERT INTO write_probe (label) VALUES ($1)",
+      "declared_oids": [
+        16
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        16
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          null,
+          null,
+          null,
+          "true"
+        ]
+      ]
+    },
+    {
+      "name": "unknown_literals",
+      "sql": "INSERT INTO write_probe VALUES ('1', '2', 'yes', 'label')",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          "1",
+          "2",
+          "t",
+          "label"
+        ]
+      ]
+    },
+    {
+      "name": "bad_unknown_literal",
+      "sql": "INSERT INTO write_probe (n) VALUES ('invalid')",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "22P02",
+      "message": "invalid input syntax for type integer: \"invalid\"",
+      "detail": null,
+      "position": "37",
+      "rows_after": []
+    },
+    {
+      "name": "bad_text_cast_runtime",
+      "sql": "INSERT INTO write_probe (n) VALUES ('invalid'::text::int)",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [],
+      "fields": [],
+      "status": "error",
+      "sqlstate": "22P02",
+      "message": "invalid input syntax for type integer: \"invalid\"",
+      "detail": null,
+      "position": null,
+      "rows_after": []
+    },
+    {
+      "name": "reordered",
+      "sql": "INSERT INTO write_probe (label, n) VALUES ($1, $2)",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        25,
+        23
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          "3",
+          null,
+          null,
+          "label"
+        ]
+      ]
+    },
+    {
+      "name": "implicit_trailing_default",
+      "sql": "INSERT INTO write_probe VALUES ($1)",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        23
+      ],
+      "fields": [],
+      "command": "INSERT 0 1",
+      "status": "passed",
+      "rows_after": [
+        [
+          "4",
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "explicit_missing_value",
+      "sql": "INSERT INTO write_probe (n, big) VALUES ($1)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42601",
+      "message": "INSERT has more target columns than expressions",
+      "detail": null,
+      "position": "29",
+      "rows_after": []
+    },
+    {
+      "name": "too_many_values",
+      "sql": "INSERT INTO write_probe (n) VALUES ($1, $2)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42601",
+      "message": "INSERT has more expressions than target columns",
+      "detail": null,
+      "position": "41",
+      "rows_after": []
+    },
+    {
+      "name": "unequal_rows",
+      "sql": "INSERT INTO write_probe (n, big) VALUES (1, 2), (3)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42601",
+      "message": "VALUES lists must all be the same length",
+      "detail": null,
+      "position": "50",
+      "rows_after": []
+    },
+    {
+      "name": "duplicate_target",
+      "sql": "INSERT INTO write_probe (n, n) VALUES (1, 2)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42701",
+      "message": "column \"n\" specified more than once",
+      "detail": null,
+      "position": "29",
+      "rows_after": []
+    },
+    {
+      "name": "missing_target",
+      "sql": "INSERT INTO write_probe (absent) VALUES (1)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42703",
+      "message": "column \"absent\" of relation \"write_probe\" does not exist",
+      "detail": null,
+      "position": "26",
+      "rows_after": []
+    },
+    {
+      "name": "multirow_params",
+      "sql": "INSERT INTO write_probe (n) VALUES ($1), ($2)",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        23,
+        23
+      ],
+      "fields": [],
+      "command": "INSERT 0 2",
+      "status": "passed",
+      "rows_after": [
+        [
+          "5",
+          null,
+          null,
+          null
+        ],
+        [
+          "6",
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "shared_parameter_different_targets",
+      "sql": "INSERT INTO write_probe (n, label) VALUES ($1, $1)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P08",
+      "message": "inconsistent types deduced for parameter $1",
+      "detail": "integer versus text",
+      "position": "48",
+      "rows_after": []
+    },
+    {
+      "name": "earlier_runtime_later_binding",
+      "sql": "INSERT INTO write_probe (n) VALUES ('invalid'::text::int), (missing)",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42703",
+      "message": "column \"missing\" does not exist",
+      "detail": null,
+      "position": "61",
+      "rows_after": []
+    },
+    {
+      "name": "later_runtime_atomic",
+      "sql": "INSERT INTO write_probe (n) VALUES (1), ('invalid'::text::int)",
+      "declared_oids": [],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [],
+      "fields": [],
+      "status": "error",
+      "sqlstate": "22P02",
+      "message": "invalid input syntax for type integer: \"invalid\"",
+      "detail": null,
+      "position": null,
+      "rows_after": []
+    },
+    {
+      "name": "parameter_runtime_atomic",
+      "sql": "INSERT INTO write_probe (n) VALUES (1), ($1::int)",
+      "declared_oids": [
+        25
+      ],
+      "phase": "execute",
+      "rows_after_prepare": [],
+      "parameters": [
+        25
+      ],
+      "fields": [],
+      "status": "error",
+      "sqlstate": "22P02",
+      "message": "invalid input syntax for type integer: \"invalid\"",
+      "detail": null,
+      "position": null,
+      "rows_after": []
+    },
+    {
+      "name": "create",
+      "sql": "CREATE TABLE prepared_utility (n int)",
+      "phase": "execute",
+      "state_before": 0,
+      "table_before": [
+        [
+          null
+        ]
+      ],
+      "state_after_prepare": 0,
+      "table_after_prepare": [
+        [
+          null
+        ]
+      ],
+      "fields": [],
+      "command": "CREATE TABLE",
+      "status": "passed",
+      "state_after": 0,
+      "table_after": [
+        [
+          "prepared_utility"
+        ]
+      ]
+    },
+    {
+      "name": "create_existing",
+      "sql": "CREATE TABLE prepared_utility (n int)",
+      "phase": "execute",
+      "state_before": 0,
+      "table_before": [
+        [
+          "prepared_utility"
+        ]
+      ],
+      "state_after_prepare": 0,
+      "table_after_prepare": [
+        [
+          "prepared_utility"
+        ]
+      ],
+      "fields": [],
+      "status": "error",
+      "sqlstate": "42P07",
+      "message": "relation \"prepared_utility\" already exists",
+      "state_after": 0,
+      "table_after": [
+        [
+          "prepared_utility"
+        ]
+      ]
+    },
+    {
+      "name": "drop",
+      "sql": "DROP TABLE prepared_utility",
+      "phase": "execute",
+      "state_before": 0,
+      "table_before": [
+        [
+          "prepared_utility"
+        ]
+      ],
+      "state_after_prepare": 0,
+      "table_after_prepare": [
+        [
+          "prepared_utility"
+        ]
+      ],
+      "fields": [],
+      "command": "DROP TABLE",
+      "status": "passed",
+      "state_after": 0,
+      "table_after": [
+        [
+          null
+        ]
+      ]
+    },
+    {
+      "name": "drop_absent",
+      "sql": "DROP TABLE prepared_utility",
+      "phase": "execute",
+      "state_before": 0,
+      "table_before": [
+        [
+          null
+        ]
+      ],
+      "state_after_prepare": 0,
+      "table_after_prepare": [
+        [
+          null
+        ]
+      ],
+      "fields": [],
+      "status": "error",
+      "sqlstate": "42P01",
+      "message": "table \"prepared_utility\" does not exist",
+      "state_after": 0,
+      "table_after": [
+        [
+          null
+        ]
+      ]
+    },
+    {
+      "name": "begin",
+      "sql": "BEGIN",
+      "phase": "execute",
+      "state_before": 0,
+      "table_before": [
+        [
+          null
+        ]
+      ],
+      "state_after_prepare": 0,
+      "table_after_prepare": [
+        [
+          null
+        ]
+      ],
+      "fields": [],
+      "command": "BEGIN",
+      "status": "passed",
+      "state_after": 2,
+      "table_after": [
+        [
+          null
+        ]
+      ]
+    },
+    {
+      "name": "rollback",
+      "sql": "ROLLBACK",
+      "phase": "execute",
+      "state_before": 2,
+      "table_before": [
+        [
+          null
+        ]
+      ],
+      "state_after_prepare": 2,
+      "table_after_prepare": [
+        [
+          null
+        ]
+      ],
+      "fields": [],
+      "command": "ROLLBACK",
+      "status": "passed",
+      "state_after": 0,
+      "table_after": [
+        [
+          null
+        ]
+      ]
+    }
+  ]
+}

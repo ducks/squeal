@@ -96,6 +96,9 @@ separate work.
 The variable-parameter path also supports [type inference](docs/PARAMETER-INFERENCE.md)
 for the existing SELECT expression subset. The ordered remaining client and
 read-only Discourse gates are tracked in [.arf/ROADMAP.md](.arf/ROADMAP.md).
+The same separation now covers [INSERT and utility preparation](docs/WRITE-PREPARATION.md),
+including assignment inference and atomic execution. These internal APIs do not
+yet enable extended wire messages.
 
 ## Scope
 
