@@ -1,7 +1,11 @@
+mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
+pub(super) use write::prepare_insert;
+#[cfg(test)]
+pub(super) use write::{PreparedInsert, prepare_insert_with_inferred_parameters, prepare_utility};
 
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -160,77 +164,8 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
             Ok(Output::command("DROP TABLE"))
         }
         Statement::Insert(name, columns, inputs) => {
-            let table = table(catalog, &name)?;
-            if table.rows.len() + inputs.len() > MAX_ROWS {
-                return Err(limit("table row limit exceeded"));
-            }
-            let columns =
-                columns.unwrap_or_else(|| table.columns.iter().map(|c| c.name.clone()).collect());
-            let mut indexes = Vec::new();
-            for column in columns {
-                let index = table
-                    .columns
-                    .iter()
-                    .position(|c| c.name == column)
-                    .ok_or_else(|| {
-                        SqlError::new("42703", format!("column \"{column}\" does not exist"))
-                    })?;
-                if indexes.contains(&index) {
-                    return Err(SqlError::new(
-                        "42701",
-                        format!("column \"{column}\" specified more than once"),
-                    ));
-                }
-                indexes.push(index);
-            }
-            let mut staged = Vec::new();
-            for input in inputs {
-                if input.len() != indexes.len() {
-                    return Err(SqlError::new(
-                        "42601",
-                        "INSERT has mismatched target columns and expressions",
-                    ));
-                }
-                let mut row = vec![Value::Null; table.columns.len()];
-                for (expr, index) in input.iter().zip(&indexes) {
-                    let bound = bind::bind(expr, &[])?;
-                    let target = table.columns[*index].ty;
-                    if bound.ty != target
-                        && bound.ty != Type::Unknown
-                        && !matches!(
-                            (bound.ty, target),
-                            (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4)
-                        )
-                    {
-                        return Err(SqlError::new(
-                            "42804",
-                            "INSERT expression has incompatible type",
-                        ));
-                    }
-                    row[*index] = bind::evaluate(&bind::coerce(bound, target)?, &[])?;
-                }
-                staged.push(row);
-            }
-            let bytes: usize = catalog
-                .tables
-                .values()
-                .flat_map(|t| &t.rows)
-                .chain(staged.iter())
-                .flatten()
-                .map(Value::bytes)
-                .sum();
-            if bytes > MAX_BYTES {
-                return Err(limit("volatile catalog memory limit exceeded"));
-            }
-            let count = staged.len();
-            // Publish only after every row binds and evaluates successfully.
-            catalog
-                .tables
-                .get_mut(&name)
-                .expect("table checked above")
-                .rows
-                .extend(staged);
-            Ok(Output::command(format!("INSERT 0 {count}")))
+            prepare_insert(name, columns, inputs, catalog, &[])?
+                .execute_with_parameters(catalog, &[])
         }
         Statement::Select(select) => prepare_select(select, catalog)?.execute(),
     }

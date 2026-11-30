@@ -11,6 +11,7 @@ import join_cases
 import order_cases
 import distinct_cases
 import case_cases
+import write_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -155,6 +156,7 @@ def check():
             queries.extend(order_cases.QUERIES)
             queries.extend(distinct_cases.QUERIES)
             queries.extend(case_cases.QUERIES)
+            queries.extend(write_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')

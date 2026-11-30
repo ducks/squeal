@@ -5,10 +5,12 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "007e-write-preparation"
-status = "planned"
+status = "complete"
+evidence = ["docs/WRITE-PREPARATION.md", "docs/WRITE-PREPARATION-AUDIT.md", "src/server/sql/write_prepare_tests.rs", "evidence/milestones/007e-write-reference.json", "evidence/runs/1796056895139782424-1151937-squeal/report.json"]
+branch = "feat/write-preparation"
 depends_on = ["007d-parameter-inference"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
-sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+sources = ["src/backend/parser/analyze.c", "src/backend/parser/parse_target.c", "src/backend/tcop/postgres.c", "src/backend/commands/tablecmds.c"]
 acceptance = ["Preparation has no catalog/WAL side effects.","Parameterized inserts validate target types and preserve statement atomicity.","Describe returns NoData for non-returning commands; unsupported write forms fail explicitly."]
 validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

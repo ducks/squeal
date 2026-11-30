@@ -18,8 +18,8 @@ for each completed slice. Future slices are gates, not promises that all their
 requirements fit one implementation branch. Split them further when evidence
 requires it, preserving real behavior and independent validation.
 
-1. 007d: infer SELECT parameter types without runtime values.
-2. 007e: prepare writes without executing them.
+1. 007d (complete): infer SELECT parameter types without runtime values.
+2. 007e (complete): prepare writes without executing them.
 3. 007f: own implicit extended-query transactions through Sync/error/disconnect.
 4. 007g: bounded Parse/Bind/Describe/Execute/Sync and supported value formats.
 5. 007h: named statements, portal lifetimes, suspension and schema invalidation.

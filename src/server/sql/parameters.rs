@@ -5,6 +5,11 @@ pub const MAX_PARAMETERS: usize = 128;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 pub fn resolve(select: &mut Select, types: &[Type]) -> Result<()> {
+    validate_declarations(types)?;
+    resolve_select(select, types)
+}
+
+fn validate_declarations(types: &[Type]) -> Result<()> {
     if types.len() > MAX_PARAMETERS {
         return Err(SqlError::new("54000", "parameter count limit exceeded"));
     }
@@ -14,6 +19,18 @@ pub fn resolve(select: &mut Select, types: &[Type]) -> Result<()> {
             "parameter type inference is not supported",
         ));
     }
+    Ok(())
+}
+
+pub fn resolve_rows(rows: &mut [Vec<Expr>], types: &[Type]) -> Result<()> {
+    validate_declarations(types)?;
+    for expr in rows.iter_mut().flatten() {
+        resolve_expr(expr, types, 0)?;
+    }
+    Ok(())
+}
+
+fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     for item in &mut select.items {
         if let Item::Expr(expr, _) = item {
             resolve_expr(expr, types, 0)?;
