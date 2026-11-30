@@ -1,0 +1,14 @@
+what = "Prepare writes without executing them"
+why = "Parse and Describe must not publish INSERT or schema changes."
+how = "Extract bound INSERT and utility-statement descriptions with real validation and execute separately under session transaction ownership."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "007e-write-preparation"
+status = "planned"
+depends_on = ["007d-parameter-inference"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Preparation has no catalog/WAL side effects.","Parameterized inserts validate target types and preserve statement atomicity.","Describe returns NoData for non-returning commands; unsupported write forms fail explicitly."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    InferredParameter(super::inference::Parameter),
     Parameter(usize),
     Literal(Value),
     Column(usize),
@@ -44,6 +45,10 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
         return Ok(expr);
     }
     if expr.ty == Type::Unknown {
+        if let Kind::InferredParameter(parameter) = &expr.kind {
+            parameter.coerce(target)?;
+            return Ok(Bound { ty: target, ..expr });
+        }
         if let Kind::Literal(value) = &expr.kind {
             return Ok(Bound {
                 kind: Kind::Literal(cast(value.clone(), expr.ty, target)?),
@@ -145,7 +150,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
-        ExprKind::Literal(..) | ExprKind::Parameter(..) => None,
+        ExprKind::Literal(..) | ExprKind::Parameter(..) | ExprKind::InferredParameter(..) => None,
         ExprKind::Case(branches, fallback) => branches
             .iter()
             .find_map(|(condition, result)| {
@@ -208,6 +213,9 @@ fn bind_depth(
     }
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases);
     let (kind, ty, label) = match &expr.kind {
+        ExprKind::InferredParameter(number, context) => {
+            return context.reference(*number, expr.position);
+        }
         ExprKind::Parameter(index, ty) => {
             let ty = ty.ok_or_else(|| {
                 SqlError::new("42P02", format!("there is no parameter ${index}")).at(expr.position)
@@ -312,11 +320,13 @@ fn bind_depth(
         ),
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
-            let mut b = child(b)?;
+            let b_expr = b;
+            let mut b;
             if ["and", "or"].contains(&op.as_str()) {
                 a = boolean_expr(a)?;
-                b = boolean_expr(b)?;
+                b = boolean_expr(child(b_expr)?)?;
             } else {
+                b = child(b_expr)?;
                 let target = match (a.ty, b.ty) {
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Unknown, t) | (t, Type::Unknown) => t,
@@ -439,6 +449,12 @@ pub fn evaluate_with_parameters(
     parameters: &[Value],
 ) -> Result<Value> {
     let result = match &expr.kind {
+        Kind::InferredParameter(_) => {
+            return Err(SqlError::new(
+                "XX000",
+                "unresolved parameter inference in execution",
+            ));
+        }
         Kind::Literal(value) => value.clone(),
         Kind::Parameter(index) => parameters.get(*index).cloned().ok_or_else(|| {
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))

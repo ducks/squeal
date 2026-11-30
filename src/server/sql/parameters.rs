@@ -67,6 +67,12 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
             *ty = index.checked_sub(1).and_then(|n| types.get(n)).copied();
         }
         ExprKind::Literal(..) | ExprKind::Column(..) => {}
+        ExprKind::InferredParameter(..) => {
+            return Err(SqlError::new(
+                "XX000",
+                "inferred parameter in fixed declaration path",
+            ));
+        }
         ExprKind::Cast(inner, _)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::Not(inner)

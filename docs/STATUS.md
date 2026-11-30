@@ -1,8 +1,9 @@
 # Implementation status
 
 Updated 2026-11-30. Read-only Discourse is the next application milestone.
-Slice 007c adds explicitly typed parameters to internal SELECT preparation and
-execution. Extended protocol remains unimplemented.
+Slice 007d adds variable-parameter type inference to the internal SELECT path.
+The remaining client and application gates are queued in .arf/ROADMAP.md.
+Extended protocol remains unimplemented.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -37,6 +38,18 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007d infers supported parameter types in PostgreSQL analysis order, without
+values or global state. Earlier parameter occurrences retain their captured type
+until final consistency validation; unresolved gaps and conflicts fail explicitly.
+Fixed-declaration preparation remains separate. The inferred plan contains only
+ordinary typed parameter nodes after preparation. See
+[inference scope](PARAMETER-INFERENCE.md) and its 32-case real reference audit.
+Validation passed 38 Rust tests, six bootstrap tests, 363 differential statements
+and scripts, 14 wire tests, seven transaction tests, 16 storage tests and lint.
+The unchanged boolean test passed at
+`evidence/runs/1796056155059517448-1030006-squeal/` before commit. Remaining gates
+are queued as 007e through 007i and 011a/011b; no wire inference support is implied.
 
 Slice 007c keeps parameter identities in the bound plan and supplies typed values
 separately at execution, including expressions, joins, ordering and pagination.

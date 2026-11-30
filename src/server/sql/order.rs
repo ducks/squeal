@@ -51,7 +51,11 @@ pub fn bind(
     let bound = bind::bind_with_aliases(expr, columns, aliases)?;
     Ok(match projections.iter().position(|p| *p == bound) {
         Some(index) => Key::Output(index),
-        None => Key::Expression(bound),
+        None => Key::Expression(if bound.ty == Type::Unknown {
+            bind::coerce(bound, Type::Text)?
+        } else {
+            bound
+        }),
     })
 }
 

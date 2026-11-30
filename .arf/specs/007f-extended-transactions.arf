@@ -1,0 +1,14 @@
+what = "Own implicit extended-query transactions"
+why = "An error before Sync must not leave earlier writes committed."
+how = "Separate protocol-cycle ownership from explicit SQL transactions; hold the appropriate working catalog until Sync or abort and rollback on disconnect."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "007f-extended-transactions"
+status = "planned"
+depends_on = ["007e-write-preparation"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Sync commits only successful implicit cycles.","An extended error rolls back the cycle and discards messages until Sync.","Explicit BEGIN/COMMIT boundaries, storage failures and disconnect rollback retain real semantics."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

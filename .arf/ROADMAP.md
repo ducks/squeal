@@ -11,6 +11,28 @@ expressions. Further SQL work follows real query evidence.
 Slice 010 independently verifies comments, bringing the current score to 2/235.
 See [current evidence](../docs/STATUS.md).
 
+## Active queue toward read-only Discourse
+
+Work in this order, using a fresh feature branch and a non-fast-forward merge
+for each completed slice. Future slices are gates, not promises that all their
+requirements fit one implementation branch. Split them further when evidence
+requires it, preserving real behavior and independent validation.
+
+1. 007d: infer SELECT parameter types without runtime values.
+2. 007e: prepare writes without executing them.
+3. 007f: own implicit extended-query transactions through Sync/error/disconnect.
+4. 007g: bounded Parse/Bind/Describe/Execute/Sync and supported value formats.
+5. 007h: named statements, portal lifetimes, suspension and schema invalidation.
+6. 007i: real ActiveRecord initialization and adapter operations.
+7. 011b: logical import, captured-query replay, then actual read-only Discourse
+   requests and recovery checks.
+
+011a, capturing a synthetic reference Discourse workload, can proceed in parallel
+with client-engine work. Capture must use an isolated environment and preserve
+original SQL, parameters and visibility controls. Captured gaps can change the
+SQL implementation queue; they cannot justify fabricated behavior. Visitor
+read-only mode does not excuse internal writes from transactional correctness.
+
 The [Discourse demo audit](../docs/DISCOURSE-DEMO.md) defines application-specific
 measurement gates. Use actual boot/read query traces to prioritize later SQL and
 protocol work rather than treating broad PostgreSQL parity as the demo gate.
@@ -35,10 +57,18 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [007a-ruby-client-baseline](specs/007a-ruby-client-baseline.arf) | Measure real pg driver behavior and protocol gaps | 005g-searched-case |
 | [007b-select-preparation](specs/007b-select-preparation.arf) | Separate SELECT binding and description from execution | 007a-ruby-client-baseline |
 | [007c-typed-parameters](specs/007c-typed-parameters.arf) | Explicitly typed SELECT parameters with separate execution values | 007b-select-preparation |
+| [007d-parameter-inference](specs/007d-parameter-inference.arf) | Infer supported SELECT parameter types | 007c-typed-parameters |
+| [007e-write-preparation](specs/007e-write-preparation.arf) | Nonexecuting write preparation | 007d-parameter-inference |
+| [007f-extended-transactions](specs/007f-extended-transactions.arf) | Extended-cycle transaction ownership | 007e-write-preparation |
+| [007g-extended-protocol](specs/007g-extended-protocol.arf) | Bounded extended protocol state machine | 007f-extended-transactions |
+| [007h-statement-portals](specs/007h-statement-portals.arf) | Named statement and portal lifetimes | 007g-extended-protocol |
+| [007i-activerecord](specs/007i-activerecord.arf) | Real ActiveRecord adapter qualification | 007h-statement-portals |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
 | [009-compatibility-reporting](specs/009-compatibility-reporting.arf) | Separate raw matches from prerequisite-qualified passes | 000-regression-runner, 005c-null-comparison-expressions |
 | [010-comments-audit](specs/010-comments-audit.arf) | Verify standalone comments compatibility in fresh databases | 009-compatibility-reporting |
-| [011-discourse-read-only](specs/011-discourse-read-only.arf) | Actual Discourse with a small read-only visitor workload | 007-client-protocol |
+| [011-discourse-read-only](specs/011-discourse-read-only.arf) | Actual Discourse with a small read-only visitor workload | 007i-activerecord, 011b-discourse-replay |
+| [011a-discourse-capture](specs/011a-discourse-capture.arf) | Isolated synthetic reference workload capture | 007a-ruby-client-baseline |
+| [011b-discourse-replay](specs/011b-discourse-replay.arf) | Logical import, query replay and app validation | 011a-discourse-capture |
 
 Slices 005 onward are direction-setting epics. Break them into concrete, bounded
 implementation slices after the first regression pass and transaction work.

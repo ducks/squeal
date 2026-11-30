@@ -93,6 +93,9 @@ The client protocol foundation now has an internal
 enable extended protocol messages. [Explicitly typed SELECT parameters](docs/PARAMETERS.md)
 are available through the internal preparation API; wire parameter decoding is
 separate work.
+The variable-parameter path also supports [type inference](docs/PARAMETER-INFERENCE.md)
+for the existing SELECT expression subset. The ordered remaining client and
+read-only Discourse gates are tracked in [.arf/ROADMAP.md](.arf/ROADMAP.md).
 
 ## Scope
 

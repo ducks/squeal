@@ -1,0 +1,217 @@
+use super::bind::{Bound, Kind};
+use super::parser::{Expr, ExprKind, Item, Select, Source};
+use super::types::*;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[derive(Debug)]
+pub struct Context {
+    types: Mutex<Vec<Type>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Parameter {
+    pub index: usize,
+    pub position: usize,
+    pub context: Arc<Context>,
+}
+
+impl PartialEq for Parameter {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+    }
+}
+
+impl Context {
+    fn lock(&self) -> Result<MutexGuard<'_, Vec<Type>>> {
+        self.types
+            .lock()
+            .map_err(|_| SqlError::new("XX000", "parameter inference state unavailable"))
+    }
+
+    pub fn reference(self: &Arc<Self>, number: usize, position: usize) -> Result<Bound> {
+        if number == 0 {
+            return Err(SqlError::new("42P02", "there is no parameter $0").at(position));
+        }
+        if number > super::parameters::MAX_PARAMETERS {
+            return Err(SqlError::new("54000", "parameter index limit exceeded").at(position));
+        }
+        let mut types = self.lock()?;
+        if types.len() < number {
+            types.resize(number, Type::Unknown);
+        }
+        Ok(Bound {
+            ty: types[number - 1],
+            kind: Kind::InferredParameter(Parameter {
+                index: number - 1,
+                position,
+                context: self.clone(),
+            }),
+            label: "?column?".into(),
+        })
+    }
+
+    pub fn types(&self) -> Result<Vec<Type>> {
+        Ok(self.lock()?.clone())
+    }
+
+    pub fn resolved_types(&self) -> Result<Vec<Type>> {
+        let types = self.types()?;
+        if let Some(index) = types.iter().position(|ty| *ty == Type::Unknown) {
+            return Err(SqlError::new(
+                "42P18",
+                format!("could not determine data type of parameter ${}", index + 1),
+            ));
+        }
+        Ok(types)
+    }
+}
+
+impl Parameter {
+    pub fn coerce(&self, target: Type) -> Result<()> {
+        let mut types = self.context.lock()?;
+        let current = types
+            .get_mut(self.index)
+            .ok_or_else(|| SqlError::new("XX000", "missing inference slot"))?;
+        if *current == Type::Unknown {
+            *current = target;
+        } else if *current != target {
+            return Err(SqlError::new(
+                "42P08",
+                format!(
+                    "inconsistent types deduced for parameter ${}",
+                    self.index + 1
+                ),
+            )
+            .detail(format!(
+                "{} versus {}",
+                current.display_name(),
+                target.display_name()
+            ))
+            .at(self.position));
+        }
+        Ok(())
+    }
+}
+
+pub fn attach(select: &mut Select, initial: &[Type]) -> Result<Arc<Context>> {
+    if initial.len() > super::parameters::MAX_PARAMETERS {
+        return Err(SqlError::new("54000", "parameter count limit exceeded"));
+    }
+    let context = Arc::new(Context {
+        types: Mutex::new(initial.to_vec()),
+    });
+    for item in &mut select.items {
+        if let Item::Expr(e, _) = item {
+            annotate(e, &context, 0)?;
+        }
+    }
+    for source in &mut select.sources {
+        annotate_source(source, &context, 0)?;
+    }
+    if let Some(e) = &mut select.filter {
+        annotate(e, &context, 0)?;
+    }
+    for (e, _) in &mut select.order {
+        annotate(e, &context, 0)?;
+    }
+    if let Some(e) = &mut select.limit {
+        annotate(e, &context, 0)?;
+    }
+    if let Some(e) = &mut select.offset {
+        annotate(e, &context, 0)?;
+    }
+    Ok(context)
+}
+
+fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(SqlError::new("54000", "join nesting limit exceeded"));
+    }
+    match source {
+        Source::Table(..) => {}
+        Source::Function(_, args) => {
+            for e in args {
+                annotate(e, context, 0)?;
+            }
+        }
+        Source::Join(a, b, on) => {
+            annotate_source(a, context, depth + 1)?;
+            annotate_source(b, context, depth + 1)?;
+            annotate(on, context, 0)?;
+        }
+    }
+    Ok(())
+}
+
+fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+    }
+    match &mut expr.kind {
+        ExprKind::Parameter(index, _) => {
+            expr.kind = ExprKind::InferredParameter(*index, context.clone())
+        }
+        ExprKind::InferredParameter(..) | ExprKind::Literal(..) | ExprKind::Column(..) => {}
+        ExprKind::Cast(e, _) | ExprKind::UnaryPlus(e) | ExprKind::Not(e) | ExprKind::Is(e, ..) => {
+            annotate(e, context, depth + 1)?
+        }
+        ExprKind::Binary(_, a, b) => {
+            annotate(a, context, depth + 1)?;
+            annotate(b, context, depth + 1)?;
+        }
+        ExprKind::Call(_, args)
+        | ExprKind::Coalesce(args)
+        | ExprKind::NullIf(args)
+        | ExprKind::MinMax(_, args) => {
+            for e in args {
+                annotate(e, context, depth + 1)?;
+            }
+        }
+        ExprKind::Case(branches, fallback) => {
+            for (a, b) in branches {
+                annotate(a, context, depth + 1)?;
+                annotate(b, context, depth + 1)?;
+            }
+            annotate(fallback, context, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn finish(bound: &mut Bound) -> Result<()> {
+    match &mut bound.kind {
+        Kind::InferredParameter(parameter) => {
+            let expected = parameter.context.lock()?[parameter.index];
+            if bound.ty != expected {
+                return Err(SqlError::new(
+                    "42P08",
+                    format!(
+                        "could not determine data type of parameter ${}",
+                        parameter.index + 1
+                    ),
+                )
+                .at(parameter.position));
+            }
+            bound.kind = Kind::Parameter(parameter.index);
+        }
+        Kind::Parameter(_) | Kind::Literal(_) | Kind::Column(_) => {}
+        Kind::Cast(e) | Kind::UnaryPlus(e) | Kind::Not(e) | Kind::Is(e, ..) => finish(e)?,
+        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
+            finish(a)?;
+            finish(b)?;
+        }
+        Kind::Coalesce(args) | Kind::MinMax(_, args) => {
+            for e in args {
+                finish(e)?;
+            }
+        }
+        Kind::Case(branches, fallback) => {
+            for (a, b) in branches {
+                finish(a)?;
+                finish(b)?;
+            }
+            finish(fallback)?;
+        }
+    }
+    Ok(())
+}

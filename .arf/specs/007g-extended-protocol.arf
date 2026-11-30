@@ -1,0 +1,14 @@
+what = "Implement bounded Parse Bind Describe Execute Sync"
+why = "Real pg exec_params needs extended messages and typed value decoding."
+how = "Add a bounded unnamed-statement/portal state machine with declared supported text and binary formats, errors and synchronization."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "007g-extended-protocol"
+status = "planned"
+depends_on = ["007f-extended-transactions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Real pg exec_params succeeds for the supported subset.","Malformed frame lengths and format counts fail safely before allocation.","Parse and Describe do not execute; Execute and Sync preserve proper response and transaction timing."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

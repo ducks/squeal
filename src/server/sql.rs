@@ -1,6 +1,9 @@
 mod bind;
 mod case;
 mod engine;
+mod inference;
+#[cfg(test)]
+mod inference_tests;
 mod minmax;
 mod nullif;
 mod order;
