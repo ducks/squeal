@@ -232,7 +232,7 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
                 .extend(staged);
             Ok(Output::command(format!("INSERT 0 {count}")))
         }
-        Statement::Select(select) => select_rows(select, catalog),
+        Statement::Select(select) => prepare_select(select, catalog)?.execute(),
     }
 }
 
@@ -405,7 +405,19 @@ fn source_rows(plan: &SourcePlan<'_>, depth: usize) -> Result<Vec<Vec<Value>>> {
     }
 }
 
-fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
+// This plan borrows its catalog and cannot outlive the immutable catalog view.
+// Protocol-level prepared statement retention and invalidation are separate work.
+pub(super) struct PreparedSelect<'a> {
+    plans: Vec<SourcePlan<'a>>,
+    filter: Option<Bound>,
+    projections: Vec<Bound>,
+    order: Vec<(super::order::Key, bool)>,
+    offset: Option<Bound>,
+    count: Option<Bound>,
+    distinct: bool,
+}
+
+pub(super) fn prepare_select(select: Select, catalog: &Catalog) -> Result<PreparedSelect<'_>> {
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
@@ -502,7 +514,6 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
             }
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut results = Vec::new();
     let offset = select
         .offset
         .as_ref()
@@ -513,96 +524,125 @@ fn select_rows(select: Select, catalog: &Catalog) -> Result<Output> {
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases))
         .transpose()?;
-    let offset = page_count(offset.as_ref(), "OFFSET")?.unwrap_or(0);
-    let count = page_count(count.as_ref(), "LIMIT")?;
-    let mut rows = Vec::new();
-    if count != Some(0) {
-        rows.push(vec![]);
-        for plan in &plans {
-            rows = join_rows(rows, &source_rows(plan, 0)?, None)?;
-        }
-    }
-    let mut bytes = 0;
-    for row in rows {
-        if count == Some(0) {
-            break;
-        }
-        if let Some(filter) = &filter {
-            if bind::evaluate(filter, &row)? != Value::Bool(true) {
-                continue;
-            }
-        }
-        let projected: Vec<_> = projections
+    Ok(PreparedSelect {
+        plans,
+        filter,
+        projections,
+        order,
+        offset,
+        count,
+        distinct: select.distinct,
+    })
+}
+
+impl PreparedSelect<'_> {
+    pub(super) fn describe(&self) -> Vec<Column> {
+        self.projections
             .iter()
-            .map(|e| bind::evaluate(e, &row))
-            .collect::<Result<_>>()?;
-        let keys: Vec<_> = order
-            .iter()
-            .map(|(e, _)| e.evaluate(&row, &projected))
-            .collect::<Result<_>>()?;
-        bytes += projected
-            .iter()
-            .chain(&keys)
-            .map(Value::bytes)
-            .sum::<usize>();
-        if bytes > MAX_BYTES {
-            return Err(limit("query result memory limit exceeded"));
-        }
-        results.push((projected, keys));
-        if !select.distinct
-            && order.is_empty()
-            && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
-        {
-            break;
-        }
-    }
-    if select.distinct {
-        // All values in a column have one bound type. NULLs compare equal here,
-        // unlike SQL predicate equality. Sort in place to avoid a second row set.
-        results.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        results.dedup_by(|(a, _), (b, _)| a == b);
-    }
-    results.sort_by(|(_, a), (_, b)| {
-        for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {
-            let ordering = match (a, b) {
-                (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-                (Value::Null, _) => std::cmp::Ordering::Greater,
-                (_, Value::Null) => std::cmp::Ordering::Less,
-                _ => a.cmp(b),
-            };
-            let ordering = if *descending {
-                ordering.reverse()
-            } else {
-                ordering
-            };
-            if !ordering.is_eq() {
-                return ordering;
-            }
-        }
-        std::cmp::Ordering::Equal
-    });
-    // Clamp before converting to usize or adding: SQL int8 counts can exceed row counts.
-    let start = offset.min(results.len() as u64) as usize;
-    let length = count
-        .unwrap_or(u64::MAX)
-        .min((results.len() - start) as u64) as usize;
-    let output: Vec<_> = results
-        .into_iter()
-        .skip(start)
-        .take(length)
-        .map(|(row, _)| row)
-        .collect();
-    let tag = format!("SELECT {}", output.len());
-    Ok(Output {
-        columns: projections
-            .into_iter()
             .map(|p| Column {
                 qualifier: None,
-                name: p.label,
+                name: p.label.clone(),
                 ty: p.ty,
             })
-            .collect(),
-        rows: output,
-        tag,
-    })
+            .collect()
+    }
+
+    pub(super) fn execute(self) -> Result<Output> {
+        let columns = self.describe();
+        let Self {
+            plans,
+            filter,
+            projections,
+            order,
+            offset,
+            count,
+            distinct,
+        } = self;
+        let mut results = Vec::new();
+        let offset = page_count(offset.as_ref(), "OFFSET")?.unwrap_or(0);
+        let count = page_count(count.as_ref(), "LIMIT")?;
+        let mut rows = Vec::new();
+        if count != Some(0) {
+            rows.push(vec![]);
+            for plan in &plans {
+                rows = join_rows(rows, &source_rows(plan, 0)?, None)?;
+            }
+        }
+        let mut bytes = 0;
+        for row in rows {
+            if count == Some(0) {
+                break;
+            }
+            if let Some(filter) = &filter {
+                if bind::evaluate(filter, &row)? != Value::Bool(true) {
+                    continue;
+                }
+            }
+            let projected: Vec<_> = projections
+                .iter()
+                .map(|e| bind::evaluate(e, &row))
+                .collect::<Result<_>>()?;
+            let keys: Vec<_> = order
+                .iter()
+                .map(|(e, _)| e.evaluate(&row, &projected))
+                .collect::<Result<_>>()?;
+            bytes += projected
+                .iter()
+                .chain(&keys)
+                .map(Value::bytes)
+                .sum::<usize>();
+            if bytes > MAX_BYTES {
+                return Err(limit("query result memory limit exceeded"));
+            }
+            results.push((projected, keys));
+            if !distinct
+                && order.is_empty()
+                && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
+            {
+                break;
+            }
+        }
+        if distinct {
+            // All values in a column have one bound type. NULLs compare equal here,
+            // unlike SQL predicate equality. Sort in place to avoid a second row set.
+            results.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+            results.dedup_by(|(a, _), (b, _)| a == b);
+        }
+        results.sort_by(|(_, a), (_, b)| {
+            for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {
+                let ordering = match (a, b) {
+                    (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+                    (Value::Null, _) => std::cmp::Ordering::Greater,
+                    (_, Value::Null) => std::cmp::Ordering::Less,
+                    _ => a.cmp(b),
+                };
+                let ordering = if *descending {
+                    ordering.reverse()
+                } else {
+                    ordering
+                };
+                if !ordering.is_eq() {
+                    return ordering;
+                }
+            }
+            std::cmp::Ordering::Equal
+        });
+        // Clamp before converting to usize or adding: SQL int8 counts can exceed row counts.
+        let start = offset.min(results.len() as u64) as usize;
+        let length = count
+            .unwrap_or(u64::MAX)
+            .min((results.len() - start) as u64) as usize;
+        let output: Vec<_> = results
+            .into_iter()
+            .skip(start)
+            .take(length)
+            .map(|(row, _)| row)
+            .collect();
+        let tag = format!("SELECT {}", output.len());
+        Ok(Output {
+            columns,
+            rows: output,
+            tag,
+        })
+    }
 }

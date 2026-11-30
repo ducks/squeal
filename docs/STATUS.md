@@ -1,7 +1,8 @@
 # Implementation status
 
-Updated 2026-11-29. Read-only Discourse is the next application milestone;
-slice 007a measures real Ruby pg client behavior and protocol gaps.
+Read-only Discourse is the next application milestone. Slice 007b separates
+SELECT preparation and description from execution; extended protocol remains
+unimplemented.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -36,6 +37,16 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007b routes SELECT execution through one bound plan whose metadata can be
+described without evaluating rows or expressions. The plan borrows its catalog;
+it is not a retained session prepared statement. See [preparation scope and
+exact command](SELECT-PREPARATION.md). Validation passed 22 Rust tests, six
+bootstrap tests, 363 differential statements and scripts, 14 wire checks, seven
+transaction checks, 16 storage checks, formatting and Clippy. The unchanged
+boolean test passed at `evidence/runs/1796016698323540917-3022769-squeal/` before
+commit. Parameters and protocol messages are still unsupported; this establishes
+the nonexecuting binding boundary needed for those next steps.
 
 The [client audit](CLIENT-COMPATIBILITY-AUDIT.md) and
 [Discourse workload audit](DISCOURSE-WORKLOAD-AUDIT.md) separate source findings

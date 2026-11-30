@@ -1,0 +1,16 @@
+what = "Separate SELECT preparation and description from execution"
+why = "Extended Parse and Describe must inspect queries without running expressions or producing side effects; the current SELECT path combines binding and execution."
+how = "Extract one reusable SELECT plan with bound source shapes, projections, filter, ordering and pagination. Describe from bound metadata and execute the same plan through the existing evaluator. Keep the API scoped to its catalog context until schema invalidation is defined."
+backup = "Revert the refactor if behavior or limits change; retain failed differential evidence."
+
+[context]
+id = "007b-select-preparation"
+status = "complete"
+evidence = ["docs/SELECT-PREPARATION.md", "docs/STATUS.md", "src/server/sql/prepare_tests.rs", "evidence/runs/1796016698323540917-3022769-squeal/report.json"]
+depends_on = ["007a-ruby-client-baseline"]
+branch = "feat/prepare-foundation"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/backend/parser/analyze.c", "src/backend/utils/cache/plancache.c"]
+acceptance = ["SELECT preparation binds names and types and reports result metadata without evaluating sources, predicates, projections or pagination expressions.", "Execution uses the same bound plan and retains existing results, error behavior, NULL metadata and execution limits.", "Tests distinguish binding errors from deferred runtime errors and prove describing a query does not execute it.", "This internal foundation does not claim parameter support, SQL PREPARE, wire Parse/Describe, plan invalidation or application readiness."]
+validation = ["Run make test, make lint, make test-sql, make test-wire, make test-transactions, make test-storage and make test-upstream; record outcomes."]

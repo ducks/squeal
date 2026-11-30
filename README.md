@@ -88,6 +88,10 @@ execution and operand-local predicate scope.
 See the [SQL subset](docs/SQL-SUBSET.md)
 for supported behavior, execution limits and remaining gaps.
 
+The client protocol foundation now has an internal
+[SELECT prepare/describe boundary](docs/SELECT-PREPARATION.md). This does not yet
+enable SQL parameters or extended protocol messages.
+
 ## Scope
 
 The next application milestone is a small **read-only Discourse instance**,
