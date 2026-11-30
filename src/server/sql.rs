@@ -6,6 +6,8 @@ mod nullif;
 mod order;
 mod parser;
 #[cfg(test)]
+mod prepare_tests;
+#[cfg(test)]
 mod tests;
 mod transaction;
 mod types;
