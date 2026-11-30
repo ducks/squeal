@@ -66,7 +66,7 @@ fn parameters(data: &[u8]) -> Result<BTreeMap<String, String>> {
 async fn startup(
     stream: &mut TcpStream,
     databases: &crate::Databases,
-) -> Result<Option<Arc<Mutex<sql::Database>>>> {
+) -> Result<Option<(Arc<Mutex<sql::Database>>, sql::Settings)>> {
     for _ in 0..4 {
         let data = timeout(DEADLINE, body(stream, 10000)).await??;
         ensure!(data.len() >= 4, "startup packet missing version");
@@ -128,6 +128,20 @@ async fn startup(
                 return Ok(None);
             }
         }
+        let mut settings = sql::Settings::default();
+        for (key, value) in &params {
+            let setting = match key.as_str() {
+                "datestyle" => Some(("DateStyle", value.as_str())),
+                "timezone" => Some(("TimeZone", value.as_str())),
+                "options" => Some(("IntervalStyle", "postgres_verbose")),
+                _ => None,
+            };
+            if let Some((name, value)) = setting {
+                settings
+                    .assign(name, value)
+                    .map_err(|error| anyhow::anyhow!(error.message))?;
+            }
+        }
         send(stream, b'R', &0_i32.to_be_bytes()).await?;
         for (key, value) in [
             ("server_version", "18.7"),
@@ -164,6 +178,7 @@ async fn startup(
         ] {
             send(stream, b'S', format!("{key}\0{value}\0").as_bytes()).await?;
         }
+        send(stream, b'S', b"search_path\0\"$user\", public\0").await?;
         let mut identity = SESSION_ID
             .fetch_add(1, Ordering::Relaxed)
             .to_be_bytes()
@@ -173,7 +188,7 @@ async fn startup(
         identity.extend_from_slice(&secret);
         send(stream, b'K', &identity).await?;
         send(stream, b'Z', b"I").await?;
-        return Ok(Some(
+        return Ok(Some((
             databases
                 .get(
                     params
@@ -183,7 +198,8 @@ async fn startup(
                 )
                 .context("database missing")?
                 .clone(),
-        ));
+            settings,
+        )));
     }
     bail!("too many encryption negotiation requests")
 }
@@ -201,6 +217,13 @@ async fn sql_error(stream: &mut TcpStream, failure: sql::SqlError) -> Result<()>
     }
     fields.push('\0');
     send(stream, b'E', fields.as_bytes()).await
+}
+
+async fn report_settings(stream: &mut TcpStream, session: &mut sql::Session) -> Result<()> {
+    for (name, value) in session.parameter_status_changes() {
+        send(stream, b'S', format!("{name}\0{value}\0").as_bytes()).await?;
+    }
+    Ok(())
 }
 
 async fn description(
@@ -289,6 +312,7 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
         Err(_) => {
             session.fail();
             error(stream, false, "22021", "query is not valid UTF8").await?;
+            report_settings(stream, session).await?;
             return send(stream, b'Z', &[session.status()]).await;
         }
     };
@@ -310,15 +334,16 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
         }
         Err(failure) => sql_error(stream, failure).await?,
     }
+    report_settings(stream, session).await?;
     send(stream, b'Z', &[session.status()]).await
 }
 
 pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) -> Result<()> {
     stream.set_nodelay(true)?;
-    let Some(catalog) = startup(&mut stream, &databases).await? else {
+    let Some((catalog, settings)) = startup(&mut stream, &databases).await? else {
         return Ok(());
     };
-    let mut session = sql::Session::new(catalog);
+    let mut session = sql::Session::with_settings(catalog, settings);
     let mut extended = extended::State::default();
     loop {
         let frame = timeout(DEADLINE, async {
@@ -356,6 +381,7 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
                     }
                 };
                 extended.reap(&mut session);
+                report_settings(&mut stream, &mut session).await?;
                 send(&mut stream, b'Z', &[status]).await?;
             }
             (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {

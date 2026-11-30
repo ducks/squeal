@@ -10,8 +10,9 @@ publication and error rollback. Slice 007e added nonexecuting INSERT preparation
 with typed parameters and atomic execution. Supported utilities describe without
 executing. Slice 007d added SELECT parameter inference.
 The remaining client and application gates are queued in .arf/ROADMAP.md.
-Portal suspension remains queued separately. The actual ActiveRecord probe is
-blocked at its first SET; settings and catalog discovery are the next adapter work.
+Portal suspension remains queued separately. Slice 007i1 adds transactional
+[session settings](SESSION-SETTINGS.md). The actual ActiveRecord probe now passes
+its first three SET commands and stops at IN/type catalog discovery (007i2).
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -46,6 +47,10 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007i1 passes 73 Rust tests, six bootstrap tests and 18 settings-wire tests,
+plus the existing SQL, wire, transaction, storage and Ruby client suites below.
+The settings document records commands, reference evidence and adapter progress.
 
 Slice 007h1 passes 70 Rust tests (63 server, seven runner), six bootstrap tests,
 17 named-wire cases, 23 unnamed extended-wire cases, 378 exact SQL comparisons

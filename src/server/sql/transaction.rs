@@ -84,6 +84,7 @@ pub struct Session {
     ownership: Ownership,
     transaction_ended: bool,
     snapshot_leases: Vec<std::sync::Weak<engine::SnapshotData>>,
+    settings: super::settings_state::SettingsState,
 }
 
 impl Session {
@@ -196,13 +197,23 @@ impl Session {
         result
     }
 
+    #[cfg(test)]
     pub fn new(catalog: Arc<Mutex<Database>>) -> Self {
+        Self::with_settings(catalog, super::Settings::default())
+    }
+
+    pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
             catalog,
             ownership: Ownership::Idle,
             transaction_ended: false,
             snapshot_leases: Vec::new(),
+            settings: super::settings_state::SettingsState::new(defaults),
         }
+    }
+
+    pub fn parameter_status_changes(&mut self) -> Vec<(String, String)> {
+        self.settings.changes()
     }
 
     pub fn status(&self) -> u8 {
@@ -218,6 +229,7 @@ impl Session {
     }
 
     pub fn extended_error(&mut self) {
+        self.settings.finish(false);
         let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
         self.ownership = match previous {
             Ownership::Explicit(_) | Ownership::FailedExplicit => Ownership::FailedExplicit,
@@ -250,6 +262,7 @@ impl Session {
             Ownership::Idle => {
                 let committed = self.lock().await?;
                 let working = committed.catalog.clone();
+                self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
                     committed,
                     working,
@@ -312,10 +325,15 @@ impl Session {
             };
             self.transaction_ended = true;
             self.snapshot_leases.clear();
-            tx.committed.available()?;
-            if tx.dirty {
-                tx.committed.publish(tx.working)?;
-            }
+            let result = tx.committed.available().and_then(|()| {
+                if tx.dirty {
+                    tx.committed.publish(tx.working)
+                } else {
+                    Ok(())
+                }
+            });
+            self.settings.finish(result.is_ok());
+            result?;
         }
         Ok(SyncOutcome {
             status: self.status(),
@@ -386,22 +404,35 @@ impl Session {
             self.snapshot_leases.clear();
             return match previous {
                 Ownership::Implicit(mut tx) | Ownership::Explicit(mut tx) => {
-                    if commit {
-                        tx.committed.available()?;
-                        if tx.dirty {
-                            tx.committed.publish(tx.working)?;
-                        }
-                    }
+                    let result = if commit {
+                        tx.committed.available().and_then(|()| {
+                            if tx.dirty {
+                                tx.committed.publish(tx.working)
+                            } else {
+                                Ok(())
+                            }
+                        })
+                    } else {
+                        Ok(())
+                    };
+                    self.settings.finish(commit && result.is_ok());
+                    result?;
                     Ok((
                         Output::command(tag),
-                        prepare_only
-                            .then(|| SqlError::new("25P01", "there is no transaction in progress")),
+                        if prepare_only {
+                            self.settings.warning(SqlError::new(
+                                "25P01",
+                                "there is no transaction in progress",
+                            ))
+                        } else {
+                            None
+                        },
                     ))
                 }
                 Ownership::FailedExplicit => Ok((Output::command("ROLLBACK"), None)),
                 Ownership::Idle => Ok((
                     Output::command(tag),
-                    Some(SqlError::new(
+                    self.settings.warning(SqlError::new(
                         "25P01",
                         "there is no transaction in progress",
                     )),
@@ -415,7 +446,7 @@ impl Session {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
                     Output::command("BEGIN"),
-                    Some(SqlError::new(
+                    self.settings.warning(SqlError::new(
                         "25001",
                         "there is already a transaction in progress",
                     )),
@@ -447,6 +478,22 @@ impl Session {
                     ),
                 ));
             }
+        }
+        if let Statement::Setting(command) = statement {
+            match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available()?,
+                Ownership::Idle => {
+                    let _guard = self.lock().await?;
+                }
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
+            let in_block = matches!(self.ownership, Ownership::Explicit(_))
+                || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
+            let result = self.settings.execute(command, in_block)?;
+            if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
+                tx.executed = true;
+            }
+            return Ok(result);
         }
         let write = matches!(
             statement,

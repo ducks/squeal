@@ -1,0 +1,5030 @@
+{
+  "server_version": 180007,
+  "cases": [
+    {
+      "name": "defaults",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "SHOW standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017374616e646172645f636f6e666f726d696e675f737472696e67730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "standard_conforming_strings",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000026f6e",
+          "value_hex": [
+            "6f6e"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720696e74657276616c7374796c6500",
+          "sql": "SHOW intervalstyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001496e74657276616c5374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "IntervalStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000008706f737467726573",
+          "value_hex": [
+            "706f737467726573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500",
+          "sql": "SHOW timezone"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207365617263685f7061746800",
+          "sql": "SHOW search_path"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017365617263685f706174680000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "search_path",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000f222475736572222c207075626c6963",
+          "value_hex": [
+            "222475736572222c207075626c6963"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_show_reset",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000056572726f72",
+          "value_hex": [
+            "6572726f72"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524553455420636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "RESET client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524553455400",
+          "command": "RESET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d65737361676573203d2044454641554c5400",
+          "sql": "SET client_min_messages = DEFAULT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_session_rollback",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000056572726f72",
+          "value_hex": [
+            "6572726f72"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00",
+          "sql": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_session_commit",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000056572726f72",
+          "value_hex": [
+            "6572726f72"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_local_commit",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276e6f746963652700",
+          "sql": "SET client_min_messages TO 'notice'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554204c4f43414c20636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET LOCAL client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000056572726f72",
+          "value_hex": [
+            "6572726f72"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_local_rollback",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276e6f746963652700",
+          "sql": "SET client_min_messages TO 'notice'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554204c4f43414c20636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET LOCAL client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00",
+          "sql": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_local_outside",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554204c4f43414c20636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET LOCAL client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "N",
+          "body_hex": "535741524e494e4700565741524e494e4700433235503031004d534554204c4f43414c2063616e206f6e6c79206265207573656420696e207472616e73616374696f6e20626c6f636b730046786163742e63004c333736340052436865636b5472616e73616374696f6e426c6f636b0000",
+          "fields": {
+            "S": "WARNING",
+            "V": "WARNING",
+            "C": "25P01",
+            "M": "SET LOCAL can only be used in transaction blocks",
+            "F": "xact.c",
+            "L": "3764",
+            "R": "CheckTransactionBlock"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "set_then_local_commit",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276e6f746963652700",
+          "sql": "SET client_min_messages TO 'notice'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554204c4f43414c20636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET LOCAL client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "local_then_set_commit",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554204c4f43414c20636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET LOCAL client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276e6f746963652700",
+          "sql": "SET client_min_messages TO 'notice'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "setting_error_rollback",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276e6f6e73656e73652700",
+          "sql": "SET client_min_messages TO 'nonsense'"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303233004d696e76616c69642076616c756520666f7220706172616d657465722022636c69656e745f6d696e5f6d65737361676573223a20226e6f6e73656e7365220048417661696c61626c652076616c7565733a206465627567352c206465627567342c206465627567332c206465627567322c206465627567312c206c6f672c206e6f746963652c207761726e696e672c206572726f722e00466775632e63004c33323738005270617273655f616e645f76616c69646174655f76616c75650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22023",
+            "M": "invalid value for parameter \"client_min_messages\": \"nonsense\"",
+            "H": "Available values: debug5, debug4, debug3, debug2, debug1, log, notice, warning, error.",
+            "F": "guc.c",
+            "L": "3278",
+            "R": "parse_and_validate_value"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "45",
+          "status": "E"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433235503032004d63757272656e74207472616e73616374696f6e2069732061626f727465642c20636f6d6d616e64732069676e6f72656420756e74696c20656e64206f66207472616e73616374696f6e20626c6f636b0046706f7374677265732e63004c313133360052657865635f73696d706c655f71756572790000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "25P02",
+            "M": "current transaction is aborted, commands ignored until end of transaction block",
+            "F": "postgres.c",
+            "L": "1136",
+            "R": "exec_simple_query"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "45",
+          "status": "E"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00",
+          "sql": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "warning_filter",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "N",
+          "body_hex": "535741524e494e4700565741524e494e4700433235303031004d746865726520697320616c72656164792061207472616e73616374696f6e20696e2070726f67726573730046786163742e63004c333937330052426567696e5472616e73616374696f6e426c6f636b0000",
+          "fields": {
+            "S": "WARNING",
+            "V": "WARNING",
+            "C": "25001",
+            "M": "there is already a transaction in progress",
+            "F": "xact.c",
+            "L": "3973",
+            "R": "BeginTransactionBlock"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00",
+          "sql": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "N",
+          "body_hex": "535741524e494e4700565741524e494e4700433235503031004d7468657265206973206e6f207472616e73616374696f6e20696e2070726f67726573730046786163742e63004c343137310052456e645472616e73616374696f6e426c6f636b0000",
+          "fields": {
+            "S": "WARNING",
+            "V": "WARNING",
+            "C": "25P01",
+            "M": "there is no transaction in progress",
+            "F": "xact.c",
+            "L": "4171",
+            "R": "EndTransactionBlock"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d6573736167657320544f20276572726f722700",
+          "sql": "SET client_min_messages TO 'error'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00",
+          "sql": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206d697373696e6700",
+          "sql": "SELECT missing"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "string_parse_on_off",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "SHOW standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017374616e646172645f636f6e666f726d696e675f737472696e67730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "standard_conforming_strings",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000026f6e",
+          "value_hex": [
+            "6f6e"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c4543542027615c6e622700",
+          "sql": "SELECT 'a\\nb'"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00013f636f6c756d6e3f0000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "?column?",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000004615c6e62",
+          "value_hex": [
+            "615c6e62"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554207374616e646172645f636f6e666f726d696e675f737472696e6773203d206f666600",
+          "sql": "SET standard_conforming_strings = off"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "7374616e646172645f636f6e666f726d696e675f737472696e6773006f666600",
+          "parameter": "standard_conforming_strings",
+          "value": "off"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "SHOW standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017374616e646172645f636f6e666f726d696e675f737472696e67730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "standard_conforming_strings",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000036f6666",
+          "value_hex": [
+            "6f6666"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c4543542027615c6e622700",
+          "sql": "SELECT 'a\\nb'"
+        },
+        {
+          "direction": "backend",
+          "tag": "N",
+          "body_hex": "535741524e494e4700565741524e494e4700433232503036004d6e6f6e7374616e6461726420757365206f662065736361706520696e206120737472696e67206c69746572616c0048557365207468652065736361706520737472696e672073796e74617820666f7220657363617065732c20652e672e2c2045275c725c6e272e00503800467363616e2e6c004c313435340052636865636b5f6573636170655f7761726e696e670000",
+          "fields": {
+            "S": "WARNING",
+            "V": "WARNING",
+            "C": "22P06",
+            "M": "nonstandard use of escape in a string literal",
+            "H": "Use the escape string syntax for escapes, e.g., E'\\r\\n'.",
+            "P": "8",
+            "F": "scan.l",
+            "L": "1454",
+            "R": "check_escape_warning"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00013f636f6c756d6e3f0000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "?column?",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003610a62",
+          "value_hex": [
+            "610a62"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "5245534554207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "RESET standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524553455400",
+          "command": "RESET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "7374616e646172645f636f6e666f726d696e675f737472696e6773006f6e00",
+          "parameter": "standard_conforming_strings",
+          "value": "on"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c4543542027615c6e622700",
+          "sql": "SELECT 'a\\nb'"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00013f636f6c756d6e3f0000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "?column?",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000004615c6e62",
+          "value_hex": [
+            "615c6e62"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "standard_strings_aliases",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554207374616e646172645f636f6e666f726d696e675f737472696e6773203d207472756500",
+          "sql": "SET standard_conforming_strings = true"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "SHOW standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017374616e646172645f636f6e666f726d696e675f737472696e67730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "standard_conforming_strings",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000026f6e",
+          "value_hex": [
+            "6f6e"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554207374616e646172645f636f6e666f726d696e675f737472696e6773203d20277965732700",
+          "sql": "SET standard_conforming_strings = 'yes'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "SHOW standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017374616e646172645f636f6e666f726d696e675f737472696e67730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "standard_conforming_strings",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000026f6e",
+          "value_hex": [
+            "6f6e"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554207374616e646172645f636f6e666f726d696e675f737472696e6773203d203100",
+          "sql": "SET standard_conforming_strings = 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207374616e646172645f636f6e666f726d696e675f737472696e677300",
+          "sql": "SHOW standard_conforming_strings"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017374616e646172645f636f6e666f726d696e675f737472696e67730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "standard_conforming_strings",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000026f6e",
+          "value_hex": [
+            "6f6e"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "interval_styles",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420696e74657276616c7374796c65203d2069736f5f3836303100",
+          "sql": "SET intervalstyle = iso_8601"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "496e74657276616c5374796c650069736f5f3836303100",
+          "parameter": "IntervalStyle",
+          "value": "iso_8601"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720696e74657276616c7374796c6500",
+          "sql": "SHOW intervalstyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001496e74657276616c5374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "IntervalStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000869736f5f38363031",
+          "value_hex": [
+            "69736f5f38363031"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420696e74657276616c7374796c65203d2073716c5f7374616e6461726400",
+          "sql": "SET intervalstyle = sql_standard"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "496e74657276616c5374796c650073716c5f7374616e6461726400",
+          "parameter": "IntervalStyle",
+          "value": "sql_standard"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720696e74657276616c7374796c6500",
+          "sql": "SHOW intervalstyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001496e74657276616c5374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "IntervalStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000c73716c5f7374616e64617264",
+          "value_hex": [
+            "73716c5f7374616e64617264"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420696e74657276616c7374796c65203d20706f7374677265735f766572626f736500",
+          "sql": "SET intervalstyle = postgres_verbose"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "496e74657276616c5374796c6500706f7374677265735f766572626f736500",
+          "parameter": "IntervalStyle",
+          "value": "postgres_verbose"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720696e74657276616c7374796c6500",
+          "sql": "SHOW intervalstyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001496e74657276616c5374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "IntervalStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000010706f7374677265735f766572626f7365",
+          "value_hex": [
+            "706f7374677265735f766572626f7365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420696e74657276616c7374796c65203d20706f73746772657300",
+          "sql": "SET intervalstyle = postgres"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "496e74657276616c5374796c6500706f73746772657300",
+          "parameter": "IntervalStyle",
+          "value": "postgres"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720696e74657276616c7374796c6500",
+          "sql": "SHOW intervalstyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001496e74657276616c5374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "IntervalStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000008706f737467726573",
+          "value_hex": [
+            "706f737467726573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524553455420696e74657276616c7374796c6500",
+          "sql": "RESET intervalstyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524553455400",
+          "command": "RESET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "timezone_status_rollback",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "5345542054494d45205a4f4e4520275554432700",
+          "sql": "SET TIME ZONE 'UTC'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "5345542054494d45205a4f4e452027416d65726963612f4c6f735f416e67656c65732700",
+          "sql": "SET TIME ZONE 'America/Los_Angeles'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e6500416d65726963612f4c6f735f416e67656c657300",
+          "parameter": "TimeZone",
+          "value": "America/Los_Angeles"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500",
+          "sql": "SHOW timezone"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000013416d65726963612f4c6f735f416e67656c6573",
+          "value_hex": [
+            "416d65726963612f4c6f735f416e67656c6573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00",
+          "sql": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e650055544300",
+          "parameter": "TimeZone",
+          "value": "UTC"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500",
+          "sql": "SHOW timezone"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "timezone_local_status_commit",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "5345542074696d657a6f6e65203d20275554432700",
+          "sql": "SET timezone = 'UTC'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00",
+          "sql": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554204c4f43414c2074696d657a6f6e65203d2027416d65726963612f4c6f735f416e67656c65732700",
+          "sql": "SET LOCAL timezone = 'America/Los_Angeles'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e6500416d65726963612f4c6f735f416e67656c657300",
+          "parameter": "TimeZone",
+          "value": "America/Los_Angeles"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500",
+          "sql": "SHOW timezone"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000013416d65726963612f4c6f735f416e67656c6573",
+          "value_hex": [
+            "416d65726963612f4c6f735f416e67656c6573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "434f4d4d495400",
+          "sql": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e650055544300",
+          "parameter": "TimeZone",
+          "value": "UTC"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500",
+          "sql": "SHOW timezone"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "search_path_set_reset",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207365617263685f7061746800",
+          "sql": "SHOW search_path"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017365617263685f706174680000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "search_path",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000f222475736572222c207075626c6963",
+          "value_hex": [
+            "222475736572222c207075626c6963"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554207365617263685f70617468203d207075626c696300",
+          "sql": "SET search_path = public"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "7365617263685f70617468007075626c696300",
+          "parameter": "search_path",
+          "value": "public"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207365617263685f7061746800",
+          "sql": "SHOW search_path"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017365617263685f706174680000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "search_path",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000067075626c6963",
+          "value_hex": [
+            "7075626c6963"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "5245534554207365617263685f7061746800",
+          "sql": "RESET search_path"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524553455400",
+          "command": "RESET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "7365617263685f7061746800222475736572222c207075626c696300",
+          "parameter": "search_path",
+          "value": "\"$user\", public"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f57207365617263685f7061746800",
+          "sql": "SHOW search_path"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00017365617263685f706174680000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "search_path",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000f222475736572222c207075626c6963",
+          "value_hex": [
+            "222475736572222c207075626c6963"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "unknown_and_invalid",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420756e6b6e6f776e5f73657474696e67203d206f6e00",
+          "sql": "SET unknown_setting = on"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373034004d756e7265636f676e697a656420636f6e66696775726174696f6e20706172616d657465722022756e6b6e6f776e5f73657474696e672200466775632e63004c31313636005261737369676e61626c655f637573746f6d5f7661726961626c655f6e616d650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "unrecognized configuration parameter \"unknown_setting\"",
+            "F": "guc.c",
+            "L": "1166",
+            "R": "assignable_custom_variable_name"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720756e6b6e6f776e5f73657474696e6700",
+          "sql": "SHOW unknown_setting"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373034004d756e7265636f676e697a656420636f6e66696775726174696f6e20706172616d657465722022756e6b6e6f776e5f73657474696e672200466775632e63004c31323736005266696e645f6f7074696f6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "unrecognized configuration parameter \"unknown_setting\"",
+            "F": "guc.c",
+            "L": "1276",
+            "R": "find_option"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524553455420756e6b6e6f776e5f73657474696e6700",
+          "sql": "RESET unknown_setting"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373034004d756e7265636f676e697a656420636f6e66696775726174696f6e20706172616d657465722022756e6b6e6f776e5f73657474696e672200466775632e63004c31313636005261737369676e61626c655f637573746f6d5f7661726961626c655f6e616d650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "unrecognized configuration parameter \"unknown_setting\"",
+            "F": "guc.c",
+            "L": "1166",
+            "R": "assignable_custom_variable_name"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420696e74657276616c7374796c65203d206e6f6e73656e736500",
+          "sql": "SET intervalstyle = nonsense"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303233004d696e76616c69642076616c756520666f7220706172616d657465722022496e74657276616c5374796c65223a20226e6f6e73656e7365220048417661696c61626c652076616c7565733a20706f7374677265732c20706f7374677265735f766572626f73652c2073716c5f7374616e646172642c2069736f5f383630312e00466775632e63004c33323738005270617273655f616e645f76616c69646174655f76616c75650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22023",
+            "M": "invalid value for parameter \"IntervalStyle\": \"nonsense\"",
+            "H": "Available values: postgres, postgres_verbose, sql_standard, iso_8601.",
+            "F": "guc.c",
+            "L": "3278",
+            "R": "parse_and_validate_value"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "5345542074696d657a6f6e65203d20276e6f742f612f7a6f6e652700",
+          "sql": "SET timezone = 'not/a/zone'"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303233004d696e76616c69642076616c756520666f7220706172616d65746572202254696d655a6f6e65223a20226e6f742f612f7a6f6e652200466775632e63004c36393336005263616c6c5f737472696e675f636865636b5f686f6f6b0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22023",
+            "M": "invalid value for parameter \"TimeZone\": \"not/a/zone\"",
+            "F": "guc.c",
+            "L": "6936",
+            "R": "call_string_check_hook"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554207374616e646172645f636f6e666f726d696e675f737472696e6773203d206e6f6e73656e736500",
+          "sql": "SET standard_conforming_strings = nonsense"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303233004d706172616d6574657220227374616e646172645f636f6e666f726d696e675f737472696e677322207265717569726573206120426f6f6c65616e2076616c756500466775632e63004c33313432005270617273655f616e645f76616c69646174655f76616c75650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22023",
+            "M": "parameter \"standard_conforming_strings\" requires a Boolean value",
+            "F": "guc.c",
+            "L": "3142",
+            "R": "parse_and_validate_value"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "prepare_set",
+      "sql": "SET client_min_messages = 'warning'",
+      "stages": [
+        {
+          "phase": "parse",
+          "terminal": "1"
+        },
+        {
+          "phase": "describe_statement",
+          "terminal": "n"
+        },
+        {
+          "phase": "bind",
+          "terminal": "2"
+        },
+        {
+          "phase": "describe_portal",
+          "terminal": "n"
+        },
+        {
+          "phase": "execute",
+          "terminal": "C"
+        }
+      ],
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053455420636c69656e745f6d696e5f6d65737361676573203d20277761726e696e6727000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5300"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "t",
+          "body_hex": "0000",
+          "parameter_oids": []
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "prepare_set_bad_name",
+      "sql": "SET unknown_setting = on",
+      "stages": [
+        {
+          "phase": "parse",
+          "terminal": "1"
+        },
+        {
+          "phase": "describe_statement",
+          "terminal": "n"
+        },
+        {
+          "phase": "bind",
+          "terminal": "2"
+        },
+        {
+          "phase": "describe_portal",
+          "terminal": "n"
+        },
+        {
+          "phase": "execute",
+          "terminal": "E"
+        }
+      ],
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053455420756e6b6e6f776e5f73657474696e67203d206f6e000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5300"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "t",
+          "body_hex": "0000",
+          "parameter_oids": []
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373034004d756e7265636f676e697a656420636f6e66696775726174696f6e20706172616d657465722022756e6b6e6f776e5f73657474696e672200466775632e63004c31313636005261737369676e61626c655f637573746f6d5f7661726961626c655f6e616d650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "unrecognized configuration parameter \"unknown_setting\"",
+            "F": "guc.c",
+            "L": "1166",
+            "R": "assignable_custom_variable_name"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "prepare_set_bad_value",
+      "sql": "SET client_min_messages = nonsense",
+      "stages": [
+        {
+          "phase": "parse",
+          "terminal": "1"
+        },
+        {
+          "phase": "describe_statement",
+          "terminal": "n"
+        },
+        {
+          "phase": "bind",
+          "terminal": "2"
+        },
+        {
+          "phase": "describe_portal",
+          "terminal": "n"
+        },
+        {
+          "phase": "execute",
+          "terminal": "E"
+        }
+      ],
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053455420636c69656e745f6d696e5f6d65737361676573203d206e6f6e73656e7365000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5300"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "t",
+          "body_hex": "0000",
+          "parameter_oids": []
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303233004d696e76616c69642076616c756520666f7220706172616d657465722022636c69656e745f6d696e5f6d65737361676573223a20226e6f6e73656e7365220048417661696c61626c652076616c7565733a206465627567352c206465627567342c206465627567332c206465627567322c206465627567312c206c6f672c206e6f746963652c207761726e696e672c206572726f722e00466775632e63004c33323738005270617273655f616e645f76616c69646174655f76616c75650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22023",
+            "M": "invalid value for parameter \"client_min_messages\": \"nonsense\"",
+            "H": "Available values: debug5, debug4, debug3, debug2, debug1, log, notice, warning, error.",
+            "F": "guc.c",
+            "L": "3278",
+            "R": "parse_and_validate_value"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "prepare_show",
+      "sql": "SHOW client_min_messages",
+      "stages": [
+        {
+          "phase": "parse",
+          "terminal": "1"
+        },
+        {
+          "phase": "describe_statement",
+          "terminal": "T"
+        },
+        {
+          "phase": "bind",
+          "terminal": "2"
+        },
+        {
+          "phase": "describe_portal",
+          "terminal": "T"
+        },
+        {
+          "phase": "execute",
+          "terminal": "C"
+        }
+      ],
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053484f5720636c69656e745f6d696e5f6d65737361676573000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5300"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "t",
+          "body_hex": "0000",
+          "parameter_oids": []
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "0001000000066e6f74696365",
+          "value_hex": [
+            "6e6f74696365"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "prepare_show_bad_name",
+      "sql": "SHOW unknown_setting",
+      "stages": [
+        {
+          "phase": "parse",
+          "terminal": "E"
+        }
+      ],
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053484f5720756e6b6e6f776e5f73657474696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373034004d756e7265636f676e697a656420636f6e66696775726174696f6e20706172616d657465722022756e6b6e6f776e5f73657474696e672200466775632e63004c31323736005266696e645f6f7074696f6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "unrecognized configuration parameter \"unknown_setting\"",
+            "F": "guc.c",
+            "L": "1276",
+            "R": "find_option"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "prepare_reset_bad_name",
+      "sql": "RESET unknown_setting",
+      "stages": [
+        {
+          "phase": "parse",
+          "terminal": "1"
+        },
+        {
+          "phase": "describe_statement",
+          "terminal": "n"
+        },
+        {
+          "phase": "bind",
+          "terminal": "2"
+        },
+        {
+          "phase": "describe_portal",
+          "terminal": "n"
+        },
+        {
+          "phase": "execute",
+          "terminal": "E"
+        }
+      ],
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00524553455420756e6b6e6f776e5f73657474696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5300"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "t",
+          "body_hex": "0000",
+          "parameter_oids": []
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "D",
+          "body_hex": "5000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "n",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373034004d756e7265636f676e697a656420636f6e66696775726174696f6e20706172616d657465722022756e6b6e6f776e5f73657474696e672200466775632e63004c31313636005261737369676e61626c655f637573746f6d5f7661726961626c655f6e616d650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "unrecognized configuration parameter \"unknown_setting\"",
+            "F": "guc.c",
+            "L": "1166",
+            "R": "assignable_custom_variable_name"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "extended_local_first_execute",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00534554204c4f43414c2074696d657a6f6e65203d2027416d65726963612f4c6f735f416e67656c657327000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "N",
+          "body_hex": "535741524e494e4700565741524e494e4700433235503031004d534554204c4f43414c2063616e206f6e6c79206265207573656420696e207472616e73616374696f6e20626c6f636b730046786163742e63004c333736340052436865636b5472616e73616374696f6e426c6f636b0000",
+          "fields": {
+            "S": "WARNING",
+            "V": "WARNING",
+            "C": "25P01",
+            "M": "SET LOCAL can only be used in transaction blocks",
+            "F": "xact.c",
+            "L": "3764",
+            "R": "CheckTransactionBlock"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053484f572074696d657a6f6e65000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000013416d65726963612f4c6f735f416e67656c6573",
+          "value_hex": [
+            "416d65726963612f4c6f735f416e67656c6573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "extended_local_after_select_execute",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c4543542031000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000131",
+          "value_hex": [
+            "31"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00534554204c4f43414c2074696d657a6f6e65203d2027416d65726963612f4c6f735f416e67656c657327000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053484f572074696d657a6f6e65000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000013416d65726963612f4c6f735f416e67656c6573",
+          "value_hex": [
+            "416d65726963612f4c6f735f416e67656c6573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "extended_session_set_status_at_sync",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "005345542074696d657a6f6e65203d2027416d65726963612f4c6f735f416e67656c657327000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053484f572074696d657a6f6e65000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000013416d65726963612f4c6f735f416e67656c6573",
+          "value_hex": [
+            "416d65726963612f4c6f735f416e67656c6573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e6500416d65726963612f4c6f735f416e67656c657300"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000013416d65726963612f4c6f735f416e67656c6573",
+          "value_hex": [
+            "416d65726963612f4c6f735f416e67656c6573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "extended_error_status_rollback",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "005345542074696d657a6f6e65203d2027416d65726963612f4c6f735f416e67656c657327000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e6500416d65726963612f4c6f735f416e67656c657300"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c454354206d697373696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "54696d655a6f6e650055544300"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "45",
+          "status": "E"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "unreported_setting_aborted_before_sync",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053455420696e74657276616c7374796c65203d2069736f5f38363031000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c454354206d697373696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720696e74657276616c7374796c6500"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001496e74657276616c5374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "IntervalStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000008706f737467726573",
+          "value_hex": [
+            "706f737467726573"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f572074696d657a6f6e6500"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "000154696d655a6f6e650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "TimeZone",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000003555443",
+          "value_hex": [
+            "555443"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "client_message_hidden_aliases",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d65737361676573203d20646562756700",
+          "sql": "SET client_min_messages = debug"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000006646562756732",
+          "value_hex": [
+            "646562756732"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420636c69656e745f6d696e5f6d65737361676573203d20696e666f00",
+          "sql": "SET client_min_messages = info"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720636c69656e745f6d696e5f6d6573736167657300",
+          "sql": "SHOW client_min_messages"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001636c69656e745f6d696e5f6d657373616765730000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "client_min_messages",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "000100000004696e666f",
+          "value_hex": [
+            "696e666f"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    },
+    {
+      "name": "datestyle_values",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720646174657374796c6500",
+          "sql": "SHOW datestyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001446174655374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "DateStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000849534f2c204d4459",
+          "value_hex": [
+            "49534f2c204d4459"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420646174657374796c65203d2027506f7374677265732c204d44592700",
+          "sql": "SET datestyle = 'Postgres, MDY'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "446174655374796c6500506f7374677265732c204d445900",
+          "parameter": "DateStyle",
+          "value": "Postgres, MDY"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720646174657374796c6500",
+          "sql": "SHOW datestyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001446174655374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "DateStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000d506f7374677265732c204d4459",
+          "value_hex": [
+            "506f7374677265732c204d4459"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420646174657374796c65203d202749534f2c204d44592700",
+          "sql": "SET datestyle = 'ISO, MDY'"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "S",
+          "body_hex": "446174655374796c650049534f2c204d445900",
+          "parameter": "DateStyle",
+          "value": "ISO, MDY"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53484f5720646174657374796c6500",
+          "sql": "SHOW datestyle"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "0001446174655374796c650000000000000000000019ffffffffffff0000",
+          "columns": [
+            {
+              "name": "DateStyle",
+              "table": 0,
+              "attribute": 0,
+              "oid": 25,
+              "length": -1,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000849534f2c204d4459",
+          "value_hex": [
+            "49534f2c204d4459"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53484f5700",
+          "command": "SHOW"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53455420646174657374796c65203d206e6f6e73656e736500",
+          "sql": "SET datestyle = nonsense"
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303233004d696e76616c69642076616c756520666f7220706172616d657465722022446174655374796c65223a20226e6f6e73656e7365220044556e7265636f676e697a6564206b657920776f72643a20226e6f6e73656e7365222e00466775632e63004c36393336005263616c6c5f737472696e675f636865636b5f686f6f6b0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22023",
+            "M": "invalid value for parameter \"DateStyle\": \"nonsense\"",
+            "D": "Unrecognized key word: \"nonsense\".",
+            "F": "guc.c",
+            "L": "6936",
+            "R": "call_string_check_hook"
+          }
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ]
+    }
+  ]
+}

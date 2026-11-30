@@ -208,16 +208,32 @@ fn budget(bytes: usize, additional: usize) -> Result<usize> {
 }
 
 #[derive(Clone)]
-pub(crate) struct PreparedUtility(Statement);
+pub(crate) struct PreparedUtility {
+    statement: Statement,
+    columns: Vec<Column>,
+}
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
+    let columns =
+        if let Statement::Setting(super::super::settings::SettingsCommand::Show { name }) =
+            &statement
+        {
+            vec![Column {
+                qualifier: None,
+                name: super::super::settings::Settings::canonical_name(name)?.into(),
+                ty: Type::Text,
+            }]
+        } else {
+            Vec::new()
+        };
     match statement {
         Statement::Create(..)
         | Statement::Drop(..)
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
-        | Statement::Empty => Ok(PreparedUtility(statement)),
+        | Statement::Empty
+        | Statement::Setting(_) => Ok(PreparedUtility { statement, columns }),
         _ => Err(SqlError::new(
             "0A000",
             "statement is not a supported utility",
@@ -227,10 +243,10 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
 
 impl PreparedUtility {
     pub fn describe(&self) -> Vec<Column> {
-        Vec::new()
+        self.columns.clone()
     }
 
     pub fn into_statement(self) -> Statement {
-        self.0
+        self.statement
     }
 }
