@@ -1,0 +1,16 @@
+what = "Bind explicitly typed SELECT parameters separately from SQL text"
+why = "Real driver parameters require typed expression nodes and values supplied only after query preparation."
+how = "Parse positional parameters, resolve them against a bounded explicit type declaration, describe without values, then validate and supply typed values to the evaluator. Preserve parameter identity and prevent SQL interpolation. Type inference and wire Bind remain follow-up work."
+backup = "Revert if parameter separation, resource limits or existing behavior cannot be established."
+
+[context]
+id = "007c-typed-parameters"
+status = "complete"
+evidence = ["docs/PARAMETERS.md", "docs/PARAMETERS-AUDIT.md", "src/server/sql/parameter_tests.rs", "evidence/milestones/007c-parameter-reference.json", "evidence/runs/1796052611329680307-575306-squeal/report.json"]
+depends_on = ["007b-select-preparation"]
+branch = "feat/typed-parameters"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_param.c", "src/backend/parser/parse_expr.c", "src/backend/tcop/postgres.c"]
+acceptance = ["SELECT preparation resolves bounded positional parameters from explicit supported type declarations without values or execution.", "Execution validates parameter counts, value types, integer ranges, text validity and aggregate payload before evaluation, including unused parameters and LIMIT 0.", "Parameters work through supported expressions, source functions, joins, ordering and pagination while preserving identity and SQL/data separation.", "Invalid indexes and missing declarations fail explicitly; unknown-type inference, wire protocol and DML preparation remain unimplemented."]
+validation = ["Run real engine parameter tests, PostgreSQL fixed-parameter reference probes where available, full SQL/wire/transaction/storage regressions, lint and unchanged boolean test; record exact commands and limitations."]

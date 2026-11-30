@@ -39,11 +39,16 @@ pub fn bind(
     })
 }
 
-pub fn evaluate(branches: &[(Bound, Bound)], fallback: &Bound, row: &[Value]) -> Result<Value> {
+pub fn evaluate(
+    branches: &[(Bound, Bound)],
+    fallback: &Bound,
+    row: &[Value],
+    parameters: &[Value],
+) -> Result<Value> {
     for (condition, result) in branches {
-        if bind::evaluate(condition, row)? == Value::Bool(true) {
-            return bind::evaluate(result, row);
+        if bind::evaluate_with_parameters(condition, row, parameters)? == Value::Bool(true) {
+            return bind::evaluate_with_parameters(result, row, parameters);
         }
     }
-    bind::evaluate(fallback, row)
+    bind::evaluate_with_parameters(fallback, row, parameters)
 }

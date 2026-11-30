@@ -7,6 +7,7 @@ pub struct Expr {
 }
 #[derive(Clone, Debug)]
 pub enum ExprKind {
+    Parameter(usize, Option<Type>),
     Literal(Value, Type),
     Column(Option<String>, String),
     Cast(Box<Expr>, Type),
@@ -54,6 +55,7 @@ pub enum Statement {
 }
 #[derive(Clone, Debug)]
 enum TokenKind {
+    Parameter(usize),
     Word(String),
     Quoted(String),
     String(String),
@@ -127,6 +129,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else {
                 TokenKind::Quoted(value)
             }
+        } else if chars[i] == '$' && chars.get(i + 1).is_some_and(char::is_ascii_digit) {
+            i += 1;
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
+                return Err(SqlError::new("42601", "trailing junk after parameter").at(position));
+            }
+            let number: String = chars[start..i].iter().collect();
+            let index = number
+                .parse::<i32>()
+                .map_err(|_| SqlError::new("42601", "parameter number too large").at(position))?
+                as usize;
+            if index > super::parameters::MAX_PARAMETERS {
+                return Err(SqlError::new("54000", "parameter index limit exceeded").at(position));
+            }
+            TokenKind::Parameter(index)
         } else if chars[i].is_ascii_digit() {
             let start = i;
             while i < chars.len() && chars[i].is_ascii_digit() {
@@ -227,6 +247,7 @@ impl Parser {
             }
             TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
             TokenKind::Number(s) => Self::integer(&s)?,
+            TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
             TokenKind::Symbol(s) if s == "-" || s == "+" => {
                 let Some(Token {
                     kind: TokenKind::Number(number),

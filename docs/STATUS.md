@@ -1,8 +1,8 @@
 # Implementation status
 
-Read-only Discourse is the next application milestone. Slice 007b separates
-SELECT preparation and description from execution; extended protocol remains
-unimplemented.
+Updated 2026-11-30. Read-only Discourse is the next application milestone.
+Slice 007c adds explicitly typed parameters to internal SELECT preparation and
+execution. Extended protocol remains unimplemented.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -37,6 +37,19 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007c keeps parameter identities in the bound plan and supplies typed values
+separately at execution, including expressions, joins, ordering and pagination.
+Validation rejects missing/mismatched values, int4 overflow, NUL text and payload
+violations before evaluating even LIMIT 0 queries. Incremental result accounting
+prevents repeated large parameters from allocating a full oversized result row.
+See [parameter scope and commands](PARAMETERS.md) and the
+[PostgreSQL source and 15-case reference audit](PARAMETERS-AUDIT.md).
+The full command passed 30 Rust tests, six bootstrap tests, 363 differential
+statements and comparison scripts, 14 wire tests, seven transaction tests,
+16 storage tests, formatting and Clippy. Unchanged boolean passed at
+`evidence/runs/1796052611329680307-575306-squeal/` before commit. Type inference,
+wire parameter decoding and DML preparation remain unimplemented.
 
 Slice 007b routes SELECT execution through one bound plan whose metadata can be
 described without evaluating rows or expressions. The plan borrows its catalog;

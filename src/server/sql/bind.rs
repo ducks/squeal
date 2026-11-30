@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    Parameter(usize),
     Literal(Value),
     Column(usize),
     Cast(Box<Bound>),
@@ -144,7 +145,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
-        ExprKind::Literal(..) => None,
+        ExprKind::Literal(..) | ExprKind::Parameter(..) => None,
         ExprKind::Case(branches, fallback) => branches
             .iter()
             .find_map(|(condition, result)| {
@@ -207,6 +208,12 @@ fn bind_depth(
     }
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases);
     let (kind, ty, label) = match &expr.kind {
+        ExprKind::Parameter(index, ty) => {
+            let ty = ty.ok_or_else(|| {
+                SqlError::new("42P02", format!("there is no parameter ${index}")).at(expr.position)
+            })?;
+            (Kind::Parameter(index - 1), ty, "?column?".into())
+        }
         ExprKind::Literal(value, ty) => (Kind::Literal(value.clone()), *ty, "?column?".into()),
         ExprKind::UnaryPlus(inner) => {
             let bound = child(inner)?;
@@ -423,30 +430,47 @@ fn bind_depth(
 }
 
 pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
+    evaluate_with_parameters(expr, row, &[])
+}
+
+pub fn evaluate_with_parameters(
+    expr: &Bound,
+    row: &[Value],
+    parameters: &[Value],
+) -> Result<Value> {
     let result = match &expr.kind {
         Kind::Literal(value) => value.clone(),
+        Kind::Parameter(index) => parameters.get(*index).cloned().ok_or_else(|| {
+            SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
+        })?,
         Kind::Column(index) => row[*index].clone(),
-        Kind::Cast(inner) => cast(evaluate(inner, row)?, inner.ty, expr.ty)?,
-        Kind::UnaryPlus(inner) => evaluate(inner, row)?,
-        Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row)?,
-        Kind::MinMax(greatest, args) => super::minmax::evaluate(*greatest, args, row)?,
-        Kind::Case(branches, fallback) => super::case::evaluate(branches, fallback, row)?,
+        Kind::Cast(inner) => cast(
+            evaluate_with_parameters(inner, row, parameters)?,
+            inner.ty,
+            expr.ty,
+        )?,
+        Kind::UnaryPlus(inner) => evaluate_with_parameters(inner, row, parameters)?,
+        Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row, parameters)?,
+        Kind::MinMax(greatest, args) => super::minmax::evaluate(*greatest, args, row, parameters)?,
+        Kind::Case(branches, fallback) => {
+            super::case::evaluate(branches, fallback, row, parameters)?
+        }
         Kind::Coalesce(args) => {
             let mut value = Value::Null;
             for arg in args {
-                value = evaluate(arg, row)?;
+                value = evaluate_with_parameters(arg, row, parameters)?;
                 if value != Value::Null {
                     break;
                 }
             }
             value
         }
-        Kind::Not(inner) => match evaluate(inner, row)? {
+        Kind::Not(inner) => match evaluate_with_parameters(inner, row, parameters)? {
             Value::Bool(v) => Value::Bool(!v),
             _ => Value::Null,
         },
         Kind::Is(inner, target, negate) => {
-            let value = evaluate(inner, row)?;
+            let value = evaluate_with_parameters(inner, row, parameters)?;
             Value::Bool(
                 (match target {
                     Some(v) => value == Value::Bool(*v),
@@ -455,12 +479,12 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
             )
         }
         Kind::Binary(op, a, b) => {
-            let a = evaluate(a, row)?;
+            let a = evaluate_with_parameters(a, row, parameters)?;
             match op.as_str() {
                 "and" if a == Value::Bool(false) => Value::Bool(false),
                 "or" if a == Value::Bool(true) => Value::Bool(true),
                 "and" | "or" => {
-                    let b = evaluate(b, row)?;
+                    let b = evaluate_with_parameters(b, row, parameters)?;
                     let decisive = Value::Bool(op == "or");
                     if b == decisive {
                         decisive
@@ -471,7 +495,7 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
                     }
                 }
                 _ => {
-                    let b = evaluate(b, row)?;
+                    let b = evaluate_with_parameters(b, row, parameters)?;
                     if a == Value::Null || b == Value::Null {
                         Value::Null
                     } else {
@@ -488,7 +512,10 @@ pub fn evaluate(expr: &Bound, row: &[Value]) -> Result<Value> {
                 }
             }
         }
-        Kind::Valid(input, datatype) => match (evaluate(input, row)?, evaluate(datatype, row)?) {
+        Kind::Valid(input, datatype) => match (
+            evaluate_with_parameters(input, row, parameters)?,
+            evaluate_with_parameters(datatype, row, parameters)?,
+        ) {
             (Value::Text(input), Value::Text(datatype)) => Value::Bool(
                 cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).is_ok(),
             ),

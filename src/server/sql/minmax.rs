@@ -11,10 +11,15 @@ pub fn bind(greatest: bool, args: Vec<Bound>, positions: &[usize]) -> Result<Bou
     })
 }
 
-pub fn evaluate(greatest: bool, args: &[Bound], row: &[Value]) -> Result<Value> {
+pub fn evaluate(
+    greatest: bool,
+    args: &[Bound],
+    row: &[Value],
+    parameters: &[Value],
+) -> Result<Value> {
     let mut selected = Value::Null;
     for arg in args {
-        let value = bind::evaluate(arg, row)?;
+        let value = bind::evaluate_with_parameters(arg, row, parameters)?;
         if value == Value::Null {
             continue;
         }

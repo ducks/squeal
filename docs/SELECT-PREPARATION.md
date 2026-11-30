@@ -19,11 +19,12 @@ borrowing API is deliberately internal and short-lived. It is not a cache of
 session-level prepared statements; schema invalidation and long-lived plans need
 their own design before wire-level retention is implemented.
 
-This slice does not add parameter syntax, SQL PREPARE, protocol Parse/Describe,
+The original preparation slice did not add parameter syntax, SQL PREPARE, protocol Parse/Describe,
 DDL/DML preparation or extended-cycle transactions. The real Ruby pg extended
 query gate remains unqualified. Typed parameters are next, using the separate
 binding phase rather than substituting parameter values into SQL or executing a
-query with fabricated inputs to discover its shape.
+query with fabricated inputs to discover its shape. Slice 007c subsequently adds
+[explicitly typed internal parameters](PARAMETERS.md); protocol support is still pending.
 
 ## Validation
 

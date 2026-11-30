@@ -67,10 +67,15 @@ impl Key {
         }
     }
 
-    pub fn evaluate(&self, row: &[Value], projected: &[Value]) -> Result<Value> {
+    pub fn evaluate(
+        &self,
+        row: &[Value],
+        projected: &[Value],
+        parameters: &[Value],
+    ) -> Result<Value> {
         match self {
             Self::Output(index) => Ok(projected[*index].clone()),
-            Self::Expression(expr) => bind::evaluate(expr, row),
+            Self::Expression(expr) => bind::evaluate_with_parameters(expr, row, parameters),
         }
     }
 }
