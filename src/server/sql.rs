@@ -1,6 +1,8 @@
 mod bind;
 mod case;
 mod engine;
+#[cfg(test)]
+mod extended_transaction_tests;
 mod inference;
 #[cfg(test)]
 mod inference_tests;

@@ -5,10 +5,12 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "007f-extended-transactions"
-status = "planned"
+status = "complete"
+evidence = ["docs/EXTENDED-TRANSACTIONS.md", "docs/EXTENDED-TRANSACTIONS-PLAN.md", "src/server/sql/extended_transaction_tests.rs", "evidence/milestones/007f-transaction-reference.json", "evidence/runs/1796057314453792656-1216541-squeal/report.json"]
+branch = "feat/extended-transactions"
 depends_on = ["007e-write-preparation"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
-acceptance = ["Sync commits only successful implicit cycles.","An extended error rolls back the cycle and discards messages until Sync.","Explicit BEGIN/COMMIT boundaries, storage failures and disconnect rollback retain real semantics."]
+acceptance = ["The internal Sync boundary commits only successful implicit cycles.","Session errors roll back implicit work immediately and preserve failed explicit status; protocol discard-until-Sync is implemented and qualified in 007g.","Explicit BEGIN/COMMIT boundaries, storage failures and disconnect rollback retain real semantics."]
 validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

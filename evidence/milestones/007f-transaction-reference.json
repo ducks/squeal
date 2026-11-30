@@ -1,0 +1,2427 @@
+{
+  "server_version": 180007,
+  "cases": [
+    {
+      "name": "successful_implicit_cycle",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000131",
+          "values": [
+            "1"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000132",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203200",
+          "command": "SELECT 2"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "before_sync",
+          "rows": []
+        },
+        {
+          "label": "after_sync",
+          "rows": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "parse_error_rolls_back_cycle",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c454354206d697373696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "494e5345525420494e544f206379636c655f70726f62652056414c554553202839392900"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000132",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_error_before_sync",
+          "rows": []
+        },
+        {
+          "label": "after_sync_discarded_query",
+          "rows": []
+        },
+        {
+          "label": "after_recovery",
+          "rows": [
+            [
+              "2"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "bind_error_rolls_back_cycle",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c554553202827626164273a3a746578743a3a696e7429000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232503032004d696e76616c696420696e7075742073796e74617820666f72207479706520696e74656765723a20226261642200466e756d7574696c732e63004c363135005270675f737472746f696e7433325f736166650000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22P02",
+            "M": "invalid input syntax for type integer: \"bad\"",
+            "F": "numutils.c",
+            "L": "615",
+            "R": "pg_strtoint32_safe"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "494e5345525420494e544f206379636c655f70726f62652056414c554553202839392900"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000132",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_error_before_sync",
+          "rows": []
+        },
+        {
+          "label": "after_sync_discarded_query",
+          "rows": []
+        },
+        {
+          "label": "after_recovery",
+          "rows": [
+            [
+              "2"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "execute_error_rolls_back_cycle",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c554553202831202f202872616e646f6d2829202a2030293a3a696e7429000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433232303132004d6469766973696f6e206279207a65726f0046696e742e63004c3837300052696e74346469760000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22012",
+            "M": "division by zero",
+            "F": "int.c",
+            "L": "870",
+            "R": "int4div"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "494e5345525420494e544f206379636c655f70726f62652056414c554553202839392900"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000132",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_error_before_sync",
+          "rows": []
+        },
+        {
+          "label": "after_sync_discarded_query",
+          "rows": []
+        },
+        {
+          "label": "after_recovery",
+          "rows": [
+            [
+              "2"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "begin_promotes_implicit_writes",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00424547494e000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00434f4d4d4954000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000131",
+          "values": [
+            "1"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000132",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203200",
+          "command": "SELECT 2"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000131",
+          "values": [
+            "1"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000132",
+          "values": [
+            "2"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203200",
+          "command": "SELECT 2"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_begin_sync",
+          "rows": []
+        },
+        {
+          "label": "after_second_sync",
+          "rows": []
+        },
+        {
+          "label": "after_commit_before_sync",
+          "rows": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ]
+          ]
+        },
+        {
+          "label": "after_commit_sync",
+          "rows": [
+            [
+              "1"
+            ],
+            [
+              "2"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "explicit_error_sync_retains_failed_block",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00424547494e000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c454354206d697373696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "45",
+          "status": "E"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00524f4c4c4241434b000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554206c6f636b5f74696d656f7574203d202733732700"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "4c4f434b205441424c45206379636c655f70726f626520494e20414343455353204558434c5553495645204d4f444500"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "4c4f434b205441424c4500",
+          "command": "LOCK TABLE"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_error_lock_released_before_sync",
+          "rows": []
+        },
+        {
+          "label": "failed_explicit_sync",
+          "rows": []
+        },
+        {
+          "label": "after_rollback",
+          "rows": []
+        }
+      ]
+    },
+    {
+      "name": "commit_immediate_boundary",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00424547494e000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00434f4d4d4954000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "434f4d4d495400",
+          "command": "COMMIT"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c454354206d697373696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000131",
+          "values": [
+            "1"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "D",
+          "body_hex": "00010000000131",
+          "values": [
+            "1"
+          ]
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203100",
+          "command": "SELECT 1"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_control_before_sync",
+          "rows": [
+            [
+              "1"
+            ]
+          ]
+        },
+        {
+          "label": "after_later_error_sync",
+          "rows": [
+            [
+              "1"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rollback_immediate_boundary",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00424547494e000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00524f4c4c4241434b000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283229000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "0053454c454354206d697373696e67000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432373033004d636f6c756d6e20226d697373696e672220646f6573206e6f74206578697374005038004670617273655f72656c6174696f6e2e63004c3338353400526572726f724d697373696e67436f6c756d6e0000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42703",
+            "M": "column \"missing\" does not exist",
+            "P": "8",
+            "F": "parse_relation.c",
+            "L": "3854",
+            "R": "errorMissingColumn"
+          }
+        },
+        {
+          "direction": "frontend",
+          "tag": "S",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "after_control_before_sync",
+          "rows": []
+        },
+        {
+          "label": "after_later_error_sync",
+          "rows": []
+        }
+      ]
+    },
+    {
+      "name": "disconnect_before_sync",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554206c6f636b5f74696d656f7574203d202733732700"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "4c4f434b205441424c45206379636c655f70726f626520494e20414343455353204558434c5553495645204d4f444500"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "4c4f434b205441424c4500",
+          "command": "LOCK TABLE"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "before_disconnect",
+          "rows": []
+        },
+        {
+          "label": "after_disconnect_lock_released",
+          "rows": []
+        }
+      ]
+    },
+    {
+      "name": "terminate_before_sync",
+      "events": [
+        {
+          "direction": "frontend",
+          "tag": "P",
+          "body_hex": "00494e5345525420494e544f206379636c655f70726f62652056414c55455320283129000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "B",
+          "body_hex": "0000000000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "E",
+          "body_hex": "0000000000"
+        },
+        {
+          "direction": "frontend",
+          "tag": "H",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "1",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "2",
+          "body_hex": ""
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "494e534552542030203100",
+          "command": "INSERT 0 1"
+        },
+        {
+          "direction": "frontend",
+          "tag": "X",
+          "body_hex": ""
+        }
+      ],
+      "observer_events": [
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "534554206c6f636b5f74696d656f7574203d202733732700"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53455400",
+          "command": "SET"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "424547494e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "424547494e00",
+          "command": "BEGIN"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "4c4f434b205441424c45206379636c655f70726f626520494e20414343455353204558434c5553495645204d4f444500"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "4c4f434b205441424c4500",
+          "command": "LOCK TABLE"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "53454c454354206e2046524f4d206379636c655f70726f6265204f52444552204259206e00"
+        },
+        {
+          "direction": "backend",
+          "tag": "T",
+          "body_hex": "00016e00000040000001000000170004ffffffff0000"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "54",
+          "status": "T"
+        },
+        {
+          "direction": "frontend",
+          "tag": "Q",
+          "body_hex": "524f4c4c4241434b00"
+        },
+        {
+          "direction": "backend",
+          "tag": "C",
+          "body_hex": "524f4c4c4241434b00",
+          "command": "ROLLBACK"
+        },
+        {
+          "direction": "backend",
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "snapshots": [
+        {
+          "label": "before_disconnect",
+          "rows": []
+        },
+        {
+          "label": "after_disconnect_lock_released",
+          "rows": []
+        }
+      ]
+    }
+  ]
+}

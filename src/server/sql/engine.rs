@@ -3,9 +3,9 @@ use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
-pub(super) use write::prepare_insert;
+pub(super) use write::{PreparedInsert, prepare_insert};
 #[cfg(test)]
-pub(super) use write::{PreparedInsert, prepare_insert_with_inferred_parameters, prepare_utility};
+pub(super) use write::{prepare_insert_with_inferred_parameters, prepare_utility};
 
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;

@@ -1,9 +1,10 @@
 # Implementation status
 
 Updated 2026-11-30. Read-only Discourse is the next application milestone.
-Slice 007e adds nonexecuting INSERT preparation with typed parameters and
-atomic execution against the current catalog. Supported utilities describe
-without executing. Slice 007d added SELECT parameter inference.
+Slice 007f adds internal ownership for extended transaction cycles, Sync
+publication and error rollback. Slice 007e added nonexecuting INSERT preparation
+with typed parameters and atomic execution. Supported utilities describe without
+executing. Slice 007d added SELECT parameter inference.
 The remaining client and application gates are queued in .arf/ROADMAP.md.
 Extended protocol remains unimplemented.
 The verified whole-test score remains 2/235.
@@ -40,6 +41,34 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007f adds eleven direct session tests for implicit publication, BEGIN
+promotion, failed explicit lock release, command boundaries, preparation/value
+errors, disconnect, durable recovery and fail-closed storage errors. The
+reference probe records ten raw-wire PostgreSQL cases with full message payloads
+and observer snapshots in `evidence/milestones/007f-transaction-reference.json`.
+Wire discard and message routing remain unimplemented, explicitly assigned to
+007g rather than claimed from these internal tests.
+
+The existing TCP test that expected an aborted block to retain its lock until
+disconnect was updated to verify immediate release and retained E status,
+matching the independently measured PostgreSQL behavior. See
+[session scope](EXTENDED-TRANSACTIONS.md).
+
+Validation passes: 60 Rust tests (53 server, seven runner), six bootstrap tests,
+378 exact differential statements and existing scripts, 14 wire cases, seven
+transaction cases, 16 storage cases, formatting and Clippy. The unchanged
+boolean file passed on the precommit working tree in
+`evidence/runs/1796057314453792656-1216541-squeal/`. The whole-test score remains
+2/235; only boolean was rerun for this slice.
+
+```sh
+nix-shell --run 'cargo fmt && make test && make lint && make test-sql && make test-wire && make test-transactions && make test-storage && make test-upstream'
+```
+
+SQL and wire checks passed before the old lock-retention assertion was corrected.
+After that test correction and one additional parameter-failure test, test/lint,
+transaction, storage and upstream checks were rerun successfully.
 
 Slice 007e passes 49 Rust tests (42 server, seven runner), six bootstrap tests,
 378 exact PostgreSQL differential statements plus the existing scripts,
