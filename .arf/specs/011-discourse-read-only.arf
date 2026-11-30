@@ -6,7 +6,8 @@ backup = "Keep the milestone incomplete and retain failing workloads; do not sub
 [context]
 id = "011-discourse-read-only"
 status = "planned"
-depends_on = ["007-client-protocol"]
+children = ["011a-discourse-capture", "011b-discourse-replay"]
+depends_on = ["007i-activerecord", "011b-discourse-replay"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/interfaces/libpq/", "src/backend/tcop/postgres.c"]

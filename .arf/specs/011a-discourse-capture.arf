@@ -1,0 +1,14 @@
+what = "Capture a synthetic read-only Discourse workload"
+why = "The demo needs measured boot/request dependencies and a reproducible dataset."
+how = "Pin an isolated Discourse environment, generate synthetic forum data, enable visitor read-only mode and preserve reference boot/request traces and visibility outcomes."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "011a-discourse-capture"
+status = "planned"
+depends_on = ["007a-ruby-client-baseline"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Capture cold boot and anonymous category/topic/post HTML and JSON requests.","Record versions, plugin set, data counts, parameter formats, catalog reads and internal writes.","Restricted-content controls remain inaccessible and no existing application database is modified."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

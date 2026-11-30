@@ -97,7 +97,7 @@ fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     if ![Type::Text, Type::Unknown].contains(&bound.ty) {
         return Err(SqlError::new("42883", "function requires text arguments"));
     }
-    Ok(bound)
+    bind::coerce(bound, Type::Text)
 }
 fn text_argument(bound: &Bound, parameters: &[Value]) -> Result<Option<String>> {
     match bind::evaluate_with_parameters(bound, &[], parameters)? {
@@ -439,6 +439,31 @@ pub(super) fn prepare_select_with_parameters<'a>(
     parameter_types: &[Type],
 ) -> Result<PreparedSelect<'a>> {
     super::parameters::resolve(&mut select, parameter_types)?;
+    prepare_select_bound(select, catalog, parameter_types, None)
+}
+
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Internal inference entry is tested before wire protocol integration"
+    )
+)]
+pub(super) fn prepare_select_with_inferred_parameters<'a>(
+    mut select: Select,
+    catalog: &'a Catalog,
+    initial_types: &[Type],
+) -> Result<PreparedSelect<'a>> {
+    let context = super::inference::attach(&mut select, initial_types)?;
+    prepare_select_bound(select, catalog, initial_types, Some(context))
+}
+
+fn prepare_select_bound<'a>(
+    select: Select,
+    catalog: &'a Catalog,
+    parameter_types: &[Type],
+    inference: Option<std::sync::Arc<super::inference::Context>>,
+) -> Result<PreparedSelect<'a>> {
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
@@ -459,11 +484,18 @@ pub(super) fn prepare_select_with_parameters<'a>(
         columns.extend(plan.columns.clone());
         plans.push(plan);
     }
-    let filter = select
-        .filter
-        .as_ref()
-        .map(|e| bind::bind_with_aliases(e, &columns, &aliases).and_then(bind::boolean_expr))
-        .transpose()?;
+    let bind_filter = || {
+        select
+            .filter
+            .as_ref()
+            .map(|e| bind::bind_with_aliases(e, &columns, &aliases).and_then(bind::boolean_expr))
+            .transpose()
+    };
+    let mut filter = if inference.is_none() {
+        bind_filter()?
+    } else {
+        None
+    };
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
@@ -496,6 +528,9 @@ pub(super) fn prepare_select_with_parameters<'a>(
     if projections.len() > 128 {
         return Err(limit("projection column limit exceeded"));
     }
+    if inference.is_some() {
+        filter = bind_filter()?;
+    }
     let order: Vec<_> = select
         .order
         .iter()
@@ -509,7 +544,7 @@ pub(super) fn prepare_select_with_parameters<'a>(
             Ok((key, *desc))
         })
         .collect::<Result<_>>()?;
-    let order = order
+    let mut order = order
         .into_iter()
         .zip(&select.order)
         .map(|((key, desc), (expr, _))| {
@@ -525,28 +560,47 @@ pub(super) fn prepare_select_with_parameters<'a>(
         .collect::<Result<Vec<_>>>()?;
     // PostgreSQL matches ORDER BY against target expressions before resolving
     // unknown output literals to text. Early coercion can hide ambiguity.
-    let projections = projections
-        .into_iter()
-        .map(|p| {
-            if p.ty == Type::Unknown {
-                bind::coerce(p, Type::Text)
-            } else {
-                Ok(p)
-            }
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let offset = select
+    if inference.is_none() || select.distinct {
+        resolve_unknown_projections(&mut projections)?;
+    }
+    let mut offset = select
         .offset
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "OFFSET", &aliases))
         .transpose()?;
-    let count = select
+    let mut count = select
         .limit
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases))
         .transpose()?;
+    let parameter_types = if let Some(context) = inference {
+        resolve_unknown_projections(&mut projections)?;
+        for projection in &mut projections {
+            super::inference::finish(projection)?;
+        }
+        for plan in &mut plans {
+            finish_source_inference(plan)?;
+        }
+        if let Some(filter) = &mut filter {
+            super::inference::finish(filter)?;
+        }
+        for (key, _) in &mut order {
+            if let super::order::Key::Expression(expr) = key {
+                super::inference::finish(expr)?;
+            }
+        }
+        if let Some(offset) = &mut offset {
+            super::inference::finish(offset)?;
+        }
+        if let Some(count) = &mut count {
+            super::inference::finish(count)?;
+        }
+        context.resolved_types()?
+    } else {
+        parameter_types.to_vec()
+    };
     Ok(PreparedSelect {
-        parameter_types: parameter_types.to_vec(),
+        parameter_types,
         plans,
         filter,
         projections,
@@ -555,6 +609,32 @@ pub(super) fn prepare_select_with_parameters<'a>(
         count,
         distinct: select.distinct,
     })
+}
+
+fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
+    for projection in projections {
+        if projection.ty == Type::Unknown {
+            *projection = bind::coerce(projection.clone(), Type::Text)?;
+        }
+    }
+    Ok(())
+}
+
+fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
+    match &mut source.kind {
+        SourceKind::Table(_) => {}
+        SourceKind::InputErrorInfo(args) => {
+            for arg in args.iter_mut() {
+                super::inference::finish(arg)?;
+            }
+        }
+        SourceKind::Join(a, b, on) => {
+            finish_source_inference(a)?;
+            finish_source_inference(b)?;
+            super::inference::finish(on)?;
+        }
+    }
+    Ok(())
 }
 
 impl PreparedSelect<'_> {

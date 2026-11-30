@@ -1,0 +1,14 @@
+what = "Import and replay the captured application workload"
+why = "The real Discourse demo needs schema and query compatibility on its own data."
+how = "Implement the measured logical-import and workload gaps in smaller feature slices, preserving original captures and documenting adaptations."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "011b-discourse-replay"
+status = "planned"
+depends_on = ["011a-discourse-capture"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Logical import preserves the synthetic snapshot and verifies row counts.","Compare replay results and errors with the reference workload.","Actual application endpoint checks and restart/recovery gate completion; partial replay remains explicitly incomplete."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

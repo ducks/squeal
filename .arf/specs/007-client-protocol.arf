@@ -6,7 +6,7 @@ backup = "Revert the implementation branch if acceptance fails; retain failing e
 [context]
 id = "007-client-protocol"
 status = "in_progress"
-children = ["007a-ruby-client-baseline", "007b-select-preparation", "007c-typed-parameters"]
+children = ["007a-ruby-client-baseline", "007b-select-preparation", "007c-typed-parameters", "007d-parameter-inference", "007e-write-preparation", "007f-extended-transactions", "007g-extended-protocol", "007h-statement-portals", "007i-activerecord"]
 depends_on = ["005g-searched-case"]
 branch = "feat/client-protocol"
 spec = ".arf/SPEC.md"

@@ -1,0 +1,14 @@
+what = "Support prepared statement and portal lifetimes"
+why = "ActiveRecord reuses named prepared statements and drivers can suspend portals."
+how = "Add named statements, Close and Flush, portal suspension/rebinding and invalidation using bounded retained state."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "007h-statement-portals"
+status = "planned"
+depends_on = ["007g-extended-protocol"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Named reuse and unnamed replacement match reference behavior.","Suspended portals resume without reexecuting writes.","Transaction completion, errors, schema changes and disconnect clean up retained state correctly."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]

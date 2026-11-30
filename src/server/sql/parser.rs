@@ -7,6 +7,7 @@ pub struct Expr {
 }
 #[derive(Clone, Debug)]
 pub enum ExprKind {
+    InferredParameter(usize, std::sync::Arc<super::inference::Context>),
     Parameter(usize, Option<Type>),
     Literal(Value, Type),
     Column(Option<String>, String),

@@ -1,0 +1,605 @@
+{
+  "ruby": "4.0.9",
+  "pg": "1.7.0",
+  "libpq": 180006,
+  "server_version": 180007,
+  "cases": [
+    {
+      "name": "bare",
+      "sql": "SELECT $1",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        25
+      ],
+      "rows": [
+        [
+          "hello"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "bare_zero_oid",
+      "sql": "SELECT $1",
+      "declared_oids": [
+        0
+      ],
+      "phase": "execute",
+      "parameters": [
+        25
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        25
+      ],
+      "rows": [
+        [
+          "hello"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "bare_then_cast",
+      "sql": "SELECT $1, $1::int",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P08",
+      "message": "inconsistent types deduced for parameter $1",
+      "detail": "integer versus text",
+      "position": "8"
+    },
+    {
+      "name": "cast_then_bare",
+      "sql": "SELECT $1::int, $1",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "int4",
+        "?column?"
+      ],
+      "types": [
+        23,
+        23
+      ],
+      "rows": [
+        [
+          "7",
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "casts_int_text",
+      "sql": "SELECT $1::int, $1::text",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "int4",
+        "text"
+      ],
+      "types": [
+        23,
+        25
+      ],
+      "rows": [
+        [
+          "7",
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "casts_text_int",
+      "sql": "SELECT $1::text, $1::int",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25
+      ],
+      "fields": [
+        "text",
+        "int4"
+      ],
+      "types": [
+        25,
+        23
+      ],
+      "rows": [
+        [
+          "7",
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "is_null",
+      "sql": "SELECT $1 IS NULL",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P18",
+      "message": "could not determine data type of parameter $1",
+      "detail": null,
+      "position": null
+    },
+    {
+      "name": "is_null_then_cast",
+      "sql": "SELECT $1 IS NULL, $1::int",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P08",
+      "message": "could not determine data type of parameter $1",
+      "detail": null,
+      "position": "8"
+    },
+    {
+      "name": "cast_then_is_null",
+      "sql": "SELECT $1::int, $1 IS NULL",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "int4",
+        "?column?"
+      ],
+      "types": [
+        23,
+        16
+      ],
+      "rows": [
+        [
+          "7",
+          "f"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "gap",
+      "sql": "SELECT $2::int",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P18",
+      "message": "could not determine data type of parameter $1",
+      "detail": null,
+      "position": null
+    },
+    {
+      "name": "typed_gap",
+      "sql": "SELECT $2::int",
+      "declared_oids": [
+        25
+      ],
+      "phase": "execute",
+      "parameters": [
+        25,
+        23
+      ],
+      "fields": [
+        "int4"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "unused_unknown",
+      "sql": "SELECT 1",
+      "declared_oids": [
+        0
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P18",
+      "message": "could not determine data type of parameter $1",
+      "detail": null,
+      "position": null
+    },
+    {
+      "name": "compare_int",
+      "sql": "SELECT $1 = 1",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        16
+      ],
+      "rows": [
+        [
+          "t"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "compare_both",
+      "sql": "SELECT $1 = $2",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25,
+        25
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        16
+      ],
+      "rows": [
+        [
+          "t"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "where",
+      "sql": "SELECT 1 WHERE $1",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        16
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "and",
+      "sql": "SELECT $1 AND $2",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        16,
+        16
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        16
+      ],
+      "rows": [
+        [
+          "f"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "coalesce_int",
+      "sql": "SELECT COALESCE($1, 1)",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "coalesce"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "coalesce_both",
+      "sql": "SELECT COALESCE($1, $2)",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25,
+        25
+      ],
+      "fields": [
+        "coalesce"
+      ],
+      "types": [
+        25
+      ],
+      "rows": [
+        [
+          "x"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "case",
+      "sql": "SELECT CASE WHEN $1 THEN $2 ELSE 3 END",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        16,
+        23
+      ],
+      "fields": [
+        "case"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "case_unknown",
+      "sql": "SELECT CASE WHEN true THEN $1 ELSE $2 END",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25,
+        25
+      ],
+      "fields": [
+        "case"
+      ],
+      "types": [
+        25
+      ],
+      "rows": [
+        [
+          "x"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "nullif_int",
+      "sql": "SELECT NULLIF($1, 1)",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "nullif"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "greatest_int",
+      "sql": "SELECT GREATEST($1, 1)",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "greatest"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "3"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "least_both",
+      "sql": "SELECT LEAST($1, $2)",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25,
+        25
+      ],
+      "fields": [
+        "least"
+      ],
+      "types": [
+        25
+      ],
+      "rows": [
+        [
+          "a"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "limit",
+      "sql": "SELECT 1 LIMIT $1",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        20
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "projection_then_limit",
+      "sql": "SELECT $1 LIMIT $1",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P08",
+      "message": "inconsistent types deduced for parameter $1",
+      "detail": "bigint versus text",
+      "position": "8"
+    },
+    {
+      "name": "distinct_then_limit",
+      "sql": "SELECT DISTINCT $1 LIMIT $1",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "argument of LIMIT must be type bigint, not type text",
+      "detail": null,
+      "position": "26"
+    },
+    {
+      "name": "order_then_limit",
+      "sql": "SELECT $1 ORDER BY $1 LIMIT $1",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "argument of LIMIT must be type bigint, not type text",
+      "detail": null,
+      "position": "29"
+    },
+    {
+      "name": "distinct_order",
+      "sql": "SELECT DISTINCT $1 ORDER BY $1",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        25
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        25
+      ],
+      "rows": [
+        [
+          "x"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "comparison_conflict",
+      "sql": "SELECT $1 = 1, $1 = true",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42883",
+      "message": "operator does not exist: integer = boolean",
+      "detail": null,
+      "position": "19"
+    },
+    {
+      "name": "is_true",
+      "sql": "SELECT $1 IS TRUE",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        16
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        16
+      ],
+      "rows": [
+        [
+          "t"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "nested_references",
+      "sql": "SELECT COALESCE($1, $1::int)",
+      "declared_oids": [],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "coalesce"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "conflict_unknown_nodes",
+      "sql": "SELECT CASE WHEN $1 IS NULL THEN $1::int ELSE $1::text END",
+      "declared_oids": [],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42804",
+      "message": "CASE types text and integer cannot be matched",
+      "detail": null,
+      "position": "34"
+    }
+  ]
+}

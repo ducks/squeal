@@ -1,0 +1,16 @@
+what = "Infer parameter types for the supported SELECT expression subset"
+why = "Ruby pg commonly supplies unspecified parameter OIDs and depends on server-side inference before values are decoded."
+how = "Introduce an explicitly separate variable-parameter preparation path, resolve types from binding/coercion context in PostgreSQL analysis order, retain parameter-node types, and reject inconsistent or unresolved references without inspecting runtime values."
+backup = "Keep unsupported inference forms explicit and preserve the fixed-type path; do not guess types from parameter values or silently rewrite SQL."
+
+[context]
+id = "007d-parameter-inference"
+status = "complete"
+evidence = ["docs/PARAMETER-INFERENCE.md", "docs/PARAMETER-INFERENCE-AUDIT.md", "src/server/sql/inference_tests.rs", "evidence/milestones/007d-inference-reference.json", "evidence/runs/1796056155059517448-1030006-squeal/report.json"]
+depends_on = ["007c-typed-parameters"]
+branch = "feat/parameter-inference"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_param.c", "src/backend/parser/parse_coerce.c", "src/backend/parser/parse_expr.c"]
+acceptance = ["Variable-parameter preparation infers supported types without runtime values and exposes them before execution.", "Type conflicts, unresolved parameters and gaps fail explicitly with reference-tested behavior; fixed-type preparation remains unchanged.", "Preserve analysis order and parameter identity, limits and nonexecuting description; document unsupported inference contexts.", "Actual PostgreSQL probes and engine tests distinguish inference support from still-unimplemented wire protocol."]
+validation = ["Run targeted reference/engine inference cases, full SQL/wire/transaction/storage regressions, Rust tests and lint, and unchanged boolean test."]

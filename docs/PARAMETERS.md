@@ -8,6 +8,8 @@ rewritten with values. Describing a prepared query requires no parameter values.
 
 Supported declarations are boolean, int4, int8 and text. NULL is valid for any
 declared supported type. Unknown-type inference is not implemented in this slice.
+A separate [variable-parameter preparation path](PARAMETER-INFERENCE.md) is added
+by slice 007d; this fixed-type API retains its explicit declaration contract.
 A cast in the query changes its expression result, not the declared parameter's
 type. Repeated references share a parameter index; different indexes remain
 different expressions even when their runtime values happen to match.

@@ -1,0 +1,14 @@
+what = "Qualify actual ActiveRecord initialization"
+why = "Driver success alone does not establish the Rails adapter works."
+how = "Capture adapter initialization against the pinned reference then implement required session settings and catalog queries with real semantics."
+backup = "Keep the gate incomplete and preserve failures; never substitute ignored SQL or fixture-specific responses."
+
+[context]
+id = "007i-activerecord"
+status = "planned"
+depends_on = ["007h-statement-portals"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/interfaces/libpq/"]
+acceptance = ["Actual adapter initializes and executes parameterized reads and transactions.","Session settings affect supported behavior and unsupported settings fail explicitly.","Catalog rows derive from real supported schema/type state; no canned adapter replies."]
+validation = ["Compare with the pinned reference using real clients, preserve commands/results, and run relevant SQL, wire, transaction, storage and lint checks before completion."]
