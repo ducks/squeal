@@ -64,6 +64,7 @@ struct Transaction {
     committed: OwnedMutexGuard<Database>,
     working: Catalog,
     dirty: bool,
+    executed: bool,
 }
 
 enum Ownership {
@@ -73,13 +74,6 @@ enum Ownership {
     FailedExplicit,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Extended transaction completion precedes wire integration"
-    )
-)]
 pub struct SyncOutcome {
     pub status: u8,
     pub transaction_ended: bool,
@@ -92,6 +86,75 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn take_transaction_ended(&mut self) -> bool {
+        std::mem::take(&mut self.transaction_ended)
+    }
+
+    pub async fn prepare_statement(
+        &mut self,
+        sql: &str,
+        initial_types: &[super::Type],
+    ) -> Result<super::PreparedStatement, SqlError> {
+        let result = async {
+            let statement = parser::parse(sql)?;
+            if matches!(statement, Statement::Commit | Statement::Rollback)
+                || (matches!(statement, Statement::Empty)
+                    && matches!(self.ownership, Ownership::FailedExplicit))
+            {
+                return super::PreparedStatement::utility(statement, initial_types);
+            }
+            self.prepare_extended(|catalog| {
+                super::PreparedStatement::prepare(statement, catalog, initial_types)
+            })
+            .await
+        }
+        .await;
+        if result.is_err() {
+            self.extended_error();
+        }
+        result
+    }
+
+    pub async fn execute_prepared(
+        &mut self,
+        statement: &super::PreparedStatement,
+        values: &[super::Value],
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        let result = async {
+            statement.validate_parameters(values)?;
+            match &statement.plan {
+                super::prepared::Plan::Utility(syntax) => {
+                    if !matches!(syntax, Statement::Commit | Statement::Rollback) {
+                        self.start_extended_command().await?;
+                    }
+                    self.execute_statement(syntax.clone()).await
+                }
+                super::prepared::Plan::Insert(plan) => self
+                    .execute_prepared_insert(plan.clone(), values)
+                    .await
+                    .map(|output| (output, None)),
+                super::prepared::Plan::Select { .. } => {
+                    self.start_extended_command().await?;
+                    match &mut self.ownership {
+                        Ownership::Implicit(tx) | Ownership::Explicit(tx) => statement
+                            .execute_select(&tx.working, values)
+                            .inspect(|_| tx.executed = true)
+                            .map(|output| (output, None)),
+                        _ => Err(SqlError::new(
+                            "XX000",
+                            "extended SELECT has no catalog ownership",
+                        )),
+                    }
+                }
+            }
+        }
+        .await;
+        if result.is_err() {
+            self.extended_error();
+        }
+        result
+    }
+
     pub fn new(catalog: Arc<Mutex<Database>>) -> Self {
         Self {
             catalog,
@@ -148,6 +211,7 @@ impl Session {
                     committed,
                     working,
                     dirty: false,
+                    executed: false,
                 });
                 Ok(())
             }
@@ -156,10 +220,6 @@ impl Session {
 
     // Failed blocks allow separately prepared transaction-exit utilities, not
     // catalog-backed preparation. Plans must not borrow the working catalog.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Extended preparation precedes wire integration")
-    )]
     pub async fn prepare_extended<T, F>(&mut self, prepare: F) -> Result<T, SqlError>
     where
         F: FnOnce(&Catalog) -> Result<T, SqlError>,
@@ -177,10 +237,6 @@ impl Session {
         result
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Extended execution precedes wire integration")
-    )]
     pub async fn execute_prepared_insert(
         &mut self,
         plan: engine::PreparedInsert,
@@ -190,7 +246,10 @@ impl Session {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => plan
                     .execute_with_parameters(&mut tx.working, values)
-                    .inspect(|_| tx.dirty = true),
+                    .inspect(|_| {
+                        tx.dirty = true;
+                        tx.executed = true;
+                    }),
                 _ => unreachable!("successful extended start owns a catalog"),
             },
             Err(error) => Err(error),
@@ -201,13 +260,6 @@ impl Session {
         result
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Extended synchronization precedes wire integration"
-        )
-    )]
     pub async fn sync(&mut self) -> Result<SyncOutcome, SqlError> {
         if matches!(self.ownership, Ownership::Implicit(_)) {
             let Ownership::Implicit(mut tx) =
@@ -282,6 +334,9 @@ impl Session {
                 let _guard = self.lock().await?;
             }
             let tag = if commit { "COMMIT" } else { "ROLLBACK" };
+            // Parse/Bind may own a working catalog without having entered an
+            // implicit execution block. Such an exit still warns like idle.
+            let prepare_only = matches!(&self.ownership, Ownership::Implicit(tx) if !tx.executed);
             let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
             self.transaction_ended = true;
             return match previous {
@@ -292,7 +347,11 @@ impl Session {
                             tx.committed.publish(tx.working)?;
                         }
                     }
-                    Ok((Output::command(tag), None))
+                    Ok((
+                        Output::command(tag),
+                        prepare_only
+                            .then(|| SqlError::new("25P01", "there is no transaction in progress")),
+                    ))
                 }
                 Ownership::FailedExplicit => Ok((Output::command("ROLLBACK"), None)),
                 Ownership::Idle => Ok((
@@ -336,6 +395,7 @@ impl Session {
                 tx.committed.available()?;
                 let output = engine::execute(statement, &mut tx.working)?;
                 tx.dirty |= write;
+                tx.executed = true;
                 output
             }
             Ownership::Idle => {

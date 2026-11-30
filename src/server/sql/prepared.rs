@@ -1,0 +1,128 @@
+use super::parser::{Select, Statement};
+use super::{Catalog, Column, Output, SqlError, Type, Value, engine, parameters};
+
+#[derive(Clone)]
+pub struct PreparedStatement {
+    pub(super) plan: Plan,
+    parameter_types: Vec<Type>,
+    columns: Vec<Column>,
+}
+
+#[derive(Clone)]
+pub(super) enum Plan {
+    Select {
+        syntax: Select,
+        initial_types: Vec<Type>,
+    },
+    Insert(engine::PreparedInsert),
+    Utility(Statement),
+}
+
+impl PreparedStatement {
+    pub fn is_transaction_exit(&self) -> bool {
+        matches!(
+            self.plan,
+            Plan::Utility(Statement::Commit | Statement::Rollback)
+        )
+    }
+
+    pub fn parameter_types(&self) -> &[Type] {
+        &self.parameter_types
+    }
+
+    pub fn describe(&self) -> Vec<Column> {
+        self.columns.clone()
+    }
+
+    pub fn validate_parameters(&self, values: &[Value]) -> Result<(), SqlError> {
+        parameters::validate(&self.parameter_types, values)
+    }
+
+    pub(super) fn prepare(
+        statement: Statement,
+        catalog: &Catalog,
+        initial: &[Type],
+    ) -> Result<Self, SqlError> {
+        match statement {
+            Statement::Select(syntax) => {
+                let bound = engine::prepare_select_with_inferred_parameters(
+                    syntax.clone(),
+                    catalog,
+                    initial,
+                )?;
+                Ok(Self {
+                    parameter_types: bound.parameter_types().to_vec(),
+                    columns: bound.describe(),
+                    plan: Plan::Select {
+                        syntax,
+                        initial_types: initial.to_vec(),
+                    },
+                })
+            }
+            Statement::Insert(name, columns, inputs) => {
+                let plan = engine::prepare_insert_with_inferred_parameters(
+                    name, columns, inputs, catalog, initial,
+                )?;
+                Ok(Self {
+                    parameter_types: plan.parameter_types().to_vec(),
+                    columns: plan.describe(),
+                    plan: Plan::Insert(plan),
+                })
+            }
+            utility => Self::utility(utility, initial),
+        }
+    }
+
+    pub(super) fn utility(statement: Statement, initial: &[Type]) -> Result<Self, SqlError> {
+        if initial.len() > parameters::MAX_PARAMETERS {
+            return Err(SqlError::new("54000", "parameter count limit exceeded"));
+        }
+        if let Some(index) = initial.iter().position(|ty| *ty == Type::Unknown) {
+            return Err(SqlError::new(
+                "42P18",
+                format!("could not determine data type of parameter ${}", index + 1),
+            ));
+        }
+        let utility = engine::prepare_utility(statement)?;
+        Ok(Self {
+            parameter_types: initial.to_vec(),
+            columns: utility.describe(),
+            plan: Plan::Utility(utility.into_statement()),
+        })
+    }
+
+    pub(super) fn execute_select(
+        &self,
+        catalog: &Catalog,
+        values: &[Value],
+    ) -> Result<Output, SqlError> {
+        let Plan::Select {
+            syntax,
+            initial_types,
+        } = &self.plan
+        else {
+            return Err(SqlError::new("XX000", "prepared statement is not a SELECT"));
+        };
+        // Replay analysis with the original declarations, preserving unknown-parameter
+        // occurrence ordering. A fixed-type rebind would change that analysis.
+        let bound = engine::prepare_select_with_inferred_parameters(
+            syntax.clone(),
+            catalog,
+            initial_types,
+        )?;
+        let columns = bound.describe();
+        if bound.parameter_types() != self.parameter_types
+            || columns.len() != self.columns.len()
+            || columns
+                .iter()
+                .zip(&self.columns)
+                .any(|(a, b)| a.name != b.name || a.ty != b.ty || a.qualifier != b.qualifier)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "cached plan must not change result type",
+            ));
+        }
+        bound.execute_with_parameters(values)
+    }
+}

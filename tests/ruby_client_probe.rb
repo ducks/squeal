@@ -70,29 +70,48 @@ begin
   connection.exec('DROP TABLE ruby_probe').clear
   report[:probes] << { name: 'sql_error_and_transaction_recovery', status: 'passed' }
 
-  begin
-    connection.exec_params('SELECT $1::int AS n, $2::text AS label', [7, nil]) do |result|
-      raise 'parameter result mismatch' unless result.values == [['7', nil]] && result.fields == %w[n label] &&
-                                                 result.ftype(0) == 23 && result.ftype(1) == 25
-    end
-    report[:probes] << { name: 'extended_exec_params', status: 'passed' }
-  rescue PG::Error => error
-    code = error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE)
-    message = error.result&.error_field(PG::Result::PG_DIAG_MESSAGE_PRIMARY)
-    severity = error.result&.error_field(PG::Result::PG_DIAG_SEVERITY_NONLOCALIZED)
-    structured_rejection = code == '0A000' && message == 'only simple-query protocol is supported' && severity == 'FATAL'
-    # libpq may discard the PGresult after the server closes this connection.
-    # Preserve that observation rather than inventing a SQLSTATE from text.
-    connection_rejection = error.is_a?(PG::ConnectionBad) && error.result.nil? &&
-                           error.message.lines.any? do |line|
-                             ['FATAL:  only simple-query protocol is supported',
-                              'PQconsumeInput() FATAL:  only simple-query protocol is supported'].include?(line.strip)
-                           end
-    raise unless structured_rejection || connection_rejection
-    report[:probes] << { name: 'extended_exec_params', status: 'unsupported', sqlstate: code,
-                        message: message || error.message, severity: severity,
-                        error_class: error.class.name, connection_recovery: 'requires_reconnect' }
+  connection.exec_params('SELECT $1::int AS n, $2::text AS label', [7, nil]) do |result|
+    raise 'parameter result mismatch' unless result.values == [['7', nil]] && result.fields == %w[n label] &&
+                                               result.ftype(0) == 23 && result.ftype(1) == 25
   end
+  report[:probes] << { name: 'extended_exec_params', status: 'passed' }
+
+  connection.exec_params('SELECT $1::bool, $2::int, $3::bigint, $4::text',
+                         ['true', '-42', '2147483648', 'café 東京']) do |result|
+    raise 'text parameter mismatch' unless result.values == [['t', '-42', '2147483648', 'café 東京']]
+  end
+  binary = [{ value: [2].pack('C'), type: 16, format: 1 },
+            { value: [-42].pack('l>'), type: 23, format: 1 },
+            { value: [2147483648].pack('q>'), type: 20, format: 1 },
+            { value: 'café'.b, type: 25, format: 1 }]
+  connection.exec_params('SELECT $1, $2, $3, $4', binary, 1) do |result|
+    expected_binary = [[1].pack('C'), [-42].pack('l>'), [2147483648].pack('q>'), 'café'.b]
+    raise 'binary parameter mismatch' unless result.values == [expected_binary]
+    raise 'binary result format mismatch' unless result.nfields.times.all? { |i| result.fformat(i) == 1 }
+  end
+  report[:probes] << { name: 'extended_text_and_binary_types', status: 'passed' }
+
+  connection.exec_params('CREATE TABLE ruby_extended (n int, label text)', []).clear
+  connection.exec_params('BEGIN', []).clear
+  connection.exec_params('INSERT INTO ruby_extended VALUES ($1, $2)', [9, "literal'; SELECT 1; café"]).clear
+  connection.exec_params('ROLLBACK', []).clear
+  raise 'extended rollback leaked rows' unless rows(connection, 'SELECT * FROM ruby_extended')[:values].empty?
+  connection.exec_params('INSERT INTO ruby_extended VALUES ($1, $2)', [10, 'committed']).clear
+  raise 'extended implicit commit missing' unless rows(connection, 'SELECT n FROM ruby_extended')[:values] == [['10']]
+  connection.exec_params('BEGIN', []).clear
+  begin
+    connection.exec_params('SELECT $1::int', ['invalid']).clear
+    raise 'bad parameter unexpectedly succeeded'
+  rescue PG::Error => error
+    raise 'wrong parameter error' unless error.result&.error_field(PG::Result::PG_DIAG_SQLSTATE) == '22P02'
+  end
+  raise 'missing extended failed state' unless connection.transaction_status == PG::PQTRANS_INERROR
+  connection.exec_params('ROLLBACK', []).clear
+  connection.exec_params('SELECT $1::int', [11]) do |result|
+    raise 'same connection did not recover' unless result.values == [['11']]
+  end
+  connection.exec_params('DROP TABLE ruby_extended', []).clear
+  report[:probes] << { name: 'extended_transactions_and_same_connection_recovery', status: 'passed' }
   connection.finish unless connection.finished?
   connection = connect(port)
   raise 'server unavailable after extended probe' unless rows(connection, 'SELECT 1')[:values] == [['1']]

@@ -5,7 +5,9 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "007g-extended-protocol"
-status = "planned"
+status = "complete"
+evidence = ["docs/EXTENDED-PROTOCOL.md", "docs/EXTENDED-PROTOCOL-AUDIT.md", "tests/extended_wire.py", "tests/storage.py", "evidence/milestones/007g-protocol-reference.json", "evidence/milestones/007g-ruby-client.json", "evidence/runs/1796062066082582318-1728796-squeal/report.json"]
+branch = "feat/extended-protocol"
 depends_on = ["007f-extended-transactions"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"

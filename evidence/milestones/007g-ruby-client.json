@@ -1,0 +1,139 @@
+{
+  "kind": "ruby_pg_client_probe",
+  "diagnostic": false,
+  "qualified": true,
+  "upstream_pass_credit": 0,
+  "engines": {
+    "reference": {
+      "ruby_version": "4.0.9",
+      "pg_version": "1.7.0",
+      "libpq_version": 180006,
+      "probes": [
+        {
+          "name": "simple_query_typed_null_rows",
+          "status": "passed",
+          "result": {
+            "fields": [
+              "n",
+              "label",
+              "enabled"
+            ],
+            "types": [
+              23,
+              25,
+              16
+            ],
+            "values": [
+              [
+                "1",
+                null,
+                "f"
+              ],
+              [
+                "2",
+                "two",
+                "t"
+              ]
+            ],
+            "command": "SELECT 2"
+          }
+        },
+        {
+          "name": "commit_and_rollback",
+          "status": "passed"
+        },
+        {
+          "name": "sql_error_and_transaction_recovery",
+          "status": "passed"
+        },
+        {
+          "name": "extended_exec_params",
+          "status": "passed"
+        },
+        {
+          "name": "extended_text_and_binary_types",
+          "status": "passed"
+        },
+        {
+          "name": "extended_transactions_and_same_connection_recovery",
+          "status": "passed"
+        },
+        {
+          "name": "fresh_connection_after_extended_probe",
+          "status": "passed"
+        }
+      ],
+      "server_version": 180007,
+      "qualified": true
+    },
+    "squeal": {
+      "ruby_version": "4.0.9",
+      "pg_version": "1.7.0",
+      "libpq_version": 180006,
+      "probes": [
+        {
+          "name": "simple_query_typed_null_rows",
+          "status": "passed",
+          "result": {
+            "fields": [
+              "n",
+              "label",
+              "enabled"
+            ],
+            "types": [
+              23,
+              25,
+              16
+            ],
+            "values": [
+              [
+                "1",
+                null,
+                "f"
+              ],
+              [
+                "2",
+                "two",
+                "t"
+              ]
+            ],
+            "command": "SELECT 2"
+          }
+        },
+        {
+          "name": "commit_and_rollback",
+          "status": "passed"
+        },
+        {
+          "name": "sql_error_and_transaction_recovery",
+          "status": "passed"
+        },
+        {
+          "name": "extended_exec_params",
+          "status": "passed"
+        },
+        {
+          "name": "extended_text_and_binary_types",
+          "status": "passed"
+        },
+        {
+          "name": "extended_transactions_and_same_connection_recovery",
+          "status": "passed"
+        },
+        {
+          "name": "fresh_connection_after_extended_probe",
+          "status": "passed"
+        }
+      ],
+      "server_version": 180007,
+      "qualified": true
+    }
+  },
+  "error": null,
+  "revision": "690f69b98825621aafa3c1e7c123bac30a47697d",
+  "dirty": true,
+  "squeal_sha256": "04b33290ade7beceac23ecac7d925c41ba60ca3c4514f9eecfe4e15ecabb0e8d",
+  "reference_version": "postgres (PostgreSQL) 18.7",
+  "source_verification": "Version check only; this application probe does not reverify the upstream archive.",
+  "diagnostic_completed": true
+}

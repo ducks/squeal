@@ -20,14 +20,14 @@ store. A failed durable publication returns an error and poisons database access
 an uncertain commit cannot be retried as a successful COMMIT. An empty Sync is a
 protocol boundary, not a database health check.
 
-This is an internal session foundation. The server still rejects extended wire
-messages. Discarding messages until Sync, Parse/Bind/Execute responses, retained
-statement and portal lifetimes, and prepared utility routing in failed blocks
-belong to subsequent slices. A simple query mixed into an active implicit cycle
+This session foundation is now used by the [unnamed extended protocol](EXTENDED-PROTOCOL.md).
+That layer implements discard until Sync and transaction-boundary cleanup.
+Named statement/portal lifetimes and suspension remain later work.
+A simple query mixed into an active implicit cycle
 is explicitly unsupported here pending its separate protocol implementation.
 The Sync outcome accumulates whether ownership ended since its previous call;
-the future protocol must also invalidate transaction-scoped state immediately
-at errors and transaction-control boundaries, not defer all cleanup until Sync.
+the protocol also consumes that signal immediately after errors and
+transaction-control commands rather than deferring cleanup until Sync.
 
 ## Evidence
 

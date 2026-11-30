@@ -85,8 +85,6 @@ def run(diagnostic):
                 for baseline, candidate in zip(expected, actual):
                     if candidate == baseline:
                         continue
-                    if candidate['name'] == baseline['name'] == 'extended_exec_params' and candidate['status'] == 'unsupported':
-                        continue
                     raise AssertionError(f'client probe mismatch: {candidate!r} != {baseline!r}')
                 report['qualified'] = measured['qualified']
     except Exception as error:
@@ -120,5 +118,5 @@ def run(diagnostic):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--diagnostic', action='store_true', help='Allow the explicitly measured extended-query gap; never mark it qualified')
+    parser.add_argument('--diagnostic', action='store_true', help='Label a diagnostic run; all current client probes must still succeed')
     raise SystemExit(run(parser.parse_args().diagnostic))

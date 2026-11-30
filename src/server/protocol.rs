@@ -1,3 +1,4 @@
+mod extended;
 use crate::sql;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
@@ -187,6 +188,96 @@ async fn startup(
     bail!("too many encryption negotiation requests")
 }
 
+async fn sql_error(stream: &mut TcpStream, failure: sql::SqlError) -> Result<()> {
+    let mut fields = format!("SERROR\0VERROR\0C{}\0M{}\0", failure.code, failure.message);
+    if let Some(position) = failure.position {
+        fields.push_str(&format!("P{position}\0"));
+    }
+    if let Some(hint) = failure.hint {
+        fields.push_str(&format!("H{hint}\0"));
+    }
+    if let Some(detail) = failure.detail {
+        fields.push_str(&format!("D{detail}\0"));
+    }
+    fields.push('\0');
+    send(stream, b'E', fields.as_bytes()).await
+}
+
+async fn description(
+    stream: &mut TcpStream,
+    columns: &[sql::Column],
+    formats: &[i16],
+) -> Result<()> {
+    if columns.is_empty() {
+        return send(stream, b'n', &[]).await;
+    }
+    let mut data = (columns.len() as i16).to_be_bytes().to_vec();
+    for (column, format) in columns.iter().zip(formats) {
+        data.extend_from_slice(column.name.as_bytes());
+        data.push(0);
+        data.extend_from_slice(&0_i32.to_be_bytes());
+        data.extend_from_slice(&0_i16.to_be_bytes());
+        data.extend_from_slice(&column.ty.oid().to_be_bytes());
+        data.extend_from_slice(&column.ty.size().to_be_bytes());
+        data.extend_from_slice(&(-1_i32).to_be_bytes());
+        data.extend_from_slice(&format.to_be_bytes());
+    }
+    send(stream, b'T', &data).await
+}
+
+async fn send_reply(stream: &mut TcpStream, reply: extended::Reply) -> Result<()> {
+    match reply {
+        extended::Reply::Complete(tag) => send(stream, tag, &[]).await,
+        extended::Reply::Nothing => Ok(()),
+        extended::Reply::Description {
+            parameters,
+            columns,
+            formats,
+        } => {
+            if let Some(parameters) = parameters {
+                let mut data = (parameters.len() as i16).to_be_bytes().to_vec();
+                for ty in parameters {
+                    data.extend_from_slice(&ty.oid().to_be_bytes());
+                }
+                send(stream, b't', &data).await?;
+            }
+            description(stream, &columns, &formats).await
+        }
+        extended::Reply::Executed {
+            output,
+            formats,
+            notice,
+        } => {
+            if let Some(notice) = notice {
+                let fields = format!(
+                    "SWARNING\0VWARNING\0C{}\0M{}\0\0",
+                    notice.code, notice.message
+                );
+                send(stream, b'N', fields.as_bytes()).await?;
+            }
+            if output.tag.is_empty() {
+                return send(stream, b'I', &[]).await;
+            }
+            for values in &output.rows {
+                let mut row = (values.len() as i16).to_be_bytes().to_vec();
+                for ((value, column), format) in values.iter().zip(&output.columns).zip(&formats) {
+                    match extended::encode(value, column.ty, *format)
+                        .map_err(|e| anyhow::anyhow!(e.message))?
+                    {
+                        Some(bytes) => {
+                            row.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
+                            row.extend_from_slice(&bytes);
+                        }
+                        None => row.extend_from_slice(&(-1_i32).to_be_bytes()),
+                    }
+                }
+                send(stream, b'D', &row).await?;
+            }
+            send(stream, b'C', format!("{}\0", output.tag).as_bytes()).await
+        }
+    }
+}
+
 async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) -> Result<()> {
     ensure!(data.last() == Some(&0), "query missing terminator");
     ensure!(
@@ -201,68 +292,23 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
             return send(stream, b'Z', &[session.status()]).await;
         }
     };
-    if text.trim().is_empty() {
-        send(stream, b'I', &[]).await?;
-    } else {
-        let result = session.query(text).await;
-        match result {
-            Ok((result, notice)) => {
-                if let Some(notice) = notice {
-                    let fields = format!(
-                        "SWARNING\0VWARNING\0C{}\0M{}\0\0",
-                        notice.code, notice.message
-                    );
-                    send(stream, b'N', fields.as_bytes()).await?;
-                }
-                if result.tag.is_empty() {
-                    send(stream, b'I', &[]).await?;
-                } else {
-                    if !result.columns.is_empty() {
-                        let mut description = (result.columns.len() as i16).to_be_bytes().to_vec();
-                        for column in &result.columns {
-                            description.extend_from_slice(column.name.as_bytes());
-                            description.push(0);
-                            description.extend_from_slice(&0_i32.to_be_bytes());
-                            description.extend_from_slice(&0_i16.to_be_bytes());
-                            description.extend_from_slice(&column.ty.oid().to_be_bytes());
-                            description.extend_from_slice(&column.ty.size().to_be_bytes());
-                            description.extend_from_slice(&(-1_i32).to_be_bytes());
-                            description.extend_from_slice(&0_i16.to_be_bytes());
-                        }
-                        send(stream, b'T', &description).await?;
-                        for values in &result.rows {
-                            let mut row = (values.len() as i16).to_be_bytes().to_vec();
-                            for value in values {
-                                match value.wire() {
-                                    Some(text) => {
-                                        row.extend_from_slice(&(text.len() as i32).to_be_bytes());
-                                        row.extend_from_slice(text.as_bytes());
-                                    }
-                                    None => row.extend_from_slice(&(-1_i32).to_be_bytes()),
-                                }
-                            }
-                            send(stream, b'D', &row).await?;
-                        }
-                    }
-                    send(stream, b'C', format!("{}\0", result.tag).as_bytes()).await?;
-                }
+    match session.query(text).await {
+        Ok((output, notice)) => {
+            let formats = vec![0; output.columns.len()];
+            if !output.columns.is_empty() {
+                description(stream, &output.columns, &formats).await?;
             }
-            Err(failure) => {
-                let mut fields =
-                    format!("SERROR\0VERROR\0C{}\0M{}\0", failure.code, failure.message);
-                if let Some(position) = failure.position {
-                    fields.push_str(&format!("P{position}\0"));
-                }
-                if let Some(hint) = failure.hint {
-                    fields.push_str(&format!("H{hint}\0"));
-                }
-                if let Some(detail) = failure.detail {
-                    fields.push_str(&format!("D{detail}\0"));
-                }
-                fields.push('\0');
-                send(stream, b'E', fields.as_bytes()).await?;
-            }
+            send_reply(
+                stream,
+                extended::Reply::Executed {
+                    output,
+                    formats,
+                    notice,
+                },
+            )
+            .await?;
         }
+        Err(failure) => sql_error(stream, failure).await?,
     }
     send(stream, b'Z', &[session.status()]).await
 }
@@ -273,6 +319,7 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
         return Ok(());
     };
     let mut session = sql::Session::new(catalog);
+    let mut extended = extended::State::default();
     loop {
         let frame = timeout(DEADLINE, async {
             let tag = stream.read_u8().await?;
@@ -280,17 +327,46 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
             Ok::<_, anyhow::Error>((tag, data))
         })
         .await??;
+        if extended.discard && !matches!(frame.0, b'S' | b'X') {
+            continue;
+        }
         match frame {
             (b'X', data) if data.is_empty() => return Ok(()),
-            (b'Q', data) => query(&mut stream, &data, &mut session).await?,
+            (b'Q', data) => {
+                extended.simple_query();
+                query(&mut stream, &data, &mut session).await?;
+                extended.reap(&mut session);
+            }
+            (b'S', data) if data.is_empty() => {
+                extended.discard = false;
+                let status = match session.sync().await {
+                    Ok(outcome) => {
+                        if outcome.transaction_ended {
+                            extended.clear_portal();
+                        }
+                        outcome.status
+                    }
+                    Err(failure) => {
+                        extended.clear_portal();
+                        sql_error(&mut stream, failure).await?;
+                        session.status()
+                    }
+                };
+                extended.reap(&mut session);
+                send(&mut stream, b'Z', &[status]).await?;
+            }
+            (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {
+                match extended.handle(tag, &data, &mut session).await {
+                    Ok(reply) => send_reply(&mut stream, reply).await?,
+                    Err(failure) => {
+                        extended.fail(&mut session);
+                        sql_error(&mut stream, failure).await?;
+                    }
+                }
+                extended.reap(&mut session);
+            }
             _ => {
-                error(
-                    &mut stream,
-                    true,
-                    "0A000",
-                    "only simple-query protocol is supported",
-                )
-                .await?;
+                error(&mut stream, true, "0A000", "unsupported frontend message").await?;
                 return Ok(());
             }
         }
