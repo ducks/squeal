@@ -1,0 +1,295 @@
+{
+  "ruby": "4.0.9",
+  "pg": "1.7.0",
+  "libpq": 180006,
+  "server_version": 180007,
+  "cases": [
+    {
+      "name": "bare",
+      "sql": "SELECT $1",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "cast",
+      "sql": "SELECT $1::bigint",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "int8"
+      ],
+      "types": [
+        20
+      ],
+      "rows": [
+        [
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "unused",
+      "sql": "SELECT 1",
+      "declared_oids": [
+        23,
+        25
+      ],
+      "phase": "execute",
+      "parameters": [
+        23,
+        25
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "1"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "unused_bad_int",
+      "sql": "SELECT 1 LIMIT 0",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "status": "error",
+      "sqlstate": "22003",
+      "message": "value \"2147483648\" is out of range for type integer",
+      "position": null
+    },
+    {
+      "name": "missing_value",
+      "sql": "SELECT $1",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "status": "error",
+      "sqlstate": "08P01",
+      "message": "bind message supplies 0 parameters, but prepared statement \"probe_4\" requires 1",
+      "position": null
+    },
+    {
+      "name": "extra_value",
+      "sql": "SELECT $1",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "status": "error",
+      "sqlstate": "08P01",
+      "message": "bind message supplies 2 parameters, but prepared statement \"probe_5\" requires 1",
+      "position": null
+    },
+    {
+      "name": "zero",
+      "sql": "SELECT $0",
+      "declared_oids": [
+        23
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P02",
+      "message": "there is no parameter $0",
+      "position": "8"
+    },
+    {
+      "name": "leading_zero",
+      "sql": "SELECT $01",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "overflow",
+      "sql": "SELECT $2147483648",
+      "declared_oids": [
+        23
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42601",
+      "message": "parameter number too large at or near \"$2147483648\"",
+      "position": "8"
+    },
+    {
+      "name": "junk",
+      "sql": "SELECT $1abc",
+      "declared_oids": [
+        23
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42601",
+      "message": "trailing junk after parameter at or near \"$1abc\"",
+      "position": "8"
+    },
+    {
+      "name": "identity_same",
+      "sql": "SELECT DISTINCT $1 ORDER BY $1",
+      "declared_oids": [
+        23
+      ],
+      "phase": "execute",
+      "parameters": [
+        23
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "7"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "identity_different",
+      "sql": "SELECT DISTINCT $1 ORDER BY $2",
+      "declared_oids": [
+        23,
+        23
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P10",
+      "message": "for SELECT DISTINCT, ORDER BY expressions must appear in select list",
+      "position": "29"
+    },
+    {
+      "name": "identity_literal",
+      "sql": "SELECT DISTINCT $1 ORDER BY 1::int",
+      "declared_oids": [
+        23
+      ],
+      "phase": "prepare",
+      "status": "error",
+      "sqlstate": "42P10",
+      "message": "for SELECT DISTINCT, ORDER BY expressions must appear in select list",
+      "position": "29"
+    },
+    {
+      "name": "limit_param",
+      "sql": "SELECT 9 LIMIT $1",
+      "declared_oids": [
+        20
+      ],
+      "phase": "execute",
+      "parameters": [
+        20
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        23
+      ],
+      "rows": [
+        [
+          "9"
+        ]
+      ],
+      "status": "passed"
+    },
+    {
+      "name": "null_param",
+      "sql": "SELECT $1",
+      "declared_oids": [
+        16
+      ],
+      "phase": "execute",
+      "parameters": [
+        16
+      ],
+      "fields": [
+        "?column?"
+      ],
+      "types": [
+        16
+      ],
+      "rows": [
+        [
+          null
+        ]
+      ],
+      "status": "passed"
+    }
+  ]
+}

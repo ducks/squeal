@@ -33,9 +33,9 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
     })
 }
 
-pub fn evaluate(left: &Bound, right: &Bound, row: &[Value]) -> Result<Value> {
-    let left = bind::evaluate(left, row)?;
-    let right = bind::evaluate(right, row)?;
+pub fn evaluate(left: &Bound, right: &Bound, row: &[Value], parameters: &[Value]) -> Result<Value> {
+    let left = bind::evaluate_with_parameters(left, row, parameters)?;
+    let right = bind::evaluate_with_parameters(right, row, parameters)?;
     if left != Value::Null && right != Value::Null && left == right {
         Ok(Value::Null)
     } else {

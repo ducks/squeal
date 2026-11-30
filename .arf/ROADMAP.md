@@ -34,6 +34,7 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [007-client-protocol](specs/007-client-protocol.arf) | Support application clients, extended queries and COPY | 005g-searched-case |
 | [007a-ruby-client-baseline](specs/007a-ruby-client-baseline.arf) | Measure real pg driver behavior and protocol gaps | 005g-searched-case |
 | [007b-select-preparation](specs/007b-select-preparation.arf) | Separate SELECT binding and description from execution | 007a-ruby-client-baseline |
+| [007c-typed-parameters](specs/007c-typed-parameters.arf) | Explicitly typed SELECT parameters with separate execution values | 007b-select-preparation |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
 | [009-compatibility-reporting](specs/009-compatibility-reporting.arf) | Separate raw matches from prerequisite-qualified passes | 000-regression-runner, 005c-null-comparison-expressions |
 | [010-comments-audit](specs/010-comments-audit.arf) | Verify standalone comments compatibility in fresh databases | 009-compatibility-reporting |

@@ -1,0 +1,150 @@
+use super::parser::{Expr, ExprKind, Item, Select, Source};
+use super::types::*;
+
+pub const MAX_PARAMETERS: usize = 128;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+pub fn resolve(select: &mut Select, types: &[Type]) -> Result<()> {
+    if types.len() > MAX_PARAMETERS {
+        return Err(SqlError::new("54000", "parameter count limit exceeded"));
+    }
+    if types.contains(&Type::Unknown) {
+        return Err(SqlError::new(
+            "0A000",
+            "parameter type inference is not supported",
+        ));
+    }
+    for item in &mut select.items {
+        if let Item::Expr(expr, _) = item {
+            resolve_expr(expr, types, 0)?;
+        }
+    }
+    for source in &mut select.sources {
+        resolve_source(source, types, 0)?;
+    }
+    if let Some(expr) = &mut select.filter {
+        resolve_expr(expr, types, 0)?;
+    }
+    for (expr, _) in &mut select.order {
+        resolve_expr(expr, types, 0)?;
+    }
+    if let Some(expr) = &mut select.offset {
+        resolve_expr(expr, types, 0)?;
+    }
+    if let Some(expr) = &mut select.limit {
+        resolve_expr(expr, types, 0)?;
+    }
+    Ok(())
+}
+
+fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(SqlError::new("54000", "join nesting limit exceeded"));
+    }
+    match source {
+        Source::Table(..) => {}
+        Source::Function(_, args) => {
+            for expr in args {
+                resolve_expr(expr, types, 0)?;
+            }
+        }
+        Source::Join(left, right, on) => {
+            resolve_source(left, types, depth + 1)?;
+            resolve_source(right, types, depth + 1)?;
+            resolve_expr(on, types, 0)?;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+    }
+    match &mut expr.kind {
+        ExprKind::Parameter(index, ty) => {
+            // Leave missing declarations to normal binding order and diagnostics.
+            *ty = index.checked_sub(1).and_then(|n| types.get(n)).copied();
+        }
+        ExprKind::Literal(..) | ExprKind::Column(..) => {}
+        ExprKind::Cast(inner, _)
+        | ExprKind::UnaryPlus(inner)
+        | ExprKind::Not(inner)
+        | ExprKind::Is(inner, ..) => resolve_expr(inner, types, depth + 1)?,
+        ExprKind::Binary(_, left, right) => {
+            resolve_expr(left, types, depth + 1)?;
+            resolve_expr(right, types, depth + 1)?;
+        }
+        ExprKind::Call(_, args)
+        | ExprKind::Coalesce(args)
+        | ExprKind::NullIf(args)
+        | ExprKind::MinMax(_, args) => {
+            for arg in args {
+                resolve_expr(arg, types, depth + 1)?;
+            }
+        }
+        ExprKind::Case(branches, fallback) => {
+            for (condition, result) in branches {
+                resolve_expr(condition, types, depth + 1)?;
+                resolve_expr(result, types, depth + 1)?;
+            }
+            resolve_expr(fallback, types, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
+    if types.len() != values.len() {
+        return Err(SqlError::new(
+            "08P01",
+            format!(
+                "supplied {} parameters, but prepared query requires {}",
+                values.len(),
+                types.len()
+            ),
+        ));
+    }
+    let mut bytes = 0usize;
+    for (index, (ty, value)) in types.iter().zip(values).enumerate() {
+        match (ty, value) {
+            (_, Value::Null) | (Type::Bool, Value::Bool(_)) | (Type::Int8, Value::Integer(_)) => {}
+            (Type::Int4, Value::Integer(n)) => {
+                if i32::try_from(*n).is_err() {
+                    return Err(SqlError::new("22003", "integer out of range"));
+                }
+            }
+            (Type::Text, Value::Text(text)) => {
+                if text.len() > 1024 * 1024 {
+                    return Err(SqlError::new(
+                        "54000",
+                        "individual parameter payload limit exceeded",
+                    ));
+                }
+                if text.contains('\0') {
+                    return Err(SqlError::new(
+                        "22021",
+                        "text parameter contains a zero byte",
+                    ));
+                }
+            }
+            _ => {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "parameter ${} does not match declared type {}",
+                        index + 1,
+                        ty.display_name()
+                    ),
+                ));
+            }
+        }
+        bytes = bytes
+            .checked_add(value.bytes())
+            .ok_or_else(|| SqlError::new("54000", "parameter payload limit exceeded"))?;
+        if bytes > MAX_BYTES {
+            return Err(SqlError::new("54000", "parameter payload limit exceeded"));
+        }
+    }
+    Ok(())
+}

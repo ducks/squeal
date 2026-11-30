@@ -4,6 +4,9 @@ mod engine;
 mod minmax;
 mod nullif;
 mod order;
+#[cfg(test)]
+mod parameter_tests;
+mod parameters;
 mod parser;
 #[cfg(test)]
 mod prepare_tests;

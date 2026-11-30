@@ -99,8 +99,8 @@ fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     }
     Ok(bound)
 }
-fn text_argument(bound: &Bound) -> Result<Option<String>> {
-    match bind::evaluate(bound, &[])? {
+fn text_argument(bound: &Bound, parameters: &[Value]) -> Result<Option<String>> {
+    match bind::evaluate_with_parameters(bound, &[], parameters)? {
         Value::Text(text) => Ok(Some(text)),
         Value::Null => Ok(None),
         _ => unreachable!("text argument bound above"),
@@ -236,8 +236,11 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
     }
 }
 
-fn page_count(bound: Option<&Bound>, clause: &str) -> Result<Option<u64>> {
-    match bound.map(|bound| bind::evaluate(bound, &[])).transpose()? {
+fn page_count(bound: Option<&Bound>, clause: &str, parameters: &[Value]) -> Result<Option<u64>> {
+    match bound
+        .map(|bound| bind::evaluate_with_parameters(bound, &[], parameters))
+        .transpose()?
+    {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Integer(n)) if n >= 0 => Ok(Some(n as u64)),
         Some(Value::Integer(_)) => Err(SqlError::new(
@@ -347,6 +350,7 @@ fn join_rows(
     left: Vec<Vec<Value>>,
     right: &[Vec<Value>],
     on: Option<&Bound>,
+    parameters: &[Value],
 ) -> Result<Vec<Vec<Value>>> {
     if left.len().saturating_mul(right.len()) > MAX_ROWS {
         return Err(limit("cross join row limit exceeded"));
@@ -363,7 +367,7 @@ fn join_rows(
                 return Err(limit("cross join memory limit exceeded"));
             }
             if let Some(on) = on {
-                if bind::evaluate(on, &row)? != Value::Bool(true) {
+                if bind::evaluate_with_parameters(on, &row, parameters)? != Value::Bool(true) {
                     continue;
                 }
             }
@@ -373,14 +377,21 @@ fn join_rows(
     Ok(joined)
 }
 
-fn source_rows(plan: &SourcePlan<'_>, depth: usize) -> Result<Vec<Vec<Value>>> {
+fn source_rows(
+    plan: &SourcePlan<'_>,
+    depth: usize,
+    parameters: &[Value],
+) -> Result<Vec<Vec<Value>>> {
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
     }
     match &plan.kind {
         SourceKind::Table(rows) => Ok(rows.to_vec()),
         SourceKind::InputErrorInfo(args) => {
-            let failure = match (text_argument(&args[0])?, text_argument(&args[1])?) {
+            let failure = match (
+                text_argument(&args[0], parameters)?,
+                text_argument(&args[1], parameters)?,
+            ) {
                 (Some(input), Some(datatype)) => {
                     cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).err()
                 }
@@ -398,9 +409,9 @@ fn source_rows(plan: &SourcePlan<'_>, depth: usize) -> Result<Vec<Vec<Value>>> {
             Ok(vec![row])
         }
         SourceKind::Join(left, right, on) => {
-            let left = source_rows(left, depth + 1)?;
-            let right = source_rows(right, depth + 1)?;
-            join_rows(left, &right, Some(on))
+            let left = source_rows(left, depth + 1, parameters)?;
+            let right = source_rows(right, depth + 1, parameters)?;
+            join_rows(left, &right, Some(on), parameters)
         }
     }
 }
@@ -408,6 +419,7 @@ fn source_rows(plan: &SourcePlan<'_>, depth: usize) -> Result<Vec<Vec<Value>>> {
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
     projections: Vec<Bound>,
@@ -418,6 +430,15 @@ pub(super) struct PreparedSelect<'a> {
 }
 
 pub(super) fn prepare_select(select: Select, catalog: &Catalog) -> Result<PreparedSelect<'_>> {
+    prepare_select_with_parameters(select, catalog, &[])
+}
+
+pub(super) fn prepare_select_with_parameters<'a>(
+    mut select: Select,
+    catalog: &'a Catalog,
+    parameter_types: &[Type],
+) -> Result<PreparedSelect<'a>> {
+    super::parameters::resolve(&mut select, parameter_types)?;
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
@@ -525,6 +546,7 @@ pub(super) fn prepare_select(select: Select, catalog: &Catalog) -> Result<Prepar
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases))
         .transpose()?;
     Ok(PreparedSelect {
+        parameter_types: parameter_types.to_vec(),
         plans,
         filter,
         projections,
@@ -536,6 +558,9 @@ pub(super) fn prepare_select(select: Select, catalog: &Catalog) -> Result<Prepar
 }
 
 impl PreparedSelect<'_> {
+    pub(super) fn parameter_types(&self) -> &[Type] {
+        &self.parameter_types
+    }
     pub(super) fn describe(&self) -> Vec<Column> {
         self.projections
             .iter()
@@ -548,8 +573,14 @@ impl PreparedSelect<'_> {
     }
 
     pub(super) fn execute(self) -> Result<Output> {
+        self.execute_with_parameters(&[])
+    }
+
+    pub(super) fn execute_with_parameters(self, parameters: &[Value]) -> Result<Output> {
+        super::parameters::validate(self.parameter_types(), parameters)?;
         let columns = self.describe();
         let Self {
+            parameter_types: _,
             plans,
             filter,
             projections,
@@ -559,40 +590,43 @@ impl PreparedSelect<'_> {
             distinct,
         } = self;
         let mut results = Vec::new();
-        let offset = page_count(offset.as_ref(), "OFFSET")?.unwrap_or(0);
-        let count = page_count(count.as_ref(), "LIMIT")?;
+        let offset = page_count(offset.as_ref(), "OFFSET", parameters)?.unwrap_or(0);
+        let count = page_count(count.as_ref(), "LIMIT", parameters)?;
         let mut rows = Vec::new();
         if count != Some(0) {
             rows.push(vec![]);
             for plan in &plans {
-                rows = join_rows(rows, &source_rows(plan, 0)?, None)?;
+                rows = join_rows(rows, &source_rows(plan, 0, parameters)?, None, parameters)?;
             }
         }
-        let mut bytes = 0;
+        let mut bytes = 0usize;
         for row in rows {
             if count == Some(0) {
                 break;
             }
             if let Some(filter) = &filter {
-                if bind::evaluate(filter, &row)? != Value::Bool(true) {
+                if bind::evaluate_with_parameters(filter, &row, parameters)? != Value::Bool(true) {
                     continue;
                 }
             }
-            let projected: Vec<_> = projections
-                .iter()
-                .map(|e| bind::evaluate(e, &row))
-                .collect::<Result<_>>()?;
-            let keys: Vec<_> = order
-                .iter()
-                .map(|(e, _)| e.evaluate(&row, &projected))
-                .collect::<Result<_>>()?;
-            bytes += projected
-                .iter()
-                .chain(&keys)
-                .map(Value::bytes)
-                .sum::<usize>();
-            if bytes > MAX_BYTES {
-                return Err(limit("query result memory limit exceeded"));
+            let mut retain = |values: &mut Vec<Value>, value: Value| -> Result<()> {
+                bytes = bytes
+                    .checked_add(value.bytes())
+                    .filter(|bytes| *bytes <= MAX_BYTES)
+                    .ok_or_else(|| limit("query result memory limit exceeded"))?;
+                values.push(value);
+                Ok(())
+            };
+            let mut projected = Vec::with_capacity(projections.len());
+            for expression in &projections {
+                retain(
+                    &mut projected,
+                    bind::evaluate_with_parameters(expression, &row, parameters)?,
+                )?;
+            }
+            let mut keys = Vec::with_capacity(order.len());
+            for (key, _) in &order {
+                retain(&mut keys, key.evaluate(&row, &projected, parameters)?)?;
             }
             results.push((projected, keys));
             if !distinct

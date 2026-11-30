@@ -90,7 +90,9 @@ for supported behavior, execution limits and remaining gaps.
 
 The client protocol foundation now has an internal
 [SELECT prepare/describe boundary](docs/SELECT-PREPARATION.md). This does not yet
-enable SQL parameters or extended protocol messages.
+enable extended protocol messages. [Explicitly typed SELECT parameters](docs/PARAMETERS.md)
+are available through the internal preparation API; wire parameter decoding is
+separate work.
 
 ## Scope
 
