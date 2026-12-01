@@ -430,13 +430,19 @@ fn bind_depth(
             }
             let a = child(&args[0])?;
             let b = child(&args[1])?;
-            let kind = match name.as_str() {
-                "booleq" | "boolne" => Kind::Binary(
-                    if name == "booleq" { "=" } else { "<>" }.into(),
+            use super::functions::{Function, named};
+            let kind = match named(name) {
+                Some(function @ (Function::BoolEq | Function::BoolNe)) => Kind::Binary(
+                    if function == Function::BoolEq {
+                        "="
+                    } else {
+                        "<>"
+                    }
+                    .into(),
                     Box::new(boolean_expr(a)?),
                     Box::new(boolean_expr(b)?),
                 ),
-                "pg_input_is_valid" => {
+                Some(Function::InputIsValid) => {
                     if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&a.ty)
                         || ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&b.ty)
                     {

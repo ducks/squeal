@@ -23,6 +23,9 @@ input and name/text coercion. Internal "char", regproc and catalog relations rem
 Slice 007i2e adds [internal char bytes](INTERNAL-CHAR.md), including unsigned
 comparisons, signed integer casts and all 256 binary values. Regproc and catalog
 relations remain incomplete.
+Slice 007i2f centralizes executable [function identities](FUNCTIONS.md) and
+records PostgreSQL regproc behavior. It does not add the regproc scalar or
+SQL-visible catalog relations.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.

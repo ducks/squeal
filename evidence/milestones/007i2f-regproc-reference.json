@@ -1,0 +1,771 @@
+{
+  "engine": "reference",
+  "server_version": 180007,
+  "squeal_qualified": false,
+  "cases": [
+    {
+      "sql": "SELECT oid, proname, proargtypes::text, prorettype::regtype::text FROM pg_proc WHERE oid IN (60, 84, 6210, 6211) ORDER BY oid",
+      "rows": [
+        [
+          "60",
+          "booleq",
+          "16 16",
+          "boolean"
+        ],
+        [
+          "84",
+          "boolne",
+          "16 16",
+          "boolean"
+        ],
+        [
+          "6210",
+          "pg_input_is_valid",
+          "25 25",
+          "boolean"
+        ],
+        [
+          "6211",
+          "pg_input_error_info",
+          "25 25",
+          "record"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "oid",
+            "table": 1255,
+            "attribute": 1,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "proname",
+            "table": 1255,
+            "attribute": 2,
+            "oid": 19,
+            "length": 64,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "proargtypes",
+            "table": 0,
+            "attribute": 0,
+            "oid": 25,
+            "length": -1,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "prorettype",
+            "table": 0,
+            "attribute": 0,
+            "oid": 25,
+            "length": -1,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT '-'::regproc, '0'::regproc, '60'::regproc, '84'::regproc, '4294967295'::regproc",
+      "rows": [
+        [
+          "-",
+          "-",
+          "booleq",
+          "boolne",
+          "4294967295"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT 'booleq'::regproc::oid, 'BOOLNE'::regproc::oid, 'pg_catalog.booleq'::regproc::oid",
+      "rows": [
+        [
+          "60",
+          "84",
+          "60"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "oid",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "oid",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "oid",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT '\"pg_catalog\".\"booleq\"'::regproc::oid",
+      "rows": [
+        [
+          "60"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "oid",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT ' booleq '::regproc::oid",
+      "rows": [
+        [
+          "60"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "oid",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT '060'::regproc::oid",
+      "rows": [
+        [
+          "48"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "oid",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT '08'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "22P02",
+          "M": "invalid input syntax for type oid: \"08\"",
+          "P": "8",
+          "F": "numutils.c",
+          "L": "937",
+          "R": "uint32in_subr"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT '+60'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"+60\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT '-1'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"-1\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT ' 60 '::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \" 60 \" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT '0x3c'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"0x3c\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT '4294967296'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "22003",
+          "M": "value \"4294967296\" is out of range for type oid",
+          "P": "8",
+          "F": "numutils.c",
+          "L": "960",
+          "R": "uint32in_subr"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT ''::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42602",
+          "M": "invalid name syntax",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "1813",
+          "R": "stringToQualifiedNameList"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'pg_catalog.'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42602",
+          "M": "invalid name syntax",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "1808",
+          "R": "stringToQualifiedNameList"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT '\"BOOLNE\"'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"\"BOOLNE\"\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'no_such_proc'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"no_such_proc\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'no_such_schema.booleq'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"no_such_schema.booleq\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'public.booleq'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"public.booleq\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'abs'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42725",
+          "M": "more than one function named \"abs\"",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "102",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'booleq(boolean,boolean)'::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42883",
+          "M": "function \"booleq(boolean,boolean)\" does not exist",
+          "P": "8",
+          "F": "regproc.c",
+          "L": "98",
+          "R": "regprocin"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT (-1)::int::regproc, (-1)::bigint::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "22003",
+          "M": "OID out of range",
+          "F": "int8.c",
+          "L": "1388",
+          "R": "i8tooid"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT (-1)::int::regproc, 4294967295::bigint::regproc",
+      "rows": [
+        [
+          "4294967295",
+          "4294967295"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT '4000000000'::regproc",
+      "rows": [
+        [
+          "4000000000"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "regproc",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT '4294967295'::regproc::int, '4294967295'::regproc::bigint",
+      "rows": [
+        [
+          "-1",
+          "4294967295"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "int4",
+            "table": 0,
+            "attribute": 0,
+            "oid": 23,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "int8",
+            "table": 0,
+            "attribute": 0,
+            "oid": 20,
+            "length": 8,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT true::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42846",
+          "M": "cannot cast type boolean to regproc",
+          "P": "12",
+          "F": "parse_expr.c",
+          "L": "2782",
+          "R": "transformTypeCast"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT NULL::bool::regproc",
+      "rows": [],
+      "columns": [],
+      "errors": [
+        {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "42846",
+          "M": "cannot cast type boolean to regproc",
+          "P": "18",
+          "F": "parse_expr.c",
+          "L": "2782",
+          "R": "transformTypeCast"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT 'booleq'::regproc::text, 'booleq'::regproc::name",
+      "rows": [
+        [
+          "booleq",
+          "booleq"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "text",
+            "table": 0,
+            "attribute": 0,
+            "oid": 25,
+            "length": -1,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "name",
+            "table": 0,
+            "attribute": 0,
+            "oid": 19,
+            "length": 64,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT 'booleq'::regproc = 60, 'booleq'::regproc = 60::oid",
+      "rows": [
+        [
+          "t",
+          "t"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "?column?",
+            "table": 0,
+            "attribute": 0,
+            "oid": 16,
+            "length": 1,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "?column?",
+            "table": 0,
+            "attribute": 0,
+            "oid": 16,
+            "length": 1,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT COALESCE(NULL::regproc, 60::oid), COALESCE(NULL::oid, 'booleq'::regproc)",
+      "rows": [
+        [
+          "booleq",
+          "60"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "coalesce",
+            "table": 0,
+            "attribute": 0,
+            "oid": 24,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "coalesce",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT NULLIF('booleq'::regproc, 60::oid), 'booleq'::regproc IN (60::oid, 84::oid)",
+      "rows": [
+        [
+          null,
+          "t"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "nullif",
+            "table": 0,
+            "attribute": 0,
+            "oid": 26,
+            "length": 4,
+            "modifier": -1,
+            "format": 0
+          },
+          {
+            "name": "?column?",
+            "table": 0,
+            "attribute": 0,
+            "oid": 16,
+            "length": 1,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    },
+    {
+      "sql": "SELECT 'booleq'::regproc < 'boolne'::regproc",
+      "rows": [
+        [
+          "t"
+        ]
+      ],
+      "columns": [
+        [
+          {
+            "name": "?column?",
+            "table": 0,
+            "attribute": 0,
+            "oid": 16,
+            "length": 1,
+            "modifier": -1,
+            "format": 0
+          }
+        ]
+      ],
+      "errors": []
+    }
+  ]
+}

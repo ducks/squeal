@@ -372,7 +372,9 @@ fn bind_source<'a>(
             })
         }
         Source::Function(name, args) => {
-            if name != "pg_input_error_info" || args.len() != 2 {
+            if super::functions::named(&name) != Some(super::functions::Function::InputErrorInfo)
+                || args.len() != 2
+            {
                 return Err(SqlError::new(
                     "42883",
                     format!("unsupported table function: {name}"),

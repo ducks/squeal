@@ -26,7 +26,8 @@ requires it, preserving real behavior and independent validation.
 6. 007i: real ActiveRecord initialization and adapter operations. 007i1 session
    settings, 007i2a IN expressions and 007i2b LEFT JOIN are complete;
    007i2c adds OID identifiers, 007i2d name values and 007i2e internal "char" bytes.
-   Regproc and type catalog relations remain under 007i2.
+   007i2f centralizes executable function identities and records regproc reference
+   behavior. Regproc and type catalog relations remain under 007i2.
 7. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 
