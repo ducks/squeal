@@ -27,7 +27,8 @@ requires it, preserving real behavior and independent validation.
    settings, 007i2a IN expressions and 007i2b LEFT JOIN are complete;
    007i2c adds OID identifiers, 007i2d name values and 007i2e internal "char" bytes.
    007i2f centralizes executable function identities and records regproc reference
-   behavior. Regproc and type catalog relations remain under 007i2.
+   behavior. 007i2g adds regproc values and real function lookup. Type input
+   function identities and type catalog relations remain under 007i2.
 7. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 

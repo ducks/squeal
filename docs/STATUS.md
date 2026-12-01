@@ -26,6 +26,9 @@ relations remain incomplete.
 Slice 007i2f centralizes executable [function identities](FUNCTIONS.md) and
 records PostgreSQL regproc behavior. It does not add the regproc scalar or
 SQL-visible catalog relations.
+Slice 007i2g adds [regproc identifiers](REGPROC.md): real function name lookup,
+unsigned procedure values, OID comparison operators, wire encodings and durable
+storage. Catalog relations and type input-function identities remain incomplete.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.

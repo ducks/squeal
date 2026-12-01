@@ -44,6 +44,7 @@ impl PartialEq for Bound {
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
     super::oid::validate_cast(expr.ty, target)?;
     super::char_type::validate_cast(expr.ty, target)?;
+    super::regproc::validate_cast(expr.ty, target)?;
     if expr.ty == target {
         return Ok(expr);
     }
@@ -84,10 +85,14 @@ pub fn common_type(
         target = match (target, bound.ty) {
             (Type::Unknown, t) => t,
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
+            (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (t, Type::Unknown) => t,
             (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
             (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
                 Type::Oid
+            }
+            (Type::Regproc, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Regproc) => {
+                Type::Regproc
             }
             (a, b) if a == b => a,
             (a, b) => {
@@ -338,6 +343,13 @@ fn bind_depth(
             } else {
                 b = child(b_expr)?;
                 let target = match (a.ty, b.ty) {
+                    (
+                        Type::Regproc,
+                        Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown,
+                    )
+                    | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
+                        Type::Oid
+                    }
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,

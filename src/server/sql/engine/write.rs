@@ -94,6 +94,8 @@ fn prepare_bound(
                         | (Type::Int8, Type::Int4)
                         | (Type::Oid, Type::Int4 | Type::Int8)
                         | (Type::Int4 | Type::Int8, Type::Oid)
+                        | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
+                        | (Type::Int4 | Type::Int8 | Type::Oid, Type::Regproc)
                 )
             {
                 return Err(SqlError::new(

@@ -158,6 +158,18 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, 'SELECT label FROM catalog_names ORDER BY label'),
                          'CaseSensitive\n' + 'é' * 31 + '\n\n')
 
+    def test_regproc_identities_survive_restart(self):
+        root = self.copy('regproc-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE procedures (proc regproc)')
+        self.ok(server, "INSERT INTO procedures VALUES ('booleq'), ('boolne'), ('-'), ('4294967295'), (NULL)")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT proc, proc::oid, proc IS NULL FROM procedures ORDER BY procedures.proc'),
+                         '-|0|f\nbooleq|60|f\nboolne|84|f\n4294967295|4294967295|f\n||t\n')
+        self.assertEqual(self.ok(restored, "SELECT proc::int, proc::bigint FROM procedures WHERE proc = '4294967295'"),
+                         '-1|4294967295\n')
+
     def test_internal_char_bytes_survive_restart(self):
         root = self.copy('internal-char-values')
         server = self.start(root)

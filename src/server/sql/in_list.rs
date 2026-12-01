@@ -16,6 +16,8 @@ pub struct Plan {
 
 fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Result<Type> {
     match (left, right) {
+        (Type::Regproc, Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown)
+        | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => Ok(Type::Text),
@@ -54,8 +56,19 @@ pub fn bind(
         }
         if matches!(
             (target, arg.ty),
-            (Type::Name, Type::Text) | (Type::Text, Type::Name)
+            (Type::Name, Type::Text)
+                | (Type::Text, Type::Name)
+                | (Type::Regproc, Type::Oid | Type::Regproc)
+                | (Type::Oid, Type::Regproc)
         ) {
+            continue;
+        }
+        if matches!(
+            (target, arg.ty),
+            (Type::Regproc, Type::Int4 | Type::Int8)
+                | (Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc)
+        ) {
+            target = Type::Regproc;
             continue;
         }
         match comparison_type(target, arg.ty, negate, position) {
@@ -67,27 +80,31 @@ pub fn bind(
         target = Type::Text;
     }
     let array = constants > 1 && compatible;
+    let operator_type = comparison_type(target, target, negate, position)?;
     let mut groups = Vec::new();
     let mut remaining = Vec::new();
     let mut values = Vec::new();
     for (arg, arg_position, variable) in args {
         if array && !variable {
-            values.push(bind::coerce(arg, target).map_err(|e| e.at(arg_position))?);
+            // PostgreSQL types array elements before resolving the operator.
+            // Regproc names enter as regproc, then compare through oid equality.
+            let element = bind::coerce(arg, target).map_err(|e| e.at(arg_position))?;
+            values.push(bind::coerce(element, operator_type).map_err(|e| e.at(arg_position))?);
         } else {
             remaining.push((arg, arg_position));
         }
     }
     let mut inferred_type = None;
     if array {
-        bind::coerce(left.clone(), target).map_err(|e| e.at(left_position))?;
+        bind::coerce(left.clone(), operator_type).map_err(|e| e.at(left_position))?;
         // The scalar-array path coerces the original Param node. The fallback
         // comparisons coerce copies, so only this path affects later groups.
         if matches!(left.kind, Kind::InferredParameter(_)) && left.ty == Type::Unknown {
-            left.ty = target;
+            left.ty = operator_type;
         }
-        inferred_type = Some(target);
+        inferred_type = Some(operator_type);
         groups.push(Group {
-            left_type: target,
+            left_type: operator_type,
             values,
         });
     }

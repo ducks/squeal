@@ -8,6 +8,10 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
         .try_into()
         .map_err(|_| SqlError::new("42601", "NULLIF requires two arguments").at(position))?;
     let (left_type, right_type) = match (left.ty, right.ty) {
+        (Type::Regproc, Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown)
+        | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
+            (Type::Oid, Type::Oid)
+        }
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),
         (Type::Unknown, t) | (t, Type::Unknown) => (t, t),
         // PostgreSQL has cross-width integer equality operators; the first type stays intact.

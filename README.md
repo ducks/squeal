@@ -29,8 +29,8 @@ PostgreSQL-compatible metadata and encodings.
 The [name type](docs/NAME.md) adds catalog names with their own length and input
 rules. Catalog relations remain incomplete.
 Internal ["char" bytes](docs/INTERNAL-CHAR.md) provide correctly typed catalog flags.
-The [function inventory](docs/FUNCTIONS.md) grounds pending regproc name resolution
-in executable functions; regproc and SQL-visible catalogs remain incomplete.
+The [regproc type](docs/REGPROC.md) resolves procedure names through the executable
+[function inventory](docs/FUNCTIONS.md). SQL-visible catalogs remain incomplete.
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

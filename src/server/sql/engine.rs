@@ -180,6 +180,7 @@ impl Catalog {
                         (Value::Null, _)
                         | (Value::Bool(_), Type::Bool)
                         | (Value::Byte(_), Type::Char)
+                        | (Value::Procedure(_), Type::Regproc)
                         | (Value::Integer(_), Type::Int8) => true,
                         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
                         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),

@@ -41,8 +41,8 @@ The implementation reference is `src/backend/utils/adt/regproc.c`.
   Boolean casts fail even for NULL. Mixed regproc/OID expressions require their
   own type-resolution checks, including first-type preference in COALESCE.
 
-Next: implement the regproc scalar using this inventory, test text and binary
-protocols and durable values, then expose genuine type catalog relations. Input
+Follow-up 007i2g implements the [regproc scalar](REGPROC.md) using this inventory,
+including text/binary protocols and durable values. Next are catalog relations. Input
 function identities for pg_type.typinput still need an executable design before
 the catalog can advertise them. ActiveRecord initialization remains blocked at
 the missing pg_type relation.
