@@ -26,6 +26,8 @@ LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).
 The [OID type](docs/OID.md) now provides unsigned catalog identifiers with
 PostgreSQL-compatible metadata and encodings.
+The [name type](docs/NAME.md) adds catalog names with their own length and input
+rules. Catalog relations remain incomplete.
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

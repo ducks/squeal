@@ -82,6 +82,7 @@ pub fn common_type(
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target, bound.ty) {
             (Type::Unknown, t) => t,
+            (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
             (t, Type::Unknown) => t,
             (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
             (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
@@ -337,6 +338,7 @@ fn bind_depth(
                 b = child(b_expr)?;
                 let target = match (a.ty, b.ty) {
                     (Type::Unknown, Type::Unknown) => Type::Text,
+                    (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Unknown, t) | (t, Type::Unknown) => t,
                     (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
                     (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
@@ -432,8 +434,8 @@ fn bind_depth(
                     Box::new(boolean_expr(b)?),
                 ),
                 "pg_input_is_valid" => {
-                    if ![Type::Text, Type::Unknown].contains(&a.ty)
-                        || ![Type::Text, Type::Unknown].contains(&b.ty)
+                    if ![Type::Text, Type::Name, Type::Unknown].contains(&a.ty)
+                        || ![Type::Text, Type::Name, Type::Unknown].contains(&b.ty)
                     {
                         return Err(SqlError::new(
                             "42883",
