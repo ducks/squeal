@@ -89,7 +89,10 @@ fn prepare_bound(
                 && target != Type::Text
                 && !matches!(
                     (bound.ty, target),
-                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4)
+                    (Type::Int4, Type::Int8)
+                        | (Type::Int8, Type::Int4)
+                        | (Type::Oid, Type::Int4 | Type::Int8)
+                        | (Type::Int4 | Type::Int8, Type::Oid)
                 )
             {
                 return Err(SqlError::new(

@@ -9,6 +9,7 @@ mod inference;
 mod inference_tests;
 mod minmax;
 mod nullif;
+mod oid;
 mod order;
 #[cfg(test)]
 mod parameter_tests;

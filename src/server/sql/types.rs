@@ -36,6 +36,7 @@ pub enum Type {
     Bool,
     Int4,
     Int8,
+    Oid,
     Text,
     Unknown,
 }
@@ -46,6 +47,7 @@ impl Type {
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
             "text" => Ok(Self::Text),
+            "oid" => Ok(Self::Oid),
             _ => Err(SqlError::new(
                 "42704",
                 format!("type \"{name}\" does not exist"),
@@ -57,6 +59,7 @@ impl Type {
             Self::Bool => "bool",
             Self::Int4 => "int4",
             Self::Int8 => "int8",
+            Self::Oid => "oid",
             Self::Text | Self::Unknown => "text",
         }
     }
@@ -65,6 +68,7 @@ impl Type {
             Self::Bool => "boolean",
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
+            Self::Oid => "oid",
             Self::Text => "text",
             Self::Unknown => "unknown",
         }
@@ -74,13 +78,14 @@ impl Type {
             Self::Bool => 16,
             Self::Int4 => 23,
             Self::Int8 => 20,
+            Self::Oid => 26,
             Self::Text | Self::Unknown => 25,
         }
     }
     pub fn size(self) -> i16 {
         match self {
             Self::Bool => 1,
-            Self::Int4 => 4,
+            Self::Int4 | Self::Oid => 4,
             Self::Int8 => 8,
             _ => -1,
         }
@@ -138,10 +143,21 @@ pub fn boolean(input: &str) -> Result<bool> {
 }
 
 pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
+    super::oid::validate_cast(source, target)?;
     if value == Value::Null {
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(s), Type::Oid) => Value::Integer(super::oid::parse(&s)? as i64),
+        (Value::Integer(i), Type::Oid) => Value::Integer(if source == Type::Int4 {
+            (i as i32 as u32) as i64
+        } else {
+            u32::try_from(i).map_err(|_| SqlError::new("22003", "OID out of range"))? as i64
+        }),
+        (Value::Integer(i), Type::Int4) if source == Type::Oid => {
+            Value::Integer(i as u32 as i32 as i64)
+        }
+        (Value::Integer(i), Type::Int8) if source == Type::Oid => Value::Integer(i),
         (Value::Text(s), Type::Bool) => Value::Bool(boolean(&s)?),
         (Value::Integer(i), Type::Bool) => Value::Bool(i != 0),
         (Value::Bool(b), Type::Text) => Value::Text(b.to_string()),

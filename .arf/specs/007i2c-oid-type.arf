@@ -1,0 +1,16 @@
+what = "Implement the PostgreSQL oid scalar type"
+why = "Catalog identifiers require their real unsigned type, not integer-shaped substitutes with incorrect client metadata."
+how = "Add OID 26 with unsigned 32-bit values, reference-compatible input and casts, comparison/coercion rules, binary parameters/results and durable validation."
+backup = "Keep catalogs incomplete and reject unsupported identifier aliases; do not advertise metadata for unimplemented types."
+
+[context]
+id = "007i2c-oid-type"
+status = "complete"
+evidence = ["docs/OID.md", "tests/oid_cases.py", "tests/storage.py", "src/server/sql/oid.rs", "evidence/milestones/007i2c-ruby-client.json", "evidence/runs/1796089602854903602-4158972-squeal/report.json"]
+branch = "feat/oid-type"
+depends_on = ["007i2b-left-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/oid.c", "src/backend/utils/adt/numutils.c", "src/backend/utils/adt/int8.c", "src/include/catalog/pg_cast.dat"]
+acceptance = ["OID values preserve unsigned range, typed metadata and PostgreSQL text/binary encodings.", "Casts, comparisons, common-type expressions and parameter inference match the supported reference subset.", "OID table data survives storage recovery; invalid stored values fail closed."]
+validation = ["Run PostgreSQL differential SQL and protocol probes, engine tests, client regressions and storage tests. Keep upstream-file qualification separate."]

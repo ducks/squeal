@@ -19,6 +19,7 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Unknown, t) | (t, Type::Unknown) => Ok(t),
         (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Ok(Type::Int8),
+        (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => Ok(Type::Oid),
         (a, b) if a == b => Ok(a),
         (a, b) => Err(SqlError::new("42883", format!(
             "operator does not exist: {} {} {}", a.display_name(),

@@ -16,6 +16,8 @@ its first three SET commands. Slice 007i2a adds [IN expressions](IN-EXPRESSIONS.
 so discovery now parses and stops at the missing pg_type relation (007i2).
 Slice 007i2b adds LEFT [OUTER] JOIN ON with typed NULL extension and preserved
 Bind-time snapshots. Type catalogs remain the next implementation step.
+Slice 007i2c adds the [OID scalar type](OID.md), needed for correctly typed catalog
+identifiers. Remaining catalog scalar types and catalog relations are incomplete.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -51,6 +53,10 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007i2c passes 78 Rust tests, six bootstrap tests, 510 exact SQL comparisons
+and 26 new OID protocol conversations. The real Ruby client probe still qualifies.
+The OID document records source behavior, commands and limits.
 
 Slice 007i2b passes 76 Rust tests, six bootstrap tests, 446 exact SQL comparisons,
 four new left-join protocol comparisons and two persistent scripts. The named

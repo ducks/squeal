@@ -42,6 +42,7 @@ impl PartialEq for Bound {
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
+    super::oid::validate_cast(expr.ty, target)?;
     if expr.ty == target {
         return Ok(expr);
     }
@@ -83,6 +84,9 @@ pub fn common_type(
             (Type::Unknown, t) => t,
             (t, Type::Unknown) => t,
             (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
+            (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
+                Type::Oid
+            }
             (a, b) if a == b => a,
             (a, b) => {
                 return Err(SqlError::new(
@@ -335,6 +339,9 @@ fn bind_depth(
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Unknown, t) | (t, Type::Unknown) => t,
                     (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
+                    (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
+                        Type::Oid
+                    }
                     (a, b) if a == b => a,
                     _ => {
                         return Err(SqlError::new(

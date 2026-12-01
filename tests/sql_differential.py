@@ -13,6 +13,7 @@ import distinct_cases
 import case_cases
 import in_cases
 import left_join_cases
+import oid_cases
 import write_cases
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -160,6 +161,7 @@ def check():
             queries.extend(case_cases.QUERIES)
             queries.extend(in_cases.QUERIES)
             queries.extend(left_join_cases.QUERIES)
+            queries.extend(oid_cases.QUERIES)
             queries.extend(write_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
@@ -171,6 +173,7 @@ def check():
             print(f'{len(queries)} differential statements matched PostgreSQL exactly.')
             in_cases.check_protocol(reference_port, squeal_port)
             left_join_cases.check_protocol(reference_port, squeal_port)
+            oid_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);
@@ -210,7 +213,7 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
-            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases]:
+            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases]:
                 for script in cases.SCRIPTS:
                     if script.startswith('\\'):
                         assert script.startswith('\\t off\n'), repr(script)
