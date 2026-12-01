@@ -1,5 +1,6 @@
 mod bind;
 mod case;
+mod char_type;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;

@@ -95,6 +95,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         25 => Ok(Type::Text),
         26 => Ok(Type::Oid),
         19 => Ok(Type::Name),
+        18 => Ok(Type::Char),
         _ => Err(SqlError::new(
             "0A000",
             format!("parameter type OID {oid} is not supported"),
@@ -117,6 +118,7 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
     }
     match (ty, bytes.len()) {
         (Type::Bool, 1) => Ok(Value::Bool(bytes[0] != 0)),
+        (Type::Char, 1) => Ok(Value::Byte(bytes[0])),
         (Type::Int4, 4) => Ok(Value::Integer(i32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ) as i64)),
@@ -153,6 +155,7 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
     Ok(match (value, ty) {
         (Value::Null, _) => None,
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
+        (Value::Byte(value), Type::Char) => Some(vec![*value]),
         (Value::Integer(value), Type::Int4) => Some(
             i32::try_from(*value)
                 .map_err(|_| SqlError::new("XX000", "invalid int4 result"))?
