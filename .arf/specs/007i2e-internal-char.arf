@@ -1,0 +1,16 @@
+what = "Implement PostgreSQL internal char bytes"
+why = "Type catalog flags use internal char with OID 18, not SQL CHAR(n) or text."
+how = "Represent all 256 byte values, preserve unsigned comparisons and signed integer casts, implement text octal escaping and binary encoding, and validate stored values."
+backup = "Reject SQL CHAR and unsupported casts explicitly; never label text or integers as internal char."
+
+[context]
+id = "007i2e-internal-char"
+status = "complete"
+evidence = ["docs/INTERNAL-CHAR.md", "tests/char_cases.py", "tests/storage.py", "src/server/sql/char_type.rs", "evidence/milestones/007i2e-ruby-client.json", "evidence/runs/1796141300222075752-1947569-squeal/report.json"]
+branch = "feat/internal-char"
+depends_on = ["007i2d-name-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/char.c", "src/include/catalog/pg_cast.dat", "src/include/catalog/pg_type.dat"]
+acceptance = ["Internal char preserves all byte values through text/binary protocol and distinguishes zero from NULL.", "Quoted type syntax, casts, comparisons, inference and assignment follow pinned PostgreSQL semantics within the supported scalar subset.", "Durable byte data survives restart and malformed stored values fail closed."]
+validation = ["Run real PostgreSQL SQL and protocol comparisons, unit tests, storage, client and upstream regression checks."]

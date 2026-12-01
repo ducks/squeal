@@ -229,6 +229,18 @@ impl Parser {
         }
     }
     fn datatype(&mut self) -> Result<Type> {
+        if matches!(self.tokens.get(self.cursor).map(|t| &t.kind),
+            Some(TokenKind::Quoted(name)) if name == "char")
+        {
+            self.cursor += 1;
+            return Ok(Type::Char);
+        }
+        if self.is("char") {
+            return Err(SqlError::new(
+                "0A000",
+                "SQL CHAR is not supported; internal byte type requires quoted \"char\"",
+            ));
+        }
         Type::named(&self.identifier()?)
     }
     fn expr(&mut self, minimum: u8) -> Result<Expr> {
@@ -338,7 +350,8 @@ impl Parser {
                 } else if matches!(
                     self.tokens.get(self.cursor).map(|t| &t.kind),
                     Some(TokenKind::String(_))
-                ) && Type::named(&s).is_ok()
+                ) && s != "char"
+                    && Type::named(&s).is_ok()
                 {
                     let value = self.expr(6)?;
                     ExprKind::Cast(Box::new(value), Type::named(&s)?)

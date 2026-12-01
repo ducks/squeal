@@ -158,6 +158,16 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, 'SELECT label FROM catalog_names ORDER BY label'),
                          'CaseSensitive\n' + 'é' * 31 + '\n\n')
 
+    def test_internal_char_bytes_survive_restart(self):
+        root = self.copy('internal-char-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE catalog_flags (flag "char")')
+        self.ok(server, '''INSERT INTO catalog_flags VALUES (0::"char"), (127::"char"), ((-128)::"char"), ((-1)::"char"), (NULL)''')
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT flag::int, flag IS NULL FROM catalog_flags ORDER BY catalog_flags.flag'),
+                         '0|f\n127|f\n-128|f\n-1|f\n|t\n')
+
     def test_extended_sync_commit_and_unsynchronized_crash_recovery(self):
         for disconnect_first in [False, True]:
             with self.subTest(disconnect_first=disconnect_first):

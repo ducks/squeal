@@ -13,6 +13,9 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
         // PostgreSQL has cross-width integer equality operators; the first type stays intact.
         (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => (left.ty, right.ty),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => (left.ty, right.ty),
+        (Type::Char, Type::Text) | (Type::Text, Type::Char) => (Type::Text, Type::Text),
+        (Type::Char, Type::Name) => (Type::Text, Type::Name),
+        (Type::Name, Type::Char) => (Type::Name, Type::Text),
         (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
             (Type::Oid, Type::Oid)
         }

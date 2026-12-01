@@ -179,6 +179,7 @@ impl Catalog {
                     let valid = match (value, column.ty) {
                         (Value::Null, _)
                         | (Value::Bool(_), Type::Bool)
+                        | (Value::Byte(_), Type::Char)
                         | (Value::Integer(_), Type::Int8) => true,
                         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
                         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
@@ -224,7 +225,7 @@ fn table<'a>(catalog: &'a Catalog, name: &str) -> Result<&'a Table> {
 }
 fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     let bound = bind::bind(expr, &[])?;
-    if ![Type::Text, Type::Name, Type::Unknown].contains(&bound.ty) {
+    if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty) {
         return Err(SqlError::new("42883", "function requires text arguments"));
     }
     bind::coerce(bound, Type::Text)

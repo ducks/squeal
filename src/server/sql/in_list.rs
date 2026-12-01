@@ -18,6 +18,8 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
     match (left, right) {
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),
+        (Type::Char, Type::Text) | (Type::Text, Type::Char) => Ok(Type::Text),
+        (Type::Char, Type::Name) | (Type::Name, Type::Char) => Ok(Type::Text),
         (Type::Unknown, t) | (t, Type::Unknown) => Ok(t),
         (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Ok(Type::Int8),
         (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => Ok(Type::Oid),
@@ -41,6 +43,12 @@ pub fn bind(
     let mut compatible = true;
     let constants = args.iter().filter(|(_, _, variable)| !variable).count();
     for (arg, _, _) in args.iter().filter(|(_, _, variable)| !variable) {
+        if matches!(
+            (target, arg.ty),
+            (Type::Char, Type::Text | Type::Name) | (Type::Text | Type::Name, Type::Char)
+        ) {
+            compatible = false;
+        }
         if arg.ty == Type::Unknown {
             continue;
         }

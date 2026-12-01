@@ -20,6 +20,9 @@ Slice 007i2c adds the [OID scalar type](OID.md), needed for correctly typed cata
 identifiers. Remaining catalog scalar types and catalog relations are incomplete.
 Slice 007i2d adds [name values](NAME.md), with UTF8-safe truncation, strict binary
 input and name/text coercion. Internal "char", regproc and catalog relations remain.
+Slice 007i2e adds [internal char bytes](INTERNAL-CHAR.md), including unsigned
+comparisons, signed integer casts and all 256 binary values. Regproc and catalog
+relations remain incomplete.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -55,6 +58,10 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007i2e passes 81 Rust tests, six bootstrap tests, 576 exact SQL comparisons
+and 525 internal-char protocol conversations covering every byte value in both
+output formats. Source behavior, commands and scope are in INTERNAL-CHAR.md.
 
 Slice 007i2d passes 79 Rust tests, six bootstrap tests and 541 exact SQL comparisons,
 including 31 new name queries and 21 new name protocol conversations. Commands

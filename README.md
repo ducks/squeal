@@ -28,6 +28,7 @@ The [OID type](docs/OID.md) now provides unsigned catalog identifiers with
 PostgreSQL-compatible metadata and encodings.
 The [name type](docs/NAME.md) adds catalog names with their own length and input
 rules. Catalog relations remain incomplete.
+Internal ["char" bytes](docs/INTERNAL-CHAR.md) provide correctly typed catalog flags.
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

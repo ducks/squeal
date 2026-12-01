@@ -137,7 +137,10 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
     let mut bytes = 0usize;
     for (index, (ty, value)) in types.iter().zip(values).enumerate() {
         match (ty, value) {
-            (_, Value::Null) | (Type::Bool, Value::Bool(_)) | (Type::Int8, Value::Integer(_)) => {}
+            (_, Value::Null)
+            | (Type::Bool, Value::Bool(_))
+            | (Type::Int8, Value::Integer(_))
+            | (Type::Char, Value::Byte(_)) => {}
             (Type::Int4, Value::Integer(n)) => {
                 if i32::try_from(*n).is_err() {
                     return Err(SqlError::new("22003", "integer out of range"));

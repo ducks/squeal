@@ -87,6 +87,7 @@ fn prepare_bound(
             if bound.ty != target
                 && bound.ty != Type::Unknown
                 && !matches!(target, Type::Text | Type::Name)
+                && !matches!((bound.ty, target), (Type::Text, Type::Char))
                 && !matches!(
                     (bound.ty, target),
                     (Type::Int4, Type::Int8)
