@@ -1,0 +1,16 @@
+what = "Implement scalar IN and NOT IN expression lists"
+why = "ActiveRecord type discovery first stops at an IN list, which also needs generic SQL semantics."
+how = "Bind supported scalar lists with PostgreSQL common-type and comparison rules, preserve three-valued logic and parameter inference, and test against the pinned engine."
+backup = "Reject subqueries, row constructors and excessive lists explicitly; do not rewrite adapter SQL or fabricate catalog results."
+
+[context]
+id = "007i2a-in-expressions"
+status = "complete"
+evidence = ["docs/IN-EXPRESSIONS.md", "tests/in_cases.py", "src/server/sql/inference_tests.rs", "src/server/sql/tests.rs", "evidence/milestones/007i2a-activerecord.json", "evidence/milestones/007i2a-core-diagnostic.json"]
+branch = "feat/in-expressions"
+depends_on = ["007i1-session-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/executor/execExprInterp.c"]
+acceptance = ["IN and NOT IN preserve scalar equality, NULL behavior, inference and expression precedence.", "Constant-list and column-containing comparisons preserve their distinct coercion and evaluation behavior.", "Lists and nesting are bounded, and unsupported forms fail explicitly."]
+validation = ["Run pinned PostgreSQL differential queries, engine and prepared-parameter tests, wire and transaction regressions, and unchanged upstream boolean."]
