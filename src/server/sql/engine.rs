@@ -181,6 +181,7 @@ impl Catalog {
                         | (Value::Bool(_), Type::Bool)
                         | (Value::Integer(_), Type::Int8) => true,
                         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
+                        (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
                         (Value::Text(text), Type::Text) => !text.contains('\0'),
                         _ => false,
                     };

@@ -143,6 +143,11 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22003", "integer out of range"));
                 }
             }
+            (Type::Oid, Value::Integer(n)) => {
+                if u32::try_from(*n).is_err() {
+                    return Err(SqlError::new("22003", "OID out of range"));
+                }
+            }
             (Type::Text, Value::Text(text)) => {
                 if text.len() > 1024 * 1024 {
                     return Err(SqlError::new(

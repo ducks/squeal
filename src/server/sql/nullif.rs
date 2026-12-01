@@ -12,6 +12,9 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
         (Type::Unknown, t) | (t, Type::Unknown) => (t, t),
         // PostgreSQL has cross-width integer equality operators; the first type stays intact.
         (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => (left.ty, right.ty),
+        (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
+            (Type::Oid, Type::Oid)
+        }
         (a, b) if a == b => (a, b),
         (a, b) => {
             return Err(SqlError::new(

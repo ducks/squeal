@@ -24,6 +24,8 @@ now parse its type-discovery query; the missing pg_type catalog is the next
 blocker. ActiveRecord and Discourse boot are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).
+The [OID type](docs/OID.md) now provides unsigned catalog identifiers with
+PostgreSQL-compatible metadata and encodings.
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

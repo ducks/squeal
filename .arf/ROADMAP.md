@@ -25,7 +25,8 @@ requires it, preserving real behavior and independent validation.
 5. 007h1 (complete): named statements, bound snapshots, portal lifetimes and schema revalidation.
 6. 007i: real ActiveRecord initialization and adapter operations. 007i1 session
    settings, 007i2a IN expressions and 007i2b LEFT JOIN are complete;
-   007i2 still needs type catalogs.
+   007i2c adds OID identifiers; 007i2 still needs the remaining catalog scalar
+   types and type catalogs.
 7. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 

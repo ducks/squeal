@@ -136,6 +136,18 @@ class StorageTest(unittest.TestCase):
         restored = self.start(root)
         self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|persisted\n')
 
+    def test_unsigned_oid_values_survive_restart(self):
+        root = self.copy('oid-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE object_ids (id oid)')
+        self.ok(server, "INSERT INTO object_ids VALUES (0), (2147483648), ('4294967295'), (NULL)")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT id FROM object_ids ORDER BY id'),
+                         '0\n2147483648\n4294967295\n\n')
+        self.assertEqual(self.ok(restored, "SELECT id::int, id::bigint FROM object_ids WHERE id = '4294967295'"),
+                         '-1|4294967295\n')
+
     def test_extended_sync_commit_and_unsynchronized_crash_recovery(self):
         for disconnect_first in [False, True]:
             with self.subTest(disconnect_first=disconnect_first):
