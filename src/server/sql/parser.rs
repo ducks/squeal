@@ -29,10 +29,15 @@ pub enum Item {
     Expr(Expr, Option<String>),
 }
 #[derive(Clone, Debug)]
+pub enum JoinType {
+    Inner,
+    Left,
+}
+#[derive(Clone, Debug)]
 pub enum Source {
     Table(String, Option<String>),
     Function(String, Vec<Expr>),
-    Join(Box<Source>, Box<Source>, Expr),
+    Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
 #[derive(Clone, Debug)]
 pub struct Select {
@@ -478,16 +483,22 @@ impl Parser {
     fn joined_source(&mut self) -> Result<Source> {
         let mut source = self.source_atom()?;
         let mut depth = 0;
-        while self.is("join") || self.is("inner") {
+        while self.is("join") || self.is("inner") || self.is("left") {
             depth += 1;
             if depth > 64 {
                 return Err(SqlError::new("54000", "join nesting limit exceeded"));
             }
-            self.eat("inner");
+            let join_type = if self.eat("left") {
+                self.eat("outer");
+                JoinType::Left
+            } else {
+                self.eat("inner");
+                JoinType::Inner
+            };
             self.expect("join")?;
             let right = self.source_atom()?;
             self.expect("on")?;
-            source = Source::Join(Box::new(source), Box::new(right), self.expr(0)?);
+            source = Source::Join(Box::new(source), Box::new(right), self.expr(0)?, join_type);
         }
         Ok(source)
     }

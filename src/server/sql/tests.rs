@@ -165,8 +165,26 @@ fn joins_are_bounded_and_reject_unsupported_forms() {
         .rows
         .is_empty()
     );
+    assert_eq!(
+        run(
+            "SELECT a.n FROM join_bound AS a LEFT JOIN join_bound AS b ON false LIMIT 1",
+            &mut catalog
+        )
+        .err()
+        .unwrap()
+        .code,
+        "54000"
+    );
+    assert!(
+        run(
+            "SELECT a.n FROM join_bound AS a LEFT JOIN join_bound AS b ON false LIMIT 0",
+            &mut catalog
+        )
+        .unwrap()
+        .rows
+        .is_empty()
+    );
     for sql in [
-        "SELECT * FROM join_bound AS a LEFT JOIN join_bound AS b ON true",
         "SELECT * FROM join_bound AS a RIGHT JOIN join_bound AS b ON true",
         "SELECT * FROM join_bound AS a FULL JOIN join_bound AS b ON true",
         "SELECT * FROM join_bound AS a NATURAL JOIN join_bound AS b",

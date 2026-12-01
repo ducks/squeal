@@ -14,6 +14,29 @@ def close(kind, name):
 
 
 class NamedWireTest(unittest.TestCase):
+    def test_left_join_snapshot_preserves_null_extension(self):
+        sock = self.connect()
+        self.query(sock, 'CREATE TABLE outer_snapshot_left (id int)')
+        self.query(sock, 'CREATE TABLE outer_snapshot_right (id bigint, flag bool, label text)')
+        self.query(sock, 'INSERT INTO outer_snapshot_left VALUES (1), (2)')
+        sql = ('SELECT a.id, b.id, b.flag, b.label FROM outer_snapshot_left AS a '
+               'LEFT JOIN outer_snapshot_right AS b ON a.id = b.id AND b.id = $1 ORDER BY a.id')
+        result = self.ready(sock, wire.parse(sql, name=b'outer_read')
+                            + describe(b'S', b'outer_read')
+                            + wire.bind([b'1'], statement=b'outer_read', portal=b'before')
+                            + wire.parse("INSERT INTO outer_snapshot_right VALUES (1, true, 'new')")
+                            + wire.bind() + wire.execute()
+                            + wire.bind([b'1'], statement=b'outer_read', portal=b'after')
+                            + wire.execute(portal=b'before') + wire.execute(portal=b'after'))
+        self.no_error(result)
+        self.assertIn((b't', b'\x00\x01\x00\x00\x00\x14'), result)
+        metadata = next(data for tag, data in result if tag == b'T')
+        self.assertEqual([column[3] for column in wire.columns(metadata)], [23, 20, 16, 25])
+        self.assertEqual(self.rows(result), [
+            [b'1', None, None, None], [b'2', None, None, None],
+            [b'1', b'1', b't', b'new'], [b'2', None, None, None],
+        ])
+
     def test_aggregate_snapshot_budget_and_error_cleanup(self):
         sock = self.connect()
         self.query(sock, 'CREATE TABLE named_snapshot_budget (value text)')

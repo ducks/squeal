@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod join_tests;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
@@ -68,7 +70,7 @@ impl Catalog {
                     names.insert(name);
                 }
                 Source::Function(..) => {}
-                Source::Join(left, right, _) => {
+                Source::Join(left, right, _, _) => {
                     sources(left, names, depth + 1)?;
                     sources(right, names, depth + 1)?;
                 }
@@ -315,7 +317,12 @@ struct SourcePlan<'a> {
 enum SourceKind<'a> {
     Table(&'a [Vec<Value>]),
     InputErrorInfo(Box<[Bound; 2]>),
-    Join(Box<SourcePlan<'a>>, Box<SourcePlan<'a>>, Bound),
+    Join(
+        Box<SourcePlan<'a>>,
+        Box<SourcePlan<'a>>,
+        Bound,
+        super::parser::JoinType,
+    ),
 }
 
 fn add_qualifier(qualifiers: &mut BTreeSet<String>, qualifier: &str) -> Result<()> {
@@ -384,7 +391,7 @@ fn bind_source<'a>(
                 ])),
             })
         }
-        Source::Join(left, right, on) => {
+        Source::Join(left, right, on, join_type) => {
             let inaccessible = qualifiers.clone();
             let left = bind_source(*left, catalog, qualifiers, aliases, originals, depth + 1)?;
             let right = bind_source(*right, catalog, qualifiers, aliases, originals, depth + 1)?;
@@ -396,7 +403,7 @@ fn bind_source<'a>(
             let on = bind::join_condition(&on, &columns, &inaccessible, aliases)?;
             Ok(SourcePlan {
                 columns,
-                kind: SourceKind::Join(Box::new(left), Box::new(right), on),
+                kind: SourceKind::Join(Box::new(left), Box::new(right), on, join_type),
             })
         }
     }
@@ -407,13 +414,20 @@ fn join_rows(
     right: &[Vec<Value>],
     on: Option<&Bound>,
     parameters: &[Value],
+    null_columns: Option<usize>,
 ) -> Result<Vec<Vec<Value>>> {
-    if left.len().saturating_mul(right.len()) > MAX_ROWS {
+    let right_count = if null_columns.is_some() {
+        right.len().max(1)
+    } else {
+        right.len()
+    };
+    if left.len().saturating_mul(right_count) > MAX_ROWS {
         return Err(limit("cross join row limit exceeded"));
     }
     let mut joined = Vec::new();
     let mut bytes = 0;
     for left in left {
+        let mut matched = false;
         for right in right {
             let mut row = left.clone();
             row.extend(right.clone());
@@ -426,6 +440,16 @@ fn join_rows(
                 if bind::evaluate_with_parameters(on, &row, parameters)? != Value::Bool(true) {
                     continue;
                 }
+            }
+            matched = true;
+            joined.push(row);
+        }
+        if let (false, Some(columns)) = (matched, null_columns) {
+            let mut row = left;
+            row.extend(std::iter::repeat_n(Value::Null, columns));
+            bytes += row.iter().map(Value::bytes).sum::<usize>();
+            if bytes > MAX_BYTES {
+                return Err(limit("cross join memory limit exceeded"));
             }
             joined.push(row);
         }
@@ -464,10 +488,12 @@ fn source_rows(
             };
             Ok(vec![row])
         }
-        SourceKind::Join(left, right, on) => {
+        SourceKind::Join(left, right, on, join_type) => {
+            let null_columns =
+                matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
             let left = source_rows(left, depth + 1, parameters)?;
             let right = source_rows(right, depth + 1, parameters)?;
-            join_rows(left, &right, Some(on), parameters)
+            join_rows(left, &right, Some(on), parameters, null_columns)
         }
     }
 }
@@ -677,7 +703,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
                 super::inference::finish(arg)?;
             }
         }
-        SourceKind::Join(a, b, on) => {
+        SourceKind::Join(a, b, on, _) => {
             finish_source_inference(a)?;
             finish_source_inference(b)?;
             super::inference::finish(on)?;
@@ -725,7 +751,13 @@ impl PreparedSelect<'_> {
         if count != Some(0) {
             rows.push(vec![]);
             for plan in &plans {
-                rows = join_rows(rows, &source_rows(plan, 0, parameters)?, None, parameters)?;
+                rows = join_rows(
+                    rows,
+                    &source_rows(plan, 0, parameters)?,
+                    None,
+                    parameters,
+                    None,
+                )?;
             }
         }
         let mut bytes = 0usize;

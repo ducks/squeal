@@ -22,6 +22,8 @@ Transactional [session settings](docs/SESSION-SETTINGS.md) now let the real
 ActiveRecord adapter pass its initial SET commands. Scalar [IN expressions](docs/IN-EXPRESSIONS.md)
 now parse its type-discovery query; the missing pg_type catalog is the next
 blocker. ActiveRecord and Discourse boot are not qualified yet.
+LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
+inputs. See [join behavior and limits](docs/JOINS.md).
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

@@ -19,7 +19,7 @@ brings current whole-test coverage to 2/235 without changing the engine.
 - In-memory tables with boolean, int4, int8 and text columns, including NULL.
 - CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
   DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.
-- Explicit JOIN and INNER JOIN ON, including chained joins and alias-aware
+- Explicit JOIN, INNER JOIN and LEFT [OUTER] JOIN ON, including chained joins and alias-aware
   predicate scope; see [join semantics and limits](JOINS.md).
 - LIMIT/OFFSET with NULL/ALL and row-independent int8 count expressions;
   see [pagination semantics and limits](PAGINATION.md).
