@@ -1,0 +1,16 @@
+what = "Implement LEFT JOIN ON with unmatched-row preservation"
+why = "Type discovery and application queries need genuine outer joins, including empty right-hand relations."
+how = "Extend the existing scoped join plan with a left join kind and emit typed NULL-extended rows only when no ON predicate matches. Preserve preparation, snapshots and execution limits."
+backup = "Keep type discovery incomplete until generic behavior passes; reject unsupported outer join forms rather than approximating them."
+
+[context]
+id = "007i2b-left-joins"
+status = "complete"
+evidence = ["docs/JOINS.md", "docs/STATUS.md", "tests/left_join_cases.py", "tests/named_wire.py", "src/server/sql/engine/join_tests.rs", "evidence/runs/1796087770588453892-4069137-squeal/report.json"]
+branch = "feat/left-joins"
+depends_on = ["007i2a-in-expressions", "005d-inner-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/executor/nodeNestloop.c", "src/test/regress/sql/join.sql"]
+acceptance = ["LEFT JOIN and LEFT OUTER JOIN preserve duplicate matches and emit exactly one NULL-extended row for each unmatched left row.", "ON matching and WHERE filtering remain distinct, with scoped names and typed metadata even for empty inputs.", "Prepared parameters, snapshot lifetimes, failures and resource bounds retain existing guarantees."]
+validation = ["Run independent PostgreSQL SQL and protocol comparisons, engine tests, existing wire and transaction suites, storage checks and unchanged boolean regression."]

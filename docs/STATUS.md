@@ -14,6 +14,8 @@ Portal suspension remains queued separately. Slice 007i1 adds transactional
 [session settings](SESSION-SETTINGS.md). The actual ActiveRecord probe now passes
 its first three SET commands. Slice 007i2a adds [IN expressions](IN-EXPRESSIONS.md),
 so discovery now parses and stops at the missing pg_type relation (007i2).
+Slice 007i2b adds LEFT [OUTER] JOIN ON with typed NULL extension and preserved
+Bind-time snapshots. Type catalogs remain the next implementation step.
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -32,8 +34,9 @@ The verified whole-test score remains 2/235.
 - NULLIF preserves equality operand types and evaluates both arguments.
   GREATEST/LEAST choose a common type, evaluate every argument and ignore NULLs.
   Unsupported-operator errors include PostgreSQL's wire hint field.
-- Explicit JOIN and INNER JOIN ON bind predicates against their two operands,
-  preserve duplicate matches and apply bounded nested-loop execution.
+- Explicit inner and left joins bind predicates against their two operands,
+  preserve duplicate matches and apply bounded nested-loop execution. Left joins
+  preserve unmatched left rows with NULLs in right-hand columns.
 
 The clean-revision Squeal pass at `4e0a1e4a645d988fdc619803108af3fe7b8a8b06`
 is retained under `evidence/runs/1795800185346522163-3525263-squeal/`.
@@ -48,6 +51,12 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007i2b passes 76 Rust tests, six bootstrap tests, 446 exact SQL comparisons,
+four new left-join protocol comparisons and two persistent scripts. The named
+wire suite now has 18 cases, including left-join snapshot preservation. The
+existing 23 extended-wire, 14 simple-wire, seven transaction and 18 storage
+cases pass. Formatting and Clippy pass. Commands are recorded in JOINS.md.
 
 Slice 007i2a passes 75 Rust tests, six bootstrap tests, 413 exact SQL comparisons,
 13 IN wire conversations and the existing wire/transaction suites. One explicit

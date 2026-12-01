@@ -151,7 +151,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
                 annotate(e, context, 0)?;
             }
         }
-        Source::Join(a, b, on) => {
+        Source::Join(a, b, on, _) => {
             annotate_source(a, context, depth + 1)?;
             annotate_source(b, context, depth + 1)?;
             annotate(on, context, 0)?;
