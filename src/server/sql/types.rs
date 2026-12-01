@@ -37,6 +37,7 @@ pub enum Type {
     Int4,
     Int8,
     Oid,
+    Regproc,
     Text,
     Name,
     Char,
@@ -53,6 +54,7 @@ impl Type {
             "\"char\"" => Ok(Self::Char),
             "char" => Err(SqlError::new("0A000", "SQL CHAR is not supported")),
             "oid" => Ok(Self::Oid),
+            "regproc" => Ok(Self::Regproc),
             _ => Err(SqlError::new(
                 "42704",
                 format!("type \"{name}\" does not exist"),
@@ -65,6 +67,7 @@ impl Type {
             Self::Int4 => "int4",
             Self::Int8 => "int8",
             Self::Oid => "oid",
+            Self::Regproc => "regproc",
             Self::Name => "name",
             Self::Char => "char",
             Self::Text | Self::Unknown => "text",
@@ -76,6 +79,7 @@ impl Type {
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
             Self::Oid => "oid",
+            Self::Regproc => "regproc",
             Self::Text => "text",
             Self::Char => "\"char\"",
             Self::Name => "name",
@@ -88,6 +92,7 @@ impl Type {
             Self::Int4 => 23,
             Self::Int8 => 20,
             Self::Oid => 26,
+            Self::Regproc => 24,
             Self::Name => 19,
             Self::Char => 18,
             Self::Text | Self::Unknown => 25,
@@ -96,7 +101,7 @@ impl Type {
     pub fn size(self) -> i16 {
         match self {
             Self::Bool | Self::Char => 1,
-            Self::Int4 | Self::Oid => 4,
+            Self::Int4 | Self::Oid | Self::Regproc => 4,
             Self::Int8 => 8,
             Self::Name => 64,
             _ => -1,
@@ -111,6 +116,7 @@ pub enum Value {
     Integer(i64),
     Text(String),
     Byte(u8),
+    Procedure(u32),
 }
 impl Value {
     pub fn wire(&self) -> Option<String> {
@@ -120,6 +126,7 @@ impl Value {
             Self::Integer(v) => Some(v.to_string()),
             Self::Text(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
+            Self::Procedure(v) => Some(super::regproc::output(*v)),
         }
     }
     pub fn bytes(&self) -> usize {
@@ -159,10 +166,20 @@ pub fn boolean(input: &str) -> Result<bool> {
 pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
     super::oid::validate_cast(source, target)?;
     super::char_type::validate_cast(source, target)?;
+    super::regproc::validate_cast(source, target)?;
     if value == Value::Null {
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(value), Type::Regproc) => Value::Procedure(super::regproc::input(&value)?),
+        (Value::Integer(value), Type::Regproc) => Value::Procedure(if source == Type::Int4 {
+            value as i32 as u32
+        } else {
+            u32::try_from(value).map_err(|_| SqlError::new("22003", "OID out of range"))?
+        }),
+        (Value::Procedure(value), Type::Int4) => Value::Integer(value as i32 as i64),
+        (Value::Procedure(value), Type::Int8 | Type::Oid) => Value::Integer(value as i64),
+        (Value::Procedure(value), Type::Text) => Value::Text(super::regproc::output(value)),
         (Value::Text(value), Type::Char) => Value::Byte(super::char_type::input(&value)),
         (Value::Integer(value), Type::Char) => Value::Byte(
             i8::try_from(value).map_err(|_| SqlError::new("22003", "\"char\" out of range"))? as u8,
@@ -175,6 +192,7 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
                 Value::Byte(value) => super::char_type::output(value),
+                Value::Procedure(value) => super::regproc::output(value),
                 Value::Null => unreachable!(),
             };
             let mut end = text.len().min(63);

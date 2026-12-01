@@ -1,0 +1,291 @@
+use super::types::*;
+
+pub fn input(value: &str) -> Result<u32> {
+    if value == "-" {
+        return Ok(0);
+    }
+    // regprocin only delegates all-digit spellings to oidin. Signed and
+    // whitespace-padded numbers instead go through function name resolution.
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return super::oid::parse(value);
+    }
+    let names = identifiers(value)?;
+    let name = match names.as_slice() {
+        [name] => Some(name),
+        [schema, name] if schema == "pg_catalog" => Some(name),
+        [_, _] => None,
+        [_, _, _] => {
+            return Err(SqlError::new(
+                "0A000",
+                "database-qualified procedure names are not supported",
+            ));
+        }
+        _ => {
+            return Err(SqlError::new(
+                "42601",
+                format!(
+                    "improper qualified name (too many dotted names): {}",
+                    names.join(".")
+                ),
+            ));
+        }
+    };
+    name.and_then(|name| super::functions::named(name))
+        .map(|function| function as u32)
+        .ok_or_else(|| SqlError::new("42883", format!("function \"{value}\" does not exist")))
+}
+
+pub fn output(value: u32) -> String {
+    if value == 0 {
+        "-".into()
+    } else {
+        super::functions::name_for_oid(value)
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string())
+    }
+}
+
+pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if source != Type::Regproc && target != Type::Regproc {
+        return Ok(());
+    }
+    if source == target
+        || matches!(
+            (source, target),
+            (
+                Type::Unknown | Type::Text | Type::Name | Type::Int4 | Type::Int8 | Type::Oid,
+                Type::Regproc
+            ) | (
+                Type::Regproc,
+                Type::Text | Type::Name | Type::Int4 | Type::Int8 | Type::Oid
+            )
+        )
+    {
+        return Ok(());
+    }
+    Err(SqlError::new(
+        "42846",
+        format!(
+            "cannot cast type {} to {}",
+            source.display_name(),
+            target.display_name()
+        ),
+    ))
+}
+
+fn whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t'..=b'\r')
+}
+
+fn identifiers(value: &str) -> Result<Vec<String>> {
+    let invalid = || SqlError::new("42602", "invalid name syntax");
+    let bytes = value.as_bytes();
+    let mut pos = 0;
+    let mut names = Vec::with_capacity(4);
+    while bytes.get(pos).is_some_and(|b| whitespace(*b)) {
+        pos += 1;
+    }
+    if pos == bytes.len() {
+        return Err(invalid());
+    }
+    loop {
+        let mut name = String::new();
+        if bytes.get(pos) == Some(&b'"') {
+            pos += 1;
+            let mut truncated = false;
+            loop {
+                let byte = *bytes.get(pos).ok_or_else(invalid)?;
+                if byte == b'"' {
+                    pos += 1;
+                    if bytes.get(pos) != Some(&b'"') {
+                        break;
+                    }
+                }
+                let character = value[pos..].chars().next().ok_or_else(invalid)?;
+                // Identifier truncation is UTF8-safe and silent. Continue
+                // parsing the full spelling to detect malformed suffixes.
+                if !truncated && name.len() + character.len_utf8() <= 63 {
+                    name.push(character);
+                } else {
+                    truncated = true;
+                }
+                pos += character.len_utf8();
+            }
+        } else {
+            let start = pos;
+            while bytes
+                .get(pos)
+                .is_some_and(|b| *b != b'.' && !whitespace(*b))
+            {
+                pos += 1;
+            }
+            if pos == start {
+                return Err(invalid());
+            }
+            let mut end = (start + 63).min(pos);
+            while !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            name = value[start..end].to_ascii_lowercase();
+        }
+        // Four slots suffice to reject overqualification. Append subsequent
+        // names to the error spelling without allocating a Vec entry per dot.
+        if names.len() < 4 {
+            names.push(name);
+        } else {
+            names[3].push('.');
+            names[3].push_str(&name);
+        }
+        while bytes.get(pos).is_some_and(|b| whitespace(*b)) {
+            pos += 1;
+        }
+        match bytes.get(pos) {
+            None => return Ok(names),
+            Some(b'.') => {
+                pos += 1;
+                while bytes.get(pos).is_some_and(|b| whitespace(*b)) {
+                    pos += 1;
+                }
+            }
+            _ => return Err(invalid()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{Catalog, run};
+
+    #[test]
+    fn procedure_input_resolves_only_actual_functions() {
+        for spelling in [
+            "booleq",
+            "BOOLEQ",
+            " pg_catalog . BOOLEQ ",
+            "\"pg_catalog\".\"booleq\"",
+        ] {
+            assert_eq!(input(spelling).unwrap(), 60);
+        }
+        for spelling in ["version", "boolin", "public.booleq", "\"BOOLEQ\"", "\"\""] {
+            assert_eq!(input(spelling).unwrap_err().code, "42883", "{spelling}");
+        }
+        assert_eq!(output(0), "-");
+        assert_eq!(output(60), "booleq");
+        assert_eq!(output(u32::MAX), "4294967295");
+    }
+
+    #[test]
+    fn numeric_path_is_narrower_than_oid_input() {
+        assert_eq!(input("-").unwrap(), 0);
+        assert_eq!(input("0").unwrap(), 0);
+        assert_eq!(input("060").unwrap(), 48);
+        assert_eq!(input("08").unwrap_err().code, "22P02");
+        assert_eq!(input("4294967296").unwrap_err().code, "22003");
+        for spelling in ["+60", "-1", " 60 ", "0x3c"] {
+            assert_eq!(input(spelling).unwrap_err().code, "42883", "{spelling}");
+        }
+    }
+
+    #[test]
+    fn identifier_syntax_and_allocation_are_bounded() {
+        for spelling in [
+            "",
+            " ",
+            ".booleq",
+            "pg_catalog.",
+            "\"booleq",
+            "\"booleq\"junk",
+            "a b",
+        ] {
+            assert_eq!(input(spelling).unwrap_err().code, "42602", "{spelling}");
+        }
+        assert_eq!(identifiers("\"a\"\"b\"").unwrap(), ["a\"b"]);
+        assert_eq!(identifiers("\"\"").unwrap(), [""]);
+        let long = format!("{}éz", "x".repeat(62));
+        assert_eq!(identifiers(&long).unwrap(), ["x".repeat(62)]);
+        assert_eq!(
+            identifiers(&format!("\"{long}\"")).unwrap(),
+            ["x".repeat(62)]
+        );
+        assert_eq!(identifiers(&"x.".repeat(1000)).unwrap_err().code, "42602");
+        assert_eq!(
+            identifiers(&format!("{}x", "x.".repeat(1000)))
+                .unwrap()
+                .len(),
+            4
+        );
+        assert_eq!(input("a.b.c.d").unwrap_err().code, "42601");
+        assert_eq!(
+            input("postgres.pg_catalog.booleq").unwrap_err().code,
+            "0A000"
+        );
+    }
+
+    #[test]
+    fn stored_and_bound_procedures_preserve_unsigned_identity() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE procedures (p regproc)", &mut catalog).unwrap();
+        run(
+            "INSERT INTO procedures VALUES ('booleq'), ('4294967295'), ('-'), (NULL)",
+            &mut catalog,
+        )
+        .unwrap();
+        catalog.validate().unwrap();
+        super::super::parameters::validate(&[Type::Regproc], &[Value::Procedure(u32::MAX)])
+            .unwrap();
+        assert!(
+            super::super::parameters::validate(&[Type::Regproc], &[Value::Integer(60)]).is_err()
+        );
+        for invalid in [-1_i64, 4294967296] {
+            let mut json = serde_json::to_value(&catalog).unwrap();
+            json["tables"]["procedures"]["rows"][0][0]["Procedure"] = invalid.into();
+            assert!(serde_json::from_value::<Catalog>(json).is_err());
+        }
+        let mut json = serde_json::to_value(&catalog).unwrap();
+        json["tables"]["procedures"]["rows"][0][0] = serde_json::json!({"Integer": 60});
+        assert!(
+            serde_json::from_value::<Catalog>(json)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+        assert_ne!(Value::Procedure(0), Value::Null);
+    }
+
+    #[test]
+    fn procedure_casts_distinguish_bit_patterns_and_numeric_ranges() {
+        assert_eq!(
+            cast(Value::Integer(-1), Type::Int4, Type::Regproc).unwrap(),
+            Value::Procedure(u32::MAX)
+        );
+        assert_eq!(
+            cast(Value::Integer(-1), Type::Int8, Type::Regproc)
+                .unwrap_err()
+                .code,
+            "22003"
+        );
+        assert_eq!(
+            cast(Value::Procedure(u32::MAX), Type::Regproc, Type::Int4).unwrap(),
+            Value::Integer(-1)
+        );
+        assert_eq!(
+            cast(Value::Procedure(u32::MAX), Type::Regproc, Type::Int8).unwrap(),
+            Value::Integer(4294967295)
+        );
+        for unsupported in [Type::Bool, Type::Char] {
+            assert_eq!(
+                cast(Value::Null, unsupported, Type::Regproc)
+                    .unwrap_err()
+                    .code,
+                "42846"
+            );
+            assert_eq!(
+                cast(Value::Null, Type::Regproc, unsupported)
+                    .unwrap_err()
+                    .code,
+                "42846"
+            );
+        }
+    }
+}

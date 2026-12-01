@@ -22,6 +22,12 @@ pub fn named(name: &str) -> Option<Function> {
         .find_map(|(candidate, function)| (*candidate == name).then_some(*function))
 }
 
+pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    FUNCTIONS
+        .iter()
+        .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

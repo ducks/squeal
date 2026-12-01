@@ -94,6 +94,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         20 => Ok(Type::Int8),
         25 => Ok(Type::Text),
         26 => Ok(Type::Oid),
+        24 => Ok(Type::Regproc),
         19 => Ok(Type::Name),
         18 => Ok(Type::Char),
         _ => Err(SqlError::new(
@@ -125,6 +126,9 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         (Type::Oid, 4) => Ok(Value::Integer(u32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ) as i64)),
+        (Type::Regproc, 4) => Ok(Value::Procedure(u32::from_be_bytes(
+            bytes.try_into().expect("checked width"),
+        ))),
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -156,6 +160,7 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
         (Value::Null, _) => None,
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
         (Value::Byte(value), Type::Char) => Some(vec![*value]),
+        (Value::Procedure(value), Type::Regproc) => Some(value.to_be_bytes().to_vec()),
         (Value::Integer(value), Type::Int4) => Some(
             i32::try_from(*value)
                 .map_err(|_| SqlError::new("XX000", "invalid int4 result"))?

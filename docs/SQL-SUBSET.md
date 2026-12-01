@@ -16,11 +16,13 @@ brings current whole-test coverage to 2/235 without changing the engine.
 - [SELECT DISTINCT](DISTINCT.md) removes duplicate projected rows before
   pagination; explicit SELECT ALL retains duplicates.
 
-- In-memory tables with boolean, int4, int8, oid, name and text columns, including NULL.
+- In-memory tables with boolean, int4, int8, oid, regproc, name and text columns, including NULL.
   The [OID type](OID.md) preserves unsigned values and its own wire metadata.
   The [name type](NAME.md) provides catalog-name metadata and bounded UTF8 strings.
   The quoted [internal "char" type](INTERNAL-CHAR.md) supports single-byte catalog
   flags; SQL CHAR(n) remains unsupported.
+  [Regproc identifiers](REGPROC.md) resolve actual functions and preserve unsigned
+  procedure OIDs through text/binary encodings and storage.
 - CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
   DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.
 - Explicit JOIN, INNER JOIN and LEFT [OUTER] JOIN ON, including chained joins and alias-aware

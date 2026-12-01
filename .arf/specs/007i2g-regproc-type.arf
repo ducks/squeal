@@ -1,0 +1,16 @@
+what = "Implement procedure OID values with real function name resolution"
+why = "Catalog typinput values use regproc, whose display and input depend on available functions."
+how = "Add a distinct unsigned procedure value, resolve names against executable functions, preserve PostgreSQL scalar coercion and text/binary encodings, and validate durable storage."
+backup = "Reject unsupported database qualification explicitly and never fabricate functions to match upstream names."
+
+[context]
+id = "007i2g-regproc-type"
+status = "complete"
+evidence = ["docs/REGPROC.md", "tests/regproc_cases.py", "tests/storage.py", "src/server/sql/regproc.rs", "evidence/milestones/007i2g-ruby-client.json", "evidence/runs/1796161168898185426-2711746-squeal/report.json"]
+branch = "feat/regproc-type"
+depends_on = ["007i2f-function-inventory"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regproc.c", "src/backend/utils/adt/varlena.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_cast.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Regproc name lookup describes actual implemented functions and unknown numeric OIDs remain representable.", "Supported casts, comparisons, inference, assignments and wire metadata match PostgreSQL.", "Values survive restart and invalid stored values fail closed."]
+validation = ["Run independent PostgreSQL SQL/protocol comparisons, storage recovery tests, real client probes and unchanged upstream boolean."]
