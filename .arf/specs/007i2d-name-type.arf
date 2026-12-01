@@ -1,0 +1,16 @@
+what = "Implement PostgreSQL name values for catalog names"
+why = "Type catalog names require OID 19 metadata and name semantics rather than ordinary text."
+how = "Add UTF8-safe 63-byte text truncation, strict binary input, casts and string coercion, typed parameters and durable validation."
+backup = "Keep catalogs incomplete until their scalar semantics work; do not substitute text metadata."
+
+[context]
+id = "007i2d-name-type"
+status = "complete"
+evidence = ["docs/NAME.md", "tests/name_cases.py", "tests/storage.py", "src/server/sql/tests.rs", "evidence/milestones/007i2d-ruby-client.json", "evidence/runs/1796135522789815883-1720763-squeal/report.json"]
+branch = "feat/name-type"
+depends_on = ["007i2c-oid-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/name.c", "src/backend/utils/adt/varlena.c", "src/include/catalog/pg_cast.dat", "src/backend/parser/parse_coerce.c"]
+acceptance = ["Text input truncates at UTF8 boundaries; binary input rejects overlong names and reports correct type metadata.", "Comparisons, casts, common-type expressions and parameters preserve name versus text behavior.", "Name values survive recovery and invalid stored values fail validation."]
+validation = ["Compare SQL and protocol behavior against pinned PostgreSQL; run engine, storage, wire, transaction and upstream regression checks."]

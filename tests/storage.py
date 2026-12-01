@@ -148,6 +148,16 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, "SELECT id::int, id::bigint FROM object_ids WHERE id = '4294967295'"),
                          '-1|4294967295\n')
 
+    def test_name_values_survive_restart(self):
+        root = self.copy('name-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE catalog_names (label name)')
+        self.ok(server, f"INSERT INTO catalog_names VALUES ('{'é' * 32}'), ('CaseSensitive'), (NULL)")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT label FROM catalog_names ORDER BY label'),
+                         'CaseSensitive\n' + 'é' * 31 + '\n\n')
+
     def test_extended_sync_commit_and_unsynchronized_crash_recovery(self):
         for disconnect_first in [False, True]:
             with self.subTest(disconnect_first=disconnect_first):

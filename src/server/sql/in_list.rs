@@ -17,6 +17,7 @@ pub struct Plan {
 fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Result<Type> {
     match (left, right) {
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
+        (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),
         (Type::Unknown, t) | (t, Type::Unknown) => Ok(t),
         (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Ok(Type::Int8),
         (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => Ok(Type::Oid),
@@ -41,6 +42,12 @@ pub fn bind(
     let constants = args.iter().filter(|(_, _, variable)| !variable).count();
     for (arg, _, _) in args.iter().filter(|(_, _, variable)| !variable) {
         if arg.ty == Type::Unknown {
+            continue;
+        }
+        if matches!(
+            (target, arg.ty),
+            (Type::Name, Type::Text) | (Type::Text, Type::Name)
+        ) {
             continue;
         }
         match comparison_type(target, arg.ty, negate, position) {

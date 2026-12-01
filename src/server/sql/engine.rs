@@ -183,6 +183,7 @@ impl Catalog {
                         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
                         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
                         (Value::Text(text), Type::Text) => !text.contains('\0'),
+                        (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
                         _ => false,
                     };
                     if !valid {
@@ -223,7 +224,7 @@ fn table<'a>(catalog: &'a Catalog, name: &str) -> Result<&'a Table> {
 }
 fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     let bound = bind::bind(expr, &[])?;
-    if ![Type::Text, Type::Unknown].contains(&bound.ty) {
+    if ![Type::Text, Type::Name, Type::Unknown].contains(&bound.ty) {
         return Err(SqlError::new("42883", "function requires text arguments"));
     }
     bind::coerce(bound, Type::Text)

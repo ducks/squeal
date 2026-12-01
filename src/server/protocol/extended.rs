@@ -94,6 +94,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         20 => Ok(Type::Int8),
         25 => Ok(Type::Text),
         26 => Ok(Type::Oid),
+        19 => Ok(Type::Name),
         _ => Err(SqlError::new(
             "0A000",
             format!("parameter type OID {oid} is not supported"),
@@ -126,6 +127,14 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
             bytes.try_into().expect("checked width"),
         ))),
         (Type::Text, _) => Ok(Value::Text(text(bytes)?.to_owned())),
+        (Type::Name, _) => {
+            let name = text(bytes)?;
+            if name.len() >= 64 {
+                return Err(SqlError::new("42622", "identifier too long")
+                    .detail("Identifier must be less than 64 characters."));
+            }
+            Ok(Value::Text(name.to_owned()))
+        }
         _ => Err(SqlError::new(
             if bytes.len() < ty.size() as usize {
                 "08P01"
@@ -157,7 +166,7 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
                 .to_be_bytes()
                 .to_vec(),
         ),
-        (Value::Text(value), Type::Text) => Some(value.as_bytes().to_vec()),
+        (Value::Text(value), Type::Text | Type::Name) => Some(value.as_bytes().to_vec()),
         _ => return Err(SqlError::new("XX000", "result type does not match value")),
     })
 }

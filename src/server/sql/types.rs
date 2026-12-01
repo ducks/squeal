@@ -38,6 +38,7 @@ pub enum Type {
     Int8,
     Oid,
     Text,
+    Name,
     Unknown,
 }
 impl Type {
@@ -47,6 +48,7 @@ impl Type {
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
             "text" => Ok(Self::Text),
+            "name" => Ok(Self::Name),
             "oid" => Ok(Self::Oid),
             _ => Err(SqlError::new(
                 "42704",
@@ -60,6 +62,7 @@ impl Type {
             Self::Int4 => "int4",
             Self::Int8 => "int8",
             Self::Oid => "oid",
+            Self::Name => "name",
             Self::Text | Self::Unknown => "text",
         }
     }
@@ -70,6 +73,7 @@ impl Type {
             Self::Int8 => "bigint",
             Self::Oid => "oid",
             Self::Text => "text",
+            Self::Name => "name",
             Self::Unknown => "unknown",
         }
     }
@@ -79,6 +83,7 @@ impl Type {
             Self::Int4 => 23,
             Self::Int8 => 20,
             Self::Oid => 26,
+            Self::Name => 19,
             Self::Text | Self::Unknown => 25,
         }
     }
@@ -87,6 +92,7 @@ impl Type {
             Self::Bool => 1,
             Self::Int4 | Self::Oid => 4,
             Self::Int8 => 8,
+            Self::Name => 64,
             _ => -1,
         }
     }
@@ -148,6 +154,21 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         return Ok(value);
     }
     let result = match (value, target) {
+        (value, Type::Name) => {
+            let mut text = match value {
+                Value::Text(text) => text,
+                Value::Bool(value) => if value { "t" } else { "f" }.into(),
+                Value::Integer(value) => value.to_string(),
+                Value::Null => unreachable!(),
+            };
+            let mut end = text.len().min(63);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            Value::Text(text)
+        }
+        (Value::Text(text), Type::Text) if source == Type::Name => Value::Text(text),
         (Value::Text(s), Type::Oid) => Value::Integer(super::oid::parse(&s)? as i64),
         (Value::Integer(i), Type::Oid) => Value::Integer(if source == Type::Int4 {
             (i as i32 as u32) as i64

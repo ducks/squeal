@@ -6,6 +6,29 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn names_clip_utf8_and_reject_invalid_stored_or_bound_values() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE names (label name)", &mut catalog).unwrap();
+    let result = run(&format!("SELECT '{}'::name", "é".repeat(32)), &mut catalog).unwrap();
+    assert_eq!(result.columns[0].ty, Type::Name);
+    assert_eq!(result.rows, vec![vec![Value::Text("é".repeat(31))]]);
+    run("INSERT INTO names VALUES ('ok')", &mut catalog).unwrap();
+    for invalid in ["x".repeat(64), "bad\0name".into()] {
+        assert!(
+            super::parameters::validate(&[Type::Name], &[Value::Text(invalid.clone())]).is_err()
+        );
+        let mut data = serde_json::to_value(&catalog).unwrap();
+        data["tables"]["names"]["rows"][0][0]["Text"] = invalid.into();
+        assert!(
+            serde_json::from_value::<Catalog>(data)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn membership_is_bounded_and_binds_all_elements() {
     let mut catalog = Catalog::default();
     for (query, code) in [
