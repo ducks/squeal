@@ -6,6 +6,33 @@ fn values(catalog: &mut Catalog, query: &str) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn membership_is_bounded_and_binds_all_elements() {
+    let mut catalog = Catalog::default();
+    for (query, code) in [
+        ("SELECT 1 IN (1, missing) LIMIT 0".to_owned(), "42703"),
+        ("SELECT 1 IN ()".to_owned(), "42601"),
+        ("SELECT 1 IN (1) IN (true)".to_owned(), "42601"),
+        ("SELECT 1 IN (SELECT 1)".to_owned(), "0A000"),
+        (
+            format!("SELECT 1 IN ({})", vec!["1"; 129].join(",")),
+            "54000",
+        ),
+        (
+            format!("SELECT {}1{}", "1 IN (".repeat(65), ")".repeat(65)),
+            "54000",
+        ),
+    ] {
+        assert_eq!(
+            run(&query, &mut catalog).err().unwrap().code,
+            code,
+            "{query}"
+        );
+    }
+    let query = format!("SELECT 1 IN ({})", vec!["1"; 128].join(","));
+    assert_eq!(values(&mut catalog, &query), vec![vec![Value::Bool(true)]]);
+}
+
+#[test]
 fn searched_case_rejects_excessive_depth_and_binds_unreachable_branches() {
     let mut catalog = Catalog::default();
     let query = format!(

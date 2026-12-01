@@ -176,6 +176,12 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             annotate(a, context, depth + 1)?;
             annotate(b, context, depth + 1)?;
         }
+        ExprKind::In(left, args, _) => {
+            annotate(left, context, depth + 1)?;
+            for arg in args {
+                annotate(arg, context, depth + 1)?;
+            }
+        }
         ExprKind::Call(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -212,6 +218,14 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             bound.kind = Kind::Parameter(parameter.index);
         }
         Kind::Parameter(_) | Kind::Literal(_) | Kind::Column(_) => {}
+        Kind::In(plan) => {
+            finish(&mut plan.left)?;
+            for group in &mut plan.groups {
+                for value in &mut group.values {
+                    finish(value)?;
+                }
+            }
+        }
         Kind::Cast(e) | Kind::UnaryPlus(e) | Kind::Not(e) | Kind::Is(e, ..) => finish(e)?,
         Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
             finish(a)?;

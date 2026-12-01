@@ -3,6 +3,7 @@ mod case;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;
+mod in_list;
 mod inference;
 #[cfg(test)]
 mod inference_tests;

@@ -1,0 +1,34 @@
+{
+  "kind": "unchanged full-core Squeal diagnostic",
+  "report_path": "evidence/runs/1796083909647957554-3860603-squeal/report.json",
+  "report_sha256": "60a143384c67eafdd57efc687b24c89fb29e18bc2721f73bf47fcde201f2a078",
+  "engine_revision": "679dbc9d64cd2c3ff0032c955d66b3667992fbbc",
+  "dirty": true,
+  "server_sha256": "c25d7ec67d1b3ba0afcd23e0bb8b54d3b7d9b4ad6043379c5673d257f05f8537",
+  "origin": "unchanged_upstream_diagnostic",
+  "regression_completed": true,
+  "source_verified": true,
+  "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+  "elapsed_ms": 69740,
+  "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+  "command": "cargo run -- run --engine squeal --server target/debug/squeal --profile core-diagnostic --timeout-secs 120",
+  "command_exit_code": 1,
+  "scheduled_tests": 235,
+  "raw_counts": {
+    "failed": 233,
+    "passed": 2
+  },
+  "qualified_status_counts": {
+    "failed": 1,
+    "passed": 2,
+    "blocked": 232
+  },
+  "qualified_passes": [
+    "boolean",
+    "comments"
+  ],
+  "failed": [
+    "test_setup"
+  ],
+  "scope": "Working-tree IN implementation before final chained-IN syntax guard. Full fixture schedule unchanged. Blocked classifications retain failed prerequisites, not independent feature diagnoses."
+}

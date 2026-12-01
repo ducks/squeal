@@ -5,7 +5,8 @@ backup = "Preserve measured blockers; do not match query strings or fabricate su
 
 [context]
 id = "007i2-type-catalogs"
-status = "planned"
+status = "in_progress"
+children = ["007i2a-in-expressions"]
 depends_on = ["007i1-session-settings"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"

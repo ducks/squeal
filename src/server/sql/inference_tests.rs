@@ -17,6 +17,45 @@ fn infer<'a>(
 }
 
 #[test]
+fn membership_infers_parameters_before_execution() {
+    let mut catalog = Catalog::default();
+    for (query, expected) in [
+        ("SELECT $1 IN (1, 2)", vec![Type::Int4]),
+        ("SELECT 1 IN ($1, $2)", vec![Type::Int4, Type::Int4]),
+        ("SELECT $1 IN ($2, $3)", vec![Type::Text; 3]),
+        ("SELECT $1 IN (NULL, 2::bigint)", vec![Type::Int8]),
+        ("SELECT true IN ($1, false)", vec![Type::Bool]),
+    ] {
+        let plan = infer(query, &catalog, &[]).unwrap();
+        assert_eq!(plan.parameter_types(), expected, "{query}");
+        assert_eq!(plan.describe()[0].ty, Type::Bool);
+    }
+    let plan = infer("SELECT $1 IN (1, 2), $1 NOT IN (1, 2)", &catalog, &[]).unwrap();
+    assert_eq!(
+        plan.execute_with_parameters(&[Value::Integer(2)])
+            .unwrap()
+            .rows,
+        vec![vec![Value::Bool(true), Value::Bool(false)]]
+    );
+    assert_eq!(
+        infer("SELECT $1 IN (1, 2), $1 NOT IN (1, 2)", &catalog, &[])
+            .unwrap()
+            .execute_with_parameters(&[Value::Null])
+            .unwrap()
+            .rows,
+        vec![vec![Value::Null, Value::Null]]
+    );
+    run("CREATE TABLE in_inference (n int, b bigint)", &mut catalog).unwrap();
+    assert_eq!(
+        infer("SELECT $1 IN (n, b) FROM in_inference", &catalog, &[])
+            .err()
+            .unwrap()
+            .code,
+        "42P08"
+    );
+}
+
+#[test]
 fn inference_resolves_casts_before_values_exist() {
     let catalog = Catalog::default();
     for initial in [vec![], vec![Type::Unknown; 4]] {

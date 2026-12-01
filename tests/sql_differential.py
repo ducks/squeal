@@ -11,6 +11,7 @@ import join_cases
 import order_cases
 import distinct_cases
 import case_cases
+import in_cases
 import write_cases
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -156,6 +157,7 @@ def check():
             queries.extend(order_cases.QUERIES)
             queries.extend(distinct_cases.QUERIES)
             queries.extend(case_cases.QUERIES)
+            queries.extend(in_cases.QUERIES)
             queries.extend(write_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
@@ -165,6 +167,7 @@ def check():
                 if expected != actual:
                     raise AssertionError(f'{sql}\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print(f'{len(queries)} differential statements matched PostgreSQL exactly.')
+            in_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);

@@ -12,7 +12,8 @@ executing. Slice 007d added SELECT parameter inference.
 The remaining client and application gates are queued in .arf/ROADMAP.md.
 Portal suspension remains queued separately. Slice 007i1 adds transactional
 [session settings](SESSION-SETTINGS.md). The actual ActiveRecord probe now passes
-its first three SET commands and stops at IN/type catalog discovery (007i2).
+its first three SET commands. Slice 007i2a adds [IN expressions](IN-EXPRESSIONS.md),
+so discovery now parses and stops at the missing pg_type relation (007i2).
 The verified whole-test score remains 2/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
@@ -47,6 +48,12 @@ The Squeal negative-control run at
 disposable expectation, failed with the expected diff, and recorded zero passes.
 
 ## Validation
+
+Slice 007i2a passes 75 Rust tests, six bootstrap tests, 413 exact SQL comparisons,
+13 IN wire conversations and the existing wire/transaction suites. One explicit
+probe records the existing Bind-versus-Execute constant-folding difference.
+A fresh full diagnostic completed all 235 files with two qualified passes;
+the IN document records commands and evidence.
 
 Slice 007i1 passes 73 Rust tests, six bootstrap tests and 18 settings-wire tests,
 plus the existing SQL, wire, transaction, storage and Ruby client suites below.

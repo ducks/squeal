@@ -19,8 +19,9 @@ compatibility review.
 ## Start here
 
 Transactional [session settings](docs/SESSION-SETTINGS.md) now let the real
-ActiveRecord adapter pass its initial SET commands. Type catalog discovery is
-the next gate; ActiveRecord and Discourse boot are not qualified yet.
+ActiveRecord adapter pass its initial SET commands. Scalar [IN expressions](docs/IN-EXPRESSIONS.md)
+now parse its type-discovery query; the missing pg_type catalog is the next
+blocker. ActiveRecord and Discourse boot are not qualified yet.
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

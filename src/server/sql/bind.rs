@@ -31,6 +31,7 @@ pub enum Kind {
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
+    In(Box<super::in_list::Plan>),
 }
 
 impl PartialEq for Bound {
@@ -145,6 +146,9 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Is(inner, ..) => variable_position(inner),
         ExprKind::Binary(_, left, right) => {
             variable_position(left).or_else(|| variable_position(right))
+        }
+        ExprKind::In(left, args, _) => {
+            variable_position(left).or_else(|| args.iter().find_map(variable_position))
         }
         ExprKind::Call(_, args)
         | ExprKind::Coalesce(args)
@@ -348,6 +352,14 @@ fn bind_depth(
                 "?column?".into(),
             )
         }
+        ExprKind::In(left, args, negate) => {
+            let left_bound = child(left)?;
+            let args = args
+                .iter()
+                .map(|arg| Ok((child(arg)?, arg.position, variable_position(arg).is_some())))
+                .collect::<Result<Vec<_>>>()?;
+            return super::in_list::bind(left_bound, left.position, args, *negate, expr.position);
+        }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
@@ -452,6 +464,7 @@ pub fn evaluate_with_parameters(
             ));
         }
         Kind::Literal(value) => value.clone(),
+        Kind::In(plan) => super::in_list::evaluate(plan, row, parameters)?,
         Kind::Parameter(index) => parameters.get(*index).cloned().ok_or_else(|| {
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,

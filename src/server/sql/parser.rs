@@ -21,6 +21,7 @@ pub enum ExprKind {
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
     Case(Vec<(Expr, Expr)>, Box<Expr>),
+    In(Box<Expr>, Vec<Expr>, bool),
 }
 #[derive(Clone, Debug)]
 pub enum Item {
@@ -345,7 +346,39 @@ impl Parser {
             _ => return Err(self.fail("unsupported expression")),
         };
         let mut left = Expr { kind, position };
+        let mut in_seen = false;
         loop {
+            let not_in = self.is("not")
+                && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind),
+                    Some(TokenKind::Word(word)) if word == "in");
+            if (self.is("in") || not_in) && minimum <= 5 {
+                if in_seen {
+                    return Err(self.fail("chained IN requires parentheses"));
+                }
+                in_seen = true;
+                let operator_position = self.tokens[self.cursor].position;
+                self.cursor += if not_in { 2 } else { 1 };
+                self.expect("(")?;
+                if self.is("select") {
+                    return Err(SqlError::new("0A000", "IN subqueries are not supported"));
+                }
+                let mut args = Vec::new();
+                loop {
+                    if args.len() == 128 {
+                        return Err(SqlError::new("54000", "IN list limit exceeded"));
+                    }
+                    args.push(self.expr(0)?);
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                left = Expr {
+                    position: operator_position,
+                    kind: ExprKind::In(Box::new(left), args, not_in),
+                };
+                continue;
+            }
             if self.is("::") && minimum <= 6 {
                 self.cursor += 1;
                 left = Expr {

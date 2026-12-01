@@ -98,6 +98,12 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
             resolve_expr(left, types, depth + 1)?;
             resolve_expr(right, types, depth + 1)?;
         }
+        ExprKind::In(left, args, _) => {
+            resolve_expr(left, types, depth + 1)?;
+            for arg in args {
+                resolve_expr(arg, types, depth + 1)?;
+            }
+        }
         ExprKind::Call(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

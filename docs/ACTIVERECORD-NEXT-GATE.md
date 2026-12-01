@@ -1,5 +1,9 @@
 # ActiveRecord next-gate audit
 
+Update after 007i2a: IN expressions now parse, and the adapter stops at the
+missing pg_type relation (42P01). See [IN expressions](IN-EXPRESSIONS.md) and
+[current probe](../evidence/milestones/007i2a-activerecord.json).
+
 Update after 007i1: the first three SET commands now succeed. The current
 failure is IN/type catalog discovery. See [session settings](SESSION-SETTINGS.md)
 and [new evidence](../evidence/milestones/007i1-activerecord.json).
