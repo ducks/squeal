@@ -116,9 +116,9 @@ def run(port):
     return {'server_version': 180007, 'cases': records}
 
 
-def main():
+def main(run_cases=run):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PG')}
-    with tempfile.TemporaryDirectory(prefix='squeal-settings-') as tmp:
+    with tempfile.TemporaryDirectory(prefix='squeal-reference-') as tmp:
         env.update(HOME=tmp, LC_ALL='C', TZ='UTC')
         with socket.socket() as listener:
             listener.bind(('127.0.0.1', 0))
@@ -139,7 +139,7 @@ def main():
                     time.sleep(.05)
                 version = subprocess.run([str(binaries / 'psql'), '-h', '127.0.0.1', '-p', str(port), '-U', 'tester', '-d', 'postgres', '-XAtc', 'SHOW server_version_num'], env=env, capture_output=True, text=True, check=True, timeout=5)
                 assert version.stdout.strip() == '180007', version.stdout
-                print(json.dumps(run(port), indent=2))
+                print(json.dumps(run_cases(port), indent=2))
             finally:
                 process.terminate()
                 try:

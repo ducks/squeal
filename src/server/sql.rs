@@ -4,6 +4,7 @@ mod char_type;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;
+mod functions;
 mod in_list;
 mod inference;
 #[cfg(test)]

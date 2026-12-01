@@ -1,0 +1,16 @@
+what = "Ground procedure identities in executable functions"
+why = "Regproc and catalog metadata must resolve real implemented functions, not a copied list of PostgreSQL names."
+how = "Route scalar and table function dispatch through a shared inventory with pinned pg_proc OIDs and capture reference regproc behavior before adding the scalar type."
+backup = "Keep regproc and catalog relations explicitly incomplete; unsupported functions still fail."
+
+[context]
+id = "007i2f-function-inventory"
+status = "complete"
+evidence = ["docs/FUNCTIONS.md", "src/server/sql/functions.rs", "tests/regproc_reference.py", "evidence/milestones/007i2f-regproc-reference.json", "evidence/runs/1796159997716574705-2644361-squeal/report.json"]
+branch = "feat/function-inventory"
+depends_on = ["007i2e-internal-char"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat", "src/backend/utils/adt/regproc.c"]
+acceptance = ["Only executable functions have registered procedure identities.", "Existing scalar and table function calls preserve behavior through the common inventory.", "Reference evidence records regproc name, numeric and error semantics without claiming Squeal compatibility."]
+validation = ["Run unit, SQL differential, wire and unchanged upstream boolean checks; record PostgreSQL-only regproc evidence separately."]
