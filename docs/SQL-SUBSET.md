@@ -23,6 +23,8 @@ brings current whole-test coverage to 2/235 without changing the engine.
   flags; SQL CHAR(n) remains unsupported.
   [Regproc identifiers](REGPROC.md) resolve actual functions and preserve unsigned
   procedure OIDs through text/binary encodings and storage.
+  [Type input functions](TYPE-INPUT.md) accept transient cstring arguments;
+  cstring cannot be stored in a table or used with comparison/ordering operators.
 - CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
   DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.
 - Explicit JOIN, INNER JOIN and LEFT [OUTER] JOIN ON, including chained joins and alias-aware

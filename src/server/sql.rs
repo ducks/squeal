@@ -1,6 +1,7 @@
 mod bind;
 mod case;
 mod char_type;
+mod cstring;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;
@@ -9,6 +10,7 @@ mod in_list;
 mod inference;
 #[cfg(test)]
 mod inference_tests;
+mod integer;
 mod minmax;
 mod nullif;
 mod oid;

@@ -28,12 +28,14 @@ pub fn bind(
                     )
                     .at(expr.position));
                 }
+                require_ordering(first.ty, expr.position)?;
                 return Ok(Key::Output(index));
             }
         }
         ExprKind::Literal(value, ty) => {
             if let (Value::Integer(n), Type::Int4) = (value, ty) {
                 if *n > 0 && (*n as usize) <= projections.len() {
+                    require_ordering(projections[*n as usize - 1].ty, expr.position)?;
                     return Ok(Key::Output(*n as usize - 1));
                 }
                 return Err(SqlError::new(
@@ -49,6 +51,7 @@ pub fn bind(
         _ => {}
     }
     let bound = bind::bind_with_aliases(expr, columns, aliases)?;
+    require_ordering(bound.ty, expr.position)?;
     Ok(match projections.iter().position(|p| *p == bound) {
         Some(index) => Key::Output(index),
         None => Key::Expression(if bound.ty == Type::Unknown {
@@ -57,6 +60,18 @@ pub fn bind(
             bound
         }),
     })
+}
+
+fn require_ordering(ty: Type, position: usize) -> Result<()> {
+    if ty == Type::Cstring {
+        return Err(SqlError::new(
+            "42883",
+            "could not identify an ordering operator for type cstring",
+        )
+        .at(position)
+        .hint("Use an explicit ordering operator or modify the query."));
+    }
+    Ok(())
 }
 
 impl Key {

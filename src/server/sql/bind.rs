@@ -27,6 +27,7 @@ pub enum Kind {
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
+    Input(Type, Box<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -45,6 +46,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
     super::oid::validate_cast(expr.ty, target)?;
     super::char_type::validate_cast(expr.ty, target)?;
     super::regproc::validate_cast(expr.ty, target)?;
+    super::cstring::validate_cast(expr.ty, target)?;
     if expr.ty == target {
         return Ok(expr);
     }
@@ -342,6 +344,12 @@ fn bind_depth(
                 b = boolean_expr(child(b_expr)?)?;
             } else {
                 b = child(b_expr)?;
+                if a.ty == Type::Cstring || b.ty == Type::Cstring {
+                    return Err(SqlError::new(
+                        "42883",
+                        "operator does not exist for cstring",
+                    ));
+                }
                 let target = match (a.ty, b.ty) {
                     (
                         Type::Regproc,
@@ -434,6 +442,27 @@ fn bind_depth(
             );
         }
         ExprKind::Call(name, args) => {
+            use super::functions::{Function, named};
+            if let Some(target) = named(name).and_then(Function::input_type) {
+                if args.len() != 1 {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("unsupported function signature: {name}"),
+                    ));
+                }
+                let input = child(&args[0])?;
+                if !matches!(input.ty, Type::Unknown | Type::Cstring) {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function {name} requires a cstring argument"),
+                    ));
+                }
+                return Ok(Bound {
+                    kind: Kind::Input(target, Box::new(coerce(input, Type::Cstring)?)),
+                    ty: target,
+                    label: name.clone(),
+                });
+            }
             if args.len() != 2 {
                 return Err(SqlError::new(
                     "42883",
@@ -442,7 +471,6 @@ fn bind_depth(
             }
             let a = child(&args[0])?;
             let b = child(&args[1])?;
-            use super::functions::{Function, named};
             let kind = match named(name) {
                 Some(function @ (Function::BoolEq | Function::BoolNe)) => Kind::Binary(
                     if function == Function::BoolEq {
@@ -566,6 +594,11 @@ pub fn evaluate_with_parameters(
                     }
                 }
             }
+        }
+        Kind::Input(target, input) => {
+            let value = evaluate_with_parameters(input, row, parameters)?;
+            // These are actual type input calls, not SQL casts from cstring.
+            cast(value, Type::Unknown, *target)?
         }
         Kind::Valid(input, datatype) => match (
             evaluate_with_parameters(input, row, parameters)?,

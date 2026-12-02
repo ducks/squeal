@@ -12,11 +12,10 @@ server. Each registered function has an executable implementation:
 | 6210 | pg_input_is_valid(text, text) | Scalar, for supported types |
 | 6211 | pg_input_error_info(text, text) | Table source, for supported types |
 
-This does not add SQL-visible pg_proc or regproc support. Ordinary unsupported
-functions remain errors. COALESCE, NULLIF, CASE, GREATEST and LEAST are expression
-syntax, not entries in this function inventory. Type input routines such as
-boolin are not advertised as SQL functions merely because casts use a boolean
-parser internally.
+Follow-up slices add [regproc](REGPROC.md) and nine callable
+[type input functions](TYPE-INPUT.md) to this inventory. SQL-visible pg_proc is
+still absent. Ordinary unsupported functions remain errors. COALESCE, NULLIF,
+CASE, GREATEST and LEAST are expression syntax, not function inventory entries.
 
 ## Reference findings for the next slice
 
@@ -42,9 +41,9 @@ The implementation reference is `src/backend/utils/adt/regproc.c`.
   own type-resolution checks, including first-type preference in COALESCE.
 
 Follow-up 007i2g implements the [regproc scalar](REGPROC.md) using this inventory,
-including text/binary protocols and durable values. Next are catalog relations. Input
-function identities for pg_type.typinput still need an executable design before
-the catalog can advertise them. ActiveRecord initialization remains blocked at
+including text/binary protocols and durable values. Slice 007i2h implements the
+input functions needed by pg_type.typinput. Next are catalog relations.
+ActiveRecord initialization remains blocked at
 the missing pg_type relation.
 
 ## Validation

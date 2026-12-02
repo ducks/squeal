@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-01. Read-only Discourse is the next application milestone.
+Updated 2026-12-02. Read-only Discourse is the next application milestone.
 Slice 007h1 enables named prepared statements/portals, bounded Bind-time SELECT
 snapshots, DROP protection, and real Ruby prepared-statement reuse.
 Slice 007g enabled unnamed extended queries and real Ruby pg parameterized calls,
@@ -30,6 +30,9 @@ Slice 007i2g adds [regproc identifiers](REGPROC.md): real function name lookup,
 unsigned procedure values, OID comparison operators, wire encodings and durable
 storage. Catalog relations and type input-function identities remain incomplete.
 The verified whole-test score remains 2/235.
+Slice 007i2h adds nine actual [type input functions](TYPE-INPUT.md), transient
+cstring values and shared integer/boolean parser corrections. Catalog relations
+are next; constant-folding/error-phase differences remain explicitly measured.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.

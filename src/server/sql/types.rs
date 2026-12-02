@@ -41,6 +41,7 @@ pub enum Type {
     Text,
     Name,
     Char,
+    Cstring,
     Unknown,
 }
 impl Type {
@@ -55,6 +56,7 @@ impl Type {
             "char" => Err(SqlError::new("0A000", "SQL CHAR is not supported")),
             "oid" => Ok(Self::Oid),
             "regproc" => Ok(Self::Regproc),
+            "cstring" => Ok(Self::Cstring),
             _ => Err(SqlError::new(
                 "42704",
                 format!("type \"{name}\" does not exist"),
@@ -70,6 +72,7 @@ impl Type {
             Self::Regproc => "regproc",
             Self::Name => "name",
             Self::Char => "char",
+            Self::Cstring => "cstring",
             Self::Text | Self::Unknown => "text",
         }
     }
@@ -84,6 +87,7 @@ impl Type {
             Self::Char => "\"char\"",
             Self::Name => "name",
             Self::Unknown => "unknown",
+            Self::Cstring => "cstring",
         }
     }
     pub fn oid(self) -> i32 {
@@ -95,6 +99,7 @@ impl Type {
             Self::Regproc => 24,
             Self::Name => 19,
             Self::Char => 18,
+            Self::Cstring => 2275,
             Self::Text | Self::Unknown => 25,
         }
     }
@@ -104,6 +109,7 @@ impl Type {
             Self::Int4 | Self::Oid | Self::Regproc => 4,
             Self::Int8 => 8,
             Self::Name => 64,
+            Self::Cstring => -2,
             _ => -1,
         }
     }
@@ -138,7 +144,9 @@ impl Value {
 }
 
 pub fn boolean(input: &str) -> Result<bool> {
-    let normalized = input.trim().to_ascii_lowercase();
+    let normalized = input
+        .trim_matches(|c| matches!(c, ' ' | '\t'..='\r'))
+        .to_ascii_lowercase();
     let value = normalized.as_str();
     if value == "1" {
         return Ok(true);
@@ -164,6 +172,7 @@ pub fn boolean(input: &str) -> Result<bool> {
 }
 
 pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
+    super::cstring::validate_cast(source, target)?;
     super::oid::validate_cast(source, target)?;
     super::char_type::validate_cast(source, target)?;
     super::regproc::validate_cast(source, target)?;
@@ -171,6 +180,8 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(value), Type::Cstring) => Value::Text(value),
+        (Value::Text(value), Type::Text) if source == Type::Cstring => Value::Text(value),
         (Value::Text(value), Type::Regproc) => Value::Procedure(super::regproc::input(&value)?),
         (Value::Integer(value), Type::Regproc) => Value::Procedure(if source == Type::Int4 {
             value as i32 as u32
@@ -219,32 +230,7 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         (Value::Integer(i), Type::Text) => Value::Text(i.to_string()),
         (Value::Bool(b), Type::Int4 | Type::Int8) => Value::Integer(i64::from(b)),
         (Value::Text(s), Type::Int4 | Type::Int8) => {
-            let name = if target == Type::Int4 {
-                "integer"
-            } else {
-                "bigint"
-            };
-            let range_error = || {
-                SqlError::new(
-                    "22003",
-                    format!("value \"{s}\" is out of range for type {name}"),
-                )
-            };
-            let number =
-                s.trim()
-                    .parse::<i64>()
-                    .map_err(|error| match error.kind() {
-                        std::num::IntErrorKind::PosOverflow
-                        | std::num::IntErrorKind::NegOverflow => range_error(),
-                        _ => SqlError::new(
-                            "22P02",
-                            format!("invalid input syntax for type {name}: \"{s}\""),
-                        ),
-                    })?;
-            if target == Type::Int4 && i32::try_from(number).is_err() {
-                return Err(range_error());
-            }
-            Value::Integer(number)
+            Value::Integer(super::integer::input(&s, target)?)
         }
         (v, t)
             if source == t

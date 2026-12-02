@@ -31,6 +31,8 @@ rules. Catalog relations remain incomplete.
 Internal ["char" bytes](docs/INTERNAL-CHAR.md) provide correctly typed catalog flags.
 The [regproc type](docs/REGPROC.md) resolves procedure names through the executable
 [function inventory](docs/FUNCTIONS.md). SQL-visible catalogs remain incomplete.
+Callable [type input routines](docs/TYPE-INPUT.md) and their cstring arguments now
+provide the identities needed for catalog input-function metadata.
 
 - [Project specification](.arf/SPEC.md)
 - [Implementation slices](.arf/ROADMAP.md)

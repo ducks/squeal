@@ -6,8 +6,9 @@ comparisons, ordering, DISTINCT, joins and durable storage support the type.
 Zero is a valid value, displayed as `-`, distinct from NULL.
 
 Names resolve through the [executable function inventory](FUNCTIONS.md):
-booleq, boolne, pg_input_is_valid and pg_input_error_info. Their pinned OIDs are
-60, 84, 6210 and 6211. Numeric OIDs remain representable even without a registered
+booleq, boolne, pg_input_is_valid, pg_input_error_info and the
+[type input routines](TYPE-INPUT.md) added in slice 007i2h.
+Numeric OIDs remain representable even without a registered
 function. Such values display numerically; registered identities display names.
 PostgreSQL has many more functions, so output for an OID outside Squeal's actual
 inventory can intentionally differ from PostgreSQL.
@@ -55,9 +56,9 @@ ranges fail deserialization, and an integer substituted into a regproc column
 fails catalog validation. Restart tests preserve registered, unknown, zero and
 NULL identities and their casts.
 
-SQL-visible catalogs are still absent. In particular, pg_type.typinput needs
-actual implemented input-function identities before catalog rows can advertise
-them. ActiveRecord initialization and the Discourse read-only milestone remain
+SQL-visible catalogs are still absent. Slice 007i2h supplies actual input-function
+identities for the pending pg_type.typinput metadata. ActiveRecord initialization
+and the Discourse read-only milestone remain
 unqualified. No full upstream schedule was rerun; the verified score is 2/235.
 
 Generic diagnostic limitations remain: unsupported explicit casts and invalid
