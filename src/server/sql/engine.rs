@@ -1,5 +1,8 @@
 #[cfg(test)]
+mod catalog_tests;
+#[cfg(test)]
 mod join_tests;
+mod system_catalogs;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
@@ -88,6 +91,9 @@ impl Catalog {
         for source in &select.sources {
             sources(source, &mut names, 0)?;
         }
+        // Builtins are process-wide immutable tables, not portal-owned copies.
+        // Snapshot reads resolve them through table() just like live reads.
+        names.retain(|name| !system_catalogs::is_reserved(name));
         let mut bytes = 0;
         charge(
             &mut bytes,
@@ -153,6 +159,7 @@ impl Catalog {
         let mut bytes = 0;
         for (name, table) in &self.tables {
             if name.is_empty()
+                || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.columns.is_empty()
                 || table.columns.len() > 64
@@ -219,10 +226,22 @@ fn limit(message: &str) -> SqlError {
     SqlError::new("54000", message)
 }
 fn table<'a>(catalog: &'a Catalog, name: &str) -> Result<&'a Table> {
+    if let Some(table) = system_catalogs::table(name) {
+        return Ok(table);
+    }
     catalog
         .tables
         .get(name)
         .ok_or_else(|| SqlError::new("42P01", format!("relation \"{name}\" does not exist")))
+}
+fn require_writable(name: &str) -> Result<()> {
+    if system_catalogs::is_reserved(name) {
+        return Err(SqlError::new(
+            "0A000",
+            format!("system catalog \"{name}\" is read-only; catalog shadowing is not supported"),
+        ));
+    }
+    Ok(())
 }
 fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     let bound = bind::bind(expr, &[])?;
@@ -246,6 +265,7 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
         ),
         Statement::Empty => Ok(Output::command("")),
         Statement::Create(name, definitions) => {
+            require_writable(&name)?;
             if name.is_empty() || definitions.iter().any(|(n, _)| n.is_empty()) {
                 return Err(SqlError::new(
                     "42602",
@@ -292,6 +312,7 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
             Ok(Output::command("CREATE TABLE"))
         }
         Statement::Drop(name) => {
+            require_writable(&name)?;
             table(catalog, &name)?;
             catalog.tables.remove(&name);
             Ok(Output::command("DROP TABLE"))

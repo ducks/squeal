@@ -1,0 +1,144 @@
+use super::{Column, Table, Type, Value};
+use std::sync::OnceLock;
+
+pub(super) fn is_reserved(name: &str) -> bool {
+    matches!(name, "pg_type" | "pg_range")
+}
+
+pub(super) fn table(name: &str) -> Option<&'static Table> {
+    static TYPES: OnceLock<Table> = OnceLock::new();
+    static RANGES: OnceLock<Table> = OnceLock::new();
+    match name {
+        "pg_type" => Some(TYPES.get_or_init(type_catalog)),
+        "pg_range" => Some(RANGES.get_or_init(|| Table {
+            columns: columns(
+                "pg_range",
+                &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
+            ),
+            rows: Vec::new(),
+        })),
+        _ => None,
+    }
+}
+
+fn columns(relation: &str, definitions: &[(&str, Type)]) -> Vec<Column> {
+    definitions
+        .iter()
+        .map(|(name, ty)| Column {
+            qualifier: Some(relation.into()),
+            name: (*name).into(),
+            ty: *ty,
+        })
+        .collect()
+}
+
+fn type_catalog() -> Table {
+    let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
+    inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
+    Table {
+        columns: columns(
+            "pg_type",
+            &[
+                ("oid", Type::Oid),
+                ("typname", Type::Name),
+                ("typelem", Type::Oid),
+                ("typdelim", Type::Char),
+                ("typinput", Type::Regproc),
+                ("typtype", Type::Char),
+                ("typbasetype", Type::Oid),
+            ],
+        ),
+        rows: inputs
+            .into_iter()
+            .map(|(ty, input)| {
+                let kind = match ty {
+                    Type::Cstring => b'p',
+                    Type::Bool
+                    | Type::Char
+                    | Type::Name
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Oid
+                    | Type::Regproc
+                    | Type::Text => b'b',
+                    Type::Unknown => unreachable!("unknown has no registered input function"),
+                };
+                vec![
+                    Value::Integer(ty.oid() as i64),
+                    Value::Text(ty.name().into()),
+                    // PostgreSQL name physically contains char bytes. This
+                    // element identity does not advertise an array type.
+                    Value::Integer(if ty == Type::Name {
+                        Type::Char.oid() as i64
+                    } else {
+                        0
+                    }),
+                    Value::Byte(b','),
+                    Value::Procedure(input as u32),
+                    Value::Byte(kind),
+                    Value::Integer(0),
+                ]
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_rows_are_backed_by_executable_input_functions() {
+        let types = table("pg_type").unwrap();
+        assert_eq!(types.rows.len(), 9);
+        let mut seen = std::collections::BTreeSet::new();
+        for row in &types.rows {
+            let Value::Integer(oid) = row[0] else {
+                panic!("invalid type OID")
+            };
+            let Value::Procedure(input_oid) = row[4] else {
+                panic!("invalid input OID")
+            };
+            assert!(seen.insert(oid));
+            let (ty, _) = super::super::super::functions::input_functions()
+                .find(|(_, function)| *function as u32 == input_oid)
+                .expect("catalog input must execute");
+            assert_eq!(oid, ty.oid() as i64);
+            assert_eq!(row[1], Value::Text(ty.name().into()));
+            assert_eq!(row[3], Value::Byte(b','));
+            assert_eq!(row[6], Value::Integer(0));
+        }
+        assert_eq!(
+            seen,
+            [16, 18, 19, 20, 23, 24, 25, 26, 2275].into_iter().collect()
+        );
+        let name = types
+            .rows
+            .iter()
+            .find(|row| row[0] == Value::Integer(19))
+            .unwrap();
+        assert_eq!(name[2], Value::Integer(18));
+        let cstring = types
+            .rows
+            .iter()
+            .find(|row| row[0] == Value::Integer(2275))
+            .unwrap();
+        assert_eq!(cstring[5], Value::Byte(b'p'));
+    }
+
+    #[test]
+    fn range_inventory_is_empty_and_builtins_are_distinct() {
+        let ranges = table("pg_range").unwrap();
+        assert!(ranges.rows.is_empty());
+        assert_eq!(ranges.columns.len(), 2);
+        assert!(ranges.columns.iter().all(|column| column.ty == Type::Oid));
+        assert!(is_reserved("pg_type"));
+        assert!(is_reserved("pg_range"));
+        assert!(!is_reserved("PG_TYPE"));
+        assert!(table("unimplemented_catalog").is_none());
+        assert!(std::ptr::eq(
+            table("pg_type").unwrap(),
+            table("pg_type").unwrap()
+        ));
+    }
+}

@@ -1,0 +1,16 @@
+what = "Expose supported type metadata as immutable relational catalogs"
+why = "The unchanged ActiveRecord adapter discovers supported types through pg_type and pg_range."
+how = "Generate bounded read-only catalog tables from actual registered type input functions, query them through the normal relational engine, and rerun the real adapter."
+backup = "Keep unsupported catalog fields, schemas, shadowing and inventories explicit; never fabricate unavailable types or mutable catalog writes."
+
+[context]
+id = "007i2i-catalog-relations"
+status = "complete"
+evidence = ["docs/TYPE-CATALOGS.md", "tests/catalog_cases.py", "src/server/sql/engine/catalog_tests.rs", "evidence/milestones/007i2i-activerecord.json", "evidence/milestones/007i2i-ruby-client.json", "evidence/runs/1796233365212457924-1293578-squeal/report.json"]
+branch = "feat/type-catalog-relations"
+depends_on = ["007i2h-type-input-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat", "src/include/catalog/pg_type.h", "src/include/catalog/pg_range.h"]
+acceptance = ["Pg_type rows derive from actually supported type input routines and pg_range honestly represents the empty range inventory.", "Ordinary SELECT, filters, IN, joins and prepared parameters work over catalog tables.", "Catalog mutations, shadowing and persisted reserved-name collisions fail closed; snapshots share immutable catalog data safely.", "Record the unchanged ActiveRecord initialization and prepared-read result, without claiming broader application readiness."]
+validation = ["Run PostgreSQL differential tests restricted to shared supported inventory, mutation/snapshot/storage unit tests, real ActiveRecord and pg clients, and existing regression gates."]

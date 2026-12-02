@@ -56,10 +56,10 @@ ranges fail deserialization, and an integer substituted into a regproc column
 fails catalog validation. Restart tests preserve registered, unknown, zero and
 NULL identities and their casts.
 
-SQL-visible catalogs are still absent. Slice 007i2h supplies actual input-function
-identities for the pending pg_type.typinput metadata. ActiveRecord initialization
-and the Discourse read-only milestone remain
-unqualified. No full upstream schedule was rerun; the verified score is 2/235.
+Slice 007i2h supplies actual input-function identities; 007i2i exposes them through
+[pg_type](TYPE-CATALOGS.md) and qualifies unchanged ActiveRecord initialization.
+Adapter transaction/table-read qualification and the Discourse read-only milestone
+remain open. No full upstream schedule was rerun; the verified score is 2/235.
 
 Generic diagnostic limitations remain: unsupported explicit casts and invalid
 literal INSERT assignments can omit PostgreSQL's caret position. Protocol tests

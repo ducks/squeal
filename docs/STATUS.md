@@ -1,38 +1,22 @@
 # Implementation status
 
 Updated 2026-12-02. Read-only Discourse is the next application milestone.
-Slice 007h1 enables named prepared statements/portals, bounded Bind-time SELECT
-snapshots, DROP protection, and real Ruby prepared-statement reuse.
-Slice 007g enabled unnamed extended queries and real Ruby pg parameterized calls,
-with text/binary values, synchronization and same-connection error recovery.
-Slice 007f added ownership for extended transaction cycles, Sync
-publication and error rollback. Slice 007e added nonexecuting INSERT preparation
-with typed parameters and atomic execution. Supported utilities describe without
-executing. Slice 007d added SELECT parameter inference.
-The remaining client and application gates are queued in .arf/ROADMAP.md.
-Portal suspension remains queued separately. Slice 007i1 adds transactional
-[session settings](SESSION-SETTINGS.md). The actual ActiveRecord probe now passes
-its first three SET commands. Slice 007i2a adds [IN expressions](IN-EXPRESSIONS.md),
-so discovery now parses and stops at the missing pg_type relation (007i2).
-Slice 007i2b adds LEFT [OUTER] JOIN ON with typed NULL extension and preserved
-Bind-time snapshots. Type catalogs remain the next implementation step.
-Slice 007i2c adds the [OID scalar type](OID.md), needed for correctly typed catalog
-identifiers. Remaining catalog scalar types and catalog relations are incomplete.
-Slice 007i2d adds [name values](NAME.md), with UTF8-safe truncation, strict binary
-input and name/text coercion. Internal "char", regproc and catalog relations remain.
-Slice 007i2e adds [internal char bytes](INTERNAL-CHAR.md), including unsigned
-comparisons, signed integer casts and all 256 binary values. Regproc and catalog
-relations remain incomplete.
-Slice 007i2f centralizes executable [function identities](FUNCTIONS.md) and
-records PostgreSQL regproc behavior. It does not add the regproc scalar or
-SQL-visible catalog relations.
-Slice 007i2g adds [regproc identifiers](REGPROC.md): real function name lookup,
-unsigned procedure values, OID comparison operators, wire encodings and durable
-storage. Catalog relations and type input-function identities remain incomplete.
+
+The unchanged ActiveRecord initialization probe now passes: type discovery,
+SELECT 1 and scalar prepared-statement reuse with values 7 and 9. Slice 007i2i
+adds immutable [type catalogs](TYPE-CATALOGS.md) derived from actual supported
+input routines, completing 007i2. Next is 007i3: typed table reads, commit,
+rollback and failed-transaction recovery through the actual adapter. Discourse
+boot and model introspection are not qualified by initialization alone.
+
+This builds on transactional [settings](SESSION-SETTINGS.md), generic
+[IN expressions](IN-EXPRESSIONS.md), LEFT JOIN, catalog scalar types and genuine
+[type input functions](TYPE-INPUT.md). Named and unnamed prepared statements,
+bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
+ownership remain covered by the existing driver and protocol checks.
+Portal suspension, broader catalog/schema support and constant-folding/error-phase
+differences remain separate work. See .arf/ROADMAP.md for the application gates.
 The verified whole-test score remains 2/235.
-Slice 007i2h adds nine actual [type input functions](TYPE-INPUT.md), transient
-cstring values and shared integer/boolean parser corrections. Catalog relations
-are next; constant-folding/error-phase differences remain explicitly measured.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.

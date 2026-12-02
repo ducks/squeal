@@ -1,0 +1,14 @@
+what = "Qualify real ActiveRecord table reads and transactions"
+why = "Initialization and scalar prepared reuse do not prove adapter operations over stored rows or transaction recovery."
+how = "Extend independent real-client evidence with typed table reads, commit, rollback, failed-transaction recovery and prepared reuse through the unchanged adapter. Implement any measured gaps in bounded slices."
+backup = "Preserve original queries and errors; do not patch the adapter, skip its commands or imply model introspection and Discourse boot are qualified."
+
+[context]
+id = "007i3-adapter-operations"
+status = "planned"
+depends_on = ["007i2-type-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/backend/access/transam/xact.c", "src/interfaces/libpq/"]
+acceptance = ["The actual adapter reads typed rows using bound parameters and statement reuse.", "Commit, rollback and failed-transaction recovery match independent reference results without driver patches.", "Evidence separates these operations from broader schema introspection, model compatibility and Discourse boot."]
+validation = ["Run the real adapter against isolated pinned PostgreSQL and Squeal, then relevant SQL/protocol/transaction/storage regressions."]

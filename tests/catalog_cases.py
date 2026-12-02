@@ -1,0 +1,105 @@
+"""Real catalog comparisons restricted to Squeal's implemented type inventory."""
+import socket
+from extended_protocol_reference import Client
+
+
+OIDS = '16, 18, 19, 20, 23, 24, 25, 26, 2275'
+NAMES = "'bool', 'char', 'name', 'int8', 'int4', 'regproc', 'text', 'oid', 'cstring'"
+FIELDS = 't.oid, t.typname, t.typelem, t.typdelim, t.typinput, t.typtype, t.typbasetype'
+JOIN = 'pg_type AS t LEFT JOIN pg_range AS r ON t.oid = r.rngtypid'
+
+QUERIES = [
+    f'SELECT {FIELDS} FROM pg_type AS t WHERE t.oid IN ({OIDS}) ORDER BY t.oid',
+    f'SELECT t.oid, t.typname FROM pg_type AS t WHERE t.typname IN ({NAMES}) ORDER BY t.oid',
+    f'SELECT {FIELDS}, r.rngsubtype FROM {JOIN} WHERE t.typname IN ({NAMES}) ORDER BY t.oid',
+    f"SELECT {FIELDS}, r.rngsubtype FROM {JOIN} WHERE t.oid IN ({OIDS}) AND t.typtype IN ('r', 'e', 'd') ORDER BY t.oid",
+    f'SELECT {FIELDS}, r.rngsubtype FROM {JOIN} WHERE t.oid IN ({OIDS}) AND t.typelem IN (18, 23, 25) ORDER BY t.oid',
+    f'SELECT t.typname, t.typinput::oid, t.typinput::text FROM pg_type AS t WHERE t.oid IN ({OIDS}) ORDER BY t.oid',
+    f'SELECT t.typname, t.typdelim::text, t.typtype::text FROM pg_type AS t WHERE t.oid IN ({OIDS}) ORDER BY t.typname',
+    f'SELECT t.oid, t.typname FROM pg_type AS t WHERE t.oid IN ({OIDS}) AND t.typelem = 18 ORDER BY t.oid',
+    f"SELECT t.typname FROM pg_type AS t WHERE t.oid IN ({OIDS}) AND t.typtype = 'p' ORDER BY t.oid",
+    f'SELECT DISTINCT t.typtype FROM pg_type AS t WHERE t.oid IN ({OIDS}) ORDER BY t.typtype',
+    f'SELECT t.typname FROM pg_type AS t WHERE t.oid IN ({OIDS}) ORDER BY t.oid DESC LIMIT 3 OFFSET 1',
+    f'SELECT t.typname, r.rngsubtype IS NULL FROM {JOIN} WHERE t.oid IN ({OIDS}) ORDER BY t.oid',
+    f'SELECT t.typname, COALESCE(r.rngsubtype, t.oid) FROM {JOIN} WHERE t.oid IN ({OIDS}) ORDER BY t.oid',
+    f'SELECT rngtypid, rngsubtype FROM pg_range WHERE rngtypid IN ({OIDS}) ORDER BY rngtypid',
+    f'SELECT t.oid, r.rngsubtype FROM pg_type AS t INNER JOIN pg_range AS r ON t.oid = r.rngtypid WHERE t.oid IN ({OIDS}) ORDER BY t.oid',
+    f'SELECT a.typname, b.typname FROM pg_type AS a LEFT JOIN pg_type AS b ON a.typelem = b.oid WHERE a.oid IN ({OIDS}) ORDER BY a.oid',
+    'CREATE TABLE catalog_lookup (id oid, label text)',
+    "INSERT INTO catalog_lookup VALUES (16, 'boolean'), (23, 'integer'), (23, 'duplicate'), (4000000000, 'absent'), (NULL, 'null')",
+    'SELECT a.label, t.typname, t.typinput FROM catalog_lookup AS a LEFT JOIN pg_type AS t ON a.id = t.oid ORDER BY a.label',
+    'SELECT a.label, t.typname FROM catalog_lookup AS a JOIN pg_type AS t ON a.id = t.oid ORDER BY a.label',
+    'DROP TABLE catalog_lookup',
+]
+
+SCRIPTS = [
+    '\\t off\n'
+    f'SELECT {FIELDS}, r.rngsubtype FROM {JOIN} WHERE t.oid IN (16, 19, 2275) ORDER BY t.oid;\n',
+    '''BEGIN;
+CREATE TABLE catalog_read_tx (id oid);
+INSERT INTO catalog_read_tx VALUES (23);
+SELECT t.typname FROM catalog_read_tx AS a JOIN pg_type AS t ON a.id = t.oid;
+ROLLBACK;
+SELECT typname FROM pg_type WHERE oid = 23;
+''',
+]
+
+
+def check_protocol(reference_port, squeal_port):
+    # COALESCE makes these expression projections, so both engines legitimately
+    # report no table/attribute origin. No RowDescription fields are stripped.
+    fields = ', '.join(f'COALESCE(t.{name}, NULL) AS {name}' for name in [
+        'oid', 'typname', 'typelem', 'typdelim', 'typinput', 'typtype', 'typbasetype',
+    ])
+    cases = []
+    for binary in [0, 1]:
+        for predicate, value in [('t.oid = $1', b'19'), ('t.typname = $1', b'cstring'),
+                                 ('t.typinput = $1', b'1242')]:
+            sql = f'SELECT {fields} FROM pg_type AS t WHERE {predicate} ORDER BY t.oid'
+            cases.append((sql, [value], [binary]))
+        cases.append((f'SELECT {fields}, COALESCE(r.rngsubtype, NULL) AS rngsubtype '
+                      f'FROM {JOIN} WHERE t.oid IN ({OIDS}) ORDER BY t.oid', [], [binary]))
+        cases.append((f'SELECT COALESCE(rngtypid, NULL) AS rngtypid, '
+                      f'COALESCE(rngsubtype, NULL) AS rngsubtype FROM pg_range '
+                      f'WHERE rngtypid IN ({OIDS})', [], [binary]))
+    cases.append((f'SELECT {fields} FROM pg_type AS t WHERE t.oid = $1', [None], []))
+    cases.append((f'SELECT {fields} FROM pg_type AS t WHERE t.oid = $1', [b'4000000000'], []))
+
+    def observe(client, sql, values, formats):
+        client.events.clear()
+        for step in [lambda: client.parse(sql), lambda: client.describe('S'),
+                     lambda: client.bind(values, [], formats),
+                     lambda: client.describe('P'), lambda: client.execute()]:
+            response = step()
+            assert response[-1]['tag'] != 'E', (sql, response)
+        client.sync()
+        return [(e['tag'], e['body_hex']) for e in client.events
+                if e['direction'] == 'backend']
+
+    reference, squeal = Client(reference_port), Client(squeal_port)
+    try:
+        for client in [reference, squeal]:
+            client.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for case in cases:
+            expected, actual = observe(reference, *case), observe(squeal, *case)
+            if actual != expected:
+                raise AssertionError(f'catalog protocol: {case!r}\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
+
+        # This is an honest Squeal inventory assertion, not a comparison with
+        # PostgreSQL's much larger pg_type/pg_range inventories.
+        squeal.send('Q', b'SELECT oid, typname FROM pg_type ORDER BY oid\0')
+        events = squeal.read_until({'Z'})
+        assert not any(e['tag'] == 'E' for e in events), events
+        rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]
+                for e in events if e['tag'] == 'D']
+        assert rows == [['16', 'bool'], ['18', 'char'], ['19', 'name'], ['20', 'int8'],
+                        ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'],
+                        ['2275', 'cstring']], rows
+        squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
+        events = squeal.read_until({'Z'})
+        assert not any(e['tag'] in ('D', 'E') for e in events), events
+    finally:
+        reference.close()
+        squeal.close()
+    print(f'{len(cases)} catalog protocol conversations matched exact metadata, inferred types and values.')
+    print('Squeal inventory checks: nine supported types and no unsupported ranges advertised (not PostgreSQL parity credit).')

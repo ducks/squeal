@@ -18,19 +18,19 @@ compatibility review.
 
 ## Start here
 
-Transactional [session settings](docs/SESSION-SETTINGS.md) now let the real
-ActiveRecord adapter pass its initial SET commands. Scalar [IN expressions](docs/IN-EXPRESSIONS.md)
-now parse its type-discovery query; the missing pg_type catalog is the next
-blocker. ActiveRecord and Discourse boot are not qualified yet.
+The unchanged ActiveRecord adapter now initializes through real
+[type catalog relations](docs/TYPE-CATALOGS.md), executes SELECT 1 and reuses a
+prepared statement with different bind values. Actual adapter table reads and
+transactions are the next gate. Discourse boot is not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).
 The [OID type](docs/OID.md) now provides unsigned catalog identifiers with
 PostgreSQL-compatible metadata and encodings.
 The [name type](docs/NAME.md) adds catalog names with their own length and input
-rules. Catalog relations remain incomplete.
+rules.
 Internal ["char" bytes](docs/INTERNAL-CHAR.md) provide correctly typed catalog flags.
 The [regproc type](docs/REGPROC.md) resolves procedure names through the executable
-[function inventory](docs/FUNCTIONS.md). SQL-visible catalogs remain incomplete.
+[function inventory](docs/FUNCTIONS.md).
 Callable [type input routines](docs/TYPE-INPUT.md) and their cstring arguments now
 provide the identities needed for catalog input-function metadata.
 

@@ -25,6 +25,8 @@ brings current whole-test coverage to 2/235 without changing the engine.
   procedure OIDs through text/binary encodings and storage.
   [Type input functions](TYPE-INPUT.md) accept transient cstring arguments;
   cstring cannot be stored in a table or used with comparison/ordering operators.
+  Immutable [pg_type and pg_range relations](TYPE-CATALOGS.md) expose only the
+  supported type inventory and documented columns through ordinary queries.
 - CREATE TABLE, INSERT VALUES (including multiple rows and target columns),
   DROP TABLE, SELECT, WHERE, comma cross joins and ORDER BY ASC/DESC.
 - Explicit JOIN, INNER JOIN and LEFT [OUTER] JOIN ON, including chained joins and alias-aware
