@@ -2,12 +2,13 @@
 
 Updated 2026-12-02. Read-only Discourse is the next application milestone.
 
-The unchanged ActiveRecord initialization probe now passes: type discovery,
-SELECT 1 and scalar prepared-statement reuse with values 7 and 9. Slice 007i2i
-adds immutable [type catalogs](TYPE-CATALOGS.md) derived from actual supported
-input routines, completing 007i2. Next is 007i3: typed table reads, commit,
-rollback and failed-transaction recovery through the actual adapter. Discourse
-boot and model introspection are not qualified by initialization alone.
+The unchanged ActiveRecord adapter now passes type discovery, typed table reads,
+prepared reuse, commit, rollback and failed-transaction recovery. Slice 007i3
+completes the bounded [adapter qualification](ADAPTER-OPERATIONS.md) gate with
+matching independent reference results. Immutable [type catalogs](TYPE-CATALOGS.md)
+describe actual supported input routines. Next is 011a: an isolated reference
+Discourse boot/request capture. Discourse boot against Squeal and model
+introspection are not qualified by these adapter-level operations.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic
 [IN expressions](IN-EXPRESSIONS.md), LEFT JOIN, catalog scalar types and genuine

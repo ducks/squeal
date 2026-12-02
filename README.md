@@ -19,9 +19,11 @@ compatibility review.
 ## Start here
 
 The unchanged ActiveRecord adapter now initializes through real
-[type catalog relations](docs/TYPE-CATALOGS.md), executes SELECT 1 and reuses a
-prepared statement with different bind values. Actual adapter table reads and
-transactions are the next gate. Discourse boot is not qualified yet.
+[type catalog relations](docs/TYPE-CATALOGS.md), reads typed table rows, reuses
+prepared statements, commits, rolls back and recovers from failed transactions.
+See [adapter qualification](docs/ADAPTER-OPERATIONS.md) for its tested scope.
+Next is an isolated reference Discourse workload capture. Discourse boot against
+Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).
 The [OID type](docs/OID.md) now provides unsigned catalog identifiers with

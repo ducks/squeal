@@ -1,5 +1,13 @@
 # Read-only Discourse workload audit
 
+Follow-up audit 2026-12-02: 007i adapter qualification now passes. No actual
+Discourse capture/import/replay evidence exists yet; 011a is next. The current
+local Discourse checkout is clean at 87582d15342a6ee58913d4e36f2a4ed78e890718,
+superseding the older checkout observation below. A dedicated capture must
+still pin its own revision and plugin set. Current source shows further type,
+DDL and model-introspection gaps, but actual boot/request traces should rank
+them before implementation. The 2026-11-29 audit below remains historical.
+
 Audited 2026-11-29. Target: real Discourse boot and anonymous category, topic and
 post browsing against Squeal. Read-only describes the visitor experience, not a
 license to discard internal writes. This audit did not boot an application,

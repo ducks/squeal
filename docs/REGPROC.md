@@ -58,8 +58,9 @@ NULL identities and their casts.
 
 Slice 007i2h supplies actual input-function identities; 007i2i exposes them through
 [pg_type](TYPE-CATALOGS.md) and qualifies unchanged ActiveRecord initialization.
-Adapter transaction/table-read qualification and the Discourse read-only milestone
-remain open. No full upstream schedule was rerun; the verified score is 2/235.
+Follow-up 007i3 qualifies [adapter transactions and table reads](ADAPTER-OPERATIONS.md).
+The Discourse read-only milestone remains open. No full upstream schedule was
+rerun; the verified score is 2/235.
 
 Generic diagnostic limitations remain: unsupported explicit casts and invalid
 literal INSERT assignments can omit PostgreSQL's caret position. Protocol tests

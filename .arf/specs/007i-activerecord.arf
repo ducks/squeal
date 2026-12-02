@@ -5,7 +5,8 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "007i-activerecord"
-status = "in_progress"
+status = "complete"
+evidence = ["docs/ADAPTER-OPERATIONS.md", "docs/SESSION-SETTINGS.md", "docs/TYPE-CATALOGS.md", "evidence/milestones/007i3-activerecord-operations.json"]
 children = ["007i1-session-settings", "007i2-type-catalogs", "007i3-adapter-operations"]
 depends_on = ["007h1-named-statements"]
 spec = ".arf/SPEC.md"
