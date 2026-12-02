@@ -1,5 +1,12 @@
 # ActiveRecord next-gate audit
 
+Update after 007i3: the actual adapter also passes typed table reads, eight
+executions of one prepared statement, commit/rollback and failed-transaction
+recovery without reconnecting. See [operations scope](ADAPTER-OPERATIONS.md) and
+[evidence](../evidence/milestones/007i3-activerecord-operations.json).
+The bounded 007i gate is complete. Next is 011a reference Discourse capture;
+model introspection and application boot remain unqualified.
+
 Update after 007i2i: the unchanged initialization probe now passes, including
 SELECT 1 and prepared-statement reuse returning 7 and 9. See
 [catalog scope](TYPE-CATALOGS.md) and

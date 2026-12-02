@@ -23,19 +23,21 @@ requires it, preserving real behavior and independent validation.
 3. 007f (complete): internal implicit transaction ownership through Sync/error/disconnect.
 4. 007g (complete): unnamed Parse/Bind/Describe/Execute/Sync with text/binary values.
 5. 007h1 (complete): named statements, bound snapshots, portal lifetimes and schema revalidation.
-6. 007i: real ActiveRecord initialization and adapter operations. 007i1 session
+6. 007i (complete): real ActiveRecord initialization and bounded adapter operations. 007i1 session
    settings, 007i2a IN expressions and 007i2b LEFT JOIN are complete;
    007i2c adds OID identifiers, 007i2d name values and 007i2e internal "char" bytes.
    007i2f centralizes executable function identities and records regproc reference
    behavior. 007i2g adds regproc values and real function lookup. 007i2h implements
    type input functions and cstring arguments. 007i2i adds immutable catalog
    relations and passes unchanged adapter initialization/prepared reuse, completing
-   007i2. Next is 007i3: typed table reads and real adapter transaction operations.
-7. 011b: logical import, captured-query replay, then actual read-only Discourse
+   007i2. 007i3 qualifies typed table reads, prepared reuse, commit, rollback and
+   failed-transaction recovery through the unchanged adapter.
+7. 011a: isolated synthetic reference Discourse boot/request capture.
+8. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 
-011a, capturing a synthetic reference Discourse workload, can proceed in parallel
-with client-engine work. Capture must use an isolated environment and preserve
+011a, capturing a synthetic reference Discourse workload, is the next gate.
+Capture must use an isolated environment and preserve
 original SQL, parameters and visibility controls. Captured gaps can change the
 SQL implementation queue; they cannot justify fabricated behavior. Visitor
 read-only mode does not excuse internal writes from transactional correctness.

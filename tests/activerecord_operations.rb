@@ -1,0 +1,164 @@
+require 'json'
+require 'active_record'
+require 'pg'
+
+def sqlstate(error)
+  current = error
+  while current
+    result = current.respond_to?(:result) ? current.result : nil
+    return result.error_field(PG::Result::PG_DIAG_SQLSTATE) if result
+    current = current.cause
+  end
+  nil
+end
+
+def expect(actual, expected, context)
+  raise "#{context}: expected #{expected.inspect}, got #{actual.inspect}" unless actual == expected
+end
+
+def read_rows(connection, sql, expected, binds = [], prepare: false)
+  result = connection.exec_query(sql, 'operations_read', binds, prepare: prepare)
+  expect(result.rows, expected, 'raw typed rows')
+  expect(result.cast_values, expected, 'cast values')
+  {columns: result.columns, rows: result.rows, cast_values: result.cast_values,
+   classes: result.rows.map { |row| row.map { |value| value.class.name } }}
+end
+
+report = {ruby: RUBY_VERSION, active_record: ActiveRecord.version.to_s,
+          pg: PG::VERSION, libpq: PG.library_version, queries: [], outcomes: {},
+          phase: 'establish_connection'}
+subscriber = ActiveSupport::Notifications.subscribe('sql.active_record') do |*args|
+  payload = args.last
+  report[:queries] << {sql: payload[:sql], name: payload[:name],
+                       exception: payload[:exception], statement_name: payload[:statement_name],
+                       sqlstate: sqlstate(payload[:exception_object])}
+end
+
+begin
+  ActiveRecord::Base.establish_connection(adapter: 'postgresql', host: '127.0.0.1',
+    port: Integer(ARGV.fetch(0)), username: 'tester', database: 'postgres',
+    connect_timeout: 3, sslmode: 'disable', gssencmode: 'disable')
+  ActiveRecord::Base.connection_pool.with_connection do |connection|
+    report[:phase] = 'setup'
+    connection.execute('CREATE TABLE adapter_rows (id int, wide bigint, label text, enabled bool)')
+    original_connection = connection.raw_connection
+    original_backend_pid = original_connection.backend_pid
+    connection.execute("INSERT INTO adapter_rows VALUES (1, 9223372036854775807, '東京', true), (2, -9223372036854775808, NULL, false), (3, NULL, '', NULL)")
+    initial = [[1, 9223372036854775807, '東京', true],
+               [2, -9223372036854775808, nil, false], [3, nil, '', nil]]
+    columns = %w[id wide label enabled]
+    projection = 'SELECT id, wide, label, enabled FROM adapter_rows'
+    prepared_sql = "#{projection} WHERE id = $1"
+    ids_sql = 'SELECT id, label FROM adapter_rows ORDER BY id'
+    read_ids = lambda do |expected|
+      result = connection.exec_query(ids_sql, 'operations_ids')
+      expect(result.rows.map(&:first), expected, 'visible IDs')
+      result.rows
+    end
+    read_prepared = lambda do |id, expected|
+      bind = ActiveRecord::Relation::QueryAttribute.new('id', id, ActiveRecord::Type::Integer.new)
+      read_rows(connection, prepared_sql, expected, [bind], prepare: true)
+    end
+
+    report[:phase] = 'typed_reads'
+    report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
+    expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
+    report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|
+      read_prepared.call(id, [initial[id - 1]])
+    end
+    report[:outcomes][:missing_prepared_row] = read_prepared.call(99, [])
+
+    report[:phase] = 'transaction_commit'
+    connection.transaction do
+      connection.execute("INSERT INTO adapter_rows VALUES (4, 42, 'committed', true)")
+      report[:outcomes][:commit_inside] = read_prepared.call(4, [[4, 42, 'committed', true]])
+    end
+    report[:outcomes][:after_commit] = read_ids.call([1, 2, 3, 4])
+
+    report[:phase] = 'transaction_rollback'
+    connection.transaction do
+      connection.execute("INSERT INTO adapter_rows VALUES (5, 50, 'rolled back', false)")
+      report[:outcomes][:rollback_inside] = read_prepared.call(5, [[5, 50, 'rolled back', false]])
+      raise ActiveRecord::Rollback
+    end
+    report[:outcomes][:after_rollback] = read_ids.call([1, 2, 3, 4])
+
+    # The invalid input comes from a stored row, so this is an execution error,
+    # independent of either engine's constant-folding policy.
+    invalid_read = 'SELECT label::int FROM adapter_rows WHERE id = 1'
+    report[:phase] = 'rescued_error_inside_transaction'
+    observed = []
+    connection.transaction do
+      connection.execute("INSERT INTO adapter_rows VALUES (6, 60, 'must roll back', true)")
+      begin
+        connection.exec_query(invalid_read, 'operations_invalid_read')
+        raise 'invalid stored input unexpectedly succeeded'
+      rescue ActiveRecord::StatementInvalid => error
+        observed << sqlstate(error)
+        expect(observed.last, '22P02', 'stored value conversion error')
+      end
+      begin
+        connection.exec_query('SELECT id FROM adapter_rows', 'operations_failed_transaction')
+        raise 'failed transaction unexpectedly accepted a read'
+      rescue ActiveRecord::StatementInvalid => error
+        observed << sqlstate(error)
+        expect(observed.last, '25P02', 'failed transaction state')
+      end
+      raise ActiveRecord::Rollback
+    end
+    report[:outcomes][:rescued_error_codes] = observed
+    report[:outcomes][:after_rescued_error] = read_ids.call([1, 2, 3, 4])
+
+    report[:phase] = 'propagated_error_rollback'
+    propagated = nil
+    begin
+      connection.transaction do
+        connection.execute("INSERT INTO adapter_rows VALUES (7, 70, 'automatic rollback', true)")
+        connection.exec_query(invalid_read, 'operations_propagated_error')
+      end
+      raise 'transaction error did not propagate'
+    rescue ActiveRecord::StatementInvalid => error
+      propagated = sqlstate(error)
+      expect(propagated, '22P02', 'propagated conversion error')
+    end
+    report[:outcomes][:propagated_error_code] = propagated
+    report[:outcomes][:after_propagated_error] = read_ids.call([1, 2, 3, 4])
+
+    report[:phase] = 'recovered_transaction_and_prepared_reuse'
+    connection.transaction do
+      connection.execute("INSERT INTO adapter_rows VALUES (8, 80, 'after recovery', false)")
+    end
+    report[:outcomes][:recovered_prepared_reuse] = [
+      read_prepared.call(4, [[4, 42, 'committed', true]]),
+      read_prepared.call(8, [[8, 80, 'after recovery', false]]),
+    ]
+    report[:outcomes][:final_rows] = read_ids.call([1, 2, 3, 4, 8])
+    prepared_events = report[:queries].select { |query| query[:sql] == prepared_sql }
+    names = prepared_events.map { |query| query[:statement_name] }
+    raise 'table reads did not reuse one named prepared statement' if names.empty? || names.any?(&:nil?) || names.uniq.length != 1
+    report[:outcomes][:prepared_execution_count] = names.length
+    expect(names.length, 8, 'prepared execution count')
+    controls = report[:queries].filter_map do |query|
+      query[:sql] if %w[BEGIN COMMIT ROLLBACK].include?(query[:sql])
+    end
+    expect(controls, %w[BEGIN COMMIT BEGIN ROLLBACK BEGIN ROLLBACK BEGIN ROLLBACK BEGIN COMMIT],
+      'materialized adapter transaction commands')
+    report[:outcomes][:transaction_commands] = controls
+    expect(connection.open_transactions, 0, 'adapter transaction count after recovery')
+    report[:outcomes][:open_transactions] = connection.open_transactions
+    expect(connection.raw_connection.equal?(original_connection), true, 'same driver connection after recovery')
+    expect(connection.raw_connection.backend_pid, original_backend_pid, 'same backend after recovery')
+    report[:outcomes][:same_connection_after_recovery] = true
+    report[:server_version] = connection.raw_connection.server_version
+    connection.execute('DROP TABLE adapter_rows')
+  end
+  report[:status] = 'passed'
+rescue StandardError => error
+  report[:status] = 'blocked'
+  report[:error] = {class: error.class.name, message: error.message,
+                    cause: error.cause&.class&.name, sqlstate: sqlstate(error)}
+ensure
+  ActiveRecord::Base.connection_pool.disconnect! if ActiveRecord::Base.connection_pool
+  ActiveSupport::Notifications.unsubscribe(subscriber)
+end
+puts JSON.pretty_generate(report)

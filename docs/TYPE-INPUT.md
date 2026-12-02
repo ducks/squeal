@@ -58,7 +58,8 @@ and observable values in the supported cases remain independently tested.
 
 Follow-up slice 007i2i builds [pg_type and pg_range](TYPE-CATALOGS.md) from these
 real input identities and qualifies unchanged ActiveRecord initialization.
-Adapter transaction/table-read qualification and Discourse remain open.
+Follow-up 007i3 qualifies [adapter transactions and table reads](ADAPTER-OPERATIONS.md).
+Discourse workload capture, model introspection and application boot remain open.
 No upstream whole-file score increase is claimed.
 
 ## Validation

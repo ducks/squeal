@@ -65,9 +65,10 @@ results. The full observed queries and binary hash are retained in
 The query sequence legitimately differs: Squeal advertises no timestamp types,
 so the adapter does not issue its timestamp-decoder timezone SET. Discovery
 results drive that behavior; no adapter query is intercepted or replaced.
-The 007i2 catalog gate is complete. The broader 007i gate remains open for actual
-adapter transactions and typed table reads (007i3). Model introspection, logical
-import and Discourse boot are not qualified by this probe.
+The 007i2 catalog gate is complete. Follow-up 007i3 also qualifies actual
+[adapter transactions and typed table reads](ADAPTER-OPERATIONS.md), completing
+the bounded 007i gate. Model introspection, logical import and Discourse boot
+remain separate milestones.
 
 ## Validation
 

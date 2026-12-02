@@ -5,7 +5,9 @@ backup = "Preserve original queries and errors; do not patch the adapter, skip i
 
 [context]
 id = "007i3-adapter-operations"
-status = "planned"
+status = "complete"
+evidence = ["docs/ADAPTER-OPERATIONS.md", "tests/activerecord_operations.rb", "tests/activerecord_probe.py", "evidence/milestones/007i3-activerecord-operations.json"]
+branch = "feat/activerecord-operations"
 depends_on = ["007i2-type-catalogs"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"

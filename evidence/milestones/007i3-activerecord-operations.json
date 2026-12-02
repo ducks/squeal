@@ -1,0 +1,1506 @@
+{
+  "kind": "activerecord_operations",
+  "engines": {
+    "reference": {
+      "ruby": "4.0.9",
+      "active_record": "8.1.4.1",
+      "pg": "1.7.0",
+      "libpq": 180006,
+      "queries": [
+        {
+          "sql": "SET client_min_messages TO 'warning'",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SET standard_conforming_strings = on",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SET intervalstyle = iso_8601",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname\nFROM pg_type as t\nWHERE t.typname IN ('int2', 'int4', 'int8', 'oid', 'float4', 'float8', 'numeric', 'bool', 'timestamp', 'timestamptz')\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SET SESSION timezone TO 'UTC'",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SHOW search_path",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname, t.typelem, t.typdelim, t.typinput, r.rngsubtype, t.typtype, t.typbasetype\nFROM pg_type as t\nLEFT JOIN pg_range as r ON oid = rngtypid\nWHERE\n  t.typname IN ('int2', 'int4', 'int8', 'oid', 'float4', 'float8', 'text', 'varchar', 'char', 'name', 'bpchar', 'bool', 'bit', 'varbit', 'date', 'money', 'bytea', 'point', 'hstore', 'json', 'jsonb', 'cidr', 'inet', 'uuid', 'xml', 'tsvector', 'macaddr', 'citext', 'ltree', 'line', 'lseg', 'box', 'path', 'polygon', 'circle', 'numeric', 'interval', 'time', 'timestamp', 'timestamptz')\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname, t.typelem, t.typdelim, t.typinput, r.rngsubtype, t.typtype, t.typbasetype\nFROM pg_type as t\nLEFT JOIN pg_range as r ON oid = rngtypid\nWHERE\n  t.typtype IN ('r', 'e', 'd')\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname, t.typelem, t.typdelim, t.typinput, r.rngsubtype, t.typtype, t.typbasetype\nFROM pg_type as t\nLEFT JOIN pg_range as r ON oid = rngtypid\nWHERE\n  t.typelem IN (16, 17, 18, 19, 20, 21, 23, 25, 26, 114, 142, 600, 601, 602, 603, 604, 628, 700, 701, 718, 790, 829, 869, 650, 1042, 1043, 1082, 1083, 1114, 1184, 1186, 1560, 1562, 1700, 2950, 3614, 3802, 12437, 12440, 12442, 12448, 12450, 3904, 3906, 3908, 3910, 3912, 3926)\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "CREATE TABLE adapter_rows (id int, wide bigint, label text, enabled bool)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (1, 9223372036854775807, '\u6771\u4eac', true), (2, -9223372036854775808, NULL, false), (3, NULL, '', NULL)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows ORDER BY id",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (4, 42, 'committed', true)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "COMMIT",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (5, 50, 'rolled back', false)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "ROLLBACK",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (6, 60, 'must roll back', true)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT label::int FROM adapter_rows WHERE id = 1",
+          "name": "operations_invalid_read",
+          "exception": [
+            "ActiveRecord::StatementInvalid",
+            "PG::InvalidTextRepresentation: ERROR:  invalid input syntax for type integer: \"\u6771\u4eac\"\n"
+          ],
+          "statement_name": null,
+          "sqlstate": "22P02"
+        },
+        {
+          "sql": "SELECT id FROM adapter_rows",
+          "name": "operations_failed_transaction",
+          "exception": [
+            "ActiveRecord::StatementInvalid",
+            "PG::InFailedSqlTransaction: ERROR:  current transaction is aborted, commands ignored until end of transaction block\n"
+          ],
+          "statement_name": null,
+          "sqlstate": "25P02"
+        },
+        {
+          "sql": "ROLLBACK",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (7, 70, 'automatic rollback', true)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT label::int FROM adapter_rows WHERE id = 1",
+          "name": "operations_propagated_error",
+          "exception": [
+            "ActiveRecord::StatementInvalid",
+            "PG::InvalidTextRepresentation: ERROR:  invalid input syntax for type integer: \"\u6771\u4eac\"\n"
+          ],
+          "statement_name": null,
+          "sqlstate": "22P02"
+        },
+        {
+          "sql": "ROLLBACK",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (8, 80, 'after recovery', false)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "COMMIT",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "DROP TABLE adapter_rows",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        }
+      ],
+      "outcomes": {
+        "typed_rows": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [
+            [
+              1,
+              9223372036854775807,
+              "\u6771\u4eac",
+              true
+            ],
+            [
+              2,
+              -9223372036854775808,
+              null,
+              false
+            ],
+            [
+              3,
+              null,
+              "",
+              null
+            ]
+          ],
+          "cast_values": [
+            [
+              1,
+              9223372036854775807,
+              "\u6771\u4eac",
+              true
+            ],
+            [
+              2,
+              -9223372036854775808,
+              null,
+              false
+            ],
+            [
+              3,
+              null,
+              "",
+              null
+            ]
+          ],
+          "classes": [
+            [
+              "Integer",
+              "Integer",
+              "String",
+              "TrueClass"
+            ],
+            [
+              "Integer",
+              "Integer",
+              "NilClass",
+              "FalseClass"
+            ],
+            [
+              "Integer",
+              "NilClass",
+              "String",
+              "NilClass"
+            ]
+          ]
+        },
+        "prepared_reuse": [
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "cast_values": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "TrueClass"
+              ]
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                2,
+                -9223372036854775808,
+                null,
+                false
+              ]
+            ],
+            "cast_values": [
+              [
+                2,
+                -9223372036854775808,
+                null,
+                false
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "NilClass",
+                "FalseClass"
+              ]
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "cast_values": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "TrueClass"
+              ]
+            ]
+          }
+        ],
+        "missing_prepared_row": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [],
+          "cast_values": [],
+          "classes": []
+        },
+        "commit_inside": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [
+            [
+              4,
+              42,
+              "committed",
+              true
+            ]
+          ],
+          "cast_values": [
+            [
+              4,
+              42,
+              "committed",
+              true
+            ]
+          ],
+          "classes": [
+            [
+              "Integer",
+              "Integer",
+              "String",
+              "TrueClass"
+            ]
+          ]
+        },
+        "after_commit": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "rollback_inside": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [
+            [
+              5,
+              50,
+              "rolled back",
+              false
+            ]
+          ],
+          "cast_values": [
+            [
+              5,
+              50,
+              "rolled back",
+              false
+            ]
+          ],
+          "classes": [
+            [
+              "Integer",
+              "Integer",
+              "String",
+              "FalseClass"
+            ]
+          ]
+        },
+        "after_rollback": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "rescued_error_codes": [
+          "22P02",
+          "25P02"
+        ],
+        "after_rescued_error": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "propagated_error_code": "22P02",
+        "after_propagated_error": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "recovered_prepared_reuse": [
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                4,
+                42,
+                "committed",
+                true
+              ]
+            ],
+            "cast_values": [
+              [
+                4,
+                42,
+                "committed",
+                true
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "TrueClass"
+              ]
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                8,
+                80,
+                "after recovery",
+                false
+              ]
+            ],
+            "cast_values": [
+              [
+                8,
+                80,
+                "after recovery",
+                false
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "FalseClass"
+              ]
+            ]
+          }
+        ],
+        "final_rows": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ],
+          [
+            8,
+            "after recovery"
+          ]
+        ],
+        "prepared_execution_count": 8,
+        "transaction_commands": [
+          "BEGIN",
+          "COMMIT",
+          "BEGIN",
+          "ROLLBACK",
+          "BEGIN",
+          "ROLLBACK",
+          "BEGIN",
+          "ROLLBACK",
+          "BEGIN",
+          "COMMIT"
+        ],
+        "open_transactions": 0,
+        "same_connection_after_recovery": true
+      },
+      "phase": "recovered_transaction_and_prepared_reuse",
+      "server_version": 180007,
+      "status": "passed"
+    },
+    "squeal": {
+      "ruby": "4.0.9",
+      "active_record": "8.1.4.1",
+      "pg": "1.7.0",
+      "libpq": 180006,
+      "queries": [
+        {
+          "sql": "SET client_min_messages TO 'warning'",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SET standard_conforming_strings = on",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SET intervalstyle = iso_8601",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname\nFROM pg_type as t\nWHERE t.typname IN ('int2', 'int4', 'int8', 'oid', 'float4', 'float8', 'numeric', 'bool', 'timestamp', 'timestamptz')\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SHOW search_path",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname, t.typelem, t.typdelim, t.typinput, r.rngsubtype, t.typtype, t.typbasetype\nFROM pg_type as t\nLEFT JOIN pg_range as r ON oid = rngtypid\nWHERE\n  t.typname IN ('int2', 'int4', 'int8', 'oid', 'float4', 'float8', 'text', 'varchar', 'char', 'name', 'bpchar', 'bool', 'bit', 'varbit', 'date', 'money', 'bytea', 'point', 'hstore', 'json', 'jsonb', 'cidr', 'inet', 'uuid', 'xml', 'tsvector', 'macaddr', 'citext', 'ltree', 'line', 'lseg', 'box', 'path', 'polygon', 'circle', 'numeric', 'interval', 'time', 'timestamp', 'timestamptz')\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname, t.typelem, t.typdelim, t.typinput, r.rngsubtype, t.typtype, t.typbasetype\nFROM pg_type as t\nLEFT JOIN pg_range as r ON oid = rngtypid\nWHERE\n  t.typtype IN ('r', 'e', 'd')\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT t.oid, t.typname, t.typelem, t.typdelim, t.typinput, r.rngsubtype, t.typtype, t.typbasetype\nFROM pg_type as t\nLEFT JOIN pg_range as r ON oid = rngtypid\nWHERE\n  t.typelem IN (16, 18, 19, 20, 23, 25, 26)\n",
+          "name": "SCHEMA",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "CREATE TABLE adapter_rows (id int, wide bigint, label text, enabled bool)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (1, 9223372036854775807, '\u6771\u4eac', true), (2, -9223372036854775808, NULL, false), (3, NULL, '', NULL)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows ORDER BY id",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (4, 42, 'committed', true)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "COMMIT",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (5, 50, 'rolled back', false)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "ROLLBACK",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (6, 60, 'must roll back', true)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT label::int FROM adapter_rows WHERE id = 1",
+          "name": "operations_invalid_read",
+          "exception": [
+            "ActiveRecord::StatementInvalid",
+            "PG::InvalidTextRepresentation: ERROR:  invalid input syntax for type integer: \"\u6771\u4eac\"\n"
+          ],
+          "statement_name": null,
+          "sqlstate": "22P02"
+        },
+        {
+          "sql": "SELECT id FROM adapter_rows",
+          "name": "operations_failed_transaction",
+          "exception": [
+            "ActiveRecord::StatementInvalid",
+            "PG::InFailedSqlTransaction: ERROR:  current transaction is aborted, commands ignored until end of transaction block\n"
+          ],
+          "statement_name": null,
+          "sqlstate": "25P02"
+        },
+        {
+          "sql": "ROLLBACK",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (7, 70, 'automatic rollback', true)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT label::int FROM adapter_rows WHERE id = 1",
+          "name": "operations_propagated_error",
+          "exception": [
+            "ActiveRecord::StatementInvalid",
+            "PG::InvalidTextRepresentation: ERROR:  invalid input syntax for type integer: \"\u6771\u4eac\"\n"
+          ],
+          "statement_name": null,
+          "sqlstate": "22P02"
+        },
+        {
+          "sql": "ROLLBACK",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "BEGIN",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "INSERT INTO adapter_rows VALUES (8, 80, 'after recovery', false)",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "COMMIT",
+          "name": "TRANSACTION",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, wide, label, enabled FROM adapter_rows WHERE id = $1",
+          "name": "operations_read",
+          "exception": null,
+          "statement_name": "a1",
+          "sqlstate": null
+        },
+        {
+          "sql": "SELECT id, label FROM adapter_rows ORDER BY id",
+          "name": "operations_ids",
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        },
+        {
+          "sql": "DROP TABLE adapter_rows",
+          "name": null,
+          "exception": null,
+          "statement_name": null,
+          "sqlstate": null
+        }
+      ],
+      "outcomes": {
+        "typed_rows": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [
+            [
+              1,
+              9223372036854775807,
+              "\u6771\u4eac",
+              true
+            ],
+            [
+              2,
+              -9223372036854775808,
+              null,
+              false
+            ],
+            [
+              3,
+              null,
+              "",
+              null
+            ]
+          ],
+          "cast_values": [
+            [
+              1,
+              9223372036854775807,
+              "\u6771\u4eac",
+              true
+            ],
+            [
+              2,
+              -9223372036854775808,
+              null,
+              false
+            ],
+            [
+              3,
+              null,
+              "",
+              null
+            ]
+          ],
+          "classes": [
+            [
+              "Integer",
+              "Integer",
+              "String",
+              "TrueClass"
+            ],
+            [
+              "Integer",
+              "Integer",
+              "NilClass",
+              "FalseClass"
+            ],
+            [
+              "Integer",
+              "NilClass",
+              "String",
+              "NilClass"
+            ]
+          ]
+        },
+        "prepared_reuse": [
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "cast_values": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "TrueClass"
+              ]
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                2,
+                -9223372036854775808,
+                null,
+                false
+              ]
+            ],
+            "cast_values": [
+              [
+                2,
+                -9223372036854775808,
+                null,
+                false
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "NilClass",
+                "FalseClass"
+              ]
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "cast_values": [
+              [
+                1,
+                9223372036854775807,
+                "\u6771\u4eac",
+                true
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "TrueClass"
+              ]
+            ]
+          }
+        ],
+        "missing_prepared_row": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [],
+          "cast_values": [],
+          "classes": []
+        },
+        "commit_inside": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [
+            [
+              4,
+              42,
+              "committed",
+              true
+            ]
+          ],
+          "cast_values": [
+            [
+              4,
+              42,
+              "committed",
+              true
+            ]
+          ],
+          "classes": [
+            [
+              "Integer",
+              "Integer",
+              "String",
+              "TrueClass"
+            ]
+          ]
+        },
+        "after_commit": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "rollback_inside": {
+          "columns": [
+            "id",
+            "wide",
+            "label",
+            "enabled"
+          ],
+          "rows": [
+            [
+              5,
+              50,
+              "rolled back",
+              false
+            ]
+          ],
+          "cast_values": [
+            [
+              5,
+              50,
+              "rolled back",
+              false
+            ]
+          ],
+          "classes": [
+            [
+              "Integer",
+              "Integer",
+              "String",
+              "FalseClass"
+            ]
+          ]
+        },
+        "after_rollback": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "rescued_error_codes": [
+          "22P02",
+          "25P02"
+        ],
+        "after_rescued_error": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "propagated_error_code": "22P02",
+        "after_propagated_error": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ]
+        ],
+        "recovered_prepared_reuse": [
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                4,
+                42,
+                "committed",
+                true
+              ]
+            ],
+            "cast_values": [
+              [
+                4,
+                42,
+                "committed",
+                true
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "TrueClass"
+              ]
+            ]
+          },
+          {
+            "columns": [
+              "id",
+              "wide",
+              "label",
+              "enabled"
+            ],
+            "rows": [
+              [
+                8,
+                80,
+                "after recovery",
+                false
+              ]
+            ],
+            "cast_values": [
+              [
+                8,
+                80,
+                "after recovery",
+                false
+              ]
+            ],
+            "classes": [
+              [
+                "Integer",
+                "Integer",
+                "String",
+                "FalseClass"
+              ]
+            ]
+          }
+        ],
+        "final_rows": [
+          [
+            1,
+            "\u6771\u4eac"
+          ],
+          [
+            2,
+            null
+          ],
+          [
+            3,
+            ""
+          ],
+          [
+            4,
+            "committed"
+          ],
+          [
+            8,
+            "after recovery"
+          ]
+        ],
+        "prepared_execution_count": 8,
+        "transaction_commands": [
+          "BEGIN",
+          "COMMIT",
+          "BEGIN",
+          "ROLLBACK",
+          "BEGIN",
+          "ROLLBACK",
+          "BEGIN",
+          "ROLLBACK",
+          "BEGIN",
+          "COMMIT"
+        ],
+        "open_transactions": 0,
+        "same_connection_after_recovery": true
+      },
+      "phase": "recovered_transaction_and_prepared_reuse",
+      "server_version": 180007,
+      "status": "passed"
+    }
+  },
+  "upstream_pass_credit": 0,
+  "revision": "4ce3659ae298c6934a55a46fd6ce12415b86097f",
+  "revision_dirty": true,
+  "squeal_sha256": "2b4380c25829b5d83e354aaa38e7995096a06f3cdb70687cc47d489b18583515",
+  "qualified": true,
+  "outcomes_match": true
+}

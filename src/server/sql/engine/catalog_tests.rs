@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::{parser, run, PreparedStatement};
+use crate::sql::{PreparedStatement, parser, run};
 
 fn select(sql: &str) -> Select {
     let Statement::Select(select) = parser::parse(sql).unwrap() else {
@@ -40,10 +40,12 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
             ],
         ]
     );
-    assert!(run("SELECT * FROM pg_range", &mut catalog)
-        .unwrap()
-        .rows
-        .is_empty());
+    assert!(
+        run("SELECT * FROM pg_range", &mut catalog)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
     assert!(catalog.tables.is_empty());
     assert_eq!(
         serde_json::to_value(&catalog).unwrap(),
@@ -117,12 +119,14 @@ fn immutable_catalog_snapshots_do_not_clone_or_charge_global_rows() {
         assert_eq!(snapshot.payload_bytes(), header_bytes);
         assert!(snapshot.catalog().tables.is_empty());
         snapshot.catalog().validate().unwrap();
-        assert!(!prepare_select(syntax.clone(), snapshot.catalog())
-            .unwrap()
-            .execute()
-            .unwrap()
-            .rows
-            .is_empty());
+        assert!(
+            !prepare_select(syntax.clone(), snapshot.catalog())
+                .unwrap()
+                .execute()
+                .unwrap()
+                .rows
+                .is_empty()
+        );
     }
     let user_snapshot = catalog.snapshot_for_select(&user, 1 << 20).unwrap();
     let bytes = user_snapshot.payload_bytes();

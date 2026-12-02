@@ -34,6 +34,11 @@ test-ruby-client:
 	cargo build --bin squeal
 	python3 tests/ruby_client_probe.py
 
+.PHONY: test-activerecord
+test-activerecord:
+	cargo build --bin squeal
+	python3 tests/activerecord_probe.py --operations
+
 diagnose-ruby-client:
 	cargo build --bin squeal
 	python3 tests/ruby_client_probe.py --diagnostic
