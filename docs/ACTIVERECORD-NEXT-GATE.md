@@ -1,5 +1,13 @@
 # ActiveRecord next-gate audit
 
+Update after 007i2i: the unchanged initialization probe now passes, including
+SELECT 1 and prepared-statement reuse returning 7 and 9. See
+[catalog scope](TYPE-CATALOGS.md) and
+[successful probe](../evidence/milestones/007i2i-activerecord.json).
+Next is 007i3: typed table reads and transaction commit/rollback/recovery through
+the actual adapter. This is not a Discourse boot or model-introspection result.
+The earlier blockers below are historical evidence.
+
 Update after 007i2a: IN expressions now parse, and the adapter stops at the
 missing pg_type relation (42P01). See [IN expressions](IN-EXPRESSIONS.md) and
 [current probe](../evidence/milestones/007i2a-activerecord.json).

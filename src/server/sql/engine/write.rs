@@ -40,6 +40,7 @@ fn prepare_bound(
     initial_types: &[Type],
     inference: Option<std::sync::Arc<inference::Context>>,
 ) -> Result<PreparedInsert> {
+    require_writable(&name)?;
     let table = table(catalog, &name)?;
     if inputs.len() > MAX_ROWS {
         return Err(limit("table row limit exceeded"));
@@ -159,6 +160,7 @@ impl PreparedInsert {
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
+        require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
         if target.columns.len() != self.schema.len()
             || target
@@ -220,6 +222,9 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
+    if let Statement::Create(name, _) | Statement::Drop(name) = &statement {
+        require_writable(name)?;
+    }
     let columns =
         if let Statement::Setting(super::super::settings::SettingsCommand::Show { name }) =
             &statement

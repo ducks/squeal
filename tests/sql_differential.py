@@ -18,6 +18,7 @@ import name_cases
 import char_cases
 import regproc_cases
 import input_function_cases
+import catalog_cases
 import write_cases
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -170,6 +171,7 @@ def check():
             queries.extend(char_cases.QUERIES)
             queries.extend(regproc_cases.QUERIES)
             queries.extend(input_function_cases.QUERIES)
+            queries.extend(catalog_cases.QUERIES)
             queries.extend(write_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
@@ -186,6 +188,7 @@ def check():
             char_cases.check_protocol(reference_port, squeal_port)
             regproc_cases.check_protocol(reference_port, squeal_port)
             input_function_cases.check_protocol(reference_port, squeal_port)
+            catalog_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);
@@ -225,7 +228,7 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
-            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases]:
+            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases]:
                 for script in cases.SCRIPTS:
                     if script.startswith('\\'):
                         assert script.startswith('\\t off\n'), repr(script)

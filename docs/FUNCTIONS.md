@@ -42,9 +42,9 @@ The implementation reference is `src/backend/utils/adt/regproc.c`.
 
 Follow-up 007i2g implements the [regproc scalar](REGPROC.md) using this inventory,
 including text/binary protocols and durable values. Slice 007i2h implements the
-input functions needed by pg_type.typinput. Next are catalog relations.
-ActiveRecord initialization remains blocked at
-the missing pg_type relation.
+input functions needed by pg_type.typinput. Slice 007i2i adds
+[catalog relations](TYPE-CATALOGS.md) and passes unchanged ActiveRecord
+initialization and scalar prepared reuse.
 
 ## Validation
 

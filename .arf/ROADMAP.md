@@ -28,8 +28,9 @@ requires it, preserving real behavior and independent validation.
    007i2c adds OID identifiers, 007i2d name values and 007i2e internal "char" bytes.
    007i2f centralizes executable function identities and records regproc reference
    behavior. 007i2g adds regproc values and real function lookup. 007i2h implements
-   type input functions and cstring arguments. Type catalog relations remain
-   under 007i2.
+   type input functions and cstring arguments. 007i2i adds immutable catalog
+   relations and passes unchanged adapter initialization/prepared reuse, completing
+   007i2. Next is 007i3: typed table reads and real adapter transaction operations.
 7. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 
@@ -77,6 +78,7 @@ protocol work rather than treating broad PostgreSQL parity as the demo gate.
 | [007h1-named-statements](specs/007h1-named-statements.arf) | Named retention, bound snapshots and schema revalidation | 007g-extended-protocol |
 | [007h2-portal-suspension](specs/007h2-portal-suspension.arf) | Incremental portal execution and suspension | 007h1-named-statements |
 | [007i-activerecord](specs/007i-activerecord.arf) | Real ActiveRecord adapter qualification | 007h1-named-statements |
+| [007i3-adapter-operations](specs/007i3-adapter-operations.arf) | Actual adapter table reads and transaction recovery | 007i2-type-catalogs |
 | [008-compatibility-campaign](specs/008-compatibility-campaign.arf) | Grow and publish reproducible compatibility evidence | 005-sql-and-catalogs, 006-isolation-and-concurrency, 007-client-protocol |
 | [009-compatibility-reporting](specs/009-compatibility-reporting.arf) | Separate raw matches from prerequisite-qualified passes | 000-regression-runner, 005c-null-comparison-expressions |
 | [010-comments-audit](specs/010-comments-audit.arf) | Verify standalone comments compatibility in fresh databases | 009-compatibility-reporting |

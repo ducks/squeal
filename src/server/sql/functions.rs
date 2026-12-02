@@ -52,6 +52,12 @@ impl Function {
     }
 }
 
+pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)> {
+    FUNCTIONS
+        .iter()
+        .filter_map(|(_, function)| function.input_type().map(|ty| (ty, *function)))
+}
+
 pub fn named(name: &str) -> Option<Function> {
     FUNCTIONS
         .iter()

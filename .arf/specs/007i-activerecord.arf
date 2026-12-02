@@ -6,7 +6,7 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 [context]
 id = "007i-activerecord"
 status = "in_progress"
-children = ["007i1-session-settings", "007i2-type-catalogs"]
+children = ["007i1-session-settings", "007i2-type-catalogs", "007i3-adapter-operations"]
 depends_on = ["007h1-named-statements"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"

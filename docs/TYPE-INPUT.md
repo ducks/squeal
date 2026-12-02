@@ -56,10 +56,10 @@ explicitly asserts six phase differences and excludes them from parity claims.
 These extend the already recorded constant-cast planning gap; the error codes
 and observable values in the supported cases remain independently tested.
 
-SQL-visible catalogs remain incomplete. The input-function identity prerequisite
-is now implemented, so pg_type and pg_range can be built from real supported
-metadata next. ActiveRecord initialization and the Discourse milestone are still
-unqualified. No upstream whole-file score increase is claimed.
+Follow-up slice 007i2i builds [pg_type and pg_range](TYPE-CATALOGS.md) from these
+real input identities and qualifies unchanged ActiveRecord initialization.
+Adapter transaction/table-read qualification and Discourse remain open.
+No upstream whole-file score increase is claimed.
 
 ## Validation
 
