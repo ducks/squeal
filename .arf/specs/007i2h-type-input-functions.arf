@@ -1,0 +1,16 @@
+what = "Expose genuine type input functions and cstring arguments"
+why = "Type catalogs must advertise executable input routines, and PostgreSQL input functions accept cstring rather than text."
+how = "Register implemented input functions with pinned identities, add a bounded cstring pseudo type, share actual scalar parsers, and complete integer input syntax against PostgreSQL."
+backup = "Reject pseudo-type storage and unsupported operators; keep catalog relations and planner gaps explicit."
+
+[context]
+id = "007i2h-type-input-functions"
+status = "complete"
+evidence = ["docs/TYPE-INPUT.md", "tests/input_function_cases.py", "src/server/sql/cstring.rs", "src/server/sql/integer.rs", "evidence/milestones/007i2h-ruby-client.json", "evidence/runs/1796227795696867560-1000413-squeal/report.json"]
+branch = "feat/type-input-functions"
+depends_on = ["007i2g-regproc-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat", "src/backend/utils/adt/pseudotypes.c", "src/backend/utils/adt/numutils.c", "src/backend/parser/parse_func.c"]
+acceptance = ["Registered input routines execute through real scalar parsers and preserve strict NULL behavior.", "Cstring parameters/results and permitted casts work without allowing stored pseudo-type columns or fabricated operators.", "Integer inputs follow pinned PostgreSQL radix, separator and range behavior."]
+validation = ["Run real PostgreSQL SQL/protocol comparisons, Rust tests, existing wire/storage checks, real client and upstream boolean."]

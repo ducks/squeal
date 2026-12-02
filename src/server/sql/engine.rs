@@ -165,7 +165,7 @@ impl Catalog {
                 if column.name.is_empty()
                     || column.name.contains('\0')
                     || !names.insert(&column.name)
-                    || column.ty == Type::Unknown
+                    || matches!(column.ty, Type::Unknown | Type::Cstring)
                     || column.qualifier.as_ref() != Some(name)
                 {
                     return Err(limit("invalid stored column"));
@@ -264,6 +264,12 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
             let mut names = BTreeSet::new();
             let mut columns = Vec::new();
             for (column, ty) in definitions {
+                if ty == Type::Cstring {
+                    return Err(SqlError::new(
+                        "42P16",
+                        format!("column \"{column}\" has pseudo-type cstring"),
+                    ));
+                }
                 if !names.insert(column.clone()) {
                     return Err(SqlError::new(
                         "42701",
@@ -643,6 +649,12 @@ fn prepare_select_bound<'a>(
     // unknown output literals to text. Early coercion can hide ambiguity.
     if inference.is_none() || select.distinct {
         resolve_unknown_projections(&mut projections)?;
+    }
+    if select.distinct && projections.iter().any(|expr| expr.ty == Type::Cstring) {
+        return Err(SqlError::new(
+            "42883",
+            "could not identify an equality operator for type cstring",
+        ));
     }
     let mut offset = select
         .offset

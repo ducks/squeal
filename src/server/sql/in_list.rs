@@ -15,6 +15,9 @@ pub struct Plan {
 }
 
 fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Result<Type> {
+    if left == Type::Cstring || right == Type::Cstring {
+        return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
+    }
     match (left, right) {
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),

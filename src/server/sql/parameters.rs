@@ -152,7 +152,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22003", "OID out of range"));
                 }
             }
-            (Type::Text | Type::Name, Value::Text(text)) => {
+            (Type::Text | Type::Name | Type::Cstring, Value::Text(text)) => {
                 if *ty == Type::Name && text.len() >= 64 {
                     return Err(SqlError::new("42622", "identifier too long"));
                 }

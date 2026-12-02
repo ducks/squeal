@@ -1,6 +1,15 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Function {
+    BoolIn = 1242,
+    CharIn = 1245,
+    NameIn = 34,
+    Int4In = 42,
+    RegprocIn = 44,
+    TextIn = 46,
+    Int8In = 460,
+    OidIn = 1798,
+    CstringIn = 2292,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -10,11 +19,38 @@ pub enum Function {
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
+    ("boolin", Function::BoolIn),
+    ("charin", Function::CharIn),
+    ("namein", Function::NameIn),
+    ("int4in", Function::Int4In),
+    ("regprocin", Function::RegprocIn),
+    ("textin", Function::TextIn),
+    ("int8in", Function::Int8In),
+    ("oidin", Function::OidIn),
+    ("cstring_in", Function::CstringIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
     ("pg_input_error_info", Function::InputErrorInfo),
 ];
+
+impl Function {
+    pub fn input_type(self) -> Option<super::types::Type> {
+        use super::types::Type;
+        Some(match self {
+            Self::BoolIn => Type::Bool,
+            Self::CharIn => Type::Char,
+            Self::NameIn => Type::Name,
+            Self::Int4In => Type::Int4,
+            Self::RegprocIn => Type::Regproc,
+            Self::TextIn => Type::Text,
+            Self::Int8In => Type::Int8,
+            Self::OidIn => Type::Oid,
+            Self::CstringIn => Type::Cstring,
+            _ => return None,
+        })
+    }
+}
 
 pub fn named(name: &str) -> Option<Function> {
     FUNCTIONS
@@ -44,11 +80,13 @@ mod tests {
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
+                _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
                 Function::BoolEq => vec![Value::Bool(false)],
                 Function::BoolNe | Function::InputIsValid => vec![Value::Bool(true)],
                 Function::InputErrorInfo => vec![Value::Null; 4],
+                _ => vec![Value::Null],
             };
             assert_eq!(run(&sql, &mut catalog).unwrap().rows, vec![expected]);
         }
@@ -59,7 +97,7 @@ mod tests {
         let mut catalog = Catalog::default();
         for sql in [
             "SELECT version()",
-            "SELECT boolin('true')",
+            "SELECT boolout(true)",
             "SELECT booleq(true)",
             "SELECT pg_input_error_info('true', 'bool')",
             "SELECT * FROM booleq(true, false)",

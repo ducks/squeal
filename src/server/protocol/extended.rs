@@ -97,6 +97,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         24 => Ok(Type::Regproc),
         19 => Ok(Type::Name),
         18 => Ok(Type::Char),
+        2275 => Ok(Type::Cstring),
         _ => Err(SqlError::new(
             "0A000",
             format!("parameter type OID {oid} is not supported"),
@@ -132,7 +133,7 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
-        (Type::Text, _) => Ok(Value::Text(text(bytes)?.to_owned())),
+        (Type::Text | Type::Cstring, _) => Ok(Value::Text(text(bytes)?.to_owned())),
         (Type::Name, _) => {
             let name = text(bytes)?;
             if name.len() >= 64 {
@@ -174,7 +175,9 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
                 .to_be_bytes()
                 .to_vec(),
         ),
-        (Value::Text(value), Type::Text | Type::Name) => Some(value.as_bytes().to_vec()),
+        (Value::Text(value), Type::Text | Type::Name | Type::Cstring) => {
+            Some(value.as_bytes().to_vec())
+        }
         _ => return Err(SqlError::new("XX000", "result type does not match value")),
     })
 }
