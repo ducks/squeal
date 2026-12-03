@@ -1,7 +1,25 @@
 use super::types::*;
 
+pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if matches!(
+        (source, target),
+        (Type::Int2, Type::Bool) | (Type::Bool | Type::Oid | Type::Regproc, Type::Int2)
+    ) {
+        return Err(SqlError::new(
+            "42846",
+            format!(
+                "cannot cast type {} to {}",
+                source.display_name(),
+                target.display_name()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 pub fn input(value: &str, ty: Type) -> Result<i64> {
     let (name, magnitude_limit) = match ty {
+        Type::Int2 => ("smallint", 1_u64 << 15),
         Type::Int4 => ("integer", 1_u64 << 31),
         Type::Int8 => ("bigint", 1_u64 << 63),
         _ => return Err(SqlError::new("XX000", "invalid integer input type")),
@@ -103,6 +121,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn smallint_stores_bounded_values_and_rejects_corrupt_catalogs() {
+        use crate::sql::{Catalog, run};
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE sizes (n smallint)", &mut catalog).unwrap();
+        run(
+            "INSERT INTO sizes VALUES (-32768), (32767), (NULL)",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(
+            run("INSERT INTO sizes VALUES (1), (32768)", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "22003"
+        );
+        let output = run("SELECT n FROM sizes ORDER BY n", &mut catalog).unwrap();
+        assert_eq!(output.columns[0].ty, Type::Int2);
+        assert_eq!(
+            output.rows,
+            vec![
+                vec![Value::Integer(-32768)],
+                vec![Value::Integer(32767)],
+                vec![Value::Null]
+            ]
+        );
+        for value in [-32769, 32768] {
+            assert_eq!(
+                crate::sql::parameters::validate(&[Type::Int2], &[Value::Integer(value)])
+                    .unwrap_err()
+                    .code,
+                "22003"
+            );
+            let mut json = serde_json::to_value(&catalog).unwrap();
+            json["tables"]["sizes"]["rows"][0][0]["Integer"] = value.into();
+            let corrupt: Catalog = serde_json::from_value(json).unwrap();
+            assert!(corrupt.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn smallint_coercions_preserve_width_and_reject_missing_casts_for_null() {
+        for (source, target) in [
+            (Type::Int2, Type::Bool),
+            (Type::Bool, Type::Int2),
+            (Type::Oid, Type::Int2),
+            (Type::Regproc, Type::Int2),
+            (Type::Char, Type::Int2),
+            (Type::Int2, Type::Char),
+        ] {
+            assert_eq!(cast(Value::Null, source, target).unwrap_err().code, "42846");
+        }
+        assert_eq!(
+            cast(Value::Integer(-1), Type::Int2, Type::Oid).unwrap(),
+            Value::Integer(u32::MAX as i64)
+        );
+        assert_eq!(
+            cast(Value::Integer(-1), Type::Int2, Type::Regproc).unwrap(),
+            Value::Procedure(u32::MAX)
+        );
+    }
+
+    #[test]
     fn radix_separators_and_ascii_space_follow_integer_input_rules() {
         for (spelling, expected) in [
             ("0x_7f", 127),
@@ -114,7 +195,7 @@ mod tests {
             (" +42\u{b}\t\r\n", 42),
             ("-0", 0),
         ] {
-            for ty in [Type::Int4, Type::Int8] {
+            for ty in [Type::Int2, Type::Int4, Type::Int8] {
                 assert_eq!(input(spelling, ty).unwrap(), expected, "{spelling}");
             }
         }
@@ -133,6 +214,7 @@ mod tests {
     #[test]
     fn signed_bounds_and_error_precedence_match_postgresql() {
         for (ty, min, max) in [
+            (Type::Int2, i16::MIN as i64, i16::MAX as i64),
             (Type::Int4, i32::MIN as i64, i32::MAX as i64),
             (Type::Int8, i64::MIN, i64::MAX),
         ] {

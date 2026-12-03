@@ -27,6 +27,8 @@ visibility checks against PostgreSQL. The [snapshot audit](docs/DISCOURSE-IMPORT
 accounts for all 401 tables and 6,302 rows, including the two captured cache
 inserts. The [reference restore](docs/DISCOURSE-RESTORE.md) now matches the full
 dump and live table counts. Next is implementing the measured import gaps.
+The first engine slice adds [smallint](docs/SMALLINT.md): stored signed 16-bit
+values, casts, type discovery and text/binary protocol support.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

@@ -11,21 +11,25 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
     let (left_type, right_type) = match (left.ty, right.ty) {
-        (Type::Regproc, Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown)
-        | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
+        (
+            Type::Regproc,
+            Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
+        )
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
             (Type::Oid, Type::Oid)
         }
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),
         (Type::Unknown, t) | (t, Type::Unknown) => (t, t),
         // PostgreSQL has cross-width integer equality operators; the first type stays intact.
-        (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => (left.ty, right.ty),
+        (Type::Int2 | Type::Int4 | Type::Int8, Type::Int2 | Type::Int4 | Type::Int8) => {
+            (left.ty, right.ty)
+        }
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => (left.ty, right.ty),
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => (Type::Text, Type::Text),
         (Type::Char, Type::Name) => (Type::Text, Type::Name),
         (Type::Name, Type::Char) => (Type::Name, Type::Text),
-        (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
-            (Type::Oid, Type::Oid)
-        }
+        (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => (Type::Oid, Type::Oid),
         (a, b) if a == b => (a, b),
         (a, b) => {
             return Err(SqlError::new(

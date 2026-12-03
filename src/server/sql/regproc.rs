@@ -53,7 +53,13 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
         || matches!(
             (source, target),
             (
-                Type::Unknown | Type::Text | Type::Name | Type::Int4 | Type::Int8 | Type::Oid,
+                Type::Unknown
+                    | Type::Text
+                    | Type::Name
+                    | Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Oid,
                 Type::Regproc
             ) | (
                 Type::Regproc,

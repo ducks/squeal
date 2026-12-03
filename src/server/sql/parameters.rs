@@ -147,6 +147,11 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22003", "integer out of range"));
                 }
             }
+            (Type::Int2, Value::Integer(n)) => {
+                if i16::try_from(*n).is_err() {
+                    return Err(SqlError::new("22003", "smallint out of range"));
+                }
+            }
             (Type::Oid, Value::Integer(n)) => {
                 if u32::try_from(*n).is_err() {
                     return Err(SqlError::new("22003", "OID out of range"));
