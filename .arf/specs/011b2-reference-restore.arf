@@ -1,0 +1,16 @@
+what = "Qualify the captured logical snapshot on reference PostgreSQL"
+why = "An inventory alone cannot prove that the dump restores faithfully or establish the live column types."
+how = "Restore unchanged SQL atomically in an isolated dv database, re-dump and compare strictly, then collect read-only live catalog and row-count evidence."
+backup = "Preserve errors and leave qualification incomplete on any restore, schema, data, sequence or count mismatch."
+
+[context]
+id = "011b2-reference-restore"
+status = "complete"
+evidence = ["docs/DISCOURSE-RESTORE.md", "scripts/discourse_capture/qualify_restore.py", "scripts/discourse_capture/restored_manifest.rb", "tests/test_discourse_snapshot.py", "evidence/milestones/011b2-reference-restore.json"]
+branch = "feat/discourse-reference-restore"
+depends_on = ["011b1-snapshot-audit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/pg_dump/pg_dump.c", "src/bin/psql/common.c", "src/include/catalog/pg_attribute.h"]
+acceptance = ["Unchanged snapshot restores with ON_ERROR_STOP in one transaction to an isolated database.", "Re-dump matches original schema, data and sequence values with only randomized psql restriction tokens removed.", "Live table counts match every snapshot relation and the manifest records column types and installed extension versions."]
+validation = ["Run the actual dv restore and comparison, real PostgreSQL dump/restore tests, negative comparison tests, unit/spec checks and lint."]
