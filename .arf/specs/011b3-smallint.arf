@@ -1,0 +1,16 @@
+what = "Implement PostgreSQL smallint storage, coercion and wire values"
+why = "The restored Discourse schema has 29 int2 columns which Squeal cannot yet represent."
+how = "Add a genuine bounded signed 16-bit type, input routine, catalog identity, integer coercions, binary protocol and durable storage validation."
+backup = "Fail unsupported casts explicitly and retain the broader import gate as incomplete."
+
+[context]
+id = "011b3-smallint"
+status = "complete"
+evidence = ["docs/SMALLINT.md", "src/server/sql/integer.rs", "tests/int2_cases.py", "tests/storage.py", "evidence/milestones/011b3-smallint.json"]
+branch = "feat/smallint"
+depends_on = ["011b2-reference-restore"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/int.c", "src/backend/utils/adt/numutils.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_cast.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["smallint/int2 values preserve type identity, range and input errors in columns and expressions.", "Mixed integer coercions, NULL behavior and unsupported casts match the reference.", "Text/binary parameters and results use OID 21 and signed two-byte values; storage survives restart and rejects invalid values."]
+validation = ["Run independent SQL/wire differential cases, unit tests, crash-recovery tests and existing protocol/transaction/lint checks."]

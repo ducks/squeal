@@ -1,0 +1,32 @@
+{
+  "actual_activerecord_operations_qualified": true,
+  "artifact_sha256": {
+    "adapter.log": "f869853f4659b303faff124d90839eb850db224f86d4d5cd4a87a8e9a41f70a7",
+    "checks.log": "ea38d33dc180daf405f577256c81338c41ebb320191c049e3b7879801e561ee1",
+    "differential.log": "3a62b7a8c578fb7abbd4bf2cec6adb151836851960d2cdfa625ad1df43913817",
+    "storage.log": "ff210f994b8805daaf1d6c6a6c6559714e3c9b82912145fd878ed86ee0182d54",
+    "wire-and-first-storage-attempt.log": "72966076232f6cd6ef02060e7295e001491409615fa24a7fb249a18b82d82fbe"
+  },
+  "artifacts": "evidence/runs/20261203-smallint",
+  "discourse_import_qualified": false,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "new_smallint_sql_statements": 76,
+  "notes": [
+    "First storage test query used ambiguous output label n; fixed to qualified small_values.n and reran all storage tests successfully.",
+    "Protocol errors compare SQLSTATE and phase; non-error frames compare exact bodies. SQL cases compare stdout/stderr and exit codes."
+  ],
+  "postgresql": "18.7",
+  "python_tests": 15,
+  "rust_tests": 100,
+  "scope": "smallint scalar, stored values, coercions, text/binary wire values and crash recovery",
+  "simple_wire_tests": 14,
+  "smallint_protocol_conversations": 52,
+  "smallint_scripts": 2,
+  "sql_differential_statements": 808,
+  "squeal_qualified": true,
+  "squeal_sha256": "937b38b2d1f8b957d89807a57c42e3c37c5451b39eb01ddc55dee9b636071c73",
+  "storage_tests": 23,
+  "transaction_tests": 7,
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

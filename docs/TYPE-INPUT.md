@@ -10,6 +10,7 @@ in the executable function inventory.
 | boolin | 1242 | bool |
 | charin | 1245 | internal char |
 | namein | 34 | name |
+| int2in | 38 | int2 |
 | int4in | 42 | int4 |
 | regprocin | 44 | regproc |
 | textin | 46 | text |

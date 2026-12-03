@@ -19,15 +19,16 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
     match (left, right) {
-        (Type::Regproc, Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown)
-        | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
+        (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => Ok(Type::Text),
         (Type::Char, Type::Name) | (Type::Name, Type::Char) => Ok(Type::Text),
         (Type::Unknown, t) | (t, Type::Unknown) => Ok(t),
-        (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Ok(Type::Int8),
-        (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => Ok(Type::Oid),
+        (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => Ok(Type::Int8),
+        (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Ok(Type::Int4),
+        (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => Ok(Type::Oid),
         (a, b) if a == b => Ok(a),
         (a, b) => Err(SqlError::new("42883", format!(
             "operator does not exist: {} {} {}", a.display_name(),
@@ -68,8 +69,11 @@ pub fn bind(
         }
         if matches!(
             (target, arg.ty),
-            (Type::Regproc, Type::Int4 | Type::Int8)
-                | (Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc)
+            (Type::Regproc, Type::Int2 | Type::Int4 | Type::Int8)
+                | (
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
+                    Type::Regproc
+                )
         ) {
             target = Type::Regproc;
             continue;

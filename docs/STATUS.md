@@ -12,7 +12,8 @@ texts retained. [011b1 snapshot audit](DISCOURSE-IMPORT.md) accounts for 401 tab
 and 6,302 rows; runtime plugins were disabled but plugin schema objects remain.
 [011b2 reference restore](DISCOURSE-RESTORE.md) matches the entire logical dump
 and all live table counts, with a 3,716-column type manifest. Next are bounded
-engine import slices. Discourse boot against Squeal
+engine import slices. 011b3 implements [smallint](SMALLINT.md), including stored
+values, coercions, binary parameters/results and crash recovery. Discourse boot against Squeal
 and model introspection remain unqualified.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic

@@ -34,6 +34,7 @@ impl SqlError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
     Bool,
+    Int2,
     Int4,
     Int8,
     Oid,
@@ -48,6 +49,7 @@ impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
             "bool" | "boolean" => Ok(Self::Bool),
+            "smallint" | "int2" => Ok(Self::Int2),
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
             "text" => Ok(Self::Text),
@@ -66,6 +68,7 @@ impl Type {
     pub fn name(self) -> &'static str {
         match self {
             Self::Bool => "bool",
+            Self::Int2 => "int2",
             Self::Int4 => "int4",
             Self::Int8 => "int8",
             Self::Oid => "oid",
@@ -79,6 +82,7 @@ impl Type {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Bool => "boolean",
+            Self::Int2 => "smallint",
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
             Self::Oid => "oid",
@@ -93,6 +97,7 @@ impl Type {
     pub fn oid(self) -> i32 {
         match self {
             Self::Bool => 16,
+            Self::Int2 => 21,
             Self::Int4 => 23,
             Self::Int8 => 20,
             Self::Oid => 26,
@@ -106,6 +111,7 @@ impl Type {
     pub fn size(self) -> i16 {
         match self {
             Self::Bool | Self::Char => 1,
+            Self::Int2 => 2,
             Self::Int4 | Self::Oid | Self::Regproc => 4,
             Self::Int8 => 8,
             Self::Name => 64,
@@ -172,6 +178,7 @@ pub fn boolean(input: &str) -> Result<bool> {
 }
 
 pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
+    super::integer::validate_cast(source, target)?;
     super::cstring::validate_cast(source, target)?;
     super::oid::validate_cast(source, target)?;
     super::char_type::validate_cast(source, target)?;
@@ -183,11 +190,13 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         (Value::Text(value), Type::Cstring) => Value::Text(value),
         (Value::Text(value), Type::Text) if source == Type::Cstring => Value::Text(value),
         (Value::Text(value), Type::Regproc) => Value::Procedure(super::regproc::input(&value)?),
-        (Value::Integer(value), Type::Regproc) => Value::Procedure(if source == Type::Int4 {
-            value as i32 as u32
-        } else {
-            u32::try_from(value).map_err(|_| SqlError::new("22003", "OID out of range"))?
-        }),
+        (Value::Integer(value), Type::Regproc) => {
+            Value::Procedure(if matches!(source, Type::Int2 | Type::Int4) {
+                value as i32 as u32
+            } else {
+                u32::try_from(value).map_err(|_| SqlError::new("22003", "OID out of range"))?
+            })
+        }
         (Value::Procedure(value), Type::Int4) => Value::Integer(value as i32 as i64),
         (Value::Procedure(value), Type::Int8 | Type::Oid) => Value::Integer(value as i64),
         (Value::Procedure(value), Type::Text) => Value::Text(super::regproc::output(value)),
@@ -215,11 +224,13 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         }
         (Value::Text(text), Type::Text) if source == Type::Name => Value::Text(text),
         (Value::Text(s), Type::Oid) => Value::Integer(super::oid::parse(&s)? as i64),
-        (Value::Integer(i), Type::Oid) => Value::Integer(if source == Type::Int4 {
-            (i as i32 as u32) as i64
-        } else {
-            u32::try_from(i).map_err(|_| SqlError::new("22003", "OID out of range"))? as i64
-        }),
+        (Value::Integer(i), Type::Oid) => {
+            Value::Integer(if matches!(source, Type::Int2 | Type::Int4) {
+                (i as i32 as u32) as i64
+            } else {
+                u32::try_from(i).map_err(|_| SqlError::new("22003", "OID out of range"))? as i64
+            })
+        }
         (Value::Integer(i), Type::Int4) if source == Type::Oid => {
             Value::Integer(i as u32 as i32 as i64)
         }
@@ -229,7 +240,7 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
         (Value::Bool(b), Type::Text) => Value::Text(b.to_string()),
         (Value::Integer(i), Type::Text) => Value::Text(i.to_string()),
         (Value::Bool(b), Type::Int4 | Type::Int8) => Value::Integer(i64::from(b)),
-        (Value::Text(s), Type::Int4 | Type::Int8) => {
+        (Value::Text(s), Type::Int2 | Type::Int4 | Type::Int8) => {
             Value::Integer(super::integer::input(&s, target)?)
         }
         (v, t)
@@ -237,7 +248,10 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
                 || source == Type::Unknown
                 || matches!(
                     (source, t),
-                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4)
+                    (
+                        Type::Int2 | Type::Int4 | Type::Int8,
+                        Type::Int2 | Type::Int4 | Type::Int8
+                    )
                 ) =>
         {
             v
@@ -249,6 +263,11 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
             ));
         }
     };
+    if target == Type::Int2 {
+        if let Value::Integer(i) = result {
+            i16::try_from(i).map_err(|_| SqlError::new("22003", "smallint out of range"))?;
+        }
+    }
     if target == Type::Int4 {
         if let Value::Integer(i) = result {
             i32::try_from(i).map_err(|_| SqlError::new("22003", "integer out of range"))?;

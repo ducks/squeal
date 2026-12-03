@@ -148,6 +148,16 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, "SELECT id::int, id::bigint FROM object_ids WHERE id = '4294967295'"),
                          '-1|4294967295\n')
 
+    def test_smallint_values_survive_restart(self):
+        root = self.copy('smallint-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE small_values (n smallint)')
+        self.ok(server, 'INSERT INTO small_values VALUES (-32768), (32767), (NULL)')
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT n, n::int, n::bigint FROM small_values ORDER BY small_values.n'),
+                         '-32768|-32768|-32768\n32767|32767|32767\n||\n')
+
     def test_name_values_survive_restart(self):
         root = self.copy('name-values')
         server = self.start(root)

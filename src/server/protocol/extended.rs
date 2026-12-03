@@ -90,6 +90,7 @@ fn type_oid(oid: i32) -> Result<Type> {
     match oid {
         0 => Ok(Type::Unknown),
         16 => Ok(Type::Bool),
+        21 => Ok(Type::Int2),
         23 => Ok(Type::Int4),
         20 => Ok(Type::Int8),
         25 => Ok(Type::Text),
@@ -121,6 +122,9 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
     match (ty, bytes.len()) {
         (Type::Bool, 1) => Ok(Value::Bool(bytes[0] != 0)),
         (Type::Char, 1) => Ok(Value::Byte(bytes[0])),
+        (Type::Int2, 2) => Ok(Value::Integer(i16::from_be_bytes(
+            bytes.try_into().expect("checked width"),
+        ) as i64)),
         (Type::Int4, 4) => Ok(Value::Integer(i32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ) as i64)),
@@ -165,6 +169,12 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
         (Value::Integer(value), Type::Int4) => Some(
             i32::try_from(*value)
                 .map_err(|_| SqlError::new("XX000", "invalid int4 result"))?
+                .to_be_bytes()
+                .to_vec(),
+        ),
+        (Value::Integer(value), Type::Int2) => Some(
+            i16::try_from(*value)
+                .map_err(|_| SqlError::new("XX000", "invalid int2 result"))?
                 .to_be_bytes()
                 .to_vec(),
         ),

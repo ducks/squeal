@@ -42,6 +42,8 @@ See docs/DISCOURSE-CAPTURE.md. Next is 011b logical import and query replay.
 delta. See docs/DISCOURSE-IMPORT.md for ordered import gates; reference restore
 qualification is now complete in 011b2 with an exact logical dump round trip.
 See docs/DISCOURSE-RESTORE.md. Engine import and application replay remain open.
+011b3 adds genuine smallint/int2 support for a missing captured column type;
+see docs/SMALLINT.md. Broader types and schema/import semantics remain open.
 Capture must use an isolated environment and preserve
 original SQL, parameters and visibility controls. Captured gaps can change the
 SQL implementation queue; they cannot justify fabricated behavior. Visitor

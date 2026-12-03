@@ -43,6 +43,7 @@ impl PartialEq for Bound {
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
+    super::integer::validate_cast(expr.ty, target)?;
     super::oid::validate_cast(expr.ty, target)?;
     super::char_type::validate_cast(expr.ty, target)?;
     super::regproc::validate_cast(expr.ty, target)?;
@@ -89,13 +90,14 @@ pub fn common_type(
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (t, Type::Unknown) => t,
-            (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
-            (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
-                Type::Oid
+            (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => {
+                Type::Int8
             }
-            (Type::Regproc, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Regproc) => {
-                Type::Regproc
-            }
+            (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Type::Int4,
+            (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => Type::Oid,
+            (Type::Regproc, Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Int2 | Type::Int4 | Type::Int8, Type::Regproc) => Type::Regproc,
             (a, b) if a == b => a,
             (a, b) => {
                 return Err(SqlError::new(
@@ -128,7 +130,7 @@ pub fn pagination_with_aliases(
     aliases: &BTreeMap<String, String>,
 ) -> Result<Bound> {
     let bound = bind_with_aliases(expr, columns, aliases)?;
-    if ![Type::Int4, Type::Int8, Type::Unknown].contains(&bound.ty) {
+    if ![Type::Int2, Type::Int4, Type::Int8, Type::Unknown].contains(&bound.ty) {
         let name = if bound.ty == Type::Bool {
             "boolean"
         } else {
@@ -353,20 +355,27 @@ fn bind_depth(
                 let target = match (a.ty, b.ty) {
                     (
                         Type::Regproc,
-                        Type::Regproc | Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown,
+                        Type::Regproc
+                        | Type::Oid
+                        | Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Unknown,
                     )
-                    | (Type::Oid | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
-                        Type::Oid
-                    }
+                    | (
+                        Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
+                        Type::Regproc,
+                    ) => Type::Oid,
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
                     (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
                     (Type::Unknown, t) | (t, Type::Unknown) => t,
-                    (Type::Int4, Type::Int8) | (Type::Int8, Type::Int4) => Type::Int8,
-                    (Type::Oid, Type::Int4 | Type::Int8) | (Type::Int4 | Type::Int8, Type::Oid) => {
-                        Type::Oid
-                    }
+                    (Type::Int2 | Type::Int4, Type::Int8)
+                    | (Type::Int8, Type::Int2 | Type::Int4) => Type::Int8,
+                    (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Type::Int4,
+                    (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8)
+                    | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => Type::Oid,
                     (a, b) if a == b => a,
                     _ => {
                         return Err(SqlError::new(
