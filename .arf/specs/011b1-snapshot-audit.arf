@@ -1,0 +1,16 @@
+what = "Audit the captured logical snapshot before importing it"
+why = "The post-request dump differs from the seed counts and carries schema objects beyond the enabled plugin set."
+how = "Inventory default pg_dump text COPY blocks, preserve row-byte hashes, compare all tables with the seed manifest and record logical import dependencies."
+backup = "Reject unsupported COPY framing, retain all differences, and keep the application replay gate incomplete."
+
+[context]
+id = "011b1-snapshot-audit"
+status = "complete"
+evidence = ["docs/DISCOURSE-IMPORT.md", "scripts/discourse_capture/snapshot.py", "tests/test_discourse_snapshot.py", "evidence/milestones/011b1-snapshot-audit.json"]
+branch = "feat/discourse-snapshot-audit"
+depends_on = ["011a-discourse-capture"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/pg_dump/pg_dump.c", "src/bin/pg_dump/pg_backup_archiver.c", "src/backend/commands/copyfromparse.c"]
+acceptance = ["Account for all snapshot COPY tables and compare their counts with the seed manifest without silently accepting changes.", "Test generated PostgreSQL dumps, escaped data, quoted identifiers and malformed framing.", "Separate structural inventory from restore, value decoding and application compatibility."]
+validation = ["Run the audit on the saved capture and real PostgreSQL-generated test dumps; run unit/spec checks and lint."]

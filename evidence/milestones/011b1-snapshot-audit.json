@@ -1,0 +1,49 @@
+{
+  "comparison_to_seed": {
+    "extra_tables": [],
+    "missing_tables": [],
+    "row_count_changes": {
+      "stylesheet_cache": {
+        "before": 4,
+        "delta": 2,
+        "snapshot": 6
+      }
+    }
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "empty_tables": 343,
+  "expected_audit_exit_code": 1,
+  "manifest_sha256": "53e0a5b672dcdeb0ec212ff63eab688ed9636f5f7575f65fc62935cf87a86ff8",
+  "nonempty_tables": 58,
+  "objects_from_dump_annotations": {
+    "COMMENT": 11,
+    "CONSTRAINT": 379,
+    "DEFAULT": 366,
+    "EXTENSION": 4,
+    "FK CONSTRAINT": 32,
+    "FUNCTION": 8,
+    "INDEX": 904,
+    "SCHEMA": 1,
+    "SEQUENCE": 367,
+    "SEQUENCE OWNED BY": 367,
+    "SEQUENCE SET": 367,
+    "TABLE": 401,
+    "TABLE DATA": 401,
+    "TRIGGER": 5,
+    "TYPE": 2,
+    "VIEW": 1
+  },
+  "raw_inventory": "evidence/runs/20261202-discourse-capture/snapshot-inventory.json",
+  "raw_inventory_sha256": "d02b8eb6630b23bdebc28538e0697258ec20a3b05a1419773b39ab7d62a8cb03",
+  "reference_only": true,
+  "restoration_qualified": false,
+  "row_count": 6302,
+  "row_hash_scope": "SHA256 of ordered raw COPY data lines, excluding header and terminator; not order-independent.",
+  "schema_provenance": "Runtime plugins disabled; captured schema includes plugin and extension objects. Not a minimal core schema.",
+  "scope": "Structural snapshot inventory; no restore, SQL execution, value decoding or Squeal compatibility claim.",
+  "table_count": 401,
+  "tests": {
+    "real_postgresql_dump": true,
+    "snapshot_checks": 6
+  }
+}

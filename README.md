@@ -23,7 +23,9 @@ The unchanged ActiveRecord adapter now initializes through real
 prepared statements, commits, rolls back and recovers from failed transactions.
 See [adapter qualification](docs/ADAPTER-OPERATIONS.md) for its tested scope.
 The [reference Discourse capture](docs/DISCOURSE-CAPTURE.md) now passes 50 HTTP
-visibility checks against PostgreSQL. Next is logical import and query replay.
+visibility checks against PostgreSQL. The [snapshot audit](docs/DISCOURSE-IMPORT.md)
+accounts for all 401 tables and 6,302 rows, including the two captured cache
+inserts. Next is reference restore qualification, then logical import and replay.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

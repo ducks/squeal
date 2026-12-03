@@ -8,7 +8,9 @@ completes the bounded [adapter qualification](ADAPTER-OPERATIONS.md) gate with
 matching independent reference results. Immutable [type catalogs](TYPE-CATALOGS.md)
 describe actual supported input routines. The [011a reference capture](DISCOURSE-CAPTURE.md)
 now passes 50 anonymous HTTP checks against PostgreSQL, with 293 distinct SQL
-texts retained. Next is 011b logical import/replay. Discourse boot against Squeal
+texts retained. [011b1 snapshot audit](DISCOURSE-IMPORT.md) accounts for 401 tables
+and 6,302 rows; runtime plugins were disabled but plugin schema objects remain.
+Next is reference restore qualification within 011b logical import/replay. Discourse boot against Squeal
 and model introspection remain unqualified.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic
