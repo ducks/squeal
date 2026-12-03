@@ -134,9 +134,14 @@ capture container was stopped through dv after saving the evidence.
 ## Next gate
 
 011b must produce an explicit logical import/replay plan from this capture. The
-401-table core schema already exceeds Squeal's 128-table bound; revisit the
+401-table captured schema already exceeds Squeal's 128-table bound; revisit the
 resource budget with evidence instead of silently dropping empty tables. Rank
 missing catalog operations, data types and SQL from the original queries, then
 implement bounded generic slices with independent reference tests. Preserve the
 stylesheet writes. Actual Discourse boot, browsing and restart against Squeal
 remain unqualified.
+
+Follow-up: [snapshot audit and import plan](DISCOURSE-IMPORT.md). Plugins were
+disabled at runtime, but plugin schema objects remain in this dump. This is not
+a measured minimum core schema. The audit confirms 6,302 post-request rows and
+the two additional stylesheet-cache rows relative to the seed manifest.

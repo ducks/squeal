@@ -5,7 +5,7 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "011b-discourse-replay"
-status = "planned"
+status = "in_progress"
 depends_on = ["011a-discourse-capture"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
