@@ -5,7 +5,8 @@ backup = "Keep the gate incomplete and preserve failures; never substitute ignor
 
 [context]
 id = "011a-discourse-capture"
-status = "planned"
+status = "complete"
+evidence = ["docs/DISCOURSE-CAPTURE.md", "evidence/milestones/011a-discourse-capture.json", "scripts/discourse_capture/seed.rb", "scripts/discourse_capture/observe.rb", "scripts/discourse_capture/requests.py", "scripts/discourse_capture/summarize.py"]
 depends_on = ["007a-ruby-client-baseline"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"

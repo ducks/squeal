@@ -22,8 +22,9 @@ The unchanged ActiveRecord adapter now initializes through real
 [type catalog relations](docs/TYPE-CATALOGS.md), reads typed table rows, reuses
 prepared statements, commits, rolls back and recovers from failed transactions.
 See [adapter qualification](docs/ADAPTER-OPERATIONS.md) for its tested scope.
-Next is an isolated reference Discourse workload capture. Discourse boot against
-Squeal and model introspection are not qualified yet.
+The [reference Discourse capture](docs/DISCOURSE-CAPTURE.md) now passes 50 HTTP
+visibility checks against PostgreSQL. Next is logical import and query replay.
+Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).
 The [OID type](docs/OID.md) now provides unsigned catalog identifiers with

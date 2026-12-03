@@ -1,3 +1,7 @@
+Current evidence: [011a reference capture](DISCOURSE-CAPTURE.md) completed on
+2026-12-02. The static observations below are historical; actual Squeal application
+replay remains unqualified.
+
 # Read-only Discourse workload audit
 
 Follow-up audit 2026-12-02: 007i adapter qualification now passes. No actual

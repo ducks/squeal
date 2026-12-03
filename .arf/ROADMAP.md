@@ -36,7 +36,8 @@ requires it, preserving real behavior and independent validation.
 8. 011b: logical import, captured-query replay, then actual read-only Discourse
    requests and recovery checks.
 
-011a, capturing a synthetic reference Discourse workload, is the next gate.
+011a is captured: 50 reference HTTP checks passed, with 293 distinct SQL texts.
+See docs/DISCOURSE-CAPTURE.md. Next is 011b logical import and query replay.
 Capture must use an isolated environment and preserve
 original SQL, parameters and visibility controls. Captured gaps can change the
 SQL implementation queue; they cannot justify fabricated behavior. Visitor

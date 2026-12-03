@@ -6,9 +6,10 @@ The unchanged ActiveRecord adapter now passes type discovery, typed table reads,
 prepared reuse, commit, rollback and failed-transaction recovery. Slice 007i3
 completes the bounded [adapter qualification](ADAPTER-OPERATIONS.md) gate with
 matching independent reference results. Immutable [type catalogs](TYPE-CATALOGS.md)
-describe actual supported input routines. Next is 011a: an isolated reference
-Discourse boot/request capture. Discourse boot against Squeal and model
-introspection are not qualified by these adapter-level operations.
+describe actual supported input routines. The [011a reference capture](DISCOURSE-CAPTURE.md)
+now passes 50 anonymous HTTP checks against PostgreSQL, with 293 distinct SQL
+texts retained. Next is 011b logical import/replay. Discourse boot against Squeal
+and model introspection remain unqualified.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic
 [IN expressions](IN-EXPRESSIONS.md), LEFT JOIN, catalog scalar types and genuine
