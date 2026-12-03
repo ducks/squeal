@@ -242,7 +242,7 @@ async fn description(
         data.extend_from_slice(&0_i16.to_be_bytes());
         data.extend_from_slice(&column.ty.oid().to_be_bytes());
         data.extend_from_slice(&column.ty.size().to_be_bytes());
-        data.extend_from_slice(&(-1_i32).to_be_bytes());
+        data.extend_from_slice(&column.ty.typmod().to_be_bytes());
         data.extend_from_slice(&format.to_be_bytes());
     }
     send(stream, b'T', &data).await

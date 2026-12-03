@@ -31,6 +31,7 @@ mod settings_state;
 mod tests;
 mod transaction;
 mod types;
+mod varchar;
 #[cfg(test)]
 mod write_prepare_tests;
 

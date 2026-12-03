@@ -1,8 +1,8 @@
 # Callable type input functions
 
 Slice 007i2h implements the actual input routines needed by type catalog metadata.
-Calls use the same parsers as casts and text protocol input. Each takes one
-cstring argument, returns NULL for NULL, and has its pinned PostgreSQL identity
+Calls use the same parsers as casts and text protocol input. Except for varcharin,
+each takes one cstring argument. All return NULL for NULL and have their pinned PostgreSQL identity
 in the executable function inventory.
 
 | Function | OID | Result |
@@ -17,6 +17,10 @@ in the executable function inventory.
 | int8in | 460 | int8 |
 | oidin | 1798 | oid |
 | cstring_in | 2292 | cstring |
+| varcharin | 1046 | varchar |
+
+`varcharin(cstring, oid, int4)` takes raw typmod as its third argument and applies
+assignment length rules. See [varchar](VARCHAR.md) for typmods and explicit casts.
 
 For example, `boolin('yes')`, `int4in('0xff')` and `regprocin('boolin')`
 execute real input routines. Their names now resolve as regproc values too.

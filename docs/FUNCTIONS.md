@@ -12,7 +12,7 @@ server. Each registered function has an executable implementation:
 | 6210 | pg_input_is_valid(text, text) | Scalar, for supported types |
 | 6211 | pg_input_error_info(text, text) | Table source, for supported types |
 
-Follow-up slices add [regproc](REGPROC.md) and ten callable
+Follow-up slices add [regproc](REGPROC.md) and eleven callable
 [type input functions](TYPE-INPUT.md) to this inventory. SQL-visible pg_proc is
 still absent. Ordinary unsupported functions remain errors. COALESCE, NULLIF,
 CASE, GREATEST and LEAST are expression syntax, not function inventory entries.

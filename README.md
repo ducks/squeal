@@ -29,6 +29,8 @@ inserts. The [reference restore](docs/DISCOURSE-RESTORE.md) now matches the full
 dump and live table counts. Next is implementing the measured import gaps.
 The first engine slice adds [smallint](docs/SMALLINT.md): stored signed 16-bit
 values, casts, type discovery and text/binary protocol support.
+[Varchar](docs/VARCHAR.md) adds bounded Unicode character lengths, assignment
+checks, explicit truncating casts and length metadata for another captured type.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

@@ -226,14 +226,16 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
                 }
             }
         }
-        Kind::Cast(e) | Kind::Input(_, e) | Kind::UnaryPlus(e) | Kind::Not(e) | Kind::Is(e, ..) => {
-            finish(e)?
-        }
+        Kind::Cast(e, _)
+        | Kind::Input(_, e)
+        | Kind::UnaryPlus(e)
+        | Kind::Not(e)
+        | Kind::Is(e, ..) => finish(e)?,
         Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
             finish(a)?;
             finish(b)?;
         }
-        Kind::Coalesce(args) | Kind::MinMax(_, args) => {
+        Kind::Coalesce(args) | Kind::MinMax(_, args) | Kind::VarcharInput(args) => {
             for e in args {
                 finish(e)?;
             }

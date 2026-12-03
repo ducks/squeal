@@ -157,7 +157,12 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22003", "OID out of range"));
                 }
             }
-            (Type::Text | Type::Name | Type::Cstring, Value::Text(text)) => {
+            (Type::Text | Type::Varchar(_) | Type::Name | Type::Cstring, Value::Text(text)) => {
+                if let Type::Varchar(length) = ty {
+                    if !super::varchar::valid(text, *length) {
+                        return Err(SqlError::new("22001", "invalid varchar parameter"));
+                    }
+                }
                 if *ty == Type::Name && text.len() >= 64 {
                     return Err(SqlError::new("42622", "identifier too long"));
                 }

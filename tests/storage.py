@@ -168,6 +168,18 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, 'SELECT label FROM catalog_names ORDER BY label'),
                          'CaseSensitive\n' + 'é' * 31 + '\n\n')
 
+    def test_varchar_lengths_and_unicode_survive_restart(self):
+        root = self.copy('varchar-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE labels (n int, label varchar(2), unrestricted varchar)')
+        self.ok(server, "INSERT INTO labels VALUES (1, 'é東京'::varchar(2), 'long value'), (2, 'a  ', NULL)")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM labels ORDER BY n'), '1|é東|long value\n2|a |\n')
+        result = restored.query("INSERT INTO labels VALUES (3, 'bad', 'rejected')")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('value too long for type character varying(2)', result.stderr)
+
     def test_regproc_identities_survive_restart(self):
         root = self.copy('regproc-values')
         server = self.start(root)
