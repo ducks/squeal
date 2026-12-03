@@ -2,6 +2,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -11,6 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('snapshot', ROOT / 'scripts/discourse_capture/snapshot.py')
 snapshot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(snapshot)
+sys.path.insert(0, str(ROOT / 'scripts/discourse_capture'))
+try:
+    import qualify_restore
+finally:
+    sys.path.pop(0)
 
 
 class SnapshotTest(unittest.TestCase):
@@ -103,9 +109,50 @@ INSERT INTO "odd.table" VALUES ('café', NULL), (E'a\\tb', E'line\\nnext'),
                     self.assertEqual(report['row_count'], 3)
                     self.assertEqual(report['tables'][1]['columns'], ['a,b', 'a"b'])
                     self.assertEqual(report['objects_from_dump_annotations']['TABLE'], 2)
+                    subprocess.run([str(binary / 'createdb'), '-T', 'template0', 'restored'],
+                                   env=env, check=True, capture_output=True)
+                    restored_env = dict(env, PGDATABASE='restored')
+                    subprocess.run([str(binary / 'psql'), '-X', '-v', 'ON_ERROR_STOP=1', '-1', '-f', str(dump)],
+                                   env=restored_env, check=True, capture_output=True)
+                    redump = Path(tmp) / 'restored.sql'
+                    subprocess.run([str(binary / 'pg_dump'), '--no-owner', '--no-acl', '-f', str(redump)],
+                                   env=restored_env, check=True, capture_output=True)
+                    self.assertTrue(qualify_restore.qualify(dump, redump)['passed'])
                 finally:
                     server.terminate()
                     server.wait(timeout=10)
+
+    def test_restore_comparison_only_removes_random_restrict_tokens(self):
+        a = b'\\restrict ABC123\nCREATE TABLE t (a integer);\n\\unrestrict ABC123\n'
+        b = a.replace(b'ABC123', b'XYZ456')
+        self.assertEqual(qualify_restore.canonical_dump(a), qualify_restore.canonical_dump(b))
+        self.assertNotEqual(qualify_restore.canonical_dump(a),
+                            qualify_restore.canonical_dump(b.replace(b'integer', b'bigint')))
+        for invalid in (b'', a.replace(b'\\unrestrict ABC123', b'\\unrestrict wrong'), a + a):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                qualify_restore.canonical_dump(invalid)
+
+    def test_restore_comparison_detects_data_and_sequence_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, restored = Path(tmp) / 'source.sql', Path(tmp) / 'restored.sql'
+            sql = "\\restrict ABC\nCOPY public.t (a) FROM stdin;\n1\n\\.\nSELECT pg_catalog.setval('public.seq', 7, true);\n\\unrestrict ABC\n"
+            source.write_text(sql)
+            for changed in (sql.replace('\n1\n', '\n2\n'), sql.replace(', 7,', ', 8,')):
+                restored.write_text(changed)
+                self.assertFalse(qualify_restore.qualify(source, restored)['passed'])
+
+    def test_restore_live_counts_cannot_omit_or_duplicate_tables(self):
+        report = {'source_inventory': {'tables': [{'schema': 'public', 'table': 't', 'rows': 2}]}}
+        manifest = {'server_version': 180007, 'reference_only': True,
+                    'tables': [{'schema': 'public', 'name': 't', 'rows': 2}]}
+        self.assertTrue(qualify_restore.check_manifest(report, manifest))
+        manifest['tables'][0]['rows'] = 1
+        self.assertFalse(qualify_restore.check_manifest(report, manifest))
+        manifest['tables'] *= 2
+        with self.assertRaises(ValueError):
+            qualify_restore.check_manifest(report, manifest)
+        manifest['tables'] = []
+        self.assertFalse(qualify_restore.check_manifest(report, manifest))
 
 
 if __name__ == '__main__':

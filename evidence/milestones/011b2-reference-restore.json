@@ -1,0 +1,77 @@
+{
+  "artifact_sha256": {
+    "extensions.txt": "ce09021dafe9268ddc4b14f1f8a0b1daaa78048213fa10e7e177e0dfcfee0241",
+    "manifest.json": "91c392dbf1e1f71f316deca1204f2632e1b0779409974f2fb0f8db4d5e7e18b5",
+    "qualification-with-counts.json": "8d91d5b8e29b78182fb6092fe05f269969c9dab6266706b3857a4be520991672",
+    "qualification.json": "9eebabc093be3b8ee4de52b3462470109f25a19d87ef672600126c68ddb72804",
+    "restore.log": "97c9978cb5d4092a8097933593d652006e46db0deee5a19c93029b40b2afe671",
+    "restored.sql": "c1ea5bbb82834c412f1e44e1fdaebfa1af3a5e4193632498e971b40fc4d8e5ca"
+  },
+  "baseline": "unchanged post-request snapshot",
+  "column_type_counts": {
+    "pg_catalog._inet": 1,
+    "pg_catalog._int4": 13,
+    "pg_catalog._int8": 8,
+    "pg_catalog._text": 1,
+    "pg_catalog._varchar": 17,
+    "pg_catalog.bool": 260,
+    "pg_catalog.bytea": 1,
+    "pg_catalog.date": 28,
+    "pg_catalog.float8": 33,
+    "pg_catalog.inet": 15,
+    "pg_catalog.int2": 29,
+    "pg_catalog.int4": 1039,
+    "pg_catalog.int4range": 1,
+    "pg_catalog.int8": 585,
+    "pg_catalog.json": 10,
+    "pg_catalog.jsonb": 63,
+    "pg_catalog.numeric": 6,
+    "pg_catalog.text": 136,
+    "pg_catalog.timestamp": 817,
+    "pg_catalog.tsvector": 6,
+    "pg_catalog.uuid": 4,
+    "pg_catalog.varchar": 638,
+    "public.ai_moderation_setting_type": 1,
+    "public.halfvec": 3,
+    "public.hotlinked_media_status": 1
+  },
+  "columns": 3716,
+  "database": "squeal_capture_restore_20261203",
+  "extensions": [
+    {
+      "extname": "hstore",
+      "extversion": "1.8"
+    },
+    {
+      "extname": "pg_trgm",
+      "extversion": "1.6"
+    },
+    {
+      "extname": "plpgsql",
+      "extversion": "1.0"
+    },
+    {
+      "extname": "unaccent",
+      "extversion": "1.1"
+    },
+    {
+      "extname": "vector",
+      "extversion": "0.8.7"
+    }
+  ],
+  "live_table_counts_match": true,
+  "manifest_sha256": "91c392dbf1e1f71f316deca1204f2632e1b0779409974f2fb0f8db4d5e7e18b5",
+  "normalization": "Remove exactly one matching randomized pg_dump restrict/unrestrict pair per file. No SQL, row, sequence or schema normalization.",
+  "passed": true,
+  "postgres_version": 180007,
+  "raw_artifacts": "evidence/runs/20261203-discourse-restore",
+  "reference_only": true,
+  "restored_canonical_sha256": "e2c8f9547dd5f1a99744db213a06607b09318b7979b0b6fcf452de3ccd111275",
+  "restored_sha256": "c1ea5bbb82834c412f1e44e1fdaebfa1af3a5e4193632498e971b40fc4d8e5ca",
+  "rows": 6302,
+  "scope": "Strict logical pg_dump round trip, not physical storage identity, Squeal import or application replay.",
+  "source_canonical_sha256": "e2c8f9547dd5f1a99744db213a06607b09318b7979b0b6fcf452de3ccd111275",
+  "source_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "squeal_import_qualified": false,
+  "tables": 401
+}

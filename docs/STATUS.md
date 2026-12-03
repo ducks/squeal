@@ -10,7 +10,9 @@ describe actual supported input routines. The [011a reference capture](DISCOURSE
 now passes 50 anonymous HTTP checks against PostgreSQL, with 293 distinct SQL
 texts retained. [011b1 snapshot audit](DISCOURSE-IMPORT.md) accounts for 401 tables
 and 6,302 rows; runtime plugins were disabled but plugin schema objects remain.
-Next is reference restore qualification within 011b logical import/replay. Discourse boot against Squeal
+[011b2 reference restore](DISCOURSE-RESTORE.md) matches the entire logical dump
+and all live table counts, with a 3,716-column type manifest. Next are bounded
+engine import slices. Discourse boot against Squeal
 and model introspection remain unqualified.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic

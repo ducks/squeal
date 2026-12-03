@@ -106,5 +106,6 @@ not a newly inspected image schema file.
    behavior separate from the existing HTTP checks. Squeal's unchanged upstream
    score remains 2/235 until whole upstream tests actually pass.
 
-The immediate next executable gate is reference restore qualification. It will
-produce a trustworthy column/type manifest for the first engine import slice.
+Follow-up: [011b2 reference restore](DISCOURSE-RESTORE.md) is qualified, with a
+strict dump round trip, all 401 live row counts matching and a 3,716-column
+manifest. Next is the first bounded engine import slice based on that manifest.
