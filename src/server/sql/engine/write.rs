@@ -87,7 +87,7 @@ fn prepare_bound(
             let target = table.columns[*index].ty;
             if bound.ty != target
                 && bound.ty != Type::Unknown
-                && !matches!(target, Type::Text | Type::Name)
+                && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
                 && !matches!((bound.ty, target), (Type::Text, Type::Char))
                 && !matches!(
                     (bound.ty, target),

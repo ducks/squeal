@@ -1,0 +1,33 @@
+{
+  "actual_activerecord_bounded_strings": true,
+  "artifact_sha256": {
+    "adapter.log": "9479ad0f589ab80504b4d64f21b71fbc0b00348f86d06c49ebeb56a24a9aa6a1",
+    "checks.log": "9d9cc99d28e5daaa802094714f68deb84fbf1cbb10725075bafa7bbe2ae1c3bc",
+    "differential.log": "0e8e719fda5126f5bf441e2dfaca2344b1e0d3695971ef65499d9599728be8f8",
+    "wire-storage.log": "ccb90cce638e8d15a7c0ce63f699ee82bad6870d6e8f156a7d5412b3300fc9d3"
+  },
+  "artifacts": "evidence/runs/20261203-varchar",
+  "discourse_import_qualified": false,
+  "extended_wire_tests": 23,
+  "limitations": [
+    "Oversized assignment parameter errors at PostgreSQL Bind versus Squeal Execute.",
+    "Custom-plan constant folding can refine PostgreSQL portal typmod while Squeal retains statement typmod.",
+    "Schema-qualified type names, arrays, fixed SQL CHAR and non-C collation remain unsupported."
+  ],
+  "named_wire_tests": 18,
+  "new_scripts": 2,
+  "new_varchar_protocol_cases": 74,
+  "new_varchar_sql_statements": 60,
+  "postgresql": "18.7",
+  "python_tests": 15,
+  "rust_tests": 102,
+  "scope": "varchar and bounded character varying values, Unicode length semantics, input routines, typmods, wire and durable storage",
+  "simple_wire_tests": 14,
+  "sql_differential_statements": 868,
+  "squeal_qualified": true,
+  "squeal_sha256": "e195aeaf6cd4671c9f43ce2f990ff55b52bbcc2ec4c2dbd98de96ca572b6ec21",
+  "storage_tests": 24,
+  "transaction_tests": 7,
+  "unscored_planner_gap_guards": 2,
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

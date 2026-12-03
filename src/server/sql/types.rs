@@ -40,6 +40,7 @@ pub enum Type {
     Oid,
     Regproc,
     Text,
+    Varchar(Option<u32>),
     Name,
     Char,
     Cstring,
@@ -53,6 +54,7 @@ impl Type {
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
             "text" => Ok(Self::Text),
+            "varchar" => Ok(Self::Varchar(None)),
             "name" => Ok(Self::Name),
             "\"char\"" => Ok(Self::Char),
             "char" => Err(SqlError::new("0A000", "SQL CHAR is not supported")),
@@ -76,6 +78,7 @@ impl Type {
             Self::Name => "name",
             Self::Char => "char",
             Self::Cstring => "cstring",
+            Self::Varchar(_) => "varchar",
             Self::Text | Self::Unknown => "text",
         }
     }
@@ -88,6 +91,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Text => "text",
+            Self::Varchar(_) => "character varying",
             Self::Char => "\"char\"",
             Self::Name => "name",
             Self::Unknown => "unknown",
@@ -105,6 +109,7 @@ impl Type {
             Self::Name => 19,
             Self::Char => 18,
             Self::Cstring => 2275,
+            Self::Varchar(_) => 1043,
             Self::Text | Self::Unknown => 25,
         }
     }
@@ -117,6 +122,24 @@ impl Type {
             Self::Name => 64,
             Self::Cstring => -2,
             _ => -1,
+        }
+    }
+    pub fn typmod(self) -> i32 {
+        match self {
+            Self::Varchar(Some(length)) => length as i32 + 4,
+            _ => -1,
+        }
+    }
+    pub fn base_type(self) -> Self {
+        match self {
+            Self::Varchar(_) => Self::Varchar(None),
+            _ => self,
+        }
+    }
+    pub fn string_cast_type(self) -> Self {
+        match self {
+            Self::Varchar(_) => Self::Text,
+            _ => self,
         }
     }
 }
@@ -178,6 +201,19 @@ pub fn boolean(input: &str) -> Result<bool> {
 }
 
 pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
+    cast_mode(value, source, target, false)
+}
+
+pub fn cast_mode(value: Value, source: Type, target: Type, explicit: bool) -> Result<Value> {
+    if let Type::Varchar(length) = target {
+        let value = cast(value, source.string_cast_type(), Type::Text)?;
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(text) => Ok(Value::Text(super::varchar::input(text, length, explicit)?)),
+            _ => Err(SqlError::new("XX000", "invalid varchar conversion")),
+        };
+    }
+    let source = source.string_cast_type();
     super::integer::validate_cast(source, target)?;
     super::cstring::validate_cast(source, target)?;
     super::oid::validate_cast(source, target)?;

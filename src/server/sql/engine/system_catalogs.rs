@@ -62,6 +62,7 @@ fn type_catalog() -> Table {
                     | Type::Oid
                     | Type::Regproc
                     | Type::Text => b'b',
+                    Type::Varchar(_) => b'b',
                     Type::Unknown => unreachable!("unknown has no registered input function"),
                 };
                 vec![
@@ -91,7 +92,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 10);
+        assert_eq!(types.rows.len(), 11);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -111,7 +112,7 @@ mod tests {
         }
         assert_eq!(
             seen,
-            [16, 18, 19, 20, 21, 23, 24, 25, 26, 2275]
+            [16, 18, 19, 20, 21, 23, 24, 25, 26, 1043, 2275]
                 .into_iter()
                 .collect()
         );

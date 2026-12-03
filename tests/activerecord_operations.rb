@@ -61,6 +61,12 @@ begin
     end
 
     report[:phase] = 'typed_reads'
+    connection.execute('CREATE TABLE adapter_bounded_strings (n smallint, label varchar(3))')
+    connection.execute("INSERT INTO adapter_bounded_strings VALUES (-32768, 'é東京'), (32767, 'abcdef'::varchar(3)), (NULL, NULL)")
+    report[:outcomes][:bounded_strings] = read_rows(connection,
+      'SELECT n, label FROM adapter_bounded_strings ORDER BY n',
+      [[-32768, 'é東京'], [32767, 'abc'], [nil, nil]])
+    connection.execute('DROP TABLE adapter_bounded_strings')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

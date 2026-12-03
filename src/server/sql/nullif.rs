@@ -10,7 +10,7 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
     if left.ty == Type::Cstring || right.ty == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
-    let (left_type, right_type) = match (left.ty, right.ty) {
+    let (left_type, right_type) = match (left.ty.string_cast_type(), right.ty.string_cast_type()) {
         (
             Type::Regproc,
             Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
@@ -24,7 +24,9 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
         (Type::Int2 | Type::Int4 | Type::Int8, Type::Int2 | Type::Int4 | Type::Int8) => {
             (left.ty, right.ty)
         }
-        (Type::Name, Type::Text) | (Type::Text, Type::Name) => (left.ty, right.ty),
+        (Type::Name, Type::Text) | (Type::Text, Type::Name) => {
+            (left.ty.string_cast_type(), right.ty.string_cast_type())
+        }
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => (Type::Text, Type::Text),
         (Type::Char, Type::Name) => (Type::Text, Type::Name),
         (Type::Name, Type::Char) => (Type::Name, Type::Text),

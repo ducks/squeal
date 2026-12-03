@@ -21,13 +21,14 @@ pub enum Kind {
     Parameter(usize),
     Literal(Value),
     Column(usize),
-    Cast(Box<Bound>),
+    Cast(Box<Bound>, bool),
     UnaryPlus(Box<Bound>),
     Not(Box<Bound>),
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
+    VarcharInput(Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -43,22 +44,30 @@ impl PartialEq for Bound {
 }
 
 pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
+    coerce_mode(expr, target, false)
+}
+
+pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
     super::integer::validate_cast(expr.ty, target)?;
-    super::oid::validate_cast(expr.ty, target)?;
-    super::char_type::validate_cast(expr.ty, target)?;
-    super::regproc::validate_cast(expr.ty, target)?;
-    super::cstring::validate_cast(expr.ty, target)?;
+    super::oid::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
+    super::char_type::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
+    super::regproc::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
+    super::cstring::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
     if expr.ty == target {
         return Ok(expr);
     }
     if expr.ty == Type::Unknown {
         if let Kind::InferredParameter(parameter) = &expr.kind {
-            parameter.coerce(target)?;
-            return Ok(Bound { ty: target, ..expr });
+            parameter.coerce(target.base_type())?;
+            let expr = Bound {
+                ty: target.base_type(),
+                ..expr
+            };
+            return coerce_mode(expr, target, explicit);
         }
         if let Kind::Literal(value) = &expr.kind {
             return Ok(Bound {
-                kind: Kind::Literal(cast(value.clone(), expr.ty, target)?),
+                kind: Kind::Literal(cast_mode(value.clone(), expr.ty, target, explicit)?),
                 ty: target,
                 label: expr.label,
             });
@@ -67,7 +76,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
     Ok(Bound {
         label: expr.label.clone(),
         ty: target,
-        kind: Kind::Cast(Box::new(expr)),
+        kind: Kind::Cast(Box::new(expr), explicit),
     })
 }
 
@@ -88,6 +97,10 @@ pub fn common_type(
         target = match (target, bound.ty) {
             (Type::Unknown, t) => t,
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
+            (Type::Name, Type::Varchar(_)) | (Type::Varchar(_), Type::Name) => Type::Name,
+            (Type::Varchar(_), Type::Text | Type::Varchar(_)) | (Type::Text, Type::Varchar(_)) => {
+                target
+            }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (t, Type::Unknown) => t,
             (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => {
@@ -114,6 +127,9 @@ pub fn common_type(
     }
     if target == Type::Unknown {
         target = Type::Text;
+    }
+    if matches!(target, Type::Varchar(_)) && args.iter().any(|arg| arg.ty != target) {
+        target = target.base_type();
     }
     let coerced = args
         .into_iter()
@@ -309,7 +325,7 @@ fn bind_depth(
             } else {
                 target.name().into()
             };
-            let mut result = coerce(input, *target).map_err(|error| {
+            let mut result = coerce_mode(input, *target, true).map_err(|error| {
                 if original_unknown {
                     error.at(inner.position)
                 } else {
@@ -352,7 +368,7 @@ fn bind_depth(
                         "operator does not exist for cstring",
                     ));
                 }
-                let target = match (a.ty, b.ty) {
+                let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
                     (
                         Type::Regproc,
                         Type::Regproc
@@ -452,6 +468,36 @@ fn bind_depth(
         }
         ExprKind::Call(name, args) => {
             use super::functions::{Function, named};
+            if named(name) == Some(Function::VarcharIn) {
+                if args.len() != 3 {
+                    return Err(SqlError::new(
+                        "42883",
+                        "varcharin requires cstring, oid, integer",
+                    ));
+                }
+                let targets = [Type::Cstring, Type::Oid, Type::Int4];
+                let mut values = Vec::new();
+                for (arg, target) in args.iter().zip(targets) {
+                    let bound = child(arg)?;
+                    if bound.ty != Type::Unknown
+                        && bound.ty != target
+                        && !(target == Type::Oid
+                            && matches!(bound.ty, Type::Int2 | Type::Int4 | Type::Int8))
+                        && !(target == Type::Int4 && bound.ty == Type::Int2)
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            "varcharin requires cstring, oid, integer",
+                        ));
+                    }
+                    values.push(coerce(bound, target)?);
+                }
+                return Ok(Bound {
+                    kind: Kind::VarcharInput(values),
+                    ty: Type::Varchar(None),
+                    label: name.clone(),
+                });
+            }
             if let Some(target) = named(name).and_then(Function::input_type) {
                 if args.len() != 1 {
                     return Err(SqlError::new(
@@ -492,8 +538,10 @@ fn bind_depth(
                     Box::new(boolean_expr(b)?),
                 ),
                 Some(Function::InputIsValid) => {
-                    if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&a.ty)
-                        || ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&b.ty)
+                    if ![Type::Text, Type::Name, Type::Char, Type::Unknown]
+                        .contains(&a.ty.string_cast_type())
+                        || ![Type::Text, Type::Name, Type::Char, Type::Unknown]
+                            .contains(&b.ty.string_cast_type())
                     {
                         return Err(SqlError::new(
                             "42883",
@@ -536,10 +584,11 @@ pub fn evaluate_with_parameters(
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,
         Kind::Column(index) => row[*index].clone(),
-        Kind::Cast(inner) => cast(
+        Kind::Cast(inner, explicit) => cast_mode(
             evaluate_with_parameters(inner, row, parameters)?,
             inner.ty,
             expr.ty,
+            *explicit,
         )?,
         Kind::UnaryPlus(inner) => evaluate_with_parameters(inner, row, parameters)?,
         Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row, parameters)?,
@@ -609,12 +658,36 @@ pub fn evaluate_with_parameters(
             // These are actual type input calls, not SQL casts from cstring.
             cast(value, Type::Unknown, *target)?
         }
+        Kind::VarcharInput(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate_with_parameters(arg, row, parameters))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
+                values.as_slice()
+            {
+                Value::Text(super::varchar::input(
+                    text.clone(),
+                    (*typmod >= 4).then_some((*typmod - 4) as u32),
+                    false,
+                )?)
+            } else {
+                return Err(SqlError::new("XX000", "invalid varchar input arguments"));
+            }
+        }
         Kind::Valid(input, datatype) => match (
             evaluate_with_parameters(input, row, parameters)?,
             evaluate_with_parameters(datatype, row, parameters)?,
         ) {
             (Value::Text(input), Value::Text(datatype)) => Value::Bool(
-                cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).is_ok(),
+                cast(
+                    Value::Text(input),
+                    Type::Unknown,
+                    super::parser::parse_type_name(&datatype)?,
+                )
+                .is_ok(),
             ),
             _ => Value::Null,
         },

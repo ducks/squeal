@@ -229,19 +229,66 @@ impl Parser {
         }
     }
     fn datatype(&mut self) -> Result<Type> {
+        let type_position = self
+            .tokens
+            .get(self.cursor)
+            .map_or(1, |token| token.position);
         if matches!(self.tokens.get(self.cursor).map(|t| &t.kind),
             Some(TokenKind::Quoted(name)) if name == "char")
         {
             self.cursor += 1;
             return Ok(Type::Char);
         }
-        if self.is("char") {
-            return Err(SqlError::new(
-                "0A000",
-                "SQL CHAR is not supported; internal byte type requires quoted \"char\"",
-            ));
+        let name = self.identifier()?;
+        let name = if name == "character" || name == "char" {
+            if !self.eat("varying") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "SQL CHAR is not supported; internal byte type requires quoted \"char\"",
+                ));
+            }
+            "varchar".to_owned()
+        } else {
+            name
+        };
+        let ty = Type::named(&name)?;
+        if matches!(ty, Type::Varchar(_)) && self.eat("(") {
+            if self.is("-") {
+                return Err(SqlError::new("42601", "syntax error at or near \"-\"")
+                    .at(self.tokens[self.cursor].position));
+            }
+            let token = self
+                .tokens
+                .get(self.cursor)
+                .cloned()
+                .ok_or_else(|| self.fail("expected type modifier"))?;
+            let TokenKind::Number(value) = token.kind else {
+                return Err(self.fail("expected type modifier"));
+            };
+            self.cursor += 1;
+            self.expect(")")?;
+            let length: u32 = value.parse().map_err(|_| {
+                SqlError::new("22023", "invalid character varying length").at(token.position)
+            })?;
+            if length == 0 {
+                return Err(
+                    SqlError::new("22023", "length for type varchar must be at least 1")
+                        .at(type_position),
+                );
+            }
+            if length > super::varchar::MAX_LENGTH {
+                return Err(SqlError::new(
+                    "22023",
+                    format!(
+                        "length for type varchar cannot exceed {}",
+                        super::varchar::MAX_LENGTH
+                    ),
+                )
+                .at(type_position));
+            }
+            return Ok(Type::Varchar(Some(length)));
         }
-        Type::named(&self.identifier()?)
+        Ok(ty)
     }
     fn expr(&mut self, minimum: u8) -> Result<Expr> {
         self.depth += 1;
@@ -344,6 +391,21 @@ impl Parser {
                     ExprKind::MinMax(s == "greatest", args)
                 }
             }
+            TokenKind::Word(s)
+                if ((s == "character" || s == "char") && self.is("varying"))
+                    || (s == "varchar" && self.is("(")) =>
+            {
+                self.cursor -= 1;
+                let ty = self.datatype()?;
+                if !matches!(
+                    self.tokens.get(self.cursor).map(|token| &token.kind),
+                    Some(TokenKind::String(_))
+                ) {
+                    return Err(self.fail("expected string literal after type declaration"));
+                }
+                let value = self.expr(7)?;
+                ExprKind::Cast(Box::new(value), ty)
+            }
             TokenKind::Word(s) => {
                 if self.eat("(") {
                     ExprKind::Call(s, self.arguments()?)
@@ -353,7 +415,7 @@ impl Parser {
                 ) && s != "char"
                     && Type::named(&s).is_ok()
                 {
-                    let value = self.expr(6)?;
+                    let value = self.expr(7)?;
                     ExprKind::Cast(Box::new(value), Type::named(&s)?)
                 } else if self.eat(".") {
                     ExprKind::Column(Some(s), self.identifier()?)
@@ -747,6 +809,19 @@ impl Parser {
         self.cursor += 1;
         Ok(value)
     }
+}
+
+pub fn parse_type_name(name: &str) -> Result<Type> {
+    let mut parser = Parser {
+        tokens: tokenize(name)?,
+        cursor: 0,
+        depth: 0,
+    };
+    let ty = parser.datatype()?;
+    if parser.cursor != parser.tokens.len() {
+        return Err(SqlError::new("42601", "invalid type name"));
+    }
+    Ok(ty)
 }
 
 pub fn parse(sql: &str) -> Result<Statement> {

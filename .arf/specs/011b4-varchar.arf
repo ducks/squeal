@@ -1,0 +1,16 @@
+what = "Implement variable-length character columns with PostgreSQL length semantics"
+why = "The captured schema has 638 varchar columns, including bounded character declarations."
+how = "Represent varchar type identity and character limits, distinguish assignment from explicit truncating casts, and preserve typmods through storage and wire metadata."
+backup = "Reject unsupported declarations and preserve known planner differences rather than flattening varchar into text."
+
+[context]
+id = "011b4-varchar"
+status = "complete"
+evidence = ["docs/VARCHAR.md", "src/server/sql/varchar.rs", "tests/varchar_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b4-varchar.json"]
+branch = "feat/varchar"
+depends_on = ["011b3-smallint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varchar.c", "src/backend/nodes/nodeFuncs.c", "src/backend/parser/parse_coerce.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Unbounded and bounded varchar columns use Unicode character counts, correct overflow errors and explicit cast truncation.", "Input functions, inference, mixed string expressions and text/binary protocol metadata match reference behavior within the documented planner scope.", "Committed lengths and values survive crashes, and invalid stored bounds or oversized values are rejected."]
+validation = ["Compare real PostgreSQL SQL, wire and transaction cases; run unit, protocol, storage, adapter and lint checks."]

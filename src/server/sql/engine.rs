@@ -173,6 +173,7 @@ impl Catalog {
                     || column.name.contains('\0')
                     || !names.insert(&column.name)
                     || matches!(column.ty, Type::Unknown | Type::Cstring)
+                    || matches!(column.ty, Type::Varchar(Some(n)) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || column.qualifier.as_ref() != Some(name)
                 {
                     return Err(limit("invalid stored column"));
@@ -193,6 +194,9 @@ impl Catalog {
                         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
                         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
                         (Value::Text(text), Type::Text) => !text.contains('\0'),
+                        (Value::Text(text), Type::Varchar(length)) => {
+                            super::varchar::valid(text, length)
+                        }
                         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
                         _ => false,
                     };
@@ -246,7 +250,7 @@ fn require_writable(name: &str) -> Result<()> {
 }
 fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     let bound = bind::bind(expr, &[])?;
-    if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty) {
+    if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty.string_cast_type()) {
         return Err(SqlError::new("42883", "function requires text arguments"));
     }
     bind::coerce(bound, Type::Text)
@@ -506,9 +510,12 @@ fn source_rows(
                 text_argument(&args[0], parameters)?,
                 text_argument(&args[1], parameters)?,
             ) {
-                (Some(input), Some(datatype)) => {
-                    cast(Value::Text(input), Type::Unknown, Type::named(&datatype)?).err()
-                }
+                (Some(input), Some(datatype)) => cast(
+                    Value::Text(input),
+                    Type::Unknown,
+                    super::parser::parse_type_name(&datatype)?,
+                )
+                .err(),
                 _ => None,
             };
             let row = match failure {

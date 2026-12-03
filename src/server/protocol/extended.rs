@@ -94,6 +94,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         23 => Ok(Type::Int4),
         20 => Ok(Type::Int8),
         25 => Ok(Type::Text),
+        1043 => Ok(Type::Varchar(None)),
         26 => Ok(Type::Oid),
         24 => Ok(Type::Regproc),
         19 => Ok(Type::Name),
@@ -137,7 +138,9 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
-        (Type::Text | Type::Cstring, _) => Ok(Value::Text(text(bytes)?.to_owned())),
+        (Type::Text | Type::Varchar(_) | Type::Cstring, _) => {
+            Ok(Value::Text(text(bytes)?.to_owned()))
+        }
         (Type::Name, _) => {
             let name = text(bytes)?;
             if name.len() >= 64 {
@@ -185,7 +188,7 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
                 .to_be_bytes()
                 .to_vec(),
         ),
-        (Value::Text(value), Type::Text | Type::Name | Type::Cstring) => {
+        (Value::Text(value), Type::Text | Type::Varchar(_) | Type::Name | Type::Cstring) => {
             Some(value.as_bytes().to_vec())
         }
         _ => return Err(SqlError::new("XX000", "result type does not match value")),

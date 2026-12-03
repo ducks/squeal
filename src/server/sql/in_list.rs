@@ -18,7 +18,7 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
     if left == Type::Cstring || right == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
-    match (left, right) {
+    match (left.string_cast_type(), right.string_cast_type()) {
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
@@ -45,7 +45,7 @@ pub fn bind(
     negate: bool,
     position: usize,
 ) -> Result<Bound> {
-    let mut target = left.ty;
+    let mut target = left.ty.base_type();
     let mut compatible = true;
     let constants = args.iter().filter(|(_, _, variable)| !variable).count();
     for (arg, _, _) in args.iter().filter(|(_, _, variable)| !variable) {
@@ -57,6 +57,17 @@ pub fn bind(
         }
         if arg.ty == Type::Unknown {
             continue;
+        }
+        match (target, arg.ty) {
+            (Type::Name, Type::Varchar(_)) | (Type::Varchar(_), Type::Name) => {
+                target = Type::Name;
+                continue;
+            }
+            (Type::Varchar(_), Type::Text | Type::Varchar(_)) | (Type::Text, Type::Varchar(_)) => {
+                target = target.base_type();
+                continue;
+            }
+            _ => {}
         }
         if matches!(
             (target, arg.ty),
