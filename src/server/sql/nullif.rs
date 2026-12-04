@@ -19,6 +19,8 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
             (Type::Oid, Type::Oid)
         }
         (Type::Timestamp(_), Type::Timestamp(_)) => (left.ty, right.ty),
+        (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => (Type::Float8, Type::Float8),
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),
         (Type::Unknown, Type::Timestamp(_)) => (Type::Timestamp(None), right.ty),
         (Type::Timestamp(_), Type::Unknown) => (left.ty, Type::Timestamp(None)),

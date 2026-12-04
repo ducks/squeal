@@ -93,7 +93,7 @@ def check_protocol(reference_port, squeal_port):
         rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]
                 for e in events if e['tag'] == 'D']
         assert rows == [['16', 'bool'], ['18', 'char'], ['19', 'name'], ['20', 'int8'], ['21', 'int2'],
-                        ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'],
+                        ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['701', 'float8'],
                         ['1043', 'varchar'], ['1114', 'timestamp'], ['2275', 'cstring']], rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
         events = squeal.read_until({'Z'})
@@ -102,4 +102,4 @@ def check_protocol(reference_port, squeal_port):
         reference.close()
         squeal.close()
     print(f'{len(cases)} catalog protocol conversations matched exact metadata, inferred types and values.')
-    print('Squeal inventory checks: twelve supported types and no unsupported ranges advertised (not PostgreSQL parity credit).')
+    print('Squeal inventory checks: thirteen supported types and no unsupported ranges advertised (not PostgreSQL parity credit).')

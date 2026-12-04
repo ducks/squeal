@@ -83,6 +83,21 @@ begin
     timestamp_names = report[:queries].select { |query| query[:sql] == timestamp_sql }.map { |query| query[:statement_name] }
     raise 'timestamp reads did not reuse one named prepared statement' if timestamp_names.length != 3 || timestamp_names.any?(&:nil?) || timestamp_names.uniq.length != 1
     connection.execute('DROP TABLE adapter_timestamps')
+    connection.execute('CREATE TABLE adapter_measurements (id int, score double precision)')
+    connection.execute("INSERT INTO adapter_measurements VALUES (1, '1.25'), (2, '-0'), (3, NULL)")
+    report[:outcomes][:float8_rows] = read_rows(connection,
+      'SELECT id, score FROM adapter_measurements ORDER BY id',
+      [[1, 1.25], [2, -0.0], [3, nil]])
+    negative_zero = report[:outcomes][:float8_rows][:rows][1][1]
+    expect((1.0 / negative_zero).negative?, true, 'floating-point negative zero sign')
+    float8_sql = 'SELECT id, score FROM adapter_measurements WHERE score = $1'
+    report[:outcomes][:float8_prepared_reuse] = [1.25, 2.5, 1.25].map do |value|
+      bind = ActiveRecord::Relation::QueryAttribute.new('score', value, ActiveRecord::Type::Float.new)
+      read_rows(connection, float8_sql, value == 1.25 ? [[1, 1.25]] : [], [bind], prepare: true)
+    end
+    float8_names = report[:queries].select { |query| query[:sql] == float8_sql }.map { |query| query[:statement_name] }
+    raise 'float8 reads did not reuse one named prepared statement' if float8_names.length != 3 || float8_names.any?(&:nil?) || float8_names.uniq.length != 1
+    connection.execute('DROP TABLE adapter_measurements')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

@@ -169,7 +169,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             expr.kind = ExprKind::InferredParameter(*index, context.clone())
         }
         ExprKind::InferredParameter(..) | ExprKind::Literal(..) | ExprKind::Column(..) => {}
-        ExprKind::Cast(e, _) | ExprKind::UnaryPlus(e) | ExprKind::Not(e) | ExprKind::Is(e, ..) => {
+        ExprKind::Cast(e, ..) | ExprKind::UnaryPlus(e) | ExprKind::Not(e) | ExprKind::Is(e, ..) => {
             annotate(e, context, depth + 1)?
         }
         ExprKind::Binary(_, a, b) => {

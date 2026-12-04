@@ -90,7 +90,7 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
                 "inferred parameter in fixed declaration path",
             ));
         }
-        ExprKind::Cast(inner, _)
+        ExprKind::Cast(inner, ..)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => resolve_expr(inner, types, depth + 1)?,
@@ -146,6 +146,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             (_, Value::Null)
             | (Type::Bool, Value::Bool(_))
             | (Type::Int8, Value::Integer(_))
+            | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Int4, Value::Integer(n)) => {

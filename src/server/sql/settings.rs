@@ -23,12 +23,14 @@ pub struct Settings {
     timezone: String,
     date_style: String,
     search_path: String,
+    extra_float_digits: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             client_min_messages: "notice".into(),
+            extra_float_digits: "1".into(),
             standard_conforming_strings: "on".into(),
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
@@ -42,6 +44,10 @@ impl Settings {
     pub fn evaluation_context(&self) -> super::types::EvaluationContext {
         super::types::EvaluationContext {
             postgres_date_style: self.date_style.starts_with("Postgres"),
+            extra_float_digits: self
+                .extra_float_digits
+                .parse()
+                .expect("validated numeric setting"),
         }
     }
     pub fn canonical_name(name: &str) -> Result<&'static str> {
@@ -52,6 +58,7 @@ impl Settings {
             "timezone" => Ok("TimeZone"),
             "datestyle" => Ok("DateStyle"),
             "search_path" => Ok("search_path"),
+            "extra_float_digits" => Ok("extra_float_digits"),
             _ => Err(SqlError::new(
                 "42704",
                 format!("unrecognized configuration parameter \"{name}\""),
@@ -68,6 +75,7 @@ impl Settings {
             "TimeZone" => &self.timezone,
             "DateStyle" => &self.date_style,
             "search_path" => &self.search_path,
+            "extra_float_digits" => &self.extra_float_digits,
             _ => unreachable!("canonical settings name"),
         };
         Ok((canonical, value))
@@ -88,6 +96,24 @@ impl Settings {
             )
         };
         match name {
+            "extra_float_digits" => {
+                let number: i32 = value.trim().parse().map_err(|_| {
+                    SqlError::new(
+                        "22023",
+                        format!("invalid value for parameter \"extra_float_digits\": \"{value}\""),
+                    )
+                })?;
+                if !(-15..=3).contains(&number) {
+                    return Err(SqlError::new(
+                        "22023",
+                        format!(
+                            "{number} is outside the valid range for parameter \"extra_float_digits\" (-15 .. 3)"
+                        ),
+                    ));
+                }
+                self.extra_float_digits = number.to_string();
+            }
+
             "client_min_messages" => {
                 if ![
                     "debug5", "debug4", "debug3", "debug2", "debug1", "debug", "log", "info",

@@ -1,0 +1,16 @@
+what = "Implement double precision values and PostgreSQL floating-point behavior"
+why = "Captured posts and topics contain float8 values needed for faithful import and reads."
+how = "Preserve IEEE bits in durable values, implement PostgreSQL comparison and cast rules, port shortest formatting, and evaluate extra_float_digits through session context."
+backup = "Record unsupported numeric operations explicitly; never substitute fixed values or string-only storage."
+
+[context]
+id = "011b6-float8"
+status = "complete"
+evidence = ["docs/FLOAT8.md", "tests/float8_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b6-float8.json"]
+branch = "feat/float8"
+depends_on = ["011b5-timestamp"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c", "src/backend/utils/adt/int8.c", "src/common/d2s.c", "src/common/ryu_common.h", "src/port/snprintf.c", "src/test/regress/sql/float8.sql"]
+acceptance = ["Double precision text/binary input and output preserve signed zero, infinities and finite values.", "NaN equality/ordering, mixed integer comparisons and casts match PostgreSQL.", "extra_float_digits affects row output and string casts with transactional settings.", "Stored values survive crash recovery without losing IEEE bit representations."]
+validation = ["Compare independent SQL and wire cases with PostgreSQL, check formatter boundary/random values, and run storage, adapter and existing regression checks."]

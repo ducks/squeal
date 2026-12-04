@@ -11,7 +11,7 @@ pub enum ExprKind {
     Parameter(usize, Option<Type>),
     Literal(Value, Type),
     Column(Option<String>, String),
-    Cast(Box<Expr>, Type),
+    Cast(Box<Expr>, Type, Option<usize>),
     UnaryPlus(Box<Expr>),
     Not(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -240,7 +240,10 @@ impl Parser {
             return Ok(Type::Char);
         }
         let name = self.identifier()?;
-        let name = if name == "character" || name == "char" {
+        let name = if name == "double" {
+            self.expect("precision")?;
+            "float8".to_owned()
+        } else if name == "character" || name == "char" {
             if !self.eat("varying") {
                 return Err(SqlError::new(
                     "0A000",
@@ -428,7 +431,8 @@ impl Parser {
                 }
             }
             TokenKind::Word(s)
-                if ((s == "character" || s == "char") && self.is("varying"))
+                if (s == "double" && self.is("precision"))
+                    || ((s == "character" || s == "char") && self.is("varying"))
                     || (s == "varchar" && self.is("("))
                     || (s == "timestamp"
                         && (self.is("(") || self.is("without") || self.is("with"))) =>
@@ -442,7 +446,7 @@ impl Parser {
                     return Err(self.fail("expected string literal after type declaration"));
                 }
                 let value = self.expr(7)?;
-                ExprKind::Cast(Box::new(value), ty)
+                ExprKind::Cast(Box::new(value), ty, None)
             }
             TokenKind::Word(s) => {
                 if self.eat("(") {
@@ -454,7 +458,7 @@ impl Parser {
                     && Type::named(&s).is_ok()
                 {
                     let value = self.expr(7)?;
-                    ExprKind::Cast(Box::new(value), Type::named(&s)?)
+                    ExprKind::Cast(Box::new(value), Type::named(&s)?, None)
                 } else if self.eat(".") {
                     ExprKind::Column(Some(s), self.identifier()?)
                 } else {
@@ -498,10 +502,11 @@ impl Parser {
                 continue;
             }
             if self.is("::") && minimum <= 6 {
+                let cast_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
                 left = Expr {
                     position,
-                    kind: ExprKind::Cast(Box::new(left), self.datatype()?),
+                    kind: ExprKind::Cast(Box::new(left), self.datatype()?, Some(cast_position)),
                 };
                 continue;
             }
@@ -834,6 +839,25 @@ impl Parser {
     }
 
     fn setting_value(&mut self, quote_identifiers: bool) -> Result<String> {
+        let sign = if self.eat("-") {
+            Some('-')
+        } else if self.eat("+") {
+            Some('+')
+        } else {
+            None
+        };
+        if let Some(sign) = sign {
+            let Some(Token {
+                kind: TokenKind::Number(value),
+                ..
+            }) = self.tokens.get(self.cursor)
+            else {
+                return Err(self.fail("expected a numeric configuration value"));
+            };
+            let value = format!("{sign}{value}");
+            self.cursor += 1;
+            return Ok(value);
+        }
         let value = match self.tokens.get(self.cursor).map(|token| &token.kind) {
             Some(TokenKind::Word(value) | TokenKind::String(value) | TokenKind::Number(value)) => {
                 value.clone()

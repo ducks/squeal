@@ -1,0 +1,38 @@
+{
+  "scope": "double precision storage, casts, comparisons, session formatting and text/binary protocol",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1038,
+  "float8_sql_statements": 95,
+  "float8_protocol_conversations": 85,
+  "float8_scripts": 3,
+  "formatter_samples": 26896,
+  "unscored_planner_phase_guards": 6,
+  "unscored_planner_value_guards": 1,
+  "rust_tests": 109,
+  "python_tests": 15,
+  "storage_tests": 27,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "settings_wire_tests": 18,
+  "actual_activerecord_float_reads_and_prepared_parameters": true,
+  "artifacts": "evidence/runs/20261204-float8",
+  "artifact_sha256": {
+    "adapter.log": "88976298933db2f369936a14d6125038cdc9e9dbc4a29e8e514657424732fc4e",
+    "regression.log": "36fcb76c71c5c2891966927668d50541da4d61a6bbbe732a39961658215669b7"
+  },
+  "squeal_sha256": "0e490b311d71a97a6ac85329fcf2fc5b655864c5b546ceebf0e2745ab7f85b75",
+  "commands": [
+    "nix-shell --run 'make test lint test-sql test-wire test-extended-wire test-named-wire test-transactions test-settings-wire test-storage'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "General numeric literals, floating arithmetic, float4 and numeric/decimal remain unsupported.",
+    "Constant float-to-integer failures occur at Execute rather than PostgreSQL custom-plan Bind.",
+    "Parameter-only float-to-text casts use Execute-time settings rather than PostgreSQL Bind-time folding."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}
