@@ -26,6 +26,7 @@ mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
 mod regproc;
+mod relation;
 mod settings;
 mod settings_state;
 #[cfg(test)]

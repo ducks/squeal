@@ -254,6 +254,21 @@ class StorageTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('value too long for type character varying(2)', result.stderr)
 
+    def test_qualified_relations_preserve_identity_after_recovery(self):
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'qualified-relations-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE public.named (id int)')
+            self.ok(server, 'CREATE TABLE "public.named" (id int)')
+            self.ok(server, 'INSERT INTO named VALUES (1)')
+            self.ok(server, 'INSERT INTO public."public.named" VALUES (2)')
+            server.kill()
+            restored = self.start(root)
+            self.assertEqual(self.ok(restored, 'SELECT named.id FROM public.named'), '1\n')
+            self.assertEqual(self.ok(restored, 'SELECT * FROM "public.named"'), '2\n')
+            self.ok(restored, 'DROP TABLE public.named')
+            self.assertEqual(self.ok(restored, 'SELECT * FROM public."public.named"'), '2\n')
+
     def test_regproc_identities_survive_restart(self):
         root = self.copy('regproc-values')
         server = self.start(root)

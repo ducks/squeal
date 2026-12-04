@@ -1,0 +1,16 @@
+what = "Resolve public and pg_catalog relation qualification without conflating quoted names"
+why = "Logical dumps qualify relation names and application catalog queries use pg_catalog."
+how = "Carry structured relation names through parsing, binding, snapshots and writes, retaining public storage identity and explicit unsupported schema boundaries."
+backup = "Reject custom schemas and unsupported qualification explicitly; never strip arbitrary prefixes or conflate quoted dots with separators."
+
+[context]
+id = "011b7-relation-namespaces"
+status = "complete"
+evidence = ["docs/RELATION-NAMESPACES.md", "tests/namespace_cases.py", "tests/storage.py", "evidence/milestones/011b7-relation-namespaces.json"]
+branch = "feat/relation-namespaces"
+depends_on = ["011b6-float8"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c", "src/backend/parser/parse_relation.c", "src/backend/parser/gram.y"]
+acceptance = ["Public-qualified and unqualified user relations share identity across reads and writes.", "pg_catalog qualification resolves implemented catalogs without exposing public tables.", "Quoted dots and identifier case remain distinct, including prepared execution and restart.", "Custom schemas, catalog shadowing and database qualification remain explicit unsupported scope."]
+validation = ["Compare successful SQL and prepared conversations with PostgreSQL; independently test errors, rollback, snapshots and recovery, then run existing checks."]

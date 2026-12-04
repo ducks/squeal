@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
-    target: String,
+    target: RelationName,
     schema: Vec<(String, Type)>,
     indexes: Vec<usize>,
     rows: Vec<Vec<Bound>>,
@@ -11,7 +11,7 @@ pub(crate) struct PreparedInsert {
 }
 
 pub(in super::super) fn prepare_insert(
-    name: String,
+    name: RelationName,
     columns: Option<Vec<String>>,
     mut inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
@@ -22,7 +22,7 @@ pub(in super::super) fn prepare_insert(
 }
 
 pub(in super::super) fn prepare_insert_with_inferred_parameters(
-    name: String,
+    name: RelationName,
     columns: Option<Vec<String>>,
     mut inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
@@ -33,7 +33,7 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters(
 }
 
 fn prepare_bound(
-    name: String,
+    name: RelationName,
     columns: Option<Vec<String>>,
     inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
@@ -230,7 +230,7 @@ impl PreparedInsert {
         let count = staged.len();
         catalog
             .tables
-            .get_mut(&self.target)
+            .get_mut(&self.target.name)
             .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?
             .rows
             .extend(staged);

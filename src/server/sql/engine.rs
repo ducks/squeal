@@ -6,6 +6,7 @@ mod system_catalogs;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
+use super::relation::RelationName;
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use write::{PreparedInsert, prepare_insert};
@@ -62,7 +63,7 @@ impl Catalog {
     ) -> Result<SelectSnapshot> {
         fn sources<'a>(
             source: &'a Source,
-            names: &mut BTreeSet<&'a str>,
+            names: &mut BTreeSet<&'a RelationName>,
             depth: usize,
         ) -> Result<()> {
             if depth > 64 {
@@ -93,7 +94,14 @@ impl Catalog {
         }
         // Builtins are process-wide immutable tables, not portal-owned copies.
         // Snapshot reads resolve them through table() just like live reads.
-        names.retain(|name| !system_catalogs::is_reserved(name));
+        names.retain(|name| !(name.catalog_visible() && system_catalogs::is_reserved(&name.name)));
+        // Resolve every spelling before deduplication: an invalid schema must
+        // not disappear merely because another source has the same base name.
+        for name in &names {
+            table(self, name)?;
+        }
+        let mut public_names = BTreeSet::new();
+        names.retain(|name| public_names.insert(name.name.as_str()));
         let mut bytes = 0;
         charge(
             &mut bytes,
@@ -108,7 +116,7 @@ impl Catalog {
             let table = table(self, name)?;
             charge(
                 &mut bytes,
-                std::mem::size_of::<Table>() + 1024 + name.len(),
+                std::mem::size_of::<Table>() + 1024 + name.name.len(),
                 budget,
             )?;
             for column in &table.columns {
@@ -140,7 +148,7 @@ impl Catalog {
         for name in names {
             catalog
                 .tables
-                .insert(name.to_owned(), table(self, name)?.clone());
+                .insert(name.name.clone(), table(self, name)?.clone());
         }
         Ok(SelectSnapshot {
             inner: std::sync::Arc::new(SnapshotData {
@@ -237,17 +245,22 @@ impl Output {
 fn limit(message: &str) -> SqlError {
     SqlError::new("54000", message)
 }
-fn table<'a>(catalog: &'a Catalog, name: &str) -> Result<&'a Table> {
-    if let Some(table) = system_catalogs::table(name) {
+fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
+    if let Some(table) = name
+        .catalog_visible()
+        .then(|| system_catalogs::table(&name.name))
+        .flatten()
+    {
         return Ok(table);
     }
-    catalog
-        .tables
-        .get(name)
+    name.public_visible()
+        .then(|| catalog.tables.get(&name.name))
+        .flatten()
         .ok_or_else(|| SqlError::new("42P01", format!("relation \"{name}\" does not exist")))
 }
-fn require_writable(name: &str) -> Result<()> {
-    if system_catalogs::is_reserved(name) {
+fn require_writable(name: &RelationName) -> Result<()> {
+    name.require_public_write()?;
+    if system_catalogs::is_reserved(&name.name) {
         return Err(SqlError::new(
             "0A000",
             format!("system catalog \"{name}\" is read-only; catalog shadowing is not supported"),
@@ -291,6 +304,7 @@ pub fn execute_with_context(
         Statement::Empty => Ok(Output::command("")),
         Statement::Create(name, definitions) => {
             require_writable(&name)?;
+            let name = name.name;
             if name.is_empty() || definitions.iter().any(|(n, _)| n.is_empty()) {
                 return Err(SqlError::new(
                     "42602",
@@ -339,7 +353,7 @@ pub fn execute_with_context(
         Statement::Drop(name) => {
             require_writable(&name)?;
             table(catalog, &name)?;
-            catalog.tables.remove(&name);
+            catalog.tables.remove(&name.name);
             Ok(Output::command("DROP TABLE"))
         }
         Statement::Insert(name, columns, inputs) => {
@@ -415,6 +429,7 @@ fn bind_source<'a>(
     match source {
         Source::Table(name, alias) => {
             let table = table(catalog, &name)?;
+            let name = name.name;
             if !originals.insert(name.clone()) {
                 aliases.remove(&name);
             } else if let Some(alias) = &alias {

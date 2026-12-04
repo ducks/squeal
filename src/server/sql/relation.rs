@@ -1,0 +1,45 @@
+use super::types::*;
+
+/// Qualification is separate from identifiers, which may themselves contain dots.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct RelationName {
+    pub schema: Option<String>,
+    pub name: String,
+}
+
+impl RelationName {
+    pub fn new(schema: Option<String>, name: String) -> Self {
+        Self { schema, name }
+    }
+
+    pub fn catalog_visible(&self) -> bool {
+        self.schema.as_deref().is_none_or(|s| s == "pg_catalog")
+    }
+
+    pub fn public_visible(&self) -> bool {
+        self.schema.as_deref().is_none_or(|s| s == "public")
+    }
+
+    pub fn require_public_write(&self) -> Result<()> {
+        match self.schema.as_deref() {
+            None | Some("public") => Ok(()),
+            Some("pg_catalog") => Err(SqlError::new(
+                "0A000",
+                "writes to pg_catalog are not supported",
+            )),
+            Some(schema) => Err(SqlError::new(
+                "3F000",
+                format!("schema \"{schema}\" does not exist"),
+            )),
+        }
+    }
+}
+
+impl std::fmt::Display for RelationName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(schema) = &self.schema {
+            write!(f, "{schema}.")?;
+        }
+        f.write_str(&self.name)
+    }
+}

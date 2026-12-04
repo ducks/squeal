@@ -9,6 +9,77 @@ fn select(sql: &str) -> Select {
 }
 
 #[test]
+fn namespace_resolution_does_not_cross_schema_boundaries() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE public.items (id int)", &mut catalog).unwrap();
+    run("INSERT INTO items VALUES (1)", &mut catalog).unwrap();
+    for sql in [
+        "SELECT * FROM missing.items",
+        "SELECT * FROM pg_catalog.items",
+        "SELECT * FROM public.pg_type",
+        "SELECT * FROM \"PUBLIC\".items",
+    ] {
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42P01", "{sql}");
+    }
+    assert_eq!(
+        run("CREATE TABLE missing.items (id int)", &mut catalog)
+            .err()
+            .unwrap()
+            .code,
+        "3F000"
+    );
+    for sql in [
+        "CREATE TABLE public.pg_type (id int)",
+        "CREATE TABLE pg_catalog.items (id int)",
+        "INSERT INTO pg_catalog.pg_type VALUES (1)",
+        "DROP TABLE pg_catalog.pg_type",
+        "SELECT * FROM postgres.public.items",
+    ] {
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000", "{sql}");
+    }
+    assert_eq!(
+        run("SELECT * FROM public.items", &mut catalog)
+            .unwrap()
+            .rows,
+        [vec![Value::Integer(1)]]
+    );
+}
+
+#[test]
+fn qualified_snapshot_sources_share_identity_and_keep_errors() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE public.items (id int)", &mut catalog).unwrap();
+    run("INSERT INTO items VALUES (1)", &mut catalog).unwrap();
+    let single = catalog
+        .snapshot_for_select(&select("SELECT * FROM items"), 1 << 20)
+        .unwrap();
+    let joined = select("SELECT a.id, b.id FROM public.items AS a JOIN items AS b ON a.id = b.id");
+    let snapshot = catalog
+        .snapshot_for_select(&joined, single.payload_bytes())
+        .unwrap();
+    assert_eq!(snapshot.payload_bytes(), single.payload_bytes());
+    assert_eq!(snapshot.catalog().tables.len(), 1);
+    run("INSERT INTO public.items VALUES (2)", &mut catalog).unwrap();
+    assert_eq!(
+        prepare_select(joined, snapshot.catalog())
+            .unwrap()
+            .execute()
+            .unwrap()
+            .rows,
+        [vec![Value::Integer(1), Value::Integer(1)]]
+    );
+    let invalid = select("SELECT a.id FROM items AS a, missing.items AS b");
+    assert_eq!(
+        catalog
+            .snapshot_for_select(&invalid, 1 << 20)
+            .err()
+            .unwrap()
+            .code,
+        "42P01"
+    );
+}
+
+#[test]
 fn builtins_describe_real_types_without_becoming_stored_tables() {
     let mut catalog = Catalog::default();
     let rows = run(
