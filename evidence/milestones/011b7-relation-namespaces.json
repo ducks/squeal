@@ -1,0 +1,34 @@
+{
+  "scope": "public and implemented pg_catalog relation qualification, prepared statements, snapshots and recovery",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1058,
+  "namespace_sql_statements": 20,
+  "namespace_protocol_conversations": 6,
+  "namespace_scripts": 2,
+  "rust_tests": 111,
+  "python_tests": 15,
+  "storage_tests": 28,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified_relations": true,
+  "artifacts": "evidence/runs/20261204-relation-namespaces",
+  "artifact_sha256": {
+    "adapter.log": "4147a720089b155b230858bf9b436f2d86f412a9afc86b938fb409bda2b5a4c3",
+    "regression.log": "7c9f5a2547a85b2ec305d60e5c844b9880188b9cb82e04c976006026bd79e7cb"
+  },
+  "squeal_sha256": "9abed993e4897ac29f89c7c58963e78374cc3cab5db30b545672065b1a759f55",
+  "commands": [
+    "nix-shell --run 'make test lint test-sql test-named-wire test-extended-wire test-wire test-transactions test-storage'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "Custom schemas, temporary schemas, custom search paths, schema privileges and catalog shadowing remain unsupported.",
+    "Database-qualified relations, qualified functions/types and three-part column references remain unsupported.",
+    "Error diagnostic and unsupported-syntax phase parity are not claimed."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

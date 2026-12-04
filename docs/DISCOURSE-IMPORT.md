@@ -110,8 +110,9 @@ Follow-up: [011b2 reference restore](DISCOURSE-RESTORE.md) is qualified, with a
 strict dump round trip, all 401 live row counts matching and a 3,716-column
 manifest. Engine slices implement [smallint](SMALLINT.md), [varchar](VARCHAR.md),
 and [timestamp](TIMESTAMP.md). [Float8](FLOAT8.md) covers the retained snapshot's
-49 non-NULL double precision values, including posts and topics. Namespace,
-COPY, default, sequence and constraint gates remain open.
+49 non-NULL double precision values, including posts and topics.
+[Relation qualification](RELATION-NAMESPACES.md) adds public and pg_catalog
+resolution. Custom schemas, COPY, defaults, sequences and constraints remain open.
 
 The demo target is a small default forum without optional plugins. A fresh core
 fixture must be explicitly named and captured separately from the retained

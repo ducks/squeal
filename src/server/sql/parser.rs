@@ -1,3 +1,4 @@
+use super::relation::RelationName;
 use super::types::*;
 
 #[derive(Clone, Debug)]
@@ -35,7 +36,7 @@ pub enum JoinType {
 }
 #[derive(Clone, Debug)]
 pub enum Source {
-    Table(String, Option<String>),
+    Table(RelationName, Option<String>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
@@ -57,9 +58,9 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
-    Create(String, Vec<(String, Type)>),
-    Insert(String, Option<Vec<String>>, Vec<Vec<Expr>>),
-    Drop(String),
+    Create(RelationName, Vec<(String, Type)>),
+    Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
+    Drop(RelationName),
 }
 #[derive(Clone, Debug)]
 enum TokenKind {
@@ -585,9 +586,15 @@ impl Parser {
         Ok(values)
     }
     fn source_atom(&mut self) -> Result<Source> {
-        let name = self.identifier()?;
+        let name = self.relation_name()?;
         if self.eat("(") {
-            Ok(Source::Function(name, self.arguments()?))
+            if name.schema.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "qualified function names are not supported",
+                ));
+            }
+            Ok(Source::Function(name.name, self.arguments()?))
         } else {
             let alias = if self.eat("as") {
                 Some(self.identifier()?)
@@ -792,7 +799,7 @@ impl Parser {
         }
         if self.eat("create") {
             self.expect("table")?;
-            let name = self.identifier()?;
+            let name = self.relation_name()?;
             self.expect("(")?;
             let mut columns = Vec::new();
             loop {
@@ -806,7 +813,7 @@ impl Parser {
         }
         if self.eat("insert") {
             self.expect("into")?;
-            let name = self.identifier()?;
+            let name = self.relation_name()?;
             let columns = if self.eat("(") {
                 let mut cols = Vec::new();
                 loop {
@@ -833,9 +840,25 @@ impl Parser {
         }
         if self.eat("drop") {
             self.expect("table")?;
-            return Ok(Statement::Drop(self.identifier()?));
+            return Ok(Statement::Drop(self.relation_name()?));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn relation_name(&mut self) -> Result<RelationName> {
+        let first = self.identifier()?;
+        let name = if self.eat(".") {
+            RelationName::new(Some(first), self.identifier()?)
+        } else {
+            RelationName::new(None, first)
+        };
+        if self.is(".") {
+            return Err(SqlError::new(
+                "0A000",
+                "database-qualified relation names are not supported",
+            ));
+        }
+        Ok(name)
     }
 
     fn setting_value(&mut self, quote_identifiers: bool) -> Result<String> {

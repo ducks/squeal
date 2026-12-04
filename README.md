@@ -35,6 +35,8 @@ checks, explicit truncating casts and length metadata for another captured type.
 and text/binary values for the next captured type.
 [Double precision](docs/FLOAT8.md) adds IEEE floating-point storage, PostgreSQL
 ordering and casts, and session-controlled text output.
+[Relation qualification](docs/RELATION-NAMESPACES.md) resolves public tables and
+implemented pg_catalog relations without conflating quoted identifiers.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

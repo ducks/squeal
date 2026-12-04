@@ -477,7 +477,7 @@ impl Session {
                 .snapshot_leases
                 .iter()
                 .filter_map(std::sync::Weak::upgrade)
-                .any(|lease| lease.references_table(name))
+                .any(|lease| name.public_visible() && lease.references_table(&name.name))
             {
                 return Err(SqlError::new(
                     "55006",
