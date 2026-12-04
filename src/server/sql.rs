@@ -5,6 +5,7 @@ mod cstring;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;
+pub(crate) mod float8;
 mod functions;
 mod in_list;
 mod inference;

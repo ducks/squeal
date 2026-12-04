@@ -91,7 +91,9 @@ fn prepare_bound(
                 && !matches!((bound.ty, target), (Type::Text, Type::Char))
                 && !matches!(
                     (bound.ty, target),
-                    (Type::Timestamp(_), Type::Timestamp(_))
+                    (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
+                        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
+                        | (Type::Timestamp(_), Type::Timestamp(_))
                         | (
                             Type::Int2 | Type::Int4 | Type::Int8,
                             Type::Int2 | Type::Int4 | Type::Int8
@@ -119,7 +121,7 @@ fn prepare_bound(
             }
             let unknown = bound.ty == Type::Unknown;
             row.push(bind::coerce(bound, target).map_err(|error| {
-                if unknown && matches!(target, Type::Timestamp(_)) {
+                if unknown && matches!(target, Type::Timestamp(_) | Type::Float8) {
                     error.at(expr.position)
                 } else {
                     error

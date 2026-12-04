@@ -8,9 +8,18 @@ pub struct SqlError {
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext {
     pub postgres_date_style: bool,
+    pub extra_float_digits: i8,
+}
+impl Default for EvaluationContext {
+    fn default() -> Self {
+        Self {
+            postgres_date_style: false,
+            extra_float_digits: 1,
+        }
+    }
 }
 impl SqlError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
@@ -42,6 +51,7 @@ pub enum Type {
     Int2,
     Int4,
     Int8,
+    Float8,
     Oid,
     Regproc,
     Text,
@@ -59,6 +69,7 @@ impl Type {
             "smallint" | "int2" => Ok(Self::Int2),
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
+            "float8" => Ok(Self::Float8),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
             "varchar" => Ok(Self::Varchar(None)),
@@ -80,6 +91,7 @@ impl Type {
             Self::Int2 => "int2",
             Self::Int4 => "int4",
             Self::Int8 => "int8",
+            Self::Float8 => "float8",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Name => "name",
@@ -96,6 +108,7 @@ impl Type {
             Self::Int2 => "smallint",
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
+            Self::Float8 => "double precision",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Text => "text",
@@ -113,6 +126,7 @@ impl Type {
             Self::Int2 => 21,
             Self::Int4 => 23,
             Self::Int8 => 20,
+            Self::Float8 => 701,
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Name => 19,
@@ -128,7 +142,7 @@ impl Type {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4 | Self::Oid | Self::Regproc => 4,
-            Self::Int8 | Self::Timestamp(_) => 8,
+            Self::Int8 | Self::Float8 | Self::Timestamp(_) => 8,
             Self::Name => 64,
             Self::Cstring => -2,
             _ => -1,
@@ -165,6 +179,7 @@ pub enum Value {
     Byte(u8),
     Procedure(u32),
     Timestamp(i64),
+    Float8(super::float8::Float8),
 }
 impl Value {
     #[cfg(test)]
@@ -176,6 +191,7 @@ impl Value {
             Self::Null => None,
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
+            Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output(*v)),
@@ -249,6 +265,7 @@ pub fn cast_context(
     }
     let source = source.string_cast_type();
     validate_timestamp_cast(source, target)?;
+    super::float8::validate_cast(source, target)?;
     super::integer::validate_cast(source, target)?;
     super::cstring::validate_cast(source, target)?;
     super::oid::validate_cast(source, target)?;
@@ -258,6 +275,16 @@ pub fn cast_context(
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(value), Type::Float8) => Value::Float8(super::float8::input(&value)?),
+        (Value::Integer(value), Type::Float8) => {
+            Value::Float8(super::float8::Float8::new(value as f64))
+        }
+        (Value::Float8(value), Type::Int2 | Type::Int4 | Type::Int8) => {
+            Value::Integer(super::float8::integer(value, target)?)
+        }
+        (Value::Float8(value), Type::Text) => {
+            Value::Text(super::float8::render(value, context.extra_float_digits))
+        }
         (Value::Text(value), Type::Timestamp(precision)) => Value::Timestamp(
             super::timestamp::round(super::timestamp::input(&value)?, precision)?,
         ),
@@ -291,6 +318,7 @@ pub fn cast_context(
                 Value::Text(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
+                Value::Float8(value) => super::float8::render(value, context.extra_float_digits),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
                 Value::Timestamp(value) => {

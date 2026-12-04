@@ -33,6 +33,8 @@ values, casts, type discovery and text/binary protocol support.
 checks, explicit truncating casts and length metadata for another captured type.
 [Timestamp](docs/TIMESTAMP.md) adds exact microseconds, precision, session formatting,
 and text/binary values for the next captured type.
+[Double precision](docs/FLOAT8.md) adds IEEE floating-point storage, PostgreSQL
+ordering and casts, and session-controlled text output.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

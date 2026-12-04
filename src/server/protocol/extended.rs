@@ -96,6 +96,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         25 => Ok(Type::Text),
         1043 => Ok(Type::Varchar(None)),
         1114 => Ok(Type::Timestamp(None)),
+        701 => Ok(Type::Float8),
         26 => Ok(Type::Oid),
         24 => Ok(Type::Regproc),
         19 => Ok(Type::Name),
@@ -138,6 +139,9 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         ))),
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
+        ))),
+        (Type::Float8, 8) => Ok(Value::Float8(sql::float8::Float8::from_bits(
+            u64::from_be_bytes(bytes.try_into().expect("checked width")),
         ))),
         (Type::Timestamp(_), 8) => {
             let value = i64::from_be_bytes(bytes.try_into().expect("checked width"));
@@ -195,6 +199,7 @@ pub(super) fn encode(
                 .to_vec(),
         ),
         (Value::Integer(value), Type::Int8) => Some(value.to_be_bytes().to_vec()),
+        (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Timestamp(value), Type::Timestamp(_)) => {
             if !sql::timestamp::valid(*value) {
                 return Err(SqlError::new("XX000", "invalid timestamp result"));

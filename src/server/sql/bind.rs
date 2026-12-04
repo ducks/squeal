@@ -50,6 +50,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
     validate_timestamp_cast(expr.ty, target)?;
+    super::float8::validate_cast(expr.ty, target)?;
     super::integer::validate_cast(expr.ty, target)?;
     super::oid::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
     super::char_type::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
@@ -98,6 +99,8 @@ pub fn common_type(
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target, bound.ty) {
             (Type::Unknown, t) => t,
+            (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
             (Type::Name, Type::Varchar(_)) | (Type::Varchar(_), Type::Name) => Type::Name,
@@ -176,7 +179,7 @@ pub fn pagination_with_aliases(
 fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
         ExprKind::Column(..) => Some(expr.position),
-        ExprKind::Cast(inner, _)
+        ExprKind::Cast(inner, ..)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => variable_position(inner),
@@ -236,7 +239,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
-        ExprKind::Cast(inner, _) => preserves_label(inner),
+        ExprKind::Cast(inner, ..) => preserves_label(inner),
         ExprKind::Case(_, fallback) => preserves_label(fallback),
         _ => false,
     }
@@ -322,7 +325,7 @@ fn bind_depth(
             };
             (Kind::Column(*index), column.ty, name.clone())
         }
-        ExprKind::Cast(inner, target) => {
+        ExprKind::Cast(inner, target, cast_position) => {
             let input = child(inner)?;
             let original_unknown = input.ty == Type::Unknown;
             let label = if preserves_label(inner) {
@@ -333,6 +336,8 @@ fn bind_depth(
             let mut result = coerce_mode(input, *target, true).map_err(|error| {
                 if original_unknown {
                     error.at(inner.position)
+                } else if error.code == "42846" {
+                    error.at(cast_position.unwrap_or(expr.position))
                 } else {
                     error
                 }
@@ -388,6 +393,8 @@ fn bind_depth(
                         Type::Regproc,
                     ) => Type::Oid,
                     (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
+                    (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
+                    | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,

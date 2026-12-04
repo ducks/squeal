@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 from wire_server import message, packet, until_ready
-from extended_wire import bind, execute, parse
+from extended_wire import bind, execute, parse, row_values
 
 ROOT = Path(__file__).resolve().parent.parent
 NORMAL = ROOT / 'target/debug/squeal'
@@ -173,6 +173,33 @@ class StorageTest(unittest.TestCase):
                          '1|2000-01-01 00:00:00.123\n'
                          '2|1999-12-31 23:59:59.999\n'
                          '3|infinity\n4|-infinity\n5|\n6|294277-01-01 00:00:00\n')
+
+    def test_float8_ieee_bits_survive_wal_and_checkpoint_recovery(self):
+        bits = [0, 0x8000000000000000, 1, 0x7fefffffffffffff,
+                0x7ff0000000000000, 0xfff0000000000000,
+                0x7ff8000000000001, 0xfff8000000000042, 0x7ff0000000000001]
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'float8-bits-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE measurements (n int, value float8)')
+                with server.client() as sock:
+                    for number, value in enumerate(bits):
+                        sock.sendall(parse('INSERT INTO measurements VALUES ($1, $2)', [23, 701])
+                                     + bind([struct.pack('!i', number), struct.pack('!Q', value)], [1])
+                                     + execute() + packet(b'S'))
+                        messages = until_ready(sock)
+                        self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                server.kill()
+                restored = self.start(root)
+                with restored.client() as sock:
+                    sock.sendall(parse('SELECT value FROM measurements ORDER BY n')
+                                 + bind(results=[1]) + execute() + packet(b'S'))
+                    messages = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                    self.assertEqual([row_values(body)[0] for tag, body in messages if tag == b'D'],
+                                     [struct.pack('!Q', value) for value in bits])
+                restored.kill()
 
     def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
         base = self.copy('timestamp-corruption-base')
