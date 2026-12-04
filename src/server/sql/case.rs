@@ -44,11 +44,12 @@ pub fn evaluate(
     fallback: &Bound,
     row: &[Value],
     parameters: &[Value],
+    context: EvaluationContext,
 ) -> Result<Value> {
     for (condition, result) in branches {
-        if bind::evaluate_with_parameters(condition, row, parameters)? == Value::Bool(true) {
-            return bind::evaluate_with_parameters(result, row, parameters);
+        if bind::evaluate(condition, row, parameters, context)? == Value::Bool(true) {
+            return bind::evaluate(result, row, parameters, context);
         }
     }
-    bind::evaluate_with_parameters(fallback, row, parameters)
+    bind::evaluate(fallback, row, parameters, context)
 }

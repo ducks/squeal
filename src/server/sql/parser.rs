@@ -252,6 +252,42 @@ impl Parser {
             name
         };
         let ty = Type::named(&name)?;
+        if matches!(ty, Type::Timestamp(_)) {
+            let precision = if self.eat("(") {
+                let token = self
+                    .tokens
+                    .get(self.cursor)
+                    .cloned()
+                    .ok_or_else(|| self.fail("expected precision"))?;
+                let TokenKind::Number(value) = token.kind else {
+                    return Err(self.fail("expected precision"));
+                };
+                self.cursor += 1;
+                self.expect(")")?;
+                let precision: u8 = value.parse().map_err(|_| {
+                    SqlError::new("0A000", "timestamp precision outside 0..6 is not supported")
+                })?;
+                if precision > 6 {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "timestamp precision outside 0..6 is not supported",
+                    ));
+                }
+                Some(precision)
+            } else {
+                None
+            };
+            if self.eat("without") {
+                self.expect("time")?;
+                self.expect("zone")?;
+            } else if self.eat("with") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "timestamp with time zone is not supported",
+                ));
+            }
+            return Ok(Type::Timestamp(precision));
+        }
         if matches!(ty, Type::Varchar(_)) && self.eat("(") {
             if self.is("-") {
                 return Err(SqlError::new("42601", "syntax error at or near \"-\"")
@@ -393,7 +429,9 @@ impl Parser {
             }
             TokenKind::Word(s)
                 if ((s == "character" || s == "char") && self.is("varying"))
-                    || (s == "varchar" && self.is("(")) =>
+                    || (s == "varchar" && self.is("("))
+                    || (s == "timestamp"
+                        && (self.is("(") || self.is("without") || self.is("with"))) =>
             {
                 self.cursor -= 1;
                 let ty = self.datatype()?;

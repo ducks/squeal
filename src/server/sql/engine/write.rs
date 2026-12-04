@@ -91,10 +91,12 @@ fn prepare_bound(
                 && !matches!((bound.ty, target), (Type::Text, Type::Char))
                 && !matches!(
                     (bound.ty, target),
-                    (
-                        Type::Int2 | Type::Int4 | Type::Int8,
-                        Type::Int2 | Type::Int4 | Type::Int8
-                    ) | (Type::Oid, Type::Int4 | Type::Int8)
+                    (Type::Timestamp(_), Type::Timestamp(_))
+                        | (
+                            Type::Int2 | Type::Int4 | Type::Int8,
+                            Type::Int2 | Type::Int4 | Type::Int8
+                        )
+                        | (Type::Oid, Type::Int4 | Type::Int8)
                         | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid)
                         | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
                         | (
@@ -115,7 +117,14 @@ fn prepare_bound(
                 .at(expr.position)
                 .hint("You will need to rewrite or cast the expression."));
             }
-            row.push(bind::coerce(bound, target)?);
+            let unknown = bound.ty == Type::Unknown;
+            row.push(bind::coerce(bound, target).map_err(|error| {
+                if unknown && matches!(target, Type::Timestamp(_)) {
+                    error.at(expr.position)
+                } else {
+                    error
+                }
+            })?);
         }
         rows.push(row);
     }
@@ -149,10 +158,20 @@ impl PreparedInsert {
         Vec::new()
     }
 
+    #[cfg(test)]
     pub fn execute_with_parameters(
         self,
         catalog: &mut Catalog,
         values: &[Value],
+    ) -> Result<Output> {
+        self.execute_with_context(catalog, values, EvaluationContext::default())
+    }
+
+    pub fn execute_with_context(
+        self,
+        catalog: &mut Catalog,
+        values: &[Value],
+        context: EvaluationContext,
     ) -> Result<Output> {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
@@ -160,7 +179,7 @@ impl PreparedInsert {
         if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
             return Err(limit("table row limit exceeded"));
         }
-        self.execute_validated(catalog, values)
+        self.execute_validated(catalog, values, context)
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
@@ -181,7 +200,12 @@ impl PreparedInsert {
         Ok(())
     }
 
-    fn execute_validated(self, catalog: &mut Catalog, values: &[Value]) -> Result<Output> {
+    fn execute_validated(
+        self,
+        catalog: &mut Catalog,
+        values: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Output> {
         let mut bytes: usize = catalog
             .tables
             .values()
@@ -195,7 +219,7 @@ impl PreparedInsert {
             bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
             let mut row = vec![Value::Null; self.schema.len()];
             for (expr, index) in input.iter().zip(&self.indexes) {
-                let value = bind::evaluate_with_parameters(expr, &[], values)?;
+                let value = bind::evaluate(expr, &[], values, context)?;
                 bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
                 row[*index] = value;
             }

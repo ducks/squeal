@@ -31,6 +31,8 @@ The first engine slice adds [smallint](docs/SMALLINT.md): stored signed 16-bit
 values, casts, type discovery and text/binary protocol support.
 [Varchar](docs/VARCHAR.md) adds bounded Unicode character lengths, assignment
 checks, explicit truncating casts and length metadata for another captured type.
+[Timestamp](docs/TIMESTAMP.md) adds exact microseconds, precision, session formatting,
+and text/binary values for the next captured type.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

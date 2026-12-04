@@ -1,7 +1,7 @@
 # Callable type input functions
 
 Slice 007i2h implements the actual input routines needed by type catalog metadata.
-Calls use the same parsers as casts and text protocol input. Except for varcharin,
+Calls use the same parsers as casts and text protocol input. Except for varcharin and timestamp_in,
 each takes one cstring argument. All return NULL for NULL and have their pinned PostgreSQL identity
 in the executable function inventory.
 
@@ -18,9 +18,12 @@ in the executable function inventory.
 | oidin | 1798 | oid |
 | cstring_in | 2292 | cstring |
 | varcharin | 1046 | varchar |
+| timestamp_in | 1312 | timestamp |
 
 `varcharin(cstring, oid, int4)` takes raw typmod as its third argument and applies
-assignment length rules. See [varchar](VARCHAR.md) for typmods and explicit casts.
+assignment length rules. `timestamp_in(cstring, oid, int4)` takes raw precision
+(-1 or 0..6), with strict NULL handling and PostgreSQL infinity behavior.
+See [timestamp](TIMESTAMP.md) for its supported input grammar. See [varchar](VARCHAR.md) for typmods and explicit casts.
 
 For example, `boolin('yes')`, `int4in('0xff')` and `regprocin('boolin')`
 execute real input routines. Their names now resolve as regproc values too.

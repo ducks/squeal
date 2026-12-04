@@ -248,7 +248,11 @@ async fn description(
     send(stream, b'T', &data).await
 }
 
-async fn send_reply(stream: &mut TcpStream, reply: extended::Reply) -> Result<()> {
+async fn send_reply(
+    stream: &mut TcpStream,
+    reply: extended::Reply,
+    context: sql::EvaluationContext,
+) -> Result<()> {
     match reply {
         extended::Reply::Complete(tag) => send(stream, tag, &[]).await,
         extended::Reply::Nothing => Ok(()),
@@ -284,7 +288,7 @@ async fn send_reply(stream: &mut TcpStream, reply: extended::Reply) -> Result<()
             for values in &output.rows {
                 let mut row = (values.len() as i16).to_be_bytes().to_vec();
                 for ((value, column), format) in values.iter().zip(&output.columns).zip(&formats) {
-                    match extended::encode(value, column.ty, *format)
+                    match extended::encode(value, column.ty, *format, context)
                         .map_err(|e| anyhow::anyhow!(e.message))?
                     {
                         Some(bytes) => {
@@ -329,6 +333,7 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
                     formats,
                     notice,
                 },
+                session.evaluation_context(),
             )
             .await?;
         }
@@ -386,7 +391,9 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
             }
             (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {
                 match extended.handle(tag, &data, &mut session).await {
-                    Ok(reply) => send_reply(&mut stream, reply).await?,
+                    Ok(reply) => {
+                        send_reply(&mut stream, reply, session.evaluation_context()).await?
+                    }
                     Err(failure) => {
                         extended.fail(&mut session);
                         sql_error(&mut stream, failure).await?;

@@ -18,7 +18,10 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
             (Type::Oid, Type::Oid)
         }
+        (Type::Timestamp(_), Type::Timestamp(_)) => (left.ty, right.ty),
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),
+        (Type::Unknown, Type::Timestamp(_)) => (Type::Timestamp(None), right.ty),
+        (Type::Timestamp(_), Type::Unknown) => (left.ty, Type::Timestamp(None)),
         (Type::Unknown, t) | (t, Type::Unknown) => (t, t),
         // PostgreSQL has cross-width integer equality operators; the first type stays intact.
         (Type::Int2 | Type::Int4 | Type::Int8, Type::Int2 | Type::Int4 | Type::Int8) => {
@@ -53,9 +56,15 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
     })
 }
 
-pub fn evaluate(left: &Bound, right: &Bound, row: &[Value], parameters: &[Value]) -> Result<Value> {
-    let left = bind::evaluate_with_parameters(left, row, parameters)?;
-    let right = bind::evaluate_with_parameters(right, row, parameters)?;
+pub fn evaluate(
+    left: &Bound,
+    right: &Bound,
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
+    let left = bind::evaluate(left, row, parameters, context)?;
+    let right = bind::evaluate(right, row, parameters, context)?;
     if left != Value::Null && right != Value::Null && left == right {
         Ok(Value::Null)
     } else {

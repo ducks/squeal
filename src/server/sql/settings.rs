@@ -39,6 +39,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn evaluation_context(&self) -> super::types::EvaluationContext {
+        super::types::EvaluationContext {
+            postgres_date_style: self.date_style.starts_with("Postgres"),
+        }
+    }
     pub fn canonical_name(name: &str) -> Result<&'static str> {
         match name.to_ascii_lowercase().as_str() {
             "client_min_messages" => Ok("client_min_messages"),

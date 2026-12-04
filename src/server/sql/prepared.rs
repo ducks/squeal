@@ -107,8 +107,10 @@ impl PreparedStatement {
         &self,
         catalog: &Catalog,
         values: &[Value],
+        context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
-        self.rebind_select(catalog)?.execute_with_parameters(values)
+        self.rebind_select(catalog)?
+            .execute_with_context(values, context)
     }
 
     pub(super) fn revalidate(&self, catalog: &Catalog) -> Result<(), SqlError> {

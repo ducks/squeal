@@ -7,6 +7,11 @@ pub struct SqlError {
     pub detail: Option<String>,
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EvaluationContext {
+    pub postgres_date_style: bool,
+}
 impl SqlError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
@@ -41,6 +46,7 @@ pub enum Type {
     Regproc,
     Text,
     Varchar(Option<u32>),
+    Timestamp(Option<u8>),
     Name,
     Char,
     Cstring,
@@ -54,6 +60,7 @@ impl Type {
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
             "text" => Ok(Self::Text),
+            "timestamp" => Ok(Self::Timestamp(None)),
             "varchar" => Ok(Self::Varchar(None)),
             "name" => Ok(Self::Name),
             "\"char\"" => Ok(Self::Char),
@@ -79,6 +86,7 @@ impl Type {
             Self::Char => "char",
             Self::Cstring => "cstring",
             Self::Varchar(_) => "varchar",
+            Self::Timestamp(_) => "timestamp",
             Self::Text | Self::Unknown => "text",
         }
     }
@@ -92,6 +100,7 @@ impl Type {
             Self::Regproc => "regproc",
             Self::Text => "text",
             Self::Varchar(_) => "character varying",
+            Self::Timestamp(_) => "timestamp without time zone",
             Self::Char => "\"char\"",
             Self::Name => "name",
             Self::Unknown => "unknown",
@@ -110,6 +119,7 @@ impl Type {
             Self::Char => 18,
             Self::Cstring => 2275,
             Self::Varchar(_) => 1043,
+            Self::Timestamp(_) => 1114,
             Self::Text | Self::Unknown => 25,
         }
     }
@@ -118,7 +128,7 @@ impl Type {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4 | Self::Oid | Self::Regproc => 4,
-            Self::Int8 => 8,
+            Self::Int8 | Self::Timestamp(_) => 8,
             Self::Name => 64,
             Self::Cstring => -2,
             _ => -1,
@@ -127,12 +137,14 @@ impl Type {
     pub fn typmod(self) -> i32 {
         match self {
             Self::Varchar(Some(length)) => length as i32 + 4,
+            Self::Timestamp(Some(precision)) => precision as i32,
             _ => -1,
         }
     }
     pub fn base_type(self) -> Self {
         match self {
             Self::Varchar(_) => Self::Varchar(None),
+            Self::Timestamp(_) => Self::Timestamp(None),
             _ => self,
         }
     }
@@ -152,9 +164,14 @@ pub enum Value {
     Text(String),
     Byte(u8),
     Procedure(u32),
+    Timestamp(i64),
 }
 impl Value {
+    #[cfg(test)]
     pub fn wire(&self) -> Option<String> {
+        self.wire_with_context(EvaluationContext::default())
+    }
+    pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
             Self::Null => None,
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
@@ -162,6 +179,7 @@ impl Value {
             Self::Text(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output(*v)),
+            Self::Timestamp(v) => Some(super::timestamp::output(*v, context.postgres_date_style)),
         }
     }
     pub fn bytes(&self) -> usize {
@@ -205,8 +223,24 @@ pub fn cast(value: Value, source: Type, target: Type) -> Result<Value> {
 }
 
 pub fn cast_mode(value: Value, source: Type, target: Type, explicit: bool) -> Result<Value> {
+    cast_context(
+        value,
+        source,
+        target,
+        explicit,
+        EvaluationContext::default(),
+    )
+}
+
+pub fn cast_context(
+    value: Value,
+    source: Type,
+    target: Type,
+    explicit: bool,
+    context: EvaluationContext,
+) -> Result<Value> {
     if let Type::Varchar(length) = target {
-        let value = cast(value, source.string_cast_type(), Type::Text)?;
+        let value = cast_context(value, source.string_cast_type(), Type::Text, false, context)?;
         return match value {
             Value::Null => Ok(Value::Null),
             Value::Text(text) => Ok(Value::Text(super::varchar::input(text, length, explicit)?)),
@@ -214,6 +248,7 @@ pub fn cast_mode(value: Value, source: Type, target: Type, explicit: bool) -> Re
         };
     }
     let source = source.string_cast_type();
+    validate_timestamp_cast(source, target)?;
     super::integer::validate_cast(source, target)?;
     super::cstring::validate_cast(source, target)?;
     super::oid::validate_cast(source, target)?;
@@ -223,6 +258,15 @@ pub fn cast_mode(value: Value, source: Type, target: Type, explicit: bool) -> Re
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(value), Type::Timestamp(precision)) => Value::Timestamp(
+            super::timestamp::round(super::timestamp::input(&value)?, precision)?,
+        ),
+        (Value::Timestamp(value), Type::Timestamp(precision)) => {
+            Value::Timestamp(super::timestamp::round(value, precision)?)
+        }
+        (Value::Timestamp(value), Type::Text) => {
+            Value::Text(super::timestamp::output(value, context.postgres_date_style))
+        }
         (Value::Text(value), Type::Cstring) => Value::Text(value),
         (Value::Text(value), Type::Text) if source == Type::Cstring => Value::Text(value),
         (Value::Text(value), Type::Regproc) => Value::Procedure(super::regproc::input(&value)?),
@@ -249,6 +293,9 @@ pub fn cast_mode(value: Value, source: Type, target: Type, explicit: bool) -> Re
                 Value::Integer(value) => value.to_string(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
+                Value::Timestamp(value) => {
+                    super::timestamp::output(value, context.postgres_date_style)
+                }
                 Value::Null => unreachable!(),
             };
             let mut end = text.len().min(63);
@@ -310,4 +357,29 @@ pub fn cast_mode(value: Value, source: Type, target: Type, explicit: bool) -> Re
         }
     }
     Ok(result)
+}
+
+pub fn validate_timestamp_cast(source: Type, target: Type) -> Result<()> {
+    let source = source.string_cast_type();
+    let target = target.string_cast_type();
+    if !matches!(source, Type::Timestamp(_)) && !matches!(target, Type::Timestamp(_)) {
+        return Ok(());
+    }
+    if matches!(
+        (source, target),
+        (
+            Type::Timestamp(_),
+            Type::Timestamp(_) | Type::Text | Type::Name
+        ) | (Type::Unknown | Type::Text | Type::Name, Type::Timestamp(_))
+    ) {
+        return Ok(());
+    }
+    Err(SqlError::new(
+        "42846",
+        format!(
+            "cannot cast type {} to {}",
+            source.display_name(),
+            target.display_name()
+        ),
+    ))
 }

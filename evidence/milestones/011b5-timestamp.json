@@ -1,0 +1,37 @@
+{
+  "scope": "timestamp without time zone, precision, DateStyle evaluation context, wire, storage and ActiveRecord",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 942,
+  "followup_focused_sql_statements": 75,
+  "timestamp_protocol_conversations": 79,
+  "timestamp_scripts": 3,
+  "unscored_scope_guards": 8,
+  "rust_tests": 106,
+  "python_tests": 15,
+  "storage_tests": 26,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "settings_wire_tests": 18,
+  "actual_activerecord_timestamp_reads_and_prepared_parameters": true,
+  "artifacts": "evidence/runs/20261203-timestamp",
+  "artifact_sha256": {
+    "adapter.log": "9ad7dc1b7680b7bd3f8169cbe91bc80ba4a31d20afeb5babfe53f5553d723ae6",
+    "checks.log": "840d709cfb43570b77476d8d1395242a5fdcee0dd4eb91ab3556ae243255e7cd",
+    "differential.log": "ab77fd6452ea292a41bfe526e54c3bc24240cc8106d324fa37bf22fc70617514",
+    "focused.log": "fe534298657cb750befcd09cebb6178abf9b4d830508d06e7f8832d062b9b412",
+    "storage.log": "4990e09cada0db29666f7c58482ec783313c328d5bc1af4e6836caf4a955e059",
+    "wire.log": "55d755538677d80787f8c0ed330d475ecc11a0f66d0dca7b612622dff5584e96"
+  },
+  "squeal_sha256": "b76a4a7ed93d0a940203c2385d92dbf9a59f68f09719bda64d13ac3df82a7a6f",
+  "validation_sequence": "Full differential and adapter checks preceded the final name-to-timestamp cast addition; its additional SQL case passed in the complete focused suite, followed by unit and lint checks.",
+  "limitations": [
+    "Numeric ISO input only; named month, relative dates, timezone suffixes, compact/slash dates and more than six fractional digits are unsupported.",
+    "Declared precision above six fails explicitly instead of PostgreSQL warning and clamp.",
+    "Date, timestamp with time zone, interval, datetime arithmetic and current-time expressions remain unsupported."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

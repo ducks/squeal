@@ -95,6 +95,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         20 => Ok(Type::Int8),
         25 => Ok(Type::Text),
         1043 => Ok(Type::Varchar(None)),
+        1114 => Ok(Type::Timestamp(None)),
         26 => Ok(Type::Oid),
         24 => Ok(Type::Regproc),
         19 => Ok(Type::Name),
@@ -138,6 +139,13 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
+        (Type::Timestamp(_), 8) => {
+            let value = i64::from_be_bytes(bytes.try_into().expect("checked width"));
+            if !sql::timestamp::valid_input(value) {
+                return Err(SqlError::new("22008", "timestamp out of range"));
+            }
+            Ok(Value::Timestamp(value))
+        }
         (Type::Text | Type::Varchar(_) | Type::Cstring, _) => {
             Ok(Value::Text(text(bytes)?.to_owned()))
         }
@@ -160,9 +168,14 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
     }
 }
 
-pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<u8>>> {
+pub(super) fn encode(
+    value: &Value,
+    ty: Type,
+    format: i16,
+    context: sql::EvaluationContext,
+) -> Result<Option<Vec<u8>>> {
     if format == 0 {
-        return Ok(value.wire().map(String::into_bytes));
+        return Ok(value.wire_with_context(context).map(String::into_bytes));
     }
     Ok(match (value, ty) {
         (Value::Null, _) => None,
@@ -182,6 +195,12 @@ pub(super) fn encode(value: &Value, ty: Type, format: i16) -> Result<Option<Vec<
                 .to_vec(),
         ),
         (Value::Integer(value), Type::Int8) => Some(value.to_be_bytes().to_vec()),
+        (Value::Timestamp(value), Type::Timestamp(_)) => {
+            if !sql::timestamp::valid(*value) {
+                return Err(SqlError::new("XX000", "invalid timestamp result"));
+            }
+            Some(value.to_be_bytes().to_vec())
+        }
         (Value::Integer(value), Type::Oid) => Some(
             u32::try_from(*value)
                 .map_err(|_| SqlError::new("XX000", "invalid oid result"))?
