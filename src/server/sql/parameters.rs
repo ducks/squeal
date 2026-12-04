@@ -136,6 +136,12 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
     }
     let mut bytes = 0usize;
     for (index, (ty, value)) in types.iter().zip(values).enumerate() {
+        if matches!(ty, Type::Timestamp(Some(precision)) if *precision > 6) {
+            return Err(SqlError::new(
+                "22023",
+                "invalid timestamp parameter precision",
+            ));
+        }
         match (ty, value) {
             (_, Value::Null)
             | (Type::Bool, Value::Bool(_))
@@ -155,6 +161,13 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             (Type::Oid, Value::Integer(n)) => {
                 if u32::try_from(*n).is_err() {
                     return Err(SqlError::new("22003", "OID out of range"));
+                }
+            }
+            (Type::Timestamp(precision), Value::Timestamp(value)) => {
+                if !super::timestamp::valid(*value)
+                    || super::timestamp::round(*value, *precision)? != *value
+                {
+                    return Err(SqlError::new("22008", "invalid timestamp parameter"));
                 }
             }
             (Type::Text | Type::Varchar(_) | Type::Name | Type::Cstring, Value::Text(text)) => {

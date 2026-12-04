@@ -29,6 +29,7 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
     VarcharInput(Vec<Bound>),
+    TimestampInput(Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -48,6 +49,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 }
 
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
+    validate_timestamp_cast(expr.ty, target)?;
     super::integer::validate_cast(expr.ty, target)?;
     super::oid::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
     super::char_type::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
@@ -96,6 +98,7 @@ pub fn common_type(
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target, bound.ty) {
             (Type::Unknown, t) => t,
+            (Type::Timestamp(_), Type::Timestamp(_)) => target,
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
             (Type::Name, Type::Varchar(_)) | (Type::Varchar(_), Type::Name) => Type::Name,
             (Type::Varchar(_), Type::Text | Type::Varchar(_)) | (Type::Text, Type::Varchar(_)) => {
@@ -128,7 +131,9 @@ pub fn common_type(
     if target == Type::Unknown {
         target = Type::Text;
     }
-    if matches!(target, Type::Varchar(_)) && args.iter().any(|arg| arg.ty != target) {
+    if matches!(target, Type::Varchar(_) | Type::Timestamp(_))
+        && args.iter().any(|arg| arg.ty != target)
+    {
         target = target.base_type();
     }
     let coerced = args
@@ -382,11 +387,12 @@ fn bind_depth(
                         Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
                         Type::Regproc,
                     ) => Type::Oid,
+                    (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
                     (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
-                    (Type::Unknown, t) | (t, Type::Unknown) => t,
+                    (Type::Unknown, t) | (t, Type::Unknown) => t.base_type(),
                     (Type::Int2 | Type::Int4, Type::Int8)
                     | (Type::Int8, Type::Int2 | Type::Int4) => Type::Int8,
                     (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Type::Int4,
@@ -468,11 +474,15 @@ fn bind_depth(
         }
         ExprKind::Call(name, args) => {
             use super::functions::{Function, named};
-            if named(name) == Some(Function::VarcharIn) {
+            if matches!(
+                named(name),
+                Some(Function::VarcharIn | Function::TimestampIn)
+            ) {
+                let timestamp = named(name) == Some(Function::TimestampIn);
                 if args.len() != 3 {
                     return Err(SqlError::new(
                         "42883",
-                        "varcharin requires cstring, oid, integer",
+                        format!("{name} requires cstring, oid, integer"),
                     ));
                 }
                 let targets = [Type::Cstring, Type::Oid, Type::Int4];
@@ -487,14 +497,22 @@ fn bind_depth(
                     {
                         return Err(SqlError::new(
                             "42883",
-                            "varcharin requires cstring, oid, integer",
+                            format!("{name} requires cstring, oid, integer"),
                         ));
                     }
                     values.push(coerce(bound, target)?);
                 }
                 return Ok(Bound {
-                    kind: Kind::VarcharInput(values),
-                    ty: Type::Varchar(None),
+                    kind: if timestamp {
+                        Kind::TimestampInput(values)
+                    } else {
+                        Kind::VarcharInput(values)
+                    },
+                    ty: if timestamp {
+                        Type::Timestamp(None)
+                    } else {
+                        Type::Varchar(None)
+                    },
                     label: name.clone(),
                 });
             }
@@ -566,10 +584,11 @@ fn bind_depth(
     Ok(Bound { kind, ty, label })
 }
 
-pub fn evaluate_with_parameters(
+pub fn evaluate(
     expr: &Bound,
     row: &[Value],
     parameters: &[Value],
+    context: EvaluationContext,
 ) -> Result<Value> {
     let result = match &expr.kind {
         Kind::InferredParameter(_) => {
@@ -579,39 +598,44 @@ pub fn evaluate_with_parameters(
             ));
         }
         Kind::Literal(value) => value.clone(),
-        Kind::In(plan) => super::in_list::evaluate(plan, row, parameters)?,
+        Kind::In(plan) => super::in_list::evaluate(plan, row, parameters, context)?,
         Kind::Parameter(index) => parameters.get(*index).cloned().ok_or_else(|| {
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,
         Kind::Column(index) => row[*index].clone(),
-        Kind::Cast(inner, explicit) => cast_mode(
-            evaluate_with_parameters(inner, row, parameters)?,
+        Kind::Cast(inner, explicit) => cast_context(
+            evaluate(inner, row, parameters, context)?,
             inner.ty,
             expr.ty,
             *explicit,
+            context,
         )?,
-        Kind::UnaryPlus(inner) => evaluate_with_parameters(inner, row, parameters)?,
-        Kind::NullIf(left, right) => super::nullif::evaluate(left, right, row, parameters)?,
-        Kind::MinMax(greatest, args) => super::minmax::evaluate(*greatest, args, row, parameters)?,
+        Kind::UnaryPlus(inner) => evaluate(inner, row, parameters, context)?,
+        Kind::NullIf(left, right) => {
+            super::nullif::evaluate(left, right, row, parameters, context)?
+        }
+        Kind::MinMax(greatest, args) => {
+            super::minmax::evaluate(*greatest, args, row, parameters, context)?
+        }
         Kind::Case(branches, fallback) => {
-            super::case::evaluate(branches, fallback, row, parameters)?
+            super::case::evaluate(branches, fallback, row, parameters, context)?
         }
         Kind::Coalesce(args) => {
             let mut value = Value::Null;
             for arg in args {
-                value = evaluate_with_parameters(arg, row, parameters)?;
+                value = evaluate(arg, row, parameters, context)?;
                 if value != Value::Null {
                     break;
                 }
             }
             value
         }
-        Kind::Not(inner) => match evaluate_with_parameters(inner, row, parameters)? {
+        Kind::Not(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Bool(v) => Value::Bool(!v),
             _ => Value::Null,
         },
         Kind::Is(inner, target, negate) => {
-            let value = evaluate_with_parameters(inner, row, parameters)?;
+            let value = evaluate(inner, row, parameters, context)?;
             Value::Bool(
                 (match target {
                     Some(v) => value == Value::Bool(*v),
@@ -620,12 +644,12 @@ pub fn evaluate_with_parameters(
             )
         }
         Kind::Binary(op, a, b) => {
-            let a = evaluate_with_parameters(a, row, parameters)?;
+            let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
                 "and" if a == Value::Bool(false) => Value::Bool(false),
                 "or" if a == Value::Bool(true) => Value::Bool(true),
                 "and" | "or" => {
-                    let b = evaluate_with_parameters(b, row, parameters)?;
+                    let b = evaluate(b, row, parameters, context)?;
                     let decisive = Value::Bool(op == "or");
                     if b == decisive {
                         decisive
@@ -636,7 +660,7 @@ pub fn evaluate_with_parameters(
                     }
                 }
                 _ => {
-                    let b = evaluate_with_parameters(b, row, parameters)?;
+                    let b = evaluate(b, row, parameters, context)?;
                     if a == Value::Null || b == Value::Null {
                         Value::Null
                     } else {
@@ -654,14 +678,14 @@ pub fn evaluate_with_parameters(
             }
         }
         Kind::Input(target, input) => {
-            let value = evaluate_with_parameters(input, row, parameters)?;
+            let value = evaluate(input, row, parameters, context)?;
             // These are actual type input calls, not SQL casts from cstring.
             cast(value, Type::Unknown, *target)?
         }
         Kind::VarcharInput(args) => {
             let values = args
                 .iter()
-                .map(|arg| evaluate_with_parameters(arg, row, parameters))
+                .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             if values.contains(&Value::Null) {
                 Value::Null
@@ -677,9 +701,38 @@ pub fn evaluate_with_parameters(
                 return Err(SqlError::new("XX000", "invalid varchar input arguments"));
             }
         }
+        Kind::TimestampInput(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
+                values.as_slice()
+            {
+                let value = super::timestamp::input(text)?;
+                if value == i64::MIN || value == i64::MAX {
+                    Value::Timestamp(value)
+                } else {
+                    if !(-1..=6).contains(typmod) {
+                        return Err(SqlError::new(
+                            "22023",
+                            format!("timestamp({typmod}) precision must be between 0 and 6"),
+                        ));
+                    }
+                    Value::Timestamp(super::timestamp::round(
+                        value,
+                        (*typmod >= 0).then_some(*typmod as u8),
+                    )?)
+                }
+            } else {
+                return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
+            }
+        }
         Kind::Valid(input, datatype) => match (
-            evaluate_with_parameters(input, row, parameters)?,
-            evaluate_with_parameters(datatype, row, parameters)?,
+            evaluate(input, row, parameters, context)?,
+            evaluate(datatype, row, parameters, context)?,
         ) {
             (Value::Text(input), Value::Text(datatype)) => Value::Bool(
                 cast(

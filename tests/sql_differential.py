@@ -22,6 +22,7 @@ import catalog_cases
 import write_cases
 import int2_cases
 import varchar_cases
+import timestamp_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -177,6 +178,7 @@ def check():
             queries.extend(write_cases.QUERIES)
             queries.extend(int2_cases.QUERIES)
             queries.extend(varchar_cases.QUERIES)
+            queries.extend(timestamp_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
@@ -195,6 +197,7 @@ def check():
             catalog_cases.check_protocol(reference_port, squeal_port)
             int2_cases.check_protocol(reference_port, squeal_port)
             varchar_cases.check_protocol(reference_port, squeal_port)
+            timestamp_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);
@@ -234,7 +237,7 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
-            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases, int2_cases, varchar_cases]:
+            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases, int2_cases, varchar_cases, timestamp_cases]:
                 for script in cases.SCRIPTS:
                     if script.startswith('\\'):
                         assert script.startswith('\\t off\n'), repr(script)

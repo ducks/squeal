@@ -5,8 +5,8 @@ parser, binder, filters, IN expressions, joins, ordering and prepared execution
 operate on their rows. No query strings or adapter-specific OID lists select
 special responses.
 
-Pg_type is generated from the executable input-function inventory. Its eleven rows
-describe bool, internal char, name, int8, int2, int4, regproc, text, oid, varchar and cstring.
+Pg_type is generated from the executable input-function inventory. Its twelve rows
+describe bool, internal char, name, int8, int2, int4, regproc, text, oid, varchar, timestamp and cstring.
 Unsupported arrays, ranges, enums, domains and composite row types are not
 advertised. Pg_range has a typed schema and no rows because range types are not
 implemented.
@@ -51,7 +51,7 @@ fields.
 
 Reference comparisons filter PostgreSQL to the shared supported type inventory.
 Separate Squeal-only assertions check that the complete local inventory contains
-exactly eleven types and no ranges. Those assertions do not claim PostgreSQL's
+exactly twelve types and no ranges. Those assertions do not claim PostgreSQL's
 larger catalog inventory is reproduced.
 
 ## Actual ActiveRecord result

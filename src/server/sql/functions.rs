@@ -12,6 +12,7 @@ pub enum Function {
     OidIn = 1798,
     CstringIn = 2292,
     VarcharIn = 1046,
+    TimestampIn = 1312,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -32,6 +33,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("oidin", Function::OidIn),
     ("cstring_in", Function::CstringIn),
     ("varcharin", Function::VarcharIn),
+    ("timestamp_in", Function::TimestampIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
@@ -53,6 +55,7 @@ impl Function {
             Self::OidIn => Type::Oid,
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),
+            Self::TimestampIn => Type::Timestamp(None),
             _ => return None,
         })
     }
@@ -92,7 +95,9 @@ mod tests {
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
-                Function::VarcharIn => format!("SELECT {name}(NULL, 0, -1)"),
+                Function::VarcharIn | Function::TimestampIn => {
+                    format!("SELECT {name}(NULL, 0, -1)")
+                }
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {

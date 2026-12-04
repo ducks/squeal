@@ -67,6 +67,22 @@ begin
       'SELECT n, label FROM adapter_bounded_strings ORDER BY n',
       [[-32768, 'é東京'], [32767, 'abc'], [nil, nil]])
     connection.execute('DROP TABLE adapter_bounded_strings')
+    connection.execute('CREATE TABLE adapter_timestamps (id int, observed_at timestamp(6), rounded_at timestamp(0))')
+    connection.execute("INSERT INTO adapter_timestamps VALUES (1, '2026-12-02 19:54:59.826539', '1999-12-31 23:59:59.5'), (2, NULL, NULL)")
+    observed_at = Time.utc(2026, 12, 2, 19, 54, 59, 826539)
+    rounded_at = Time.utc(1999, 12, 31, 23, 59, 59)
+    report[:outcomes][:timestamp_rows] = read_rows(connection,
+      'SELECT id, observed_at, rounded_at FROM adapter_timestamps ORDER BY id',
+      [[1, observed_at, rounded_at], [2, nil, nil]])
+    timestamp_sql = 'SELECT id, observed_at FROM adapter_timestamps WHERE observed_at = $1'
+    report[:outcomes][:timestamp_prepared_reuse] = [observed_at, observed_at + Rational(1, 1_000_000), observed_at].map do |value|
+      bind = ActiveRecord::Relation::QueryAttribute.new('observed_at', value, ActiveRecord::Type::DateTime.new(precision: 6))
+      expected = value == observed_at ? [[1, observed_at]] : []
+      read_rows(connection, timestamp_sql, expected, [bind], prepare: true)
+    end
+    timestamp_names = report[:queries].select { |query| query[:sql] == timestamp_sql }.map { |query| query[:statement_name] }
+    raise 'timestamp reads did not reuse one named prepared statement' if timestamp_names.length != 3 || timestamp_names.any?(&:nil?) || timestamp_names.uniq.length != 1
+    connection.execute('DROP TABLE adapter_timestamps')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

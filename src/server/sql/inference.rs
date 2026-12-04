@@ -235,7 +235,10 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(a)?;
             finish(b)?;
         }
-        Kind::Coalesce(args) | Kind::MinMax(_, args) | Kind::VarcharInput(args) => {
+        Kind::Coalesce(args)
+        | Kind::MinMax(_, args)
+        | Kind::VarcharInput(args)
+        | Kind::TimestampInput(args) => {
             for e in args {
                 finish(e)?;
             }

@@ -158,6 +158,53 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(self.ok(restored, 'SELECT n, n::int, n::bigint FROM small_values ORDER BY small_values.n'),
                          '-32768|-32768|-32768\n32767|32767|32767\n||\n')
 
+    def test_timestamp_precision_infinities_and_rounded_endpoint_survive_restart(self):
+        root = self.copy('timestamp-values')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE instants (n int, occurred timestamp(3))')
+        self.ok(server, """INSERT INTO instants VALUES
+            (1, '2000-01-01 00:00:00.123456'),
+            (2, '1999-12-31 23:59:59.9994'),
+            (3, 'infinity'), (4, '-infinity'), (5, NULL),
+            (6, '294276-12-31 23:59:59.999999')""")
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT n, occurred FROM instants ORDER BY n'),
+                         '1|2000-01-01 00:00:00.123\n'
+                         '2|1999-12-31 23:59:59.999\n'
+                         '3|infinity\n4|-infinity\n5|\n6|294277-01-01 00:00:00\n')
+
+    def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
+        base = self.copy('timestamp-corruption-base')
+        server = self.start(base)
+        self.ok(server, 'CREATE TABLE instants (occurred timestamp(0))')
+        self.ok(server, "INSERT INTO instants VALUES ('2000-01-01 00:00:00')")
+        server.kill()
+        for label, precision, value, error in [
+            ('range', 0, 9_223_371_331_200_000_001, 'stored value does not match column type'),
+            ('rounding', 0, 1, 'stored value does not match column type'),
+            ('precision', 7, None, 'invalid stored column'),
+        ]:
+            with self.subTest(label=label):
+                root = self.path / f'timestamp-corrupt-{label}'
+                shutil.copytree(base, root)
+                wal = self.file(root, 'wal')
+                data = wal.read_bytes()
+                offset = 40
+                while offset < len(data):
+                    last = offset
+                    length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+                    offset += 56 + length
+                catalog = json.loads(data[last + 56:])
+                table = catalog['tables']['instants']
+                table['columns'][0]['ty'] = {'Timestamp': precision}
+                table['rows'] = [] if value is None else [[{'Timestamp': value}]]
+                payload = json.dumps(catalog).encode()
+                fields = data[last + 8:last + 16] + struct.pack('!Q', len(payload))
+                record = b'SQREC001' + fields + hashlib.sha256(fields + payload).digest() + payload
+                wal.write_bytes(data[:last] + record)
+                self.fails_startup(root, error)
+
     def test_name_values_survive_restart(self):
         root = self.copy('name-values')
         server = self.start(root)

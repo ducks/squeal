@@ -91,10 +91,11 @@ impl Key {
         row: &[Value],
         projected: &[Value],
         parameters: &[Value],
+        context: EvaluationContext,
     ) -> Result<Value> {
         match self {
             Self::Output(index) => Ok(projected[*index].clone()),
-            Self::Expression(expr) => bind::evaluate_with_parameters(expr, row, parameters),
+            Self::Expression(expr) => bind::evaluate(expr, row, parameters, context),
         }
     }
 }

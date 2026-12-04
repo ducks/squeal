@@ -1,0 +1,16 @@
+what = "Implement timestamp without time zone with precision and session formatting"
+why = "The captured Discourse schema uses 817 timestamp columns and requires exact microsecond storage and input."
+how = "Implement typed timestamp values, Gregorian ISO input, precision rounding, text and binary protocol, durable validation, and explicit session evaluation context."
+backup = "Reject unsupported date spellings and timezone types explicitly; retain PostgreSQL as the independent executable reference."
+
+[context]
+id = "011b5-timestamp"
+status = "complete"
+evidence = ["docs/TIMESTAMP.md", "tests/timestamp_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b5-timestamp.json"]
+branch = "feat/timestamp"
+depends_on = ["011b4-varchar"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c", "src/backend/utils/adt/datetime.c", "src/include/datatype/timestamp.h", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Supported ISO timestamps, infinities, BC dates and precisions match PostgreSQL values, errors and metadata.", "DateStyle affects row output and string casts through explicit session context, including transaction restoration.", "Text and binary inputs and committed storage preserve exact microseconds and reject invalid values."]
+validation = ["Run independent PostgreSQL differential SQL and protocol tests, storage recovery tests, adapter tests and full existing checks."]

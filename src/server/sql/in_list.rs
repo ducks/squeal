@@ -21,11 +21,12 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
     match (left.string_cast_type(), right.string_cast_type()) {
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
+        (Type::Timestamp(_), Type::Timestamp(_)) => Ok(Type::Timestamp(None)),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => Ok(Type::Text),
         (Type::Char, Type::Name) | (Type::Name, Type::Char) => Ok(Type::Text),
-        (Type::Unknown, t) | (t, Type::Unknown) => Ok(t),
+        (Type::Unknown, t) | (t, Type::Unknown) => Ok(t.base_type()),
         (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => Ok(Type::Int8),
         (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Ok(Type::Int4),
         (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => Ok(Type::Oid),
@@ -149,11 +150,16 @@ pub fn bind(
     })
 }
 
-pub fn evaluate(plan: &Plan, row: &[Value], parameters: &[Value]) -> Result<Value> {
+pub fn evaluate(
+    plan: &Plan,
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
     let mut null = false;
     for group in &plan.groups {
         let left = cast(
-            bind::evaluate_with_parameters(&plan.left, row, parameters)?,
+            bind::evaluate(&plan.left, row, parameters, context)?,
             plan.left.ty,
             group.left_type,
         )?;
@@ -161,7 +167,7 @@ pub fn evaluate(plan: &Plan, row: &[Value], parameters: &[Value]) -> Result<Valu
         // Column-containing items are separate comparisons and can short-circuit.
         let mut matched = false;
         for value in &group.values {
-            let value = bind::evaluate_with_parameters(value, row, parameters)?;
+            let value = bind::evaluate(value, row, parameters, context)?;
             if left == Value::Null || value == Value::Null {
                 null = true;
             } else if left == value {

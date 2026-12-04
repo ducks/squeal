@@ -88,6 +88,9 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn evaluation_context(&self) -> super::types::EvaluationContext {
+        self.settings.evaluation_context()
+    }
     pub async fn bind_snapshot(
         &mut self,
         statement: &super::PreparedStatement,
@@ -179,6 +182,7 @@ impl Session {
                             .execute_select(
                                 snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
                                 values,
+                                self.settings.evaluation_context(),
                             )
                             .inspect(|_| tx.executed = true)
                             .map(|output| (output, None)),
@@ -301,7 +305,11 @@ impl Session {
         let result = match self.start_extended_command().await {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => plan
-                    .execute_with_parameters(&mut tx.working, values)
+                    .execute_with_context(
+                        &mut tx.working,
+                        values,
+                        self.settings.evaluation_context(),
+                    )
                     .inspect(|_| {
                         tx.dirty = true;
                         tx.executed = true;
@@ -502,7 +510,11 @@ impl Session {
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                let output = engine::execute(statement, &mut tx.working)?;
+                let output = engine::execute_with_context(
+                    statement,
+                    &mut tx.working,
+                    self.settings.evaluation_context(),
+                )?;
                 tx.dirty |= write;
                 tx.executed = true;
                 output
@@ -511,11 +523,19 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output = engine::execute(statement, &mut working)?;
+                    let output = engine::execute_with_context(
+                        statement,
+                        &mut working,
+                        self.settings.evaluation_context(),
+                    )?;
                     catalog.publish(working)?;
                     output
                 } else {
-                    engine::execute(statement, &mut catalog.catalog)?
+                    engine::execute_with_context(
+                        statement,
+                        &mut catalog.catalog,
+                        self.settings.evaluation_context(),
+                    )?
                 }
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),

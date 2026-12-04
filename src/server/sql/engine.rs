@@ -174,6 +174,7 @@ impl Catalog {
                     || !names.insert(&column.name)
                     || matches!(column.ty, Type::Unknown | Type::Cstring)
                     || matches!(column.ty, Type::Varchar(Some(n)) if n == 0 || n > super::varchar::MAX_LENGTH)
+                    || matches!(column.ty, Type::Timestamp(Some(precision)) if precision > 6)
                     || column.qualifier.as_ref() != Some(name)
                 {
                     return Err(limit("invalid stored column"));
@@ -193,6 +194,11 @@ impl Catalog {
                         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
                         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
                         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
+                        (Value::Timestamp(value), Type::Timestamp(precision)) => {
+                            super::timestamp::valid(*value)
+                                && super::timestamp::round(*value, precision)
+                                    .is_ok_and(|rounded| rounded == *value)
+                        }
                         (Value::Text(text), Type::Text) => !text.contains('\0'),
                         (Value::Text(text), Type::Varchar(length)) => {
                             super::varchar::valid(text, length)
@@ -255,15 +261,28 @@ fn bind_text_argument(expr: &Expr) -> Result<Bound> {
     }
     bind::coerce(bound, Type::Text)
 }
-fn text_argument(bound: &Bound, parameters: &[Value]) -> Result<Option<String>> {
-    match bind::evaluate_with_parameters(bound, &[], parameters)? {
+fn text_argument(
+    bound: &Bound,
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Option<String>> {
+    match bind::evaluate(bound, &[], parameters, context)? {
         Value::Text(text) => Ok(Some(text)),
         Value::Null => Ok(None),
         _ => unreachable!("text argument bound above"),
     }
 }
 
+#[cfg(test)]
 pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
+    execute_with_context(statement, catalog, EvaluationContext::default())
+}
+
+pub fn execute_with_context(
+    statement: Statement,
+    catalog: &mut Catalog,
+    context: EvaluationContext,
+) -> Result<Output> {
     match statement {
         Statement::Begin | Statement::Commit | Statement::Rollback | Statement::Setting(_) => Err(
             SqlError::new("0A000", "transaction control requires a session"),
@@ -323,16 +342,26 @@ pub fn execute(statement: Statement, catalog: &mut Catalog) -> Result<Output> {
             Ok(Output::command("DROP TABLE"))
         }
         Statement::Insert(name, columns, inputs) => {
-            prepare_insert(name, columns, inputs, catalog, &[])?
-                .execute_with_parameters(catalog, &[])
+            prepare_insert(name, columns, inputs, catalog, &[])?.execute_with_context(
+                catalog,
+                &[],
+                context,
+            )
         }
-        Statement::Select(select) => prepare_select(select, catalog)?.execute(),
+        Statement::Select(select) => {
+            prepare_select(select, catalog)?.execute_with_context(&[], context)
+        }
     }
 }
 
-fn page_count(bound: Option<&Bound>, clause: &str, parameters: &[Value]) -> Result<Option<u64>> {
+fn page_count(
+    bound: Option<&Bound>,
+    clause: &str,
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Option<u64>> {
     match bound
-        .map(|bound| bind::evaluate_with_parameters(bound, &[], parameters))
+        .map(|bound| bind::evaluate(bound, &[], parameters, context))
         .transpose()?
     {
         None | Some(Value::Null) => Ok(None),
@@ -453,6 +482,7 @@ fn join_rows(
     on: Option<&Bound>,
     parameters: &[Value],
     null_columns: Option<usize>,
+    context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
     let right_count = if null_columns.is_some() {
         right.len().max(1)
@@ -475,7 +505,7 @@ fn join_rows(
                 return Err(limit("cross join memory limit exceeded"));
             }
             if let Some(on) = on {
-                if bind::evaluate_with_parameters(on, &row, parameters)? != Value::Bool(true) {
+                if bind::evaluate(on, &row, parameters, context)? != Value::Bool(true) {
                     continue;
                 }
             }
@@ -499,6 +529,7 @@ fn source_rows(
     plan: &SourcePlan<'_>,
     depth: usize,
     parameters: &[Value],
+    context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
@@ -507,8 +538,8 @@ fn source_rows(
         SourceKind::Table(rows) => Ok(rows.to_vec()),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
-                text_argument(&args[0], parameters)?,
-                text_argument(&args[1], parameters)?,
+                text_argument(&args[0], parameters, context)?,
+                text_argument(&args[1], parameters, context)?,
             ) {
                 (Some(input), Some(datatype)) => cast(
                     Value::Text(input),
@@ -532,9 +563,9 @@ fn source_rows(
         SourceKind::Join(left, right, on, join_type) => {
             let null_columns =
                 matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
-            let left = source_rows(left, depth + 1, parameters)?;
-            let right = source_rows(right, depth + 1, parameters)?;
-            join_rows(left, &right, Some(on), parameters, null_columns)
+            let left = source_rows(left, depth + 1, parameters, context)?;
+            let right = source_rows(right, depth + 1, parameters, context)?;
+            join_rows(left, &right, Some(on), parameters, null_columns, context)
         }
     }
 }
@@ -774,11 +805,21 @@ impl PreparedSelect<'_> {
             .collect()
     }
 
+    #[cfg(test)]
     pub(super) fn execute(self) -> Result<Output> {
         self.execute_with_parameters(&[])
     }
 
+    #[cfg(test)]
     pub(super) fn execute_with_parameters(self, parameters: &[Value]) -> Result<Output> {
+        self.execute_with_context(parameters, EvaluationContext::default())
+    }
+
+    pub(super) fn execute_with_context(
+        self,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Output> {
         super::parameters::validate(self.parameter_types(), parameters)?;
         let columns = self.describe();
         let Self {
@@ -792,18 +833,19 @@ impl PreparedSelect<'_> {
             distinct,
         } = self;
         let mut results = Vec::new();
-        let offset = page_count(offset.as_ref(), "OFFSET", parameters)?.unwrap_or(0);
-        let count = page_count(count.as_ref(), "LIMIT", parameters)?;
+        let offset = page_count(offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
+        let count = page_count(count.as_ref(), "LIMIT", parameters, context)?;
         let mut rows = Vec::new();
         if count != Some(0) {
             rows.push(vec![]);
             for plan in &plans {
                 rows = join_rows(
                     rows,
-                    &source_rows(plan, 0, parameters)?,
+                    &source_rows(plan, 0, parameters, context)?,
                     None,
                     parameters,
                     None,
+                    context,
                 )?;
             }
         }
@@ -813,7 +855,7 @@ impl PreparedSelect<'_> {
                 break;
             }
             if let Some(filter) = &filter {
-                if bind::evaluate_with_parameters(filter, &row, parameters)? != Value::Bool(true) {
+                if bind::evaluate(filter, &row, parameters, context)? != Value::Bool(true) {
                     continue;
                 }
             }
@@ -829,12 +871,15 @@ impl PreparedSelect<'_> {
             for expression in &projections {
                 retain(
                     &mut projected,
-                    bind::evaluate_with_parameters(expression, &row, parameters)?,
+                    bind::evaluate(expression, &row, parameters, context)?,
                 )?;
             }
             let mut keys = Vec::with_capacity(order.len());
             for (key, _) in &order {
-                retain(&mut keys, key.evaluate(&row, &projected, parameters)?)?;
+                retain(
+                    &mut keys,
+                    key.evaluate(&row, &projected, parameters, context)?,
+                )?;
             }
             results.push((projected, keys));
             if !distinct

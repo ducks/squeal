@@ -22,10 +22,11 @@ pub fn evaluate(
     args: &[Bound],
     row: &[Value],
     parameters: &[Value],
+    context: EvaluationContext,
 ) -> Result<Value> {
     let mut selected = Value::Null;
     for arg in args {
-        let value = bind::evaluate_with_parameters(arg, row, parameters)?;
+        let value = bind::evaluate(arg, row, parameters, context)?;
         if value == Value::Null {
             continue;
         }

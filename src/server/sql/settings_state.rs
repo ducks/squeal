@@ -14,6 +14,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn evaluation_context(&self) -> super::types::EvaluationContext {
+        self.current.evaluation_context()
+    }
     pub fn new(defaults: Settings) -> Self {
         Self {
             current: defaults.clone(),

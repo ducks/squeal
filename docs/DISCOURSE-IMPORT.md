@@ -108,4 +108,7 @@ not a newly inspected image schema file.
 
 Follow-up: [011b2 reference restore](DISCOURSE-RESTORE.md) is qualified, with a
 strict dump round trip, all 401 live row counts matching and a 3,716-column
-manifest. Next is the first bounded engine import slice based on that manifest.
+manifest. Engine slices implement [smallint](SMALLINT.md), [varchar](VARCHAR.md),
+and [timestamp](TIMESTAMP.md). Next is float8: the retained snapshot contains 49
+non-NULL float8 values, including posts and topics. Namespace, COPY, default,
+sequence and constraint gates remain open.
