@@ -136,6 +136,57 @@ class StorageTest(unittest.TestCase):
         restored = self.start(root)
         self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|persisted\n')
 
+    def test_copy_acknowledgement_and_incomplete_input_recovery(self):
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'copy-input-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE copy_recovery (n int, label text)')
+            with server.client() as sock:
+                sock.sendall(packet(b'Q', b'COPY public.copy_recovery FROM STDIN\0'))
+                self.assertEqual(message(sock)[0], b'G')
+                sock.sendall(packet(b'd', b'1\tcommitted\n') + packet(b'c', b''))
+                self.assertIn((b'C', b'COPY 1\0'), until_ready(sock))
+                sock.sendall(packet(b'Q', b'COPY copy_recovery FROM STDIN\0'))
+                self.assertEqual(message(sock)[0], b'G')
+                sock.sendall(packet(b'd', b'2\tunfinished\n'))
+                server.kill()
+            restored = self.start(root)
+            self.assertEqual(self.ok(restored, 'SELECT * FROM public.copy_recovery'), '1|committed\n')
+
+    def test_copy_disconnect_and_explicit_rollback_publish_nothing(self):
+        root = self.copy('copy-disconnect')
+        server = self.start(root)
+        self.ok(server, 'CREATE TABLE copy_disconnected (n int)')
+        with server.client() as sock:
+            sock.sendall(packet(b'Q', b'COPY copy_disconnected FROM STDIN\0'))
+            self.assertEqual(message(sock)[0], b'G')
+            sock.sendall(packet(b'd', b'1\n'))
+        self.assertEqual(self.ok(server, 'SELECT * FROM copy_disconnected'), '')
+        with server.client() as sock:
+            sock.sendall(packet(b'Q', b'BEGIN\0'))
+            until_ready(sock)
+            sock.sendall(packet(b'Q', b'COPY copy_disconnected FROM STDIN\0'))
+            self.assertEqual(message(sock)[0], b'G')
+            sock.sendall(packet(b'd', b'2\n') + packet(b'c', b''))
+            result = until_ready(sock)
+            self.assertIn((b'C', b'COPY 1\0'), result)
+            self.assertEqual(result[-1], (b'Z', b'T'))
+            server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM copy_disconnected'), '')
+
+    def test_copy_storage_failure_never_acknowledges_success(self):
+        root = self.copy('copy-sync-failure')
+        server = self.start(root, binary=FAULTS, fault='sync_failure')
+        with server.client() as sock:
+            sock.sendall(packet(b'Q', b'COPY ledger FROM STDIN\0'))
+            self.assertEqual(message(sock)[0], b'G')
+            sock.sendall(packet(b'd', b'2\tuncertain\n') + packet(b'c', b''))
+            result = until_ready(sock)
+            self.assertTrue(any(tag == b'E' and b'C58030\0' in data for tag, data in result), result)
+            self.assertFalse(any(tag == b'C' for tag, _ in result), result)
+        self.assertNotEqual(server.query('SELECT * FROM ledger').returncode, 0)
+
     def test_unsigned_oid_values_survive_restart(self):
         root = self.copy('oid-values')
         server = self.start(root)

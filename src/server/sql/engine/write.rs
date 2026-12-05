@@ -152,6 +152,37 @@ fn prepare_bound(
 }
 
 impl PreparedInsert {
+    pub(in super::super) fn copy_width(&self) -> usize {
+        self.indexes.len()
+    }
+
+    pub(in super::super) fn with_copy_rows(
+        self,
+        rows: Vec<Vec<Option<String>>>,
+        catalog: &Catalog,
+    ) -> Result<Self> {
+        let columns = self
+            .indexes
+            .iter()
+            .map(|index| self.schema[*index].0.clone())
+            .collect();
+        let inputs = rows
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|field| Expr {
+                        position: 1,
+                        kind: super::super::parser::ExprKind::Literal(
+                            field.map_or(Value::Null, Value::Text),
+                            Type::Unknown,
+                        ),
+                    })
+                    .collect()
+            })
+            .collect();
+        prepare_insert(self.target, Some(columns), inputs, catalog, &[])
+    }
+
     pub fn parameter_types(&self) -> &[Type] {
         &self.parameter_types
     }

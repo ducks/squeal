@@ -390,6 +390,46 @@ impl Session {
         result
     }
 
+    pub async fn start_copy(
+        &mut self,
+        sql: &str,
+    ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
+        let Ok(Statement::CopyFrom(name, columns)) = parser::parse(sql) else {
+            return Ok(None);
+        };
+        if matches!(self.ownership, Ownership::Implicit(_)) {
+            self.fail();
+            return Err(SqlError::new(
+                "0A000",
+                "simple Query during an unsynchronized extended cycle is not supported",
+            ));
+        }
+        self.prepare_extended(|catalog| engine::prepare_insert(name, columns, vec![], catalog, &[]))
+            .await
+            .map(|plan| Some(super::copy_input::CopyInput::new(plan)))
+    }
+
+    pub async fn finish_copy(
+        &mut self,
+        input: super::copy_input::CopyInput,
+    ) -> Result<Output, SqlError> {
+        let result = async {
+            let (plan, rows) = input.finish()?;
+            let count = rows.len();
+            let plan = self
+                .prepare_extended(|catalog| plan.with_copy_rows(rows, catalog))
+                .await?;
+            self.execute_prepared_insert(plan, &[]).await?;
+            self.sync().await?;
+            Ok(Output::command(format!("COPY {count}")))
+        }
+        .await;
+        if result.is_err() {
+            self.fail();
+        }
+        result
+    }
+
     async fn execute_statement(
         &mut self,
         statement: Statement,

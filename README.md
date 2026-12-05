@@ -37,6 +37,8 @@ and text/binary values for the next captured type.
 ordering and casts, and session-controlled text output.
 [Relation qualification](docs/RELATION-NAMESPACES.md) resolves public tables and
 implemented pg_catalog relations without conflating quoted identifiers.
+[Text COPY input](docs/COPY-TEXT.md) receives bounded, typed batches through the
+normal PostgreSQL protocol and commits them atomically.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

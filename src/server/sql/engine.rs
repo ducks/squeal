@@ -366,6 +366,10 @@ pub fn execute_with_context(
         Statement::Select(select) => {
             prepare_select(select, catalog)?.execute_with_context(&[], context)
         }
+        Statement::CopyFrom(..) => Err(SqlError::new(
+            "0A000",
+            "COPY requires the simple-query COPY protocol",
+        )),
     }
 }
 

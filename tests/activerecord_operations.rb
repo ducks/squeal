@@ -98,6 +98,13 @@ begin
     float8_names = report[:queries].select { |query| query[:sql] == float8_sql }.map { |query| query[:statement_name] }
     raise 'float8 reads did not reuse one named prepared statement' if float8_names.length != 3 || float8_names.any?(&:nil?) || float8_names.uniq.length != 1
     connection.execute('DROP TABLE public.adapter_measurements')
+    connection.execute('CREATE TABLE public.adapter_copy (id int, label text)')
+    connection.raw_connection.copy_data('COPY public.adapter_copy FROM STDIN') do
+      connection.raw_connection.put_copy_data("1\tfrom pg gem\n2\t\\N\n")
+    end
+    report[:outcomes][:copy_rows] = read_rows(connection,
+      'SELECT id, label FROM adapter_copy ORDER BY id', [[1, 'from pg gem'], [2, nil]])
+    connection.execute('DROP TABLE public.adapter_copy')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

@@ -83,7 +83,7 @@ not a newly inspected image schema file.
    create a new pre-request snapshot and recapture. Never delete the two cache
    rows and call the result the original snapshot.
 2. **Define a faithful import interface.** Raw pg_dump is not currently supported
-   by Squeal: schemas, COPY, defaults, sequences, constraints, many types and
+   by Squeal: custom schemas, defaults, sequences, constraints, many types and
    extension objects are missing. Implement generic pieces in separately tested
    slices. If a logical exporter replaces pg_dump, record every adaptation and
    preserve schema semantics as well as data. Unsupported objects must block or
@@ -112,7 +112,8 @@ manifest. Engine slices implement [smallint](SMALLINT.md), [varchar](VARCHAR.md)
 and [timestamp](TIMESTAMP.md). [Float8](FLOAT8.md) covers the retained snapshot's
 49 non-NULL double precision values, including posts and topics.
 [Relation qualification](RELATION-NAMESPACES.md) adds public and pg_catalog
-resolution. Custom schemas, COPY, defaults, sequences and constraints remain open.
+resolution. [Text COPY](COPY-TEXT.md) adds bounded atomic ingestion for supported
+column types. Custom schemas, defaults, sequences and constraints remain open.
 
 The demo target is a small default forum without optional plugins. A fresh core
 fixture must be explicitly named and captured separately from the retained
