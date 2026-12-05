@@ -23,6 +23,7 @@ pub enum Kind {
     Column(usize),
     Cast(Box<Bound>, bool),
     UnaryPlus(Box<Bound>),
+    UnaryMinus(Box<Bound>),
     Not(Box<Bound>),
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
@@ -182,6 +183,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Column(..) => Some(expr.position),
         ExprKind::Cast(inner, ..)
         | ExprKind::UnaryPlus(inner)
+        | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => variable_position(inner),
         ExprKind::Binary(_, left, right) => {
@@ -267,10 +269,27 @@ fn bind_depth(
             (Kind::Parameter(index - 1), ty, "?column?".into())
         }
         ExprKind::Literal(value, ty) => (Kind::Literal(value.clone()), *ty, "?column?".into()),
-        ExprKind::UnaryPlus(inner) => {
-            let bound = child(inner)?;
+        ExprKind::UnaryPlus(inner) | ExprKind::UnaryMinus(inner) => {
+            let negative = matches!(expr.kind, ExprKind::UnaryMinus(_));
+            let mut bound = child(inner)?;
+            if bound.ty == Type::Unknown {
+                if negative {
+                    return Err(SqlError::new("42725", "operator is not unique: - unknown")
+                        .at(expr.position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
+                }
+                bound = coerce(bound, Type::Float8)?;
+            }
             let ty = bound.ty;
-            (Kind::UnaryPlus(Box::new(bound)), ty, "?column?".into())
+            if !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8) {
+                return Err(SqlError::new("42883", format!("operator does not exist: {} {}", if negative { "-" } else { "+" }, ty.display_name()))
+                    .at(expr.position).hint("No operator matches the given name and argument type. You might need to add an explicit type cast."));
+            }
+            let kind = if negative {
+                Kind::UnaryMinus(Box::new(bound))
+            } else {
+                Kind::UnaryPlus(Box::new(bound))
+            };
+            (kind, ty, "?column?".into())
         }
         ExprKind::Column(qualifier, name) => {
             if let Some(qualifier) = qualifier {
@@ -619,6 +638,17 @@ pub fn evaluate(
             context,
         )?,
         Kind::UnaryPlus(inner) => evaluate(inner, row, parameters, context)?,
+        Kind::UnaryMinus(inner) => match evaluate(inner, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(value) => {
+                let negated = value.checked_neg().ok_or_else(|| {
+                    SqlError::new("22003", format!("{} out of range", expr.ty.display_name()))
+                })?;
+                cast(Value::Integer(negated), Type::Int8, expr.ty)?
+            }
+            Value::Float8(value) => Value::Float8(super::float8::Float8::new(-value.get())),
+            _ => return Err(SqlError::new("XX000", "invalid unary minus operand")),
+        },
         Kind::NullIf(left, right) => {
             super::nullif::evaluate(left, right, row, parameters, context)?
         }

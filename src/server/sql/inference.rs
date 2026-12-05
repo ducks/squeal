@@ -169,9 +169,11 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             expr.kind = ExprKind::InferredParameter(*index, context.clone())
         }
         ExprKind::InferredParameter(..) | ExprKind::Literal(..) | ExprKind::Column(..) => {}
-        ExprKind::Cast(e, ..) | ExprKind::UnaryPlus(e) | ExprKind::Not(e) | ExprKind::Is(e, ..) => {
-            annotate(e, context, depth + 1)?
-        }
+        ExprKind::Cast(e, ..)
+        | ExprKind::UnaryPlus(e)
+        | ExprKind::UnaryMinus(e)
+        | ExprKind::Not(e)
+        | ExprKind::Is(e, ..) => annotate(e, context, depth + 1)?,
         ExprKind::Binary(_, a, b) => {
             annotate(a, context, depth + 1)?;
             annotate(b, context, depth + 1)?;
@@ -229,6 +231,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::Cast(e, _)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
+        | Kind::UnaryMinus(e)
         | Kind::Not(e)
         | Kind::Is(e, ..) => finish(e)?,
         Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {

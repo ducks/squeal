@@ -28,6 +28,7 @@ import float8_cases
 import namespace_cases
 import copy_cases
 import bytea_cases
+import unary_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -190,6 +191,7 @@ def check():
             queries.extend(float8_cases.QUERIES)
             queries.extend(namespace_cases.QUERIES)
             queries.extend(bytea_cases.QUERIES)
+            queries.extend(unary_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
@@ -214,6 +216,7 @@ def check():
             namespace_cases.check_protocol(reference_port, squeal_port)
             copy_cases.check_protocol(reference_port, squeal_port)
             bytea_cases.check_protocol(reference_port, squeal_port)
+            unary_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);

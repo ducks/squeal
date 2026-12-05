@@ -31,12 +31,11 @@ byte vector, so binary payloads cannot bypass the snapshot budget.
 General bytea manipulation functions, concatenation and binary COPY are not
 implemented. This slice does not qualify the full Discourse import or boot.
 
-The new tests exposed an existing signed-integer-literal precedence difference:
-`SELECT (-32768::int2)::bytea` fails with 22003 on PostgreSQL but succeeds on
-Squeal because its parser folds the minus before the cast. A separate guard
-records this without parity credit. Conversion comparisons use typed string
-inputs to avoid conflating that parser bug with integer/bytea conversion.
-Unary-sign/cast precedence is the next corrective slice.
+The original qualification exposed a signed-integer-literal precedence bug:
+`SELECT (-32768::int2)::bytea` incorrectly succeeded on Squeal. The follow-up
+[unary-sign slice](UNARY-SIGNS.md) fixes it, and the query now belongs to the
+exact comparison suite. The original milestone report preserves the unscored
+guard and counts as they stood when bytea was merged.
 
 ## Validation
 
@@ -52,6 +51,6 @@ Tests cover all 256 byte values in both wire formats and both output modes,
 SQL casts/order/error diagnostics, settings rollback, psql COPY, real ActiveRecord
 decoding and binds, snapshot/parameter limits, and byte-exact recovery through
 WAL and checkpoints. Storage (32), simple wire (14), extended wire (23), named
-wire (18), transactions (7) and settings (18) pass. The signed-literal guard
-above is not parity credit. See [the evidence report](../evidence/milestones/011b9-bytea.json).
+wire (18), transactions (7) and settings (18) pass. The original signed-literal
+guard was not parity credit. See [the evidence report](../evidence/milestones/011b9-bytea.json).
 The whole upstream suite was not rerun; the score remains 2/235.

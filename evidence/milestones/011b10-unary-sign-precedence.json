@@ -1,0 +1,30 @@
+{
+  "scope": "unary sign/cast precedence, supported numeric operators, checked integer negation and parameter inference",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1175,
+  "new_unary_sql_statements": 45,
+  "previously_unscored_bytea_case_promoted_to_exact_comparison": 1,
+  "unary_protocol_conversations": 14,
+  "rust_tests": 115,
+  "python_tests": 15,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "artifacts": "evidence/runs/20261204-unary-signs",
+  "artifact_sha256": {
+    "checks.log": "ca5e3e8f6d3388d5f04138bc23825fb1813d43619868323357e2c3c1af178f15",
+    "differential.log": "d0917df9524cdf972d678e140e2a2cd88b589a79fa3413bedba4dad3fdfd3c56"
+  },
+  "squeal_sha256": "46f719171ab973fd3dda63a21698533aa9dbc0e4c752e77432d5c1897c66f97d",
+  "commands": [
+    "nix-shell --run 'make test-sql'",
+    "nix-shell --run 'make test lint test-extended-wire test-named-wire test-transactions'"
+  ],
+  "limitations": [
+    "Numeric/decimal and positive numeric literals outside int8 range remain unsupported.",
+    "General arithmetic and PostgreSQL custom-plan constant folding remain outside scope."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

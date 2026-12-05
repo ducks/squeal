@@ -14,6 +14,7 @@ pub enum ExprKind {
     Column(Option<String>, String),
     Cast(Box<Expr>, Type, Option<usize>),
     UnaryPlus(Box<Expr>),
+    UnaryMinus(Box<Expr>),
     Not(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     Is(Box<Expr>, Option<bool>, bool, bool),
@@ -357,23 +358,30 @@ impl Parser {
             TokenKind::Number(s) => Self::integer(&s)?,
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
             TokenKind::Symbol(s) if s == "-" || s == "+" => {
-                let Some(Token {
-                    kind: TokenKind::Number(number),
-                    ..
-                }) = self.tokens.get(self.cursor)
-                else {
-                    return Err(self.fail("expected integer after sign"));
-                };
-                let number = format!("{s}{number}");
-                self.cursor += 1;
-                let literal = Self::integer(&number)?;
-                if s == "+" {
-                    ExprKind::UnaryPlus(Box::new(Expr {
-                        kind: literal,
-                        position,
-                    }))
-                } else {
+                // Bare negative constants must include the int8 minimum. A
+                // following cast belongs to the operand instead of the sign.
+                if s == "-"
+                    && matches!(
+                        self.tokens.get(self.cursor).map(|t| &t.kind),
+                        Some(TokenKind::Number(_))
+                    )
+                    && !matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind), Some(TokenKind::Symbol(op)) if op == "::")
+                {
+                    let TokenKind::Number(number) = &self.tokens[self.cursor].kind else {
+                        unreachable!()
+                    };
+                    let literal = Self::integer(&format!("-{number}"))?;
+                    self.cursor += 1;
                     literal
+                } else {
+                    let inner = self.expr(6)?;
+                    if s == "+" {
+                        ExprKind::UnaryPlus(Box::new(inner))
+                    } else if let ExprKind::Literal(Value::Integer(number), _) = inner.kind {
+                        Self::integer(&(-(number as i128)).to_string())?
+                    } else {
+                        ExprKind::UnaryMinus(Box::new(inner))
+                    }
                 }
             }
             TokenKind::Symbol(s) if s == "(" => {
