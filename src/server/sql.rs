@@ -1,6 +1,7 @@
 mod bind;
 mod case;
 mod char_type;
+pub(crate) mod copy_input;
 mod cstring;
 mod engine;
 #[cfg(test)]

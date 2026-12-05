@@ -320,7 +320,12 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
             return send(stream, b'Z', &[session.status()]).await;
         }
     };
-    match session.query(text).await {
+    let result = match session.start_copy(text).await {
+        Ok(Some(input)) => receive_copy(stream, session, input).await?,
+        Ok(None) => session.query(text).await,
+        Err(failure) => Err(failure),
+    };
+    match result {
         Ok((output, notice)) => {
             let formats = vec![0; output.columns.len()];
             if !output.columns.is_empty() {
@@ -343,6 +348,52 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
     send(stream, b'Z', &[session.status()]).await
 }
 
+async fn receive_copy(
+    stream: &mut TcpStream,
+    session: &mut sql::Session,
+    mut input: sql::copy_input::CopyInput,
+) -> Result<std::result::Result<(sql::Output, Option<sql::SqlError>), sql::SqlError>> {
+    let mut response = vec![0];
+    response.extend_from_slice(&(input.width() as u16).to_be_bytes());
+    response.resize(3 + input.width() * 2, 0);
+    send(stream, b'G', &response).await?;
+    loop {
+        let (tag, data) = timeout(DEADLINE, async {
+            let tag = stream.read_u8().await?;
+            Ok::<_, anyhow::Error>((tag, body(stream, MAX_FRAME).await?))
+        })
+        .await??;
+        let failure = match tag {
+            b'd' => match input.push(&data) {
+                Ok(()) => continue,
+                Err(error) => error,
+            },
+            b'c' if data.is_empty() => {
+                return Ok(session
+                    .finish_copy(input)
+                    .await
+                    .map(|output| (output, None)));
+            }
+            b'f' if data.last() == Some(&0) && !data[..data.len() - 1].contains(&0) => {
+                sql::SqlError::new(
+                    "57014",
+                    format!(
+                        "COPY from stdin failed: {}",
+                        String::from_utf8_lossy(&data[..data.len() - 1])
+                    ),
+                )
+            }
+            b'H' | b'S' if data.is_empty() => continue,
+            b'X' if data.is_empty() => bail!("client terminated during COPY"),
+            _ => {
+                bail!("invalid frontend message during COPY");
+            }
+        };
+        session.fail();
+        return Ok(Err(failure));
+    }
+}
+
 pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) -> Result<()> {
     stream.set_nodelay(true)?;
     let Some((catalog, settings)) = startup(&mut stream, &databases).await? else {
@@ -361,6 +412,8 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
             continue;
         }
         match frame {
+            // PostgreSQL ignores leftover copy frames after an input error.
+            (b'd' | b'c' | b'f', _) => continue,
             (b'X', data) if data.is_empty() => return Ok(()),
             (b'Q', data) => {
                 extended.simple_query();

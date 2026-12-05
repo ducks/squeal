@@ -1,0 +1,16 @@
+what = "Receive bounded text COPY FROM STDIN with atomic typed writes"
+why = "Logical PostgreSQL dumps carry table rows through COPY, which must preserve values and fail atomically."
+how = "Parse explicit COPY targets, retain a transaction-owned target, decode bounded text input and publish only after CopyDone and successful typed validation."
+backup = "Reject unsupported options and formats; never acknowledge discarded rows or partial loads."
+
+[context]
+id = "011b8-copy-text-input"
+status = "complete"
+evidence = ["docs/COPY-TEXT.md", "tests/copy_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b8-copy-text-input.json"]
+branch = "feat/copy-text-input"
+depends_on = ["011b7-relation-namespaces"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copyfromparse.c", "src/backend/commands/copyfrom.c", "src/backend/tcop/postgres.c"]
+acceptance = ["Default text COPY preserves NULL, escaped text and supported typed values across arbitrary frame boundaries.", "Bad rows, CopyFail and disconnect never publish partial data.", "Explicit transactions preserve commit and rollback behavior, and acknowledged copies survive restart."]
+validation = ["Compare real wire COPY conversations and stored values with PostgreSQL; test boundaries, malformed input and process recovery, then run existing regression checks."]

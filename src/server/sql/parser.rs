@@ -61,6 +61,7 @@ pub enum Statement {
     Create(RelationName, Vec<(String, Type)>),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
+    CopyFrom(RelationName, Option<Vec<String>>),
 }
 #[derive(Clone, Debug)]
 enum TokenKind {
@@ -810,6 +811,24 @@ impl Parser {
                 self.expect(",")?;
             }
             return Ok(Statement::Create(name, columns));
+        }
+        if self.eat("copy") {
+            let name = self.relation_name()?;
+            let columns = if self.eat("(") {
+                let mut columns = vec![self.identifier()?];
+                while self.eat(",") {
+                    columns.push(self.identifier()?);
+                }
+                self.expect(")")?;
+                Some(columns)
+            } else {
+                None
+            };
+            self.expect("from")?;
+            if !self.eat("stdin") {
+                return Err(SqlError::new("0A000", "only COPY FROM STDIN is supported"));
+            }
+            return Ok(Statement::CopyFrom(name, columns));
         }
         if self.eat("insert") {
             self.expect("into")?;

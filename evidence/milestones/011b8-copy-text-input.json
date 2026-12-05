@@ -1,0 +1,43 @@
+{
+  "scope": "bounded default-text simple-query COPY FROM STDIN with typed atomic writes",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1058,
+  "exact_copy_success_conversations": 19,
+  "copy_error_code_and_atomicity_cases": 12,
+  "explicit_copy_commit_and_rollback": true,
+  "psql_copy_scripts": 1,
+  "rust_tests": 113,
+  "python_tests": 15,
+  "storage_tests": 31,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "settings_wire_tests": 18,
+  "actual_ruby_pg_copy_data_and_activerecord_readback": true,
+  "artifacts": "evidence/runs/20261204-copy-text",
+  "artifact_sha256": {
+    "adapter.log": "5907babae0fc6045f0232bca3b2b9f6b784f5a0e4f8ae2e8a8c5f03911babf4c",
+    "differential.log": "8fefee08ab0c7bbef8acf0ca557872fa526886da02b28d3a11d004d8920d9ec4",
+    "regression.log": "9e2acdceb290889a04a0eb59feff90707ace79feaa11485282a95bf691185a62",
+    "storage.log": "ac34c472c1f1907fad78210bc46e02e8de929112516712e03026b654402f43ef"
+  },
+  "squeal_sha256": "1e3172cf3ce9f8427254e9303bed8f5e42f82f34bc450f8f5a34e84bd0013072",
+  "commands": [
+    "nix-shell --run 'make test lint test-storage test-wire test-extended-wire test-named-wire test-transactions test-settings-wire'",
+    "nix-shell --run 'make test-sql'",
+    "nix-shell --run 'make test-storage'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "validation_sequence": "Final SQL and storage runs follow the trailing-backslash correction; the final storage run adds the COPY sync-failure test. All reported runs use the recorded engine hash.",
+  "limitations": [
+    "Default text input only; no COPY TO, CSV, binary, options, files/programs or extended-protocol COPY.",
+    "8 MiB buffered input and 10000 rows, plus existing table and catalog bounds.",
+    "Error SQLSTATE and atomicity checked without diagnostic or error-timing parity credit; row errors generally arrive at CopyDone.",
+    "Encoding checked across the entire buffered batch, including trailing bytes after an inline end marker.",
+    "Defaults, constraints, sequences and missing types remain separate import gates."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}
