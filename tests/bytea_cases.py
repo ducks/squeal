@@ -29,6 +29,7 @@ QUERIES = [f'SELECT {literal(value)}::bytea' for value in VALUES] + [
     "INSERT INTO bytea_values VALUES (6, '\\x12'), (7, '\\q')",
     'SELECT * FROM bytea_values ORDER BY id',
     'DROP TABLE bytea_values',
+    'SELECT (-32768::int2)::bytea',
 ]
 
 SCRIPTS = [
@@ -76,15 +77,7 @@ def check_protocol(reference_port, squeal_port):
                     count += 1
         for client in clients:
             copy_cases.query(client, 'RESET bytea_output')
-        # Existing signed-literal parsing folds the minus before ::, unlike
-        # PostgreSQL. Keep this separate from bytea conversion parity credit.
-        expected = copy_cases.query(clients[0], 'SELECT (-32768::int2)::bytea')
-        actual = copy_cases.query(clients[1], 'SELECT (-32768::int2)::bytea')
-        assert copy_cases.error_code(expected) == '22003', expected
-        assert copy_cases.error_code(actual) is None, actual
-        assert [e['value_hex'] for e in actual if e['tag'] == 'D'] == [[b'\\x8000'.hex()]], actual
     finally:
         for client in clients:
             client.close()
     print(f'{count} bytea conversations matched metadata and text/binary values, covering all bytes in both output modes.')
-    print('1 existing signed-literal/cast precedence gap recorded without parity credit.')

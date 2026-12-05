@@ -92,6 +92,7 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
         }
         ExprKind::Cast(inner, ..)
         | ExprKind::UnaryPlus(inner)
+        | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => resolve_expr(inner, types, depth + 1)?,
         ExprKind::Binary(_, left, right) => {

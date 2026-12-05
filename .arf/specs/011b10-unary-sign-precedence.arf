@@ -1,0 +1,16 @@
+what = "Fix unary numeric sign precedence and checked evaluation"
+why = "Signed literals currently fold before casts, accepting expressions PostgreSQL rejects and changing their types."
+how = "Parse signs below postfix casts, preserve bare negative integer constants, and bind/evaluate real numeric unary operators with checked integer negation."
+backup = "Keep unsupported numeric types explicit and record any remaining planner-phase differences without parity credit."
+
+[context]
+id = "011b10-unary-sign-precedence"
+status = "complete"
+evidence = ["docs/UNARY-SIGNS.md", "tests/unary_cases.py", "tests/bytea_cases.py", "evidence/milestones/011b10-unary-sign-precedence.json"]
+branch = "fix/unary-sign-precedence"
+depends_on = ["011b9-bytea"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/utils/adt/int.c", "src/backend/utils/adt/int8.c", "src/backend/utils/adt/float.c", "src/include/catalog/pg_operator.dat"]
+acceptance = ["Postfix casts bind before unary signs; the recorded smallint/bytea mismatch becomes an exact comparison.", "Supported integer and float signs preserve type, NULL behavior and checked bounds.", "Prepared parameters and stored-column expressions use the same sign semantics."]
+validation = ["Run PostgreSQL SQL and protocol differential tests, remove the old unscored guard, and run existing unit, lint and client checks."]
