@@ -252,6 +252,29 @@ class StorageTest(unittest.TestCase):
                                      [struct.pack('!Q', value) for value in bits])
                 restored.kill()
 
+    def test_bytea_preserves_every_byte_null_and_empty_after_recovery(self):
+        values = [bytes(range(256)), b'', None, b'\x00\xff\x5c']
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'bytea-values-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE binary_values (n int, data bytea)')
+            with server.client() as sock:
+                for number, value in enumerate(values):
+                    sock.sendall(parse('INSERT INTO binary_values VALUES ($1, $2)', [23, 17])
+                                 + bind([struct.pack('!i', number), value], [1])
+                                 + execute() + packet(b'S'))
+                    result = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+            server.kill()
+            restored = self.start(root)
+            with restored.client() as sock:
+                sock.sendall(parse('SELECT data FROM binary_values ORDER BY n')
+                             + bind(results=[1]) + execute() + packet(b'S'))
+                result = until_ready(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+                self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'], values)
+            restored.kill()
+
     def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
         base = self.copy('timestamp-corruption-base')
         server = self.start(base)

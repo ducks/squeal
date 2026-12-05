@@ -114,6 +114,8 @@ and [timestamp](TIMESTAMP.md). [Float8](FLOAT8.md) covers the retained snapshot'
 [Relation qualification](RELATION-NAMESPACES.md) adds public and pg_catalog
 resolution. [Text COPY](COPY-TEXT.md) adds bounded atomic ingestion for supported
 column types. Custom schemas, defaults, sequences and constraints remain open.
+[Bytea](BYTEA.md) now preserves binary values returned by the captured workload,
+including binary parameters, text encodings and durable storage.
 
 The demo target is a small default forum without optional plugins. A fresh core
 fixture must be explicitly named and captured separately from the retained

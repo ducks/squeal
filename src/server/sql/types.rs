@@ -10,12 +10,14 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext {
+    pub bytea_escape: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
 }
 impl Default for EvaluationContext {
     fn default() -> Self {
         Self {
+            bytea_escape: false,
             postgres_date_style: false,
             extra_float_digits: 1,
         }
@@ -47,6 +49,7 @@ impl SqlError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
+    Bytea,
     Bool,
     Int2,
     Int4,
@@ -65,6 +68,7 @@ pub enum Type {
 impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
+            "bytea" => Ok(Self::Bytea),
             "bool" | "boolean" => Ok(Self::Bool),
             "smallint" | "int2" => Ok(Self::Int2),
             "int" | "integer" | "int4" => Ok(Self::Int4),
@@ -87,6 +91,7 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Bytea => "bytea",
             Self::Bool => "bool",
             Self::Int2 => "int2",
             Self::Int4 => "int4",
@@ -104,6 +109,7 @@ impl Type {
     }
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Bytea => "bytea",
             Self::Bool => "boolean",
             Self::Int2 => "smallint",
             Self::Int4 => "integer",
@@ -122,6 +128,7 @@ impl Type {
     }
     pub fn oid(self) -> i32 {
         match self {
+            Self::Bytea => 17,
             Self::Bool => 16,
             Self::Int2 => 21,
             Self::Int4 => 23,
@@ -180,6 +187,7 @@ pub enum Value {
     Procedure(u32),
     Timestamp(i64),
     Float8(super::float8::Float8),
+    Bytes(Vec<u8>),
 }
 impl Value {
     #[cfg(test)]
@@ -188,6 +196,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
             Self::Null => None,
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
@@ -200,6 +209,8 @@ impl Value {
     }
     pub fn bytes(&self) -> usize {
         match self {
+            // Charge the worst-case escape representation as well as retained bytes.
+            Self::Bytes(v) => v.len() * 4 + 24,
             Self::Text(s) => s.len() + 24,
             _ => 24,
         }
@@ -266,6 +277,7 @@ pub fn cast_context(
     let source = source.string_cast_type();
     validate_timestamp_cast(source, target)?;
     super::float8::validate_cast(source, target)?;
+    super::bytea::validate_cast(source, target)?;
     super::integer::validate_cast(source, target)?;
     super::cstring::validate_cast(source, target)?;
     super::oid::validate_cast(source, target)?;
@@ -275,6 +287,16 @@ pub fn cast_context(
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Integer(value), Type::Bytea) => {
+            Value::Bytes(value.to_be_bytes()[8 - source.size() as usize..].to_vec())
+        }
+        (Value::Bytes(value), Type::Int2 | Type::Int4 | Type::Int8) => {
+            Value::Integer(super::bytea::integer(&value, target)?)
+        }
+        (Value::Text(value), Type::Bytea) => Value::Bytes(super::bytea::input(&value)?),
+        (Value::Bytes(value), Type::Text) => {
+            Value::Text(super::bytea::output(&value, context.bytea_escape))
+        }
         (Value::Text(value), Type::Float8) => Value::Float8(super::float8::input(&value)?),
         (Value::Integer(value), Type::Float8) => {
             Value::Float8(super::float8::Float8::new(value as f64))
@@ -315,6 +337,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
                 Value::Text(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),

@@ -24,6 +24,7 @@ pub struct Settings {
     date_style: String,
     search_path: String,
     extra_float_digits: String,
+    bytea_output: String,
 }
 
 impl Default for Settings {
@@ -31,6 +32,7 @@ impl Default for Settings {
         Self {
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
+            bytea_output: "hex".into(),
             standard_conforming_strings: "on".into(),
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
@@ -43,6 +45,7 @@ impl Default for Settings {
 impl Settings {
     pub fn evaluation_context(&self) -> super::types::EvaluationContext {
         super::types::EvaluationContext {
+            bytea_escape: self.bytea_output == "escape",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
                 .extra_float_digits
@@ -59,6 +62,7 @@ impl Settings {
             "datestyle" => Ok("DateStyle"),
             "search_path" => Ok("search_path"),
             "extra_float_digits" => Ok("extra_float_digits"),
+            "bytea_output" => Ok("bytea_output"),
             _ => Err(SqlError::new(
                 "42704",
                 format!("unrecognized configuration parameter \"{name}\""),
@@ -76,6 +80,7 @@ impl Settings {
             "DateStyle" => &self.date_style,
             "search_path" => &self.search_path,
             "extra_float_digits" => &self.extra_float_digits,
+            "bytea_output" => &self.bytea_output,
             _ => unreachable!("canonical settings name"),
         };
         Ok((canonical, value))
@@ -96,6 +101,12 @@ impl Settings {
             )
         };
         match name {
+            "bytea_output" => {
+                if !["hex", "escape"].contains(&lower.as_str()) {
+                    return Err(invalid().hint("Available values: escape, hex."));
+                }
+                self.bytea_output = lower;
+            }
             "extra_float_digits" => {
                 let number: i32 = value.trim().parse().map_err(|_| {
                     SqlError::new(

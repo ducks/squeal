@@ -24,6 +24,14 @@ def read_rows(connection, sql, expected, binds = [], prepare: false)
    classes: result.rows.map { |row| row.map { |value| value.class.name } }}
 end
 
+def read_binary_rows(connection, sql, expected, binds = [], prepare: false)
+  result = connection.exec_query(sql, 'operations_binary_read', binds, prepare: prepare)
+  raw = expected.map { |id, data| [id, data.nil? ? nil : "\\x#{data.unpack1('H*')}"] }
+  expect(result.rows, raw, 'raw bytea text rows')
+  expect(result.cast_values, expected, 'decoded bytea rows')
+  result.rows
+end
+
 report = {ruby: RUBY_VERSION, active_record: ActiveRecord.version.to_s,
           pg: PG::VERSION, libpq: PG.library_version, queries: [], outcomes: {},
           phase: 'establish_connection'}
@@ -105,6 +113,13 @@ begin
     report[:outcomes][:copy_rows] = read_rows(connection,
       'SELECT id, label FROM adapter_copy ORDER BY id', [[1, 'from pg gem'], [2, nil]])
     connection.execute('DROP TABLE public.adapter_copy')
+    connection.execute('CREATE TABLE adapter_binary (id int, data bytea)')
+    bytes = (0..255).to_a.pack('C*')
+    connection.execute("INSERT INTO adapter_binary VALUES (1, '\\x#{bytes.unpack1('H*')}'), (2, '\\x'), (3, NULL)")
+    report[:outcomes][:bytea_raw] = read_binary_rows(connection, 'SELECT id, data FROM adapter_binary ORDER BY id', [[1, bytes], [2, ''.b], [3, nil]])
+    bind = ActiveRecord::Relation::QueryAttribute.new('data', bytes, ActiveRecord::Type::Binary.new)
+    read_binary_rows(connection, 'SELECT id, data FROM adapter_binary WHERE data = $1', [[1, bytes]], [bind], prepare: true)
+    connection.execute('DROP TABLE adapter_binary')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

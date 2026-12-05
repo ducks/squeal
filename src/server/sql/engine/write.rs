@@ -121,7 +121,7 @@ fn prepare_bound(
             }
             let unknown = bound.ty == Type::Unknown;
             row.push(bind::coerce(bound, target).map_err(|error| {
-                if unknown && matches!(target, Type::Timestamp(_) | Type::Float8) {
+                if unknown && matches!(target, Type::Timestamp(_) | Type::Float8 | Type::Bytea) {
                     error.at(expr.position)
                 } else {
                     error

@@ -1,0 +1,16 @@
+what = "Implement bytea values with byte-exact storage and PostgreSQL encodings"
+why = "Captured Discourse responses include bytea, which must preserve binary values through the normal driver and importer."
+how = "Add a binary value variant, PostgreSQL input/output codecs and bytea_output session state, then qualify SQL, wire, COPY, storage and actual client behavior."
+backup = "Reject unsupported operations explicitly; never force binary values through UTF-8 strings."
+
+[context]
+id = "011b9-bytea"
+status = "complete"
+evidence = ["docs/BYTEA.md", "tests/bytea_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b9-bytea.json"]
+branch = "feat/bytea"
+depends_on = ["011b8-copy-text-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varlena.c", "src/backend/utils/adt/encode.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat", "src/include/catalog/pg_cast.dat"]
+acceptance = ["All byte values round-trip through text and binary protocol without UTF-8 restrictions on binary data.", "Hex/escape input, output setting, casts and byte ordering match PostgreSQL in the supported scope.", "COPY and durable recovery preserve byte sequences, with bounded parameter and snapshot memory."]
+validation = ["Compare SQL and protocol with PostgreSQL, exercise every byte, COPY, setting rollback and real-client reads, then run storage and regression checks."]
