@@ -1,4 +1,5 @@
 mod bind;
+mod bytea;
 mod case;
 mod char_type;
 pub(crate) mod copy_input;

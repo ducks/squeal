@@ -54,6 +54,7 @@ fn type_catalog() -> Table {
                 let kind = match ty {
                     Type::Cstring => b'p',
                     Type::Bool
+                    | Type::Bytea
                     | Type::Char
                     | Type::Name
                     | Type::Int2
@@ -93,7 +94,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 13);
+        assert_eq!(types.rows.len(), 14);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -113,9 +114,11 @@ mod tests {
         }
         assert_eq!(
             seen,
-            [16, 18, 19, 20, 21, 23, 24, 25, 26, 701, 1043, 1114, 2275]
-                .into_iter()
-                .collect()
+            [
+                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 701, 1043, 1114, 2275
+            ]
+            .into_iter()
+            .collect()
         );
         let name = types
             .rows

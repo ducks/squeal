@@ -1,0 +1,39 @@
+{
+  "scope": "bytea values, PostgreSQL text encodings, integer casts, session output, wire, COPY and storage",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1129,
+  "bytea_sql_statements": 71,
+  "bytea_protocol_conversations": 1036,
+  "bytea_scripts": 2,
+  "unscored_signed_literal_precedence_guards": 1,
+  "rust_tests": 115,
+  "python_tests": 15,
+  "storage_tests": 32,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "settings_wire_tests": 18,
+  "actual_activerecord_bytea_decoding_and_prepared_bind": true,
+  "artifacts": "evidence/runs/20261204-bytea",
+  "artifact_sha256": {
+    "adapter.log": "d6102dbe1151e29ba4b0c56b10036538230d1d3661a6b216c138e357aa39d90d",
+    "checks.log": "a91332f17d51f252e261d08b17b7682662d4d0ba3691c6d89faea2b547988cff",
+    "differential.log": "dfb6f79c062c26a5d119e072b3f26ce0b336d6ffc5ac4db50a83f0a2c3d90b71",
+    "final-unit.log": "d2ddde28eec370e477029378d2b8fc685c43764b1b8bb1867ab4ba544463396b"
+  },
+  "squeal_sha256": "c5af312d37d7fee49282d63722a32f539fbae0926d8d09b4916c82840cef3379",
+  "validation_sequence": "Broad checks preceded the INSERT input-error position correction. Final SQL/adapter and unit/lint checks follow that correction; final unit checks additionally verify increased byte payload cannot reuse a smaller snapshot budget.",
+  "commands": [
+    "nix-shell --run 'make test lint test-sql'",
+    "nix-shell --run 'make test lint test-storage test-wire test-extended-wire test-named-wire test-transactions test-settings-wire'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "General bytea manipulation functions, concatenation and binary COPY remain unsupported.",
+    "Existing signed-literal/cast precedence folds minus before casts; separately guarded without parity credit."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

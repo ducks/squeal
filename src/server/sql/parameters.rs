@@ -143,6 +143,14 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             ));
         }
         match (ty, value) {
+            (Type::Bytea, Value::Bytes(data)) => {
+                if data.len() > 1024 * 1024 {
+                    return Err(SqlError::new(
+                        "54000",
+                        "individual parameter payload limit exceeded",
+                    ));
+                }
+            }
             (_, Value::Null)
             | (Type::Bool, Value::Bool(_))
             | (Type::Int8, Value::Integer(_))

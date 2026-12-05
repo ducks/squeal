@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     BoolIn = 1242,
+    ByteaIn = 1244,
     CharIn = 1245,
     NameIn = 34,
     Int2In = 38,
@@ -24,6 +25,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("boolin", Function::BoolIn),
+    ("byteain", Function::ByteaIn),
     ("charin", Function::CharIn),
     ("namein", Function::NameIn),
     ("int2in", Function::Int2In),
@@ -47,6 +49,7 @@ impl Function {
         use super::types::Type;
         Some(match self {
             Self::BoolIn => Type::Bool,
+            Self::ByteaIn => Type::Bytea,
             Self::CharIn => Type::Char,
             Self::NameIn => Type::Name,
             Self::Int2In => Type::Int2,
