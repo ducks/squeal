@@ -15,6 +15,7 @@ pub struct Plan {
 }
 
 fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Result<Type> {
+    super::json::no_operator(left, right, if negate { "<>" } else { "=" }, position)?;
     if left == Type::Cstring || right == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }

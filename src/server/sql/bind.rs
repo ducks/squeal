@@ -53,6 +53,7 @@ pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
     validate_timestamp_cast(expr.ty, target)?;
     super::date::validate_cast(expr.ty, target)?;
     super::inet::validate_cast(expr.ty, target)?;
+    super::json::validate_cast(expr.ty, target)?;
     super::float8::validate_cast(expr.ty, target)?;
     super::bytea::validate_cast(expr.ty, target)?;
     super::integer::validate_cast(expr.ty, target)?;
@@ -394,6 +395,7 @@ fn bind_depth(
                 b = boolean_expr(child(b_expr)?)?;
             } else {
                 b = child(b_expr)?;
+                super::json::no_operator(a.ty, b.ty, op, expr.position)?;
                 if a.ty == Type::Cstring || b.ty == Type::Cstring {
                     return Err(SqlError::new(
                         "42883",
@@ -779,7 +781,7 @@ pub fn evaluate(
                 Type::Unknown,
                 super::parser::parse_type_name(&datatype)?,
             ) {
-                Err(error) if error.code == "0A000" => return Err(error),
+                Err(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
                 result => Value::Bool(result.is_ok()),
             },
             _ => Value::Null,

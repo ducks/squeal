@@ -45,7 +45,11 @@ See docs/DISCOURSE-RESTORE.md. Engine import and application replay remain open.
 011b3 adds genuine smallint/int2 support for a missing captured column type;
 see docs/SMALLINT.md. Broader types and schema/import semantics remain open.
 011b4 adds bounded/unbounded varchar, assignment versus explicit cast semantics,
-and typmod metadata. See docs/VARCHAR.md; timestamp is the next measured type gap.
+and typmod metadata. Slices 011b5 through 011b11 add timestamp, float8, qualified
+relation names, atomic text COPY, bytea, unary sign fixes and date. The parallel
+011b12/011b13 batch adds inet and json with independent reference and adapter
+qualification. JSONB remains separate. Planned 011b14 covers typed arrays;
+docs/ARRAY-IMPORT-PLAN.md records measured array/default/sequence dependencies.
 Capture must use an isolated environment and preserve
 original SQL, parameters and visibility controls. Captured gaps can change the
 SQL implementation queue; they cannot justify fabricated behavior. Visitor

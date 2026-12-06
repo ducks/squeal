@@ -122,6 +122,8 @@ including binary parameters, text encodings and durable storage.
 date/timestamp conversions, COPY, adapter decoding and recovery.
 [Inet](INET.md) adds the address type returned by the captured workload,
 including real adapter decoding and prefix-aware ordering.
+[JSON](JSON.md) adds validated original-text values for json columns. JSONB and
+its distinct numeric normalization and operator semantics remain separate gaps.
 
 The demo target is a small default forum without optional plugins. A fresh core
 fixture must be explicitly named and captured separately from the retained

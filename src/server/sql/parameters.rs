@@ -149,6 +149,15 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22P03", "invalid inet parameter"));
                 }
             }
+            (Type::Json, Value::Json(text)) => {
+                if text.len() > 1024 * 1024 {
+                    return Err(SqlError::new(
+                        "54000",
+                        "individual parameter payload limit exceeded",
+                    ));
+                }
+                super::json::validate(text)?;
+            }
             (Type::Date, Value::Date(value)) => {
                 if !super::date::valid(*value) {
                     return Err(SqlError::new("22008", "date out of range"));

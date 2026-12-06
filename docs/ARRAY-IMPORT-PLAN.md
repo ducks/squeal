@@ -45,8 +45,10 @@ support for constraints, defaults or sequence execution in Squeal.
    assigned to that column. Array type syntax must not erase that distinction.
 4. Add generated catalog identities backed by real codecs, including element
    OIDs and actual input routines. Current Type is Copy and catalogs enumerate
-   scalar input routines, so recursive types and array input's extra arguments
-   need deliberate representation changes. Do not register nonexistent routines
+   scalar input routines, so element-type descriptors and array input's extra
+   arguments need deliberate representation changes. Dimensions belong to array
+   values; multidimensional arrays do not require recursively nested array types.
+   Do not register nonexistent routines
    just to satisfy adapter discovery.
 5. Implement wire arrays using dimensions, flags, element OID, length/lower-bound
    pairs and length-delimited element values. A length of -1 denotes NULL.

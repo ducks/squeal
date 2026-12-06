@@ -16,6 +16,7 @@ mod inference;
 #[cfg(test)]
 mod inference_tests;
 mod integer;
+pub(crate) mod json;
 mod minmax;
 mod nullif;
 mod oid;

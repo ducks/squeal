@@ -43,6 +43,8 @@ normal PostgreSQL protocol and commits them atomically.
 casts for another type returned by the captured workload.
 [Inet](docs/INET.md) preserves IPv4/IPv6 addresses and masks through typed
 comparisons, text/binary codecs, COPY and recovery.
+[JSON](docs/JSON.md) preserves validated original JSON text through typed rows,
+wire formats, COPY and recovery, with explicit guards for absent JSON operators.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

@@ -126,7 +126,12 @@ fn prepare_bound(
                 if unknown
                     && matches!(
                         target,
-                        Type::Timestamp(_) | Type::Float8 | Type::Bytea | Type::Date | Type::Inet
+                        Type::Timestamp(_)
+                            | Type::Float8
+                            | Type::Bytea
+                            | Type::Date
+                            | Type::Inet
+                            | Type::Json
                     )
                 {
                     error.at(expr.position)

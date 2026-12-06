@@ -141,6 +141,15 @@ begin
     dates = connection.exec_query('SELECT id, day FROM adapter_dates WHERE day = $1', 'date_read', [bind], prepare: true)
     expect(dates.cast_values, [[1, Date.new(2026, 12, 5)]], 'prepared date value')
     connection.execute('DROP TABLE adapter_dates')
+    connection.execute('CREATE TABLE adapter_json (id int, document json)')
+    connection.execute(%q{INSERT INTO adapter_json VALUES (1, ' {"a":1,"a":2} '), (2, 'null'), (3, NULL)})
+    documents = connection.exec_query('SELECT id, document FROM adapter_json ORDER BY id')
+    expect(documents.cast_values, [[1, { 'a' => 2 }], [2, nil], [3, nil]], 'decoded json values')
+    report[:outcomes][:json_rows] = documents.cast_values
+    json_bind = ActiveRecord::Relation::QueryAttribute.new('document', { 'nested' => [true, nil, 3] }, ActiveRecord::Type::Json.new)
+    documents = connection.exec_query('SELECT $1::json AS document', 'json_read', [json_bind], prepare: true)
+    expect(documents.cast_values, [{ 'nested' => [true, nil, 3] }], 'prepared json value')
+    connection.execute('DROP TABLE adapter_json')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

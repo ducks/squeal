@@ -63,10 +63,13 @@ pub fn bind(
 }
 
 fn require_ordering(ty: Type, position: usize) -> Result<()> {
-    if ty == Type::Cstring {
+    if matches!(ty, Type::Cstring | Type::Json) {
         return Err(SqlError::new(
             "42883",
-            "could not identify an ordering operator for type cstring",
+            format!(
+                "could not identify an ordering operator for type {}",
+                ty.name()
+            ),
         )
         .at(position)
         .hint("Use an explicit ordering operator or modify the query."));

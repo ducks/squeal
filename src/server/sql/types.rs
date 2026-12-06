@@ -50,6 +50,7 @@ impl SqlError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
     Inet,
+    Json,
     Date,
     Bytea,
     Bool,
@@ -70,6 +71,7 @@ pub enum Type {
 impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
+            "json" => Ok(Self::Json),
             "date" => Ok(Self::Date),
             "inet" => Ok(Self::Inet),
             "bytea" => Ok(Self::Bytea),
@@ -95,6 +97,7 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Json => "json",
             Self::Date => "date",
             Self::Inet => "inet",
             Self::Bytea => "bytea",
@@ -115,6 +118,7 @@ impl Type {
     }
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Json => "json",
             Self::Date => "date",
             Self::Inet => "inet",
             Self::Bytea => "bytea",
@@ -136,6 +140,7 @@ impl Type {
     }
     pub fn oid(self) -> i32 {
         match self {
+            Self::Json => 114,
             Self::Date => 1082,
             Self::Inet => 869,
             Self::Bytea => 17,
@@ -200,6 +205,7 @@ pub enum Value {
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
+    Json(String),
 }
 impl Value {
     #[cfg(test)]
@@ -215,7 +221,7 @@ impl Value {
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
-            Self::Text(v) => Some(v.clone()),
+            Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output(*v)),
             Self::Timestamp(v) => Some(super::timestamp::output(*v, context.postgres_date_style)),
@@ -225,7 +231,7 @@ impl Value {
         match self {
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
-            Self::Text(s) => s.len() + 24,
+            Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
             _ => 24,
         }
@@ -293,6 +299,7 @@ pub fn cast_context(
     validate_timestamp_cast(source, target)?;
     super::date::validate_cast(source, target)?;
     super::inet::validate_cast(source, target)?;
+    super::json::validate_cast(source, target)?;
     super::float8::validate_cast(source, target)?;
     super::bytea::validate_cast(source, target)?;
     super::integer::validate_cast(source, target)?;
@@ -306,6 +313,11 @@ pub fn cast_context(
     let result = match (value, target) {
         (Value::Text(value), Type::Inet) => Value::Inet(super::inet::input(&value)?),
         (Value::Inet(value), Type::Text) => Value::Text(value.output(true)),
+        (Value::Text(value), Type::Json) => {
+            super::json::validate(&value)?;
+            Value::Json(value)
+        }
+        (Value::Json(value), Type::Text) => Value::Text(value),
         (Value::Text(value), Type::Date) => Value::Date(super::date::input(&value)?),
         (Value::Date(value), Type::Text) => {
             Value::Text(super::date::output(value, context.postgres_date_style))
@@ -367,7 +379,7 @@ pub fn cast_context(
                 Value::Inet(value) => value.output(false),
                 Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
-                Value::Text(text) => text,
+                Value::Text(text) | Value::Json(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
                 Value::Float8(value) => super::float8::render(value, context.extra_float_digits),

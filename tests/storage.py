@@ -349,6 +349,29 @@ class StorageTest(unittest.TestCase):
                 wal.write_bytes(data[:last] + record)
                 self.fails_startup(root, "stored value does not match column type")
 
+    def test_json_preserves_original_text_after_recovery(self):
+        values = [b' {"a":1,"a":2} ', b'1e99999999', b'"\\u0000"', b'"\\ud800"', b'null', None]
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'json-values-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE json_values (n int, document json)')
+            with server.client() as sock:
+                for number, value in enumerate(values):
+                    raw = value
+                    sock.sendall(parse('INSERT INTO json_values VALUES ($1, $2)', [23, 114])
+                                 + bind([struct.pack('!i', number), raw], [1]) + execute() + packet(b'S'))
+                    result = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+            server.kill()
+            restored = self.start(root)
+            with restored.client() as sock:
+                sock.sendall(parse('SELECT document FROM json_values ORDER BY n') + bind(results=[1]) + execute() + packet(b'S'))
+                result = until_ready(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+                self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'],
+                                 values)
+            restored.kill()
+
     def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
         base = self.copy('timestamp-corruption-base')
         server = self.start(base)

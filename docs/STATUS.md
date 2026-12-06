@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-02. Read-only Discourse is the next application milestone.
+Updated 2026-12-06. Read-only Discourse is the next application milestone.
 
 The unchanged ActiveRecord adapter now passes type discovery, typed table reads,
 prepared reuse, commit, rollback and failed-transaction recovery. Slice 007i3
@@ -15,8 +15,17 @@ and all live table counts, with a 3,716-column type manifest. Next are bounded
 engine import slices. 011b3 implements [smallint](SMALLINT.md), including stored
 values, coercions, binary parameters/results and crash recovery. 011b4 adds
 [varchar](VARCHAR.md) with bounds, Unicode length semantics and wire typmods.
-Discourse boot against Squeal
-and model introspection remain unqualified.
+Subsequent slices add [timestamp](TIMESTAMP.md), [float8](FLOAT8.md),
+[public/pg_catalog relation resolution](RELATION-NAMESPACES.md),
+[atomic text COPY](COPY-TEXT.md), [bytea](BYTEA.md), corrected
+[unary sign precedence](UNARY-SIGNS.md) and [date](DATE.md).
+The parallel import batch adds [inet](INET.md) and [json](JSON.md), qualified
+independently against PostgreSQL and through real ActiveRecord operations.
+JSONB is separate work; json preserves input text and has no equality/order
+operators. The [array/schema dependency audit](ARRAY-IMPORT-PLAN.md) records
+40 array columns and 1,073 defaults, with array implementation still planned.
+Arrays, JSONB, defaults, sequences and constraints remain import gaps.
+Discourse boot against Squeal and model introspection remain unqualified.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic
 [IN expressions](IN-EXPRESSIONS.md), LEFT JOIN, catalog scalar types and genuine

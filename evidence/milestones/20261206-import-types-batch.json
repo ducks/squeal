@@ -1,0 +1,58 @@
+{
+  "scope": "combined inet and json integration after independent feature qualification",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "feature_commits": {
+    "inet": "54b83f7",
+    "json": "2ba93ab",
+    "dependency_audit": "db536b0"
+  },
+  "full_sql_differential_statements": 1358,
+  "new_sql_statements": 138,
+  "inet_exact_protocol_conversations": 328,
+  "json_exact_protocol_conversations": 212,
+  "json_mutated_input_validation_conversations": 256,
+  "json_additional_sqlstate_checks": {
+    "invalid_input": 68,
+    "invalid_utf8": 4,
+    "missing_operator": 6,
+    "parameter_inference": 2
+  },
+  "inet_additional_sqlstate_checks": {
+    "malformed_binary": 9,
+    "invalid_utf8": 2
+  },
+  "rust_tests": 119,
+  "python_tests": 15,
+  "storage_tests": 36,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified": true,
+  "specs_validated": 58,
+  "implemented_catalog_types": 17,
+  "artifacts": "evidence/runs/20261206-import-types-batch",
+  "artifact_sha256": {
+    "checks.log": "72f7b9b1b207b922f71537f82d79d111b7753a53c77a23b6c9f8f27c8ab63dbf",
+    "sql.log": "7c05e11c70c7106e445c348605bdb7ed8a7b9cdd8ba11addef57a18b97167e47",
+    "regressions.log": "a94ae212d2168cf848051a6c1fa3302b5b22748df76973d54e8d4ae8a2c0f62e",
+    "adapter.log": "ff3e774b828992fe36afd98b553c31961a0a3dc42c5e384024b776d96a007041"
+  },
+  "squeal_sha256": "8b4817690fc10b144389bac7c3b4b6af77e5d761398c7fda372ee7818a3194c8",
+  "commands": [
+    "nix-shell --run 'make test lint'",
+    "nix-shell --run 'make test-sql'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "Additional SQLSTATE checks do not claim full error-diagnostic parity.",
+    "JSONB, arrays, defaults, sequences and constraints remain import work.",
+    "CIDR and broader network/JSON operators remain unsupported.",
+    "Actual Discourse import, replay and boot remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}
