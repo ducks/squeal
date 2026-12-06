@@ -27,13 +27,15 @@ The default pg_dump annotations enumerate these objects:
 | --- | ---: |
 | Tables / table-data sections | 401 / 401 |
 | Sequences / sequence values | 367 / 367 |
-| Column defaults | 366 |
+| Separately emitted column-default objects | 366 |
 | Constraints / foreign keys | 379 / 32 |
 | Indexes | 904 |
 | Functions / triggers | 8 / 5 |
 | Enum types / views | 2 / 1 |
 | Explicit schemas / extensions | 1 / 4 |
 
+The restored column manifest actually has 1,073 defaults, including inline
+defaults absent from the object annotations. See the [dependency audit](ARRAY-IMPORT-PLAN.md).
 Extensions are hstore, pg_trgm, unaccent and vector. These counts come from dump
 annotations; they do not establish executable support or replace SQL parsing.
 The full dump hash and per-table raw COPY hashes are retained in the raw audit.
