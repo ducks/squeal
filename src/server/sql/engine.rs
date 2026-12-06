@@ -214,6 +214,7 @@ impl Catalog {
                             super::varchar::valid(text, length)
                         }
                         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
+                        (Value::Inet(value), Type::Inet) => value.valid(),
                         (Value::Date(value), Type::Date) => super::date::valid(*value),
                         _ => false,
                     };

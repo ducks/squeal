@@ -52,6 +52,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
     validate_timestamp_cast(expr.ty, target)?;
     super::date::validate_cast(expr.ty, target)?;
+    super::inet::validate_cast(expr.ty, target)?;
     super::float8::validate_cast(expr.ty, target)?;
     super::bytea::validate_cast(expr.ty, target)?;
     super::integer::validate_cast(expr.ty, target)?;

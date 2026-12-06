@@ -1,0 +1,37 @@
+{
+  "scope": "inet IPv4/IPv6 addresses and masks, text/binary codecs, casts, ordering, COPY, adapter and recovery",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1296,
+  "new_inet_sql_statements": 76,
+  "inet_exact_protocol_conversations": 328,
+  "inet_binary_error_sqlstate_checks": 9,
+  "inet_invalid_utf8_sqlstate_checks": 2,
+  "inet_persistent_scripts": 1,
+  "rust_tests": 117,
+  "python_tests": 15,
+  "storage_tests": 35,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified": true,
+  "artifacts": "evidence/runs/20261206-inet",
+  "artifact_sha256": {
+    "final.log": "d697b5c8d9d5592e76dc16b5ce4f71edfcdade2c204ad3815c5c92fb19a726ad",
+    "checks.log": "b0e9a2d7e3c5b7d30633e5e8af1fc80369e49f3e327a8b413d2a70e7bded765e",
+    "adapter.log": "71165964406a98be0f1a3e57243180a97f4e46aaffd7cddf71834c50251fc925"
+  },
+  "squeal_sha256": "c4dff8c85f7d826f0e6d869b46a5ceb46bc6e6a0c0fb9f3c0c5f7b11f2b65c6e",
+  "commands": [
+    "nix-shell --run 'make test lint test-sql'",
+    "nix-shell --run 'make test-storage test-extended-wire test-named-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "CIDR, subnet containment operators, network functions and arithmetic remain unsupported.",
+    "Malformed binary and UTF8 checks compare Bind-phase SQLSTATE, not complete diagnostic text.",
+    "The actual Discourse import, replay and boot remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}

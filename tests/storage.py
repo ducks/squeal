@@ -275,6 +275,29 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'], values)
             restored.kill()
 
+    def test_inet_preserves_addresses_and_masks_after_recovery(self):
+        values = [bytes.fromhex("022000047f000001"), bytes.fromhex("020800040affffff"),
+                  bytes.fromhex("03800010") + bytes(15) + b"\x01",
+                  bytes.fromhex("0340001020010db8") + bytes(11) + b"\x01", None]
+        for checkpoint in [1, 1000]:
+            root = self.copy(f"inet-values-{checkpoint}")
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, "CREATE TABLE addresses (n int, ip inet)")
+            with server.client() as sock:
+                for number, raw in enumerate(values):
+                    sock.sendall(parse("INSERT INTO addresses VALUES ($1, $2)", [23, 869])
+                                 + bind([struct.pack("!i", number), raw], [1]) + execute() + packet(b"S"))
+                    result = until_ready(sock)
+                    self.assertFalse(any(tag == b"E" for tag, _ in result), result)
+            server.kill()
+            restored = self.start(root)
+            with restored.client() as sock:
+                sock.sendall(parse("SELECT ip FROM addresses ORDER BY n") + bind(results=[1]) + execute() + packet(b"S"))
+                result = until_ready(sock)
+                self.assertFalse(any(tag == b"E" for tag, _ in result), result)
+                self.assertEqual([row_values(body)[0] for tag, body in result if tag == b"D"], values)
+            restored.kill()
+
     def test_dates_preserve_full_range_and_infinities_after_recovery(self):
         values = [-2147483648, -2451545, -10957, -1, 0, 2145031948, 2147483647, None]
         for checkpoint in [1, 1000]:
@@ -297,6 +320,34 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'],
                                  [None if value is None else struct.pack('!i', value) for value in values])
             restored.kill()
+
+    def test_inet_catalog_corruption_rejected_with_valid_checksum(self):
+        base = self.copy("inet-corruption-base")
+        server = self.start(base)
+        self.ok(server, "CREATE TABLE addresses (ip inet)")
+        self.ok(server, "INSERT INTO addresses VALUES ('127.0.0.1')")
+        server.kill()
+        for label, family, bits, address in [
+            ("family", 4, 32, [0] * 16), ("v4-mask", 2, 33, [0] * 16),
+            ("v6-mask", 3, 129, [0] * 16), ("v4-padding", 2, 32, [0] * 15 + [1]),
+        ]:
+            with self.subTest(label=label):
+                root = self.path / f"inet-corrupt-{label}"
+                shutil.copytree(base, root)
+                wal = self.file(root, "wal")
+                data = wal.read_bytes()
+                offset = 40
+                while offset < len(data):
+                    last = offset
+                    length = struct.unpack("!Q", data[offset + 16:offset + 24])[0]
+                    offset += 56 + length
+                catalog = json.loads(data[last + 56:])
+                catalog["tables"]["addresses"]["rows"] = [[{"Inet": {"family": family, "bits": bits, "address": address}}]]
+                payload = json.dumps(catalog).encode()
+                fields = data[last + 8:last + 16] + struct.pack("!Q", len(payload))
+                record = b"SQREC001" + fields + hashlib.sha256(fields + payload).digest() + payload
+                wal.write_bytes(data[:last] + record)
+                self.fails_startup(root, "stored value does not match column type")
 
     def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
         base = self.copy('timestamp-corruption-base')

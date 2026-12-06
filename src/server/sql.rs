@@ -11,6 +11,7 @@ mod extended_transaction_tests;
 pub(crate) mod float8;
 mod functions;
 mod in_list;
+pub(crate) mod inet;
 mod inference;
 #[cfg(test)]
 mod inference_tests;

@@ -1,0 +1,16 @@
+what = "Implement typed IPv4 and IPv6 addresses with inet masks"
+why = "The captured Discourse workload returns inet values and import must preserve their network semantics."
+how = "Implement PostgreSQL text and binary codecs, prefix-aware ordering, casts, catalog discovery and durable typed storage."
+backup = "Keep cidr, network operators and functions explicitly unsupported rather than substituting text values."
+
+[context]
+id = "011b12-inet"
+status = "complete"
+evidence = ["docs/INET.md", "tests/inet_cases.py", "tests/storage.py", "evidence/milestones/011b12-inet.json"]
+branch = "feat/inet"
+depends_on = ["011b11-date"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/network.c", "src/backend/utils/adt/inet_net_pton.c", "src/port/inet_net_ntop.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["IPv4/IPv6 text input, canonical output, masks, casts and ordering match PostgreSQL.", "Binary protocol and COPY retain host bits, family, masks and NULLs.", "Stored values survive WAL/checkpoint recovery and real adapter decoding."]
+validation = ["Compare independent PostgreSQL SQL and wire conversations and run storage, adapter and existing regression checks."]
