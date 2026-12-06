@@ -146,6 +146,8 @@ including Sync publication and explicit-block promotion through the wire protoco
 The next application milestone is a small **read-only Discourse instance**,
 preceded by real Ruby/ActiveRecord client checks and a reproducible application
 workload. See [demo gates](docs/DISCOURSE-DEMO.md). This is not operational yet.
+The import work now includes [date values](docs/DATE.md), with PostgreSQL
+comparisons, real adapter checks and durable recovery.
 
 Releases follow [Date-Ver](docs/VERSIONING.md), using UTC dates rather than
 semantic versioning. Implementation merges do not automatically cut releases.

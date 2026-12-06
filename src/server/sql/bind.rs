@@ -51,6 +51,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
     validate_timestamp_cast(expr.ty, target)?;
+    super::date::validate_cast(expr.ty, target)?;
     super::float8::validate_cast(expr.ty, target)?;
     super::bytea::validate_cast(expr.ty, target)?;
     super::integer::validate_cast(expr.ty, target)?;
@@ -772,14 +773,14 @@ pub fn evaluate(
             evaluate(input, row, parameters, context)?,
             evaluate(datatype, row, parameters, context)?,
         ) {
-            (Value::Text(input), Value::Text(datatype)) => Value::Bool(
-                cast(
-                    Value::Text(input),
-                    Type::Unknown,
-                    super::parser::parse_type_name(&datatype)?,
-                )
-                .is_ok(),
-            ),
+            (Value::Text(input), Value::Text(datatype)) => match cast(
+                Value::Text(input),
+                Type::Unknown,
+                super::parser::parse_type_name(&datatype)?,
+            ) {
+                Err(error) if error.code == "0A000" => return Err(error),
+                result => Value::Bool(result.is_ok()),
+            },
             _ => Value::Null,
         },
     };

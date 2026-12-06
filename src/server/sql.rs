@@ -4,6 +4,7 @@ mod case;
 mod char_type;
 pub(crate) mod copy_input;
 mod cstring;
+pub(crate) mod date;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;

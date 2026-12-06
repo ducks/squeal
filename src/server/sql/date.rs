@@ -1,0 +1,200 @@
+use super::types::*;
+
+const EPOCH: i64 = 2_451_545;
+const DAY: i64 = 86_400_000_000;
+pub const MIN: i32 = -2_451_545;
+pub const END: i32 = 2_145_031_949;
+
+pub fn valid(value: i32) -> bool {
+    value == i32::MIN || value == i32::MAX || (MIN..END).contains(&value)
+}
+
+pub fn input(original: &str) -> Result<i32> {
+    let space = |c| matches!(c, ' ' | '\t'..='\r');
+    let mut text = original.trim_matches(space);
+    match text.to_ascii_lowercase().as_str() {
+        "infinity" | "+infinity" => return Ok(i32::MAX),
+        "-infinity" => return Ok(i32::MIN),
+        "epoch" => return Ok(-10957),
+        _ => {}
+    }
+    let syntax = || {
+        SqlError::new(
+            "22007",
+            format!("invalid input syntax for type date: \"{original}\""),
+        )
+    };
+    let field = || {
+        SqlError::new(
+            "22008",
+            format!("date/time field value out of range: \"{original}\""),
+        )
+    };
+    let range = || SqlError::new("22008", format!("date out of range: \"{original}\""));
+    if text.is_empty() || text.contains('\0') {
+        return Err(syntax());
+    }
+    let mut bc = false;
+    if let Some((prefix, suffix)) = text.rsplit_once(space) {
+        if suffix.eq_ignore_ascii_case("bc") || suffix.eq_ignore_ascii_case("ad") {
+            bc = suffix.eq_ignore_ascii_case("bc");
+            text = prefix.trim_end_matches(space);
+        }
+    }
+    let parts: Vec<_> = text.split('-').collect();
+    if parts.len() != 3 || parts[0].len() < 4 || text.contains(space) {
+        return Err(SqlError::new(
+            "0A000",
+            "date input supports numeric ISO dates, BC/AD, epoch and infinity only",
+        ));
+    }
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(syntax());
+    }
+    let year: i64 = parts[0].parse().map_err(|_| range())?;
+    let month: i64 = parts[1].parse().map_err(|_| field())?;
+    let day: i64 = parts[2].parse().map_err(|_| field())?;
+    if year == 0 {
+        return Err(field());
+    }
+    let year = if bc { 1 - year } else { year };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(field().hint("Perhaps you need a different \"DateStyle\" setting."));
+    }
+    if !(-4713..=5874897).contains(&year) {
+        return Err(range());
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if day > days[(month - 1) as usize] {
+        return Err(field());
+    }
+    let value = super::timestamp::date_to_julian(year, month, day) - EPOCH;
+    if !(MIN as i64..END as i64).contains(&value) {
+        return Err(range());
+    }
+    Ok(value as i32)
+}
+
+pub fn output(value: i32, postgres_style: bool) -> String {
+    if value == i32::MIN {
+        return "-infinity".into();
+    }
+    if value == i32::MAX {
+        return "infinity".into();
+    }
+    let (year, month, day) = super::timestamp::julian_to_date(value as i64 + EPOCH);
+    let display_year = if year <= 0 { 1 - year } else { year };
+    let mut text = if postgres_style {
+        format!("{month:02}-{day:02}-{display_year:04}")
+    } else {
+        format!("{display_year:04}-{month:02}-{day:02}")
+    };
+    if year <= 0 {
+        text.push_str(" BC");
+    }
+    text
+}
+
+pub fn to_timestamp(value: i32) -> Result<i64> {
+    if value == i32::MIN {
+        return Ok(i64::MIN);
+    }
+    if value == i32::MAX {
+        return Ok(i64::MAX);
+    }
+    let timestamp = (value as i64)
+        .checked_mul(DAY)
+        .filter(|value| super::timestamp::valid_input(*value))
+        .ok_or_else(|| SqlError::new("22008", "date out of range for timestamp"))?;
+    Ok(timestamp)
+}
+
+pub fn from_timestamp(value: i64) -> i32 {
+    if value == i64::MIN {
+        return i32::MIN;
+    }
+    if value == i64::MAX {
+        return i32::MAX;
+    }
+    value.div_euclid(DAY) as i32
+}
+
+pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    let source = source.string_cast_type();
+    let target = target.string_cast_type();
+    if source != Type::Date && target != Type::Date {
+        return Ok(());
+    }
+    if matches!(
+        (source, target),
+        (
+            Type::Date,
+            Type::Date | Type::Timestamp(_) | Type::Text | Type::Name
+        ) | (
+            Type::Unknown | Type::Timestamp(_) | Type::Text | Type::Name,
+            Type::Date
+        )
+    ) {
+        return Ok(());
+    }
+    Err(SqlError::new(
+        "42846",
+        format!(
+            "cannot cast type {} to {}",
+            source.display_name(),
+            target.display_name()
+        ),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn date_range_and_negative_timestamp_floor_are_independent() {
+        assert_eq!(input("4714-11-24 BC").unwrap(), MIN);
+        assert_eq!(input("5874897-12-31").unwrap(), END - 1);
+        assert_eq!(output(MIN, false), "4714-11-24 BC");
+        assert_eq!(output(END - 1, false), "5874897-12-31");
+        assert_eq!(from_timestamp(-1), -1);
+        assert_eq!(from_timestamp(-DAY), -1);
+        assert_eq!(from_timestamp(-DAY - 1), -2);
+        assert_eq!(to_timestamp(END - 1).unwrap_err().code, "22008");
+        assert_eq!(to_timestamp(i32::MAX).unwrap(), i64::MAX);
+        for text in [
+            "today",
+            "2026/12/05",
+            "December 5, 2026",
+            "2026-12-05 12:00:00",
+        ] {
+            assert_eq!(input(text).unwrap_err().code, "0A000");
+        }
+        let mut catalog = crate::sql::Catalog::default();
+        for sql in [
+            "SELECT pg_input_is_valid('today', 'date')",
+            "SELECT * FROM pg_input_error_info('today', 'date')",
+        ] {
+            assert_eq!(
+                crate::sql::run(sql, &mut catalog).err().unwrap().code,
+                "0A000"
+            );
+        }
+    }
+}

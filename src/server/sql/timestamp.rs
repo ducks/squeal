@@ -258,7 +258,7 @@ pub fn output(value: i64, postgres_style: bool) -> String {
 // AND FITNESS FOR A PARTICULAR PURPOSE. THE SOFTWARE PROVIDED HEREUNDER IS
 // ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS TO
 // PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
-fn date_to_julian(mut year: i64, mut month: i64, day: i64) -> i64 {
+pub(super) fn date_to_julian(mut year: i64, mut month: i64, day: i64) -> i64 {
     if month > 2 {
         month += 1;
         year += 4800;
@@ -270,7 +270,7 @@ fn date_to_julian(mut year: i64, mut month: i64, day: i64) -> i64 {
     year * 365 - 32167 + year / 4 - century + century / 4 + 7834 * month / 256 + day
 }
 
-fn julian_to_date(mut julian: i64) -> (i64, i64, i64) {
+pub(super) fn julian_to_date(mut julian: i64) -> (i64, i64, i64) {
     julian += 32044;
     let mut quad = julian / 146097;
     let extra = (julian - quad * 146097) * 4 + 3;

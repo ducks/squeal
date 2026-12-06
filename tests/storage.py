@@ -275,6 +275,29 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'], values)
             restored.kill()
 
+    def test_dates_preserve_full_range_and_infinities_after_recovery(self):
+        values = [-2147483648, -2451545, -10957, -1, 0, 2145031948, 2147483647, None]
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'date-values-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE dates (n int, day date)')
+            with server.client() as sock:
+                for number, value in enumerate(values):
+                    raw = None if value is None else struct.pack('!i', value)
+                    sock.sendall(parse('INSERT INTO dates VALUES ($1, $2)', [23, 1082])
+                                 + bind([struct.pack('!i', number), raw], [1]) + execute() + packet(b'S'))
+                    result = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+            server.kill()
+            restored = self.start(root)
+            with restored.client() as sock:
+                sock.sendall(parse('SELECT day FROM dates ORDER BY n') + bind(results=[1]) + execute() + packet(b'S'))
+                result = until_ready(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+                self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'],
+                                 [None if value is None else struct.pack('!i', value) for value in values])
+            restored.kill()
+
     def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
         base = self.copy('timestamp-corruption-base')
         server = self.start(base)
