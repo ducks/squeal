@@ -94,7 +94,9 @@ def check_protocol(reference_port, squeal_port):
                 for e in events if e['tag'] == 'D']
         assert rows == [['16', 'bool'], ['17', 'bytea'], ['18', 'char'], ['19', 'name'], ['20', 'int8'], ['21', 'int2'],
                         ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['701', 'float8'],
-                        ['869', 'inet'], ['1043', 'varchar'], ['1082', 'date'], ['1114', 'timestamp'], ['2275', 'cstring']], rows
+                        ['869', 'inet'], ['1007', '_int4'], ['1009', '_text'], ['1015', '_varchar'],
+                        ['1016', '_int8'], ['1041', '_inet'], ['1043', 'varchar'], ['1082', 'date'],
+                        ['1114', 'timestamp'], ['2275', 'cstring'], ['2277', 'anyarray']], rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] in ('D', 'E') for e in events), events
@@ -102,4 +104,4 @@ def check_protocol(reference_port, squeal_port):
         reference.close()
         squeal.close()
     print(f'{len(cases)} catalog protocol conversations matched exact metadata, inferred types and values.')
-    print('Squeal inventory checks: seventeen supported types and no unsupported ranges advertised (not PostgreSQL parity credit).')
+    print('Squeal inventory checks: twenty-three supported types and no unsupported ranges advertised (not PostgreSQL parity credit).')

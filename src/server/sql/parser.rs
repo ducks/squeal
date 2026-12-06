@@ -12,7 +12,7 @@ pub enum ExprKind {
     Parameter(usize, Option<Type>),
     Literal(Value, Type),
     Column(Option<String>, String),
-    Cast(Box<Expr>, Type, Option<usize>),
+    Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     UnaryPlus(Box<Expr>),
     UnaryMinus(Box<Expr>),
     Not(Box<Expr>),
@@ -232,6 +232,42 @@ impl Parser {
         }
     }
     fn datatype(&mut self) -> Result<Type> {
+        let scalar = self.scalar_datatype()?;
+        if !self.is("[") {
+            return Ok(scalar);
+        }
+        let element = super::array::Element::from_type(scalar).ok_or_else(|| {
+            SqlError::new(
+                "0A000",
+                format!("arrays of {} are not supported", scalar.display_name()),
+            )
+        })?;
+        while self.eat("[") {
+            if matches!(
+                self.tokens.get(self.cursor).map(|token| &token.kind),
+                Some(TokenKind::Number(_))
+            ) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "array type dimension declarations are not supported",
+                ));
+            }
+            self.expect("]")?;
+        }
+        Ok(Type::Array(element))
+    }
+    fn cast_datatype(&mut self) -> Result<(Type, String)> {
+        let start = self.cursor;
+        let ty = self.datatype()?;
+        let internal_name = matches!(self.tokens.get(start).map(|token| &token.kind),
+            Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
+        let label = match ty {
+            Type::Array(element) if !internal_name => element.ty().name(),
+            _ => ty.name(),
+        };
+        Ok((ty, label.into()))
+    }
+    fn scalar_datatype(&mut self) -> Result<Type> {
         let type_position = self
             .tokens
             .get(self.cursor)
@@ -448,7 +484,7 @@ impl Parser {
                         && (self.is("(") || self.is("without") || self.is("with"))) =>
             {
                 self.cursor -= 1;
-                let ty = self.datatype()?;
+                let (ty, label) = self.cast_datatype()?;
                 if !matches!(
                     self.tokens.get(self.cursor).map(|token| &token.kind),
                     Some(TokenKind::String(_))
@@ -456,7 +492,7 @@ impl Parser {
                     return Err(self.fail("expected string literal after type declaration"));
                 }
                 let value = self.expr(7)?;
-                ExprKind::Cast(Box::new(value), ty, None)
+                ExprKind::Cast(Box::new(value), ty, None, Some(label))
             }
             TokenKind::Word(s) => {
                 if self.eat("(") {
@@ -468,7 +504,7 @@ impl Parser {
                     && Type::named(&s).is_ok()
                 {
                     let value = self.expr(7)?;
-                    ExprKind::Cast(Box::new(value), Type::named(&s)?, None)
+                    ExprKind::Cast(Box::new(value), Type::named(&s)?, None, None)
                 } else if self.eat(".") {
                     ExprKind::Column(Some(s), self.identifier()?)
                 } else {
@@ -514,9 +550,10 @@ impl Parser {
             if self.is("::") && minimum <= 6 {
                 let cast_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
+                let (ty, label) = self.cast_datatype()?;
                 left = Expr {
                     position,
-                    kind: ExprKind::Cast(Box::new(left), self.datatype()?, Some(cast_position)),
+                    kind: ExprKind::Cast(Box::new(left), ty, Some(cast_position), Some(label)),
                 };
                 continue;
             }

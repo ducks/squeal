@@ -15,6 +15,8 @@ pub struct Plan {
 }
 
 fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Result<Type> {
+    super::array_cast::require_concrete(left)?;
+    super::array_cast::require_concrete(right)?;
     super::json::no_operator(left, right, if negate { "<>" } else { "=" }, position)?;
     if left == Type::Cstring || right == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
@@ -23,6 +25,7 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Timestamp(_), Type::Timestamp(_)) => Ok(Type::Timestamp(None)),
+        (Type::Array(a), Type::Array(b)) if a.base() == b.base() => Ok(Type::Array(a.base())),
         (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Ok(Type::Float8),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),

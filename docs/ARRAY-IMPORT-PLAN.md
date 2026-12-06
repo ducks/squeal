@@ -98,4 +98,5 @@ their hashes and measured results. Three expected error probes exercise ragged
 arrays (22P02), assignment typmods (22001) and NOT NULL (23502).
 
 No Squeal engine code changes or upstream pass credit belong to this audit.
-The array implementation spec remains planned.
+The later [typed-array implementation](ARRAYS.md) follows this plan; its separate
+qualification report records engine progress without changing this reference evidence.

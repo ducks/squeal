@@ -52,7 +52,7 @@ fn type_catalog() -> Table {
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
-                    Type::Cstring => b'p',
+                    Type::Cstring | Type::AnyArray => b'p',
                     Type::Bool
                     | Type::Json
                     | Type::Bytea
@@ -67,7 +67,7 @@ fn type_catalog() -> Table {
                     | Type::Oid
                     | Type::Regproc
                     | Type::Text => b'b',
-                    Type::Varchar(_) | Type::Timestamp(_) => b'b',
+                    Type::Varchar(_) | Type::Timestamp(_) | Type::Array(_) => b'b',
                     Type::Unknown => unreachable!("unknown has no registered input function"),
                 };
                 vec![
@@ -77,6 +77,8 @@ fn type_catalog() -> Table {
                     // element identity does not advertise an array type.
                     Value::Integer(if ty == Type::Name {
                         Type::Char.oid() as i64
+                    } else if let Type::Array(element) = ty {
+                        element.ty().oid() as i64
                     } else {
                         0
                     }),
@@ -97,7 +99,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 17);
+        assert_eq!(types.rows.len(), 23);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -108,7 +110,7 @@ mod tests {
             };
             assert!(seen.insert(oid));
             let (ty, _) = super::super::super::functions::input_functions()
-                .find(|(_, function)| *function as u32 == input_oid)
+                .find(|(ty, function)| *function as u32 == input_oid && ty.oid() as i64 == oid)
                 .expect("catalog input must execute");
             assert_eq!(oid, ty.oid() as i64);
             assert_eq!(row[1], Value::Text(ty.name().into()));
@@ -118,7 +120,8 @@ mod tests {
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 701, 869, 1043, 1082, 1114, 2275
+                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 701, 869, 1007, 1009, 1015, 1016,
+                1041, 1043, 1082, 1114, 2275, 2277
             ]
             .into_iter()
             .collect()

@@ -150,6 +150,16 @@ begin
     documents = connection.exec_query('SELECT $1::json AS document', 'json_read', [json_bind], prepare: true)
     expect(documents.cast_values, [{ 'nested' => [true, nil, 3] }], 'prepared json value')
     connection.execute('DROP TABLE adapter_json')
+    connection.execute('CREATE TABLE adapter_arrays (id int, ids integer[], labels varchar[], addresses inet[])')
+    connection.execute(%q{INSERT INTO adapter_arrays VALUES (1, '{1,NULL,-3}', '{"NULL","",hello}', '{192.0.2.1,2001:db8::1/64}'), (2, '{}', '{}', '{}'), (3, NULL, NULL, NULL)})
+    arrays = connection.exec_query('SELECT id, ids, labels, addresses FROM adapter_arrays ORDER BY id')
+    expect(arrays.cast_values, [[1, [1, nil, -3], ['NULL', '', 'hello'], [IPAddr.new('192.0.2.1'), IPAddr.new('2001:db8::1/64')]], [2, [], [], []], [3, nil, nil, nil]], 'decoded array values')
+    report[:outcomes][:array_rows] = arrays.cast_values.map { |id, ids, labels, addresses| [id, ids, labels, addresses&.map(&:to_s)] }
+    array_type = ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Array.new(ActiveRecord::Type::Integer.new)
+    array_bind = ActiveRecord::Relation::QueryAttribute.new('ids', [1, nil, -3], array_type)
+    arrays = connection.exec_query('SELECT id, ids FROM adapter_arrays WHERE ids = $1', 'array_read', [array_bind], prepare: true)
+    expect(arrays.cast_values, [[1, [1, nil, -3]]], 'prepared array values')
+    connection.execute('DROP TABLE adapter_arrays')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

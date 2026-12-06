@@ -48,7 +48,9 @@ see docs/SMALLINT.md. Broader types and schema/import semantics remain open.
 and typmod metadata. Slices 011b5 through 011b11 add timestamp, float8, qualified
 relation names, atomic text COPY, bytea, unary sign fixes and date. The parallel
 011b12/011b13 batch adds inet and json with independent reference and adapter
-qualification. JSONB remains separate. Planned 011b14 covers typed arrays;
+qualification. JSONB remains separate. Slice 011b14 implements the five measured
+array element types, including shape/bounds, codecs, casts and recovery;
+docs/ARRAYS.md records its bounds and remaining operator gaps.
 docs/ARRAY-IMPORT-PLAN.md records measured array/default/sequence dependencies.
 Capture must use an isolated environment and preserve
 original SQL, parameters and visibility controls. Captured gaps can change the

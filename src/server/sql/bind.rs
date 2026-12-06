@@ -31,6 +31,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     VarcharInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
+    ArrayInput(Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -50,6 +51,7 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 }
 
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
+    super::array_cast::validate(expr.ty, target)?;
     validate_timestamp_cast(expr.ty, target)?;
     super::date::validate_cast(expr.ty, target)?;
     super::inet::validate_cast(expr.ty, target)?;
@@ -107,6 +109,15 @@ pub fn common_type(
             (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
             | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
+            (Type::Array(a), Type::Array(b)) if a.base() == b.base() => target,
+            (
+                Type::Array(super::array::Element::Int4),
+                Type::Array(super::array::Element::Int8),
+            )
+            | (
+                Type::Array(super::array::Element::Int8),
+                Type::Array(super::array::Element::Int4),
+            ) => Type::Array(super::array::Element::Int8),
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
             (Type::Name, Type::Varchar(_)) | (Type::Varchar(_), Type::Name) => Type::Name,
             (Type::Varchar(_), Type::Text | Type::Varchar(_)) | (Type::Text, Type::Varchar(_)) => {
@@ -139,8 +150,10 @@ pub fn common_type(
     if target == Type::Unknown {
         target = Type::Text;
     }
-    if matches!(target, Type::Varchar(_) | Type::Timestamp(_))
-        && args.iter().any(|arg| arg.ty != target)
+    if matches!(
+        target,
+        Type::Varchar(_) | Type::Timestamp(_) | Type::Array(_)
+    ) && args.iter().any(|arg| arg.ty != target)
     {
         target = target.base_type();
     }
@@ -348,13 +361,13 @@ fn bind_depth(
             };
             (Kind::Column(*index), column.ty, name.clone())
         }
-        ExprKind::Cast(inner, target, cast_position) => {
+        ExprKind::Cast(inner, target, cast_position, type_label) => {
             let input = child(inner)?;
             let original_unknown = input.ty == Type::Unknown;
             let label = if preserves_label(inner) {
                 input.label.clone()
             } else {
-                target.name().into()
+                type_label.clone().unwrap_or_else(|| target.name().into())
             };
             let mut result = coerce_mode(input, *target, true).map_err(|error| {
                 if original_unknown {
@@ -395,6 +408,8 @@ fn bind_depth(
                 b = boolean_expr(child(b_expr)?)?;
             } else {
                 b = child(b_expr)?;
+                super::array_cast::require_concrete(a.ty)?;
+                super::array_cast::require_concrete(b.ty)?;
                 super::json::no_operator(a.ty, b.ty, op, expr.position)?;
                 if a.ty == Type::Cstring || b.ty == Type::Cstring {
                     return Err(SqlError::new(
@@ -417,6 +432,13 @@ fn bind_depth(
                         Type::Regproc,
                     ) => Type::Oid,
                     (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
+                    (Type::Array(a), Type::Array(b)) if a.base() == b.base() => {
+                        Type::Array(a.base())
+                    }
+                    (Type::Array(_), Type::Array(_)) => {
+                        return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
+                            .at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+                    }
                     (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
                     | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
                     (Type::Unknown, Type::Unknown) => Type::Text,
@@ -507,9 +529,10 @@ fn bind_depth(
             use super::functions::{Function, named};
             if matches!(
                 named(name),
-                Some(Function::VarcharIn | Function::TimestampIn)
+                Some(Function::VarcharIn | Function::TimestampIn | Function::ArrayIn)
             ) {
                 let timestamp = named(name) == Some(Function::TimestampIn);
+                let array = named(name) == Some(Function::ArrayIn);
                 if args.len() != 3 {
                     return Err(SqlError::new(
                         "42883",
@@ -534,12 +557,16 @@ fn bind_depth(
                     values.push(coerce(bound, target)?);
                 }
                 return Ok(Bound {
-                    kind: if timestamp {
+                    kind: if array {
+                        Kind::ArrayInput(values)
+                    } else if timestamp {
                         Kind::TimestampInput(values)
                     } else {
                         Kind::VarcharInput(values)
                     },
-                    ty: if timestamp {
+                    ty: if array {
+                        Type::AnyArray
+                    } else if timestamp {
                         Type::Timestamp(None)
                     } else {
                         Type::Varchar(None)
@@ -723,6 +750,40 @@ pub fn evaluate(
             let value = evaluate(input, row, parameters, context)?;
             // These are actual type input calls, not SQL casts from cstring.
             cast(value, Type::Unknown, *target)?
+        }
+        Kind::ArrayInput(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [
+                Value::Text(text),
+                Value::Integer(oid),
+                Value::Integer(typmod),
+            ] = values.as_slice()
+            {
+                use super::array::Element;
+                let element = match oid {
+                    23 => Element::Int4,
+                    20 => Element::Int8,
+                    25 => Element::Text,
+                    1043 => Element::Varchar((*typmod >= 4).then_some((*typmod - 4) as u32)),
+                    869 => Element::Inet,
+                    _ => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            format!("array element type OID {oid} is not supported"),
+                        ));
+                    }
+                };
+                Value::Array(Box::new(super::array::input(
+                    text, element, false, context,
+                )?))
+            } else {
+                return Err(SqlError::new("XX000", "invalid array input arguments"));
+            }
         }
         Kind::VarcharInput(args) => {
             let values = args

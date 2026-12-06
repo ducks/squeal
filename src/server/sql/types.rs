@@ -49,6 +49,8 @@ impl SqlError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
+    Array(super::array::Element),
+    AnyArray,
     Inet,
     Json,
     Date,
@@ -71,6 +73,12 @@ pub enum Type {
 impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
+            "anyarray" => Ok(Self::AnyArray),
+            "_int4" => Ok(Self::Array(super::array::Element::Int4)),
+            "_int8" => Ok(Self::Array(super::array::Element::Int8)),
+            "_text" => Ok(Self::Array(super::array::Element::Text)),
+            "_varchar" => Ok(Self::Array(super::array::Element::Varchar(None))),
+            "_inet" => Ok(Self::Array(super::array::Element::Inet)),
             "json" => Ok(Self::Json),
             "date" => Ok(Self::Date),
             "inet" => Ok(Self::Inet),
@@ -97,6 +105,8 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Array(element) => element.name(),
+            Self::AnyArray => "anyarray",
             Self::Json => "json",
             Self::Date => "date",
             Self::Inet => "inet",
@@ -118,6 +128,8 @@ impl Type {
     }
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Array(element) => element.display_name(),
+            Self::AnyArray => "anyarray",
             Self::Json => "json",
             Self::Date => "date",
             Self::Inet => "inet",
@@ -140,6 +152,8 @@ impl Type {
     }
     pub fn oid(self) -> i32 {
         match self {
+            Self::Array(element) => element.oid(),
+            Self::AnyArray => 2277,
             Self::Json => 114,
             Self::Date => 1082,
             Self::Inet => 869,
@@ -172,6 +186,7 @@ impl Type {
     }
     pub fn typmod(self) -> i32 {
         match self {
+            Self::Array(element) => element.ty().typmod(),
             Self::Varchar(Some(length)) => length as i32 + 4,
             Self::Timestamp(Some(precision)) => precision as i32,
             _ => -1,
@@ -179,6 +194,7 @@ impl Type {
     }
     pub fn base_type(self) -> Self {
         match self {
+            Self::Array(element) => Self::Array(element.base()),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Timestamp(_) => Self::Timestamp(None),
             _ => self,
@@ -194,6 +210,7 @@ impl Type {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Value {
+    Array(Box<super::array::Array>),
     Null,
     Bool(bool),
     Integer(i64),
@@ -214,6 +231,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
             Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
             Self::Date(v) => Some(super::date::output(*v, context.postgres_date_style)),
@@ -229,6 +247,7 @@ impl Value {
     }
     pub fn bytes(&self) -> usize {
         match self {
+            Self::Array(value) => super::array::bytes(value),
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
             Self::Text(s) | Self::Json(s) => s.len() + 24,
@@ -287,6 +306,11 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if matches!(source, Type::Array(_) | Type::AnyArray)
+        || matches!(target, Type::Array(_) | Type::AnyArray)
+    {
+        return super::array_cast::cast(value, source, target, explicit, context);
+    }
     if let Type::Varchar(length) = target {
         let value = cast_context(value, source.string_cast_type(), Type::Text, false, context)?;
         return match value {
@@ -376,6 +400,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::Array(value) => super::array::output(&value, context),
                 Value::Inet(value) => value.output(false),
                 Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),

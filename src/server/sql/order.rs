@@ -63,6 +63,7 @@ pub fn bind(
 }
 
 fn require_ordering(ty: Type, position: usize) -> Result<()> {
+    super::array_cast::require_concrete(ty)?;
     if matches!(ty, Type::Cstring | Type::Json) {
         return Err(SqlError::new(
             "42883",
