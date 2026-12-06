@@ -10,6 +10,7 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
     if left.ty == Type::Cstring || right.ty == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
+    super::json::no_operator(left.ty, right.ty, "=", position)?;
     let (left_type, right_type) = match (left.ty.string_cast_type(), right.ty.string_cast_type()) {
         (
             Type::Regproc,

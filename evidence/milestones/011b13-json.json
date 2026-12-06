@@ -1,0 +1,41 @@
+{
+  "scope": "original-text json, bounded grammar, casts, operator rejection, wire, COPY, adapter and recovery",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1282,
+  "new_json_sql_statements": 62,
+  "json_exact_protocol_conversations": 212,
+  "mutated_input_validation_conversations": 256,
+  "invalid_input_sqlstate_checks": 68,
+  "missing_operator_sqlstate_checks": 6,
+  "json_persistent_scripts": 1,
+  "rust_tests": 118,
+  "python_tests": 15,
+  "storage_tests": 34,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified": true,
+  "artifacts": "evidence/runs/20261206-json",
+  "artifact_sha256": {
+    "final.log": "15009eeda78aff1a27086d51e0be1f395a888c9c5eb5c6495419fdfc261ea47f",
+    "focused.log": "da067be577516ea2cb9368574b18a1cb1d12257fd5c15310dd9037d6f6639fe8",
+    "wire.log": "c89d6ed7852b88f40fb5635009aea6bf1d1d0b0fd198bf5ebafccba522634388",
+    "adapter.log": "d053c1c936fb2421990b7588cf0dae3e79ac6442c67e02cbf35a663dd356ddc2"
+  },
+  "squeal_sha256": "4232a6948e366a675b0eaea37d7c1acd18e1a217ac6d25eb94cb9d696cc05730",
+  "validation_sequence": "Adapter and recovery checks passed before a malformed-array error-detail correction; final unit/lint and full differential passed after it. Combined integration rechecks the adapter and recovery.",
+  "commands": [
+    "nix-shell --run 'make test lint test-sql'",
+    "nix-shell --run 'make test-storage test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "JSONB, extraction, SQL/JSON functions and aggregates remain unsupported.",
+    "Maximum container nesting128 and existing parameter1MiB bound are explicit resource limits.",
+    "JSON error CONTEXT and full malformed-wire diagnostic parity are not qualified; invalid-wire checks compare SQLSTATE."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

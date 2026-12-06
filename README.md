@@ -41,6 +41,8 @@ implemented pg_catalog relations without conflating quoted identifiers.
 normal PostgreSQL protocol and commits them atomically.
 [Bytea](docs/BYTEA.md) adds byte-exact binary values, text encodings and integer
 casts for another type returned by the captured workload.
+[JSON](docs/JSON.md) preserves validated original JSON text through typed rows,
+wire formats, COPY and recovery, with explicit guards for absent JSON operators.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).
