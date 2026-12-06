@@ -135,7 +135,7 @@ impl Catalog {
                         &mut bytes,
                         std::mem::size_of::<Value>()
                             + match value {
-                                Value::Text(text) => text.len(),
+                                Value::Text(text) | Value::Json(text) => text.len(),
                                 Value::Bytes(bytes) => bytes.len(),
                                 _ => 0,
                             },
@@ -214,6 +214,8 @@ impl Catalog {
                             super::varchar::valid(text, length)
                         }
                         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
+                        (Value::Inet(value), Type::Inet) => value.valid(),
+                        (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
                         (Value::Date(value), Type::Date) => super::date::valid(*value),
                         _ => false,
                     };
@@ -572,7 +574,7 @@ fn source_rows(
                 _ => None,
             };
             let row = match failure {
-                Some(error) if error.code == "0A000" => return Err(error),
+                Some(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
                 Some(error) => vec![
                     Value::Text(error.message),
                     error.detail.map_or(Value::Null, Value::Text),
@@ -733,10 +735,16 @@ fn prepare_select_bound<'a>(
     if inference.is_none() || select.distinct {
         resolve_unknown_projections(&mut projections)?;
     }
-    if select.distinct && projections.iter().any(|expr| expr.ty == Type::Cstring) {
+    if let Some(expr) = projections
+        .iter()
+        .find(|expr| select.distinct && matches!(expr.ty, Type::Cstring | Type::Json))
+    {
         return Err(SqlError::new(
             "42883",
-            "could not identify an equality operator for type cstring",
+            format!(
+                "could not identify an equality operator for type {}",
+                expr.ty.name()
+            ),
         ));
     }
     let mut offset = select

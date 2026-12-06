@@ -4,10 +4,13 @@ use super::types::*;
 pub fn bind(greatest: bool, args: Vec<Bound>, positions: &[usize]) -> Result<Bound> {
     let name = if greatest { "GREATEST" } else { "LEAST" };
     let (ty, args) = bind::common_type(args, positions, name)?;
-    if ty == Type::Cstring {
+    if matches!(ty, Type::Cstring | Type::Json) {
         return Err(SqlError::new(
             "42883",
-            "could not identify a comparison function for type cstring",
+            format!(
+                "could not identify a comparison function for type {}",
+                ty.name()
+            ),
         ));
     }
     Ok(Bound {

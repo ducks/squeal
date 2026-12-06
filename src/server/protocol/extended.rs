@@ -98,7 +98,9 @@ fn type_oid(oid: i32) -> Result<Type> {
         1114 => Ok(Type::Timestamp(None)),
         701 => Ok(Type::Float8),
         17 => Ok(Type::Bytea),
+        114 => Ok(Type::Json),
         1082 => Ok(Type::Date),
+        869 => Ok(Type::Inet),
         26 => Ok(Type::Oid),
         24 => Ok(Type::Regproc),
         19 => Ok(Type::Name),
@@ -125,6 +127,8 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         return sql::decode_text_value(text(bytes)?, ty);
     }
     match (ty, bytes.len()) {
+        (Type::Inet, _) => Ok(Value::Inet(sql::inet::decode(bytes)?)),
+        (Type::Json, _) => sql::decode_text_value(text(bytes)?, ty),
         (Type::Date, 4) => {
             let value = i32::from_be_bytes(bytes.try_into().expect("checked width"));
             if !sql::date::valid(value) {
@@ -211,6 +215,8 @@ pub(super) fn encode(
         (Value::Integer(value), Type::Int8) => Some(value.to_be_bytes().to_vec()),
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
+        (Value::Inet(value), Type::Inet) => Some(value.binary()),
+        (Value::Json(value), Type::Json) => Some(value.as_bytes().to_vec()),
         (Value::Date(value), Type::Date) => Some(value.to_be_bytes().to_vec()),
         (Value::Timestamp(value), Type::Timestamp(_)) => {
             if !sql::timestamp::valid(*value) {
