@@ -15,6 +15,7 @@ pub enum Function {
     CstringIn = 2292,
     VarcharIn = 1046,
     TimestampIn = 1312,
+    DateIn = 1084,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -38,6 +39,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("cstring_in", Function::CstringIn),
     ("varcharin", Function::VarcharIn),
     ("timestamp_in", Function::TimestampIn),
+    ("date_in", Function::DateIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
@@ -62,6 +64,7 @@ impl Function {
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),
             Self::TimestampIn => Type::Timestamp(None),
+            Self::DateIn => Type::Date,
             _ => return None,
         })
     }

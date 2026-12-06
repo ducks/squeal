@@ -120,6 +120,16 @@ begin
     bind = ActiveRecord::Relation::QueryAttribute.new('data', bytes, ActiveRecord::Type::Binary.new)
     read_binary_rows(connection, 'SELECT id, data FROM adapter_binary WHERE data = $1', [[1, bytes]], [bind], prepare: true)
     connection.execute('DROP TABLE adapter_binary')
+    connection.execute('CREATE TABLE adapter_dates (id int, day date)')
+    connection.execute("INSERT INTO adapter_dates VALUES (1, '2026-12-05'), (2, NULL)")
+    dates = connection.exec_query('SELECT id, day FROM adapter_dates ORDER BY id')
+    expect(dates.rows, [[1, '2026-12-05'], [2, nil]], 'raw date values')
+    expect(dates.cast_values, [[1, Date.new(2026, 12, 5)], [2, nil]], 'decoded date values')
+    report[:outcomes][:date_rows] = dates.rows
+    bind = ActiveRecord::Relation::QueryAttribute.new('day', Date.new(2026, 12, 5), ActiveRecord::Type::Date.new)
+    dates = connection.exec_query('SELECT id, day FROM adapter_dates WHERE day = $1', 'date_read', [bind], prepare: true)
+    expect(dates.cast_values, [[1, Date.new(2026, 12, 5)]], 'prepared date value')
+    connection.execute('DROP TABLE adapter_dates')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

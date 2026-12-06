@@ -214,6 +214,7 @@ impl Catalog {
                             super::varchar::valid(text, length)
                         }
                         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
+                        (Value::Date(value), Type::Date) => super::date::valid(*value),
                         _ => false,
                     };
                     if !valid {
@@ -571,10 +572,11 @@ fn source_rows(
                 _ => None,
             };
             let row = match failure {
+                Some(error) if error.code == "0A000" => return Err(error),
                 Some(error) => vec![
                     Value::Text(error.message),
-                    Value::Null,
-                    Value::Null,
+                    error.detail.map_or(Value::Null, Value::Text),
+                    error.hint.map_or(Value::Null, Value::Text),
                     Value::Text(error.code.into()),
                 ],
                 None => vec![Value::Null; 4],

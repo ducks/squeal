@@ -1,0 +1,16 @@
+what = "Implement date values with independent range and timestamp conversions"
+why = "The captured Discourse schema contains 28 date columns that must retain real type semantics during import."
+how = "Store days from PostgreSQL's epoch, reuse the licensed calendar conversion, implement bounded ISO input and date formatting, and qualify casts, wire, COPY and durable recovery."
+backup = "Reject unsupported input grammar and operations explicitly; never represent dates as nullable placeholders or timestamp-only values."
+
+[context]
+id = "011b11-date"
+status = "complete"
+evidence = ["docs/DATE.md", "tests/date_cases.py", "tests/storage.py", "evidence/milestones/011b11-date.json"]
+branch = "feat/date"
+depends_on = ["011b10-unary-sign-precedence"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c", "src/backend/utils/adt/datetime.c", "src/include/datatype/timestamp.h", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Supported numeric ISO dates, BC/AD, infinities and full finite boundaries match PostgreSQL.", "Explicit date/timestamp conversions preserve days, floor negative timestamps correctly and reject overflow.", "Text/binary values, COPY and crash recovery preserve dates and NULLs with session output formatting."]
+validation = ["Run independent PostgreSQL SQL and wire comparisons, COPY and recovery cases, actual adapter checks and existing regressions."]

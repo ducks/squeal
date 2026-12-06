@@ -49,6 +49,7 @@ impl SqlError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
+    Date,
     Bytea,
     Bool,
     Int2,
@@ -68,6 +69,7 @@ pub enum Type {
 impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
+            "date" => Ok(Self::Date),
             "bytea" => Ok(Self::Bytea),
             "bool" | "boolean" => Ok(Self::Bool),
             "smallint" | "int2" => Ok(Self::Int2),
@@ -91,6 +93,7 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Date => "date",
             Self::Bytea => "bytea",
             Self::Bool => "bool",
             Self::Int2 => "int2",
@@ -109,6 +112,7 @@ impl Type {
     }
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Date => "date",
             Self::Bytea => "bytea",
             Self::Bool => "boolean",
             Self::Int2 => "smallint",
@@ -128,6 +132,7 @@ impl Type {
     }
     pub fn oid(self) -> i32 {
         match self {
+            Self::Date => 1082,
             Self::Bytea => 17,
             Self::Bool => 16,
             Self::Int2 => 21,
@@ -148,7 +153,7 @@ impl Type {
         match self {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
-            Self::Int4 | Self::Oid | Self::Regproc => 4,
+            Self::Int4 | Self::Oid | Self::Regproc | Self::Date => 4,
             Self::Int8 | Self::Float8 | Self::Timestamp(_) => 8,
             Self::Name => 64,
             Self::Cstring => -2,
@@ -188,6 +193,7 @@ pub enum Value {
     Timestamp(i64),
     Float8(super::float8::Float8),
     Bytes(Vec<u8>),
+    Date(i32),
 }
 impl Value {
     #[cfg(test)]
@@ -197,6 +203,7 @@ impl Value {
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
             Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
+            Self::Date(v) => Some(super::date::output(*v, context.postgres_date_style)),
             Self::Null => None,
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
@@ -276,6 +283,7 @@ pub fn cast_context(
     }
     let source = source.string_cast_type();
     validate_timestamp_cast(source, target)?;
+    super::date::validate_cast(source, target)?;
     super::float8::validate_cast(source, target)?;
     super::bytea::validate_cast(source, target)?;
     super::integer::validate_cast(source, target)?;
@@ -287,6 +295,14 @@ pub fn cast_context(
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(value), Type::Date) => Value::Date(super::date::input(&value)?),
+        (Value::Date(value), Type::Text) => {
+            Value::Text(super::date::output(value, context.postgres_date_style))
+        }
+        (Value::Date(value), Type::Timestamp(_)) => {
+            Value::Timestamp(super::date::to_timestamp(value)?)
+        }
+        (Value::Timestamp(value), Type::Date) => Value::Date(super::date::from_timestamp(value)),
         (Value::Integer(value), Type::Bytea) => {
             Value::Bytes(value.to_be_bytes()[8 - source.size() as usize..].to_vec())
         }
@@ -337,6 +353,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
                 Value::Text(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
@@ -420,8 +437,11 @@ pub fn validate_timestamp_cast(source: Type, target: Type) -> Result<()> {
         (source, target),
         (
             Type::Timestamp(_),
-            Type::Timestamp(_) | Type::Text | Type::Name
-        ) | (Type::Unknown | Type::Text | Type::Name, Type::Timestamp(_))
+            Type::Timestamp(_) | Type::Text | Type::Name | Type::Date
+        ) | (
+            Type::Unknown | Type::Text | Type::Name | Type::Date,
+            Type::Timestamp(_)
+        )
     ) {
         return Ok(());
     }

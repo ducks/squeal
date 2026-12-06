@@ -144,6 +144,11 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             ));
         }
         match (ty, value) {
+            (Type::Date, Value::Date(value)) => {
+                if !super::date::valid(*value) {
+                    return Err(SqlError::new("22008", "date out of range"));
+                }
+            }
             (Type::Bytea, Value::Bytes(data)) => {
                 if data.len() > 1024 * 1024 {
                     return Err(SqlError::new(

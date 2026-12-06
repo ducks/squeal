@@ -1,0 +1,38 @@
+{
+  "scope": "date type, full independent range, casts, input diagnostics, wire, COPY, adapter and recovery",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1220,
+  "new_date_sql_statements": 45,
+  "date_exact_protocol_conversations": 146,
+  "date_binary_error_sqlstate_checks": 3,
+  "date_persistent_scripts": 2,
+  "rust_tests": 116,
+  "python_tests": 15,
+  "storage_tests": 33,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified": true,
+  "artifacts": "evidence/runs/20261205-date",
+  "artifact_sha256": {
+    "final.log": "94a1385e534747753e498a53c5e41399622aee1aa087aed605a70884f28b23cd",
+    "checks.log": "6c077d832d3a40c742b86d66c29393d600eaefea7883a23a9c5a65ad51258c20",
+    "adapter.log": "049431a42440a5a88b9dca2a736cb46b3f191359fefe83b89a51743ed3daceef"
+  },
+  "squeal_sha256": "ae1fb4f28f9f9cec72982cbb38cf47ccb8843a8dc48e735bd33ee5a5bee53178",
+  "validation_sequence": "Storage and wire regressions passed before the input-validation diagnostic refinement; final unit/lint/full SQL and actual ActiveRecord checks passed after it.",
+  "commands": [
+    "nix-shell --run 'make test lint test-sql'",
+    "nix-shell --run 'make test-storage test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "Numeric ISO input, BC/AD, epoch and infinities only; other grammar explicitly unsupported.",
+    "Mixed date/timestamp comparison and common-type selection, date arithmetic and time zones remain unsupported.",
+    "Invalid binary date tests compare Bind-phase SQLSTATE, not complete diagnostics."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun for this slice"
+}
