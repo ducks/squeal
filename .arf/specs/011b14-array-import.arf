@@ -1,0 +1,15 @@
+what = "Implement bounded typed arrays for measured logical import requirements"
+why = "The retained schema has 40 array columns across varchar, int4, int8, inet and text; textual placeholders would lose dimensions, element types and NULL semantics."
+how = "Stage generic array values and codecs, then SQL type syntax and element casts, then catalog/wire/COPY/recovery qualification using PostgreSQL 18.7 as the reference."
+backup = "Reject unsupported array element types and operations explicitly; keep full import unqualified until schema semantics and all data match."
+
+[context]
+id = "011b14-array-import"
+status = "planned"
+branch = "audit/array-import"
+depends_on = ["011b11-date"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/arrayfuncs.c", "src/include/utils/array.h", "src/include/catalog/pg_type.dat", "src/backend/utils/adt/varchar.c"]
+acceptance = ["Array elements retain real types, dimensions, lower bounds and NULLs with bounded allocation.", "SQL casts and assignments preserve element typmods and distinguish explicit truncation from assignment errors.", "Supported catalog identities, text/binary encodings, COPY and crash recovery match the reference without advertising unsupported operations."]
+validation = ["Run independent PostgreSQL comparisons for empty/multidimensional arrays, bounds, escaping, NULL elements, invalid shapes and typmods; exercise protocol/resource bounds and durable recovery."]

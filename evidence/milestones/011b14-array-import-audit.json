@@ -1,0 +1,36 @@
+{
+  "scope": "reference-only array/default/sequence dependency audit",
+  "postgresql": "18.7",
+  "reference_only": true,
+  "squeal_pass_credit": 0,
+  "array_implementation_status": "planned",
+  "manifest_sha256": "91c392dbf1e1f71f316deca1204f2632e1b0779409974f2fb0f8db4d5e7e18b5",
+  "reference_artifact": "evidence/runs/20261206-import-dependencies/reference.json",
+  "reference_sha256": "dbcabb0b5bacef0103bb6ccc97cc67801c51871d3b7fae5a44e69c267213504c",
+  "array_type_counts": {
+    "bigint[]": 8,
+    "character varying[]": 17,
+    "inet[]": 1,
+    "integer[]": 13,
+    "text[]": 1
+  },
+  "column_defaults": 1073,
+  "nextval_defaults": 366,
+  "other_defaults": 707,
+  "not_null_columns": 2606,
+  "identity_columns": 0,
+  "generated_columns": 0,
+  "reference_probes": 15,
+  "expected_errors": [
+    "22P02 ragged array",
+    "22001 varchar array assignment",
+    "23502 explicit NULL"
+  ],
+  "command": "nix-shell --run 'python3 scripts/discourse_capture/import_dependencies.py --manifest /home/ducks/dev/squeal/evidence/runs/20261203-discourse-restore/manifest.json --output /tmp/squeal-import-dependencies-20261206.json'",
+  "limitations": [
+    "Retained snapshot includes plugin schema; this is not the default-core minimum.",
+    "No array, default, constraint or sequence engine implementation is claimed.",
+    "Counts describe declarations, not actual non-NULL values or query demand."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}
