@@ -1,6 +1,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Function {
+    ArrayIn = 750,
+    AnyArrayIn = 2296,
     BoolIn = 1242,
     ByteaIn = 1244,
     CharIn = 1245,
@@ -27,6 +29,8 @@ pub enum Function {
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
+    ("array_in", Function::ArrayIn),
+    ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
     ("byteain", Function::ByteaIn),
     ("charin", Function::CharIn),
@@ -54,6 +58,7 @@ impl Function {
     pub fn input_type(self) -> Option<super::types::Type> {
         use super::types::Type;
         Some(match self {
+            Self::AnyArrayIn => Type::AnyArray,
             Self::BoolIn => Type::Bool,
             Self::ByteaIn => Type::Bytea,
             Self::CharIn => Type::Char,
@@ -80,6 +85,17 @@ pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)>
     FUNCTIONS
         .iter()
         .filter_map(|(_, function)| function.input_type().map(|ty| (ty, *function)))
+        .chain(
+            [
+                super::array::Element::Int4,
+                super::array::Element::Int8,
+                super::array::Element::Text,
+                super::array::Element::Varchar(None),
+                super::array::Element::Inet,
+            ]
+            .into_iter()
+            .map(|element| (super::types::Type::Array(element), Function::ArrayIn)),
+        )
 }
 
 pub fn named(name: &str) -> Option<Function> {
@@ -110,7 +126,7 @@ mod tests {
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
-                Function::VarcharIn | Function::TimestampIn => {
+                Function::ArrayIn | Function::VarcharIn | Function::TimestampIn => {
                     format!("SELECT {name}(NULL, 0, -1)")
                 }
                 _ => format!("SELECT {name}(NULL)"),

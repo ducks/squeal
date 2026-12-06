@@ -124,6 +124,9 @@ date/timestamp conversions, COPY, adapter decoding and recovery.
 including real adapter decoding and prefix-aware ordering.
 [JSON](JSON.md) adds validated original-text values for json columns. JSONB and
 its distinct numeric normalization and operator semantics remain separate gaps.
+[Typed arrays](ARRAYS.md) implement the five element types used by the retained
+schema's 40 array columns. Defaults, sequence behavior and constraints still need
+their own schema/execution slices before those declarations can be imported.
 
 The demo target is a small default forum without optional plugins. A fresh core
 fixture must be explicitly named and captured separately from the retained

@@ -45,6 +45,8 @@ casts for another type returned by the captured workload.
 comparisons, text/binary codecs, COPY and recovery.
 [JSON](docs/JSON.md) preserves validated original JSON text through typed rows,
 wire formats, COPY and recovery, with explicit guards for absent JSON operators.
+[Typed arrays](docs/ARRAYS.md) preserve dimensions, bounds and NULL elements for
+int4, int8, text, varchar and inet arrays, including protocol and adapter support.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

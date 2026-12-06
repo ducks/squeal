@@ -23,8 +23,9 @@ The parallel import batch adds [inet](INET.md) and [json](JSON.md), qualified
 independently against PostgreSQL and through real ActiveRecord operations.
 JSONB is separate work; json preserves input text and has no equality/order
 operators. The [array/schema dependency audit](ARRAY-IMPORT-PLAN.md) records
-40 array columns and 1,073 defaults, with array implementation still planned.
-Arrays, JSONB, defaults, sequences and constraints remain import gaps.
+40 array columns and 1,073 defaults. [Typed arrays](ARRAYS.md) now implement
+the five measured element types, including shape, bounds, codecs and recovery.
+Broader array operators, JSONB, defaults, sequences and constraints remain gaps.
 Discourse boot against Squeal and model introspection remain unqualified.
 
 This builds on transactional [settings](SESSION-SETTINGS.md), generic

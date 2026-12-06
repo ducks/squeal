@@ -10,6 +10,8 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
     if left.ty == Type::Cstring || right.ty == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
+    super::array_cast::require_concrete(left.ty)?;
+    super::array_cast::require_concrete(right.ty)?;
     super::json::no_operator(left.ty, right.ty, "=", position)?;
     let (left_type, right_type) = match (left.ty.string_cast_type(), right.ty.string_cast_type()) {
         (
@@ -20,6 +22,7 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
             (Type::Oid, Type::Oid)
         }
         (Type::Timestamp(_), Type::Timestamp(_)) => (left.ty, right.ty),
+        (Type::Array(a), Type::Array(b)) if a.base() == b.base() => (left.ty, right.ty),
         (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => (Type::Float8, Type::Float8),
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),

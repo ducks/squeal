@@ -5,10 +5,12 @@ parser, binder, filters, IN expressions, joins, ordering and prepared execution
 operate on their rows. No query strings or adapter-specific OID lists select
 special responses.
 
-Pg_type is generated from the executable input-function inventory. Its seventeen rows
+Pg_type is generated from the executable input-function inventory. Its twenty-three rows
 describe bool, bytea, internal char, name, int8, int2, int4, regproc, text, oid, float8,
-inet, varchar, date, timestamp, json and cstring.
-Unsupported arrays, ranges, enums, domains and composite row types are not
+inet, varchar, date, timestamp, json, cstring, anyarray and five concrete arrays:
+int4[], int8[], text[], varchar[] and inet[]. Array entries share the executable
+array_in routine and carry their actual element OIDs.
+Other arrays, ranges, enums, domains and composite row types are not
 advertised. Pg_range has a typed schema and no rows because range types are not
 implemented.
 
@@ -18,9 +20,9 @@ implemented.
 | pg_range | rngtypid: oid, rngsubtype: oid |
 
 Typinput identifies a real implemented input routine. Cstring is marked as a
-pseudo type; the other sixteen are base types. PostgreSQL's name.typelem = 18 is
-preserved because name contains char bytes. This field does not advertise array
-types or claim that Squeal supports subscripting.
+pseudo type, as is anyarray; the other twenty-one are base types. PostgreSQL's
+name.typelem = 18 is preserved because name contains char bytes. The supported
+array entries do not imply subscripting support.
 
 ## Names, immutability and snapshots
 

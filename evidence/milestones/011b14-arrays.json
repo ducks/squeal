@@ -1,0 +1,63 @@
+{
+  "scope": "typed int4,int8,text,varchar,inet arrays with shape/bounds, casts, catalog input routines, wire, COPY, adapter and recovery",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1391,
+  "new_array_sql_statements": 33,
+  "array_exact_protocol_conversations": 58,
+  "randomized_array_exact_conversations": 900,
+  "random_array_samples": 300,
+  "random_seed": 1871007,
+  "invalid_input_type_sqlstate_checks": 18,
+  "array_persistent_scripts": 2,
+  "atomic_typmod_assignment_checked": true,
+  "rust_tests": 126,
+  "python_tests": 15,
+  "storage_tests": 38,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified": true,
+  "implemented_catalog_types": 23,
+  "specs_validated": 58,
+  "artifacts": "evidence/runs/20261206-arrays",
+  "artifact_sha256": {
+    "checks.log": "88921f1990aa2ac9739441171f7bf1959e247f483a41a30ea7f810a7b1dea306",
+    "focused.log": "f7ed4827aace2eabea4a3ecb2694fc08a49aea62b3a80a5da81e32b4238f4e89",
+    "sql.log": "1a2dbb19e78d545decf9371ba57b2895a36c65367ac326fbcd5d197b1b3ec592",
+    "reference-timeout.log": "c54dd8f4180a9bc36f2cbc435c9d1dfe3a7840d69217a3ea29c55b30ebd0c832",
+    "regressions.log": "31589339d902eff1c8354dd94d87bfbecd2a857415b30814c1e10da87138f4a6",
+    "adapter.log": "3596393d0c753e85cbe5e9c578435c531f4fabc7c14747195fbf5fafb6ff4644",
+    "reference-input.json": "7194f81e6dff1fee9e541eebd563b06f8f638cb0225026eae2866008391babd0"
+  },
+  "squeal_sha256": "c203327d3a5a0ccbbb17917a42d1f4b983bdf7ddd89568c34c21e07ed5aa55df",
+  "commands": [
+    "nix-shell --run 'make test lint'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py --array-only'",
+    "nix-shell --run 'make test-sql'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "retry": {
+    "initial_outcome": "Reference psql timed out on an existing name_values INSERT; reference shutdown also timed out. Failed log retained with no pass credit.",
+    "code_changes_between_full_runs": false,
+    "final_outcome": "Fresh isolated reference full run passed."
+  },
+  "limits": {
+    "input_bytes": 1048576,
+    "dimensions": 6,
+    "elements": 10000,
+    "value_budget_bytes": 33554432
+  },
+  "limitations": [
+    "Only five listed element types; constructors, subscripts, slicing, ANY/ALL, containment and manipulation functions remain unsupported.",
+    "General mixed-element common-type selection, alternate array_nulls and numeric dimension declarations remain incomplete or unsupported.",
+    "Polymorphic anyarray output is implemented but its operators explicitly reject0A000.",
+    "Invalid input tests compare SQLSTATE separately, not full diagnostics.",
+    "Actual Discourse import, replay and boot remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; whole upstream schedule not rerun"
+}

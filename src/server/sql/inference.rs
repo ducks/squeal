@@ -241,7 +241,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
-        | Kind::TimestampInput(args) => {
+        | Kind::TimestampInput(args)
+        | Kind::ArrayInput(args) => {
             for e in args {
                 finish(e)?;
             }

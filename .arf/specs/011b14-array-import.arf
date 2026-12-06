@@ -5,9 +5,10 @@ backup = "Reject unsupported array element types and operations explicitly; keep
 
 [context]
 id = "011b14-array-import"
-status = "planned"
-branch = "audit/array-import"
-depends_on = ["011b11-date"]
+status = "complete"
+evidence = ["docs/ARRAYS.md", "tests/array_cases.py", "tests/array_randomized_cases.py", "tests/storage.py", "evidence/milestones/011b14-arrays.json"]
+branch = "feat/typed-arrays"
+depends_on = ["011b12-inet", "011b13-json"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/utils/adt/arrayfuncs.c", "src/include/utils/array.h", "src/include/catalog/pg_type.dat", "src/backend/utils/adt/varchar.c"]

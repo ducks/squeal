@@ -4,6 +4,7 @@ use super::types::*;
 pub fn bind(greatest: bool, args: Vec<Bound>, positions: &[usize]) -> Result<Bound> {
     let name = if greatest { "GREATEST" } else { "LEAST" };
     let (ty, args) = bind::common_type(args, positions, name)?;
+    super::array_cast::require_concrete(ty)?;
     if matches!(ty, Type::Cstring | Type::Json) {
         return Err(SqlError::new(
             "42883",

@@ -94,6 +94,7 @@ fn prepare_bound(
                     (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
                         | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
                         | (Type::Timestamp(_), Type::Timestamp(_))
+                        | (Type::Array(_), Type::Array(_))
                         | (Type::Date, Type::Timestamp(_))
                         | (Type::Timestamp(_), Type::Date)
                         | (
@@ -132,6 +133,7 @@ fn prepare_bound(
                             | Type::Date
                             | Type::Inet
                             | Type::Json
+                            | Type::Array(_)
                     )
                 {
                     error.at(expr.position)

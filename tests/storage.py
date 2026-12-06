@@ -372,6 +372,65 @@ class StorageTest(unittest.TestCase):
                                  values)
             restored.kill()
 
+    def test_array_shapes_bounds_and_nulls_survive_recovery(self):
+        def array(dimensions, values):
+            return (struct.pack('!iii', len(dimensions), int(None in values), 23)
+                    + b''.join(struct.pack('!ii', length, lower) for length, lower in dimensions)
+                    + b''.join(struct.pack('!i', -1) if value is None
+                               else struct.pack('!ii', 4, value) for value in values))
+        values = [None, array([], []), array([(3, -2)], [1, None, -4]),
+                  array([(2, 0), (2, 7)], [1, 2, 3, 4])]
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'array-values-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE array_values (id int, items integer[])')
+            with server.client() as sock:
+                for number, value in enumerate(values):
+                    sock.sendall(parse('INSERT INTO array_values VALUES ($1, $2)', [23, 1007])
+                                 + bind([struct.pack('!i', number), value], [1]) + execute() + packet(b'S'))
+                    result = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+            server.kill()
+            restored = self.start(root)
+            with restored.client() as sock:
+                sock.sendall(parse('SELECT items FROM array_values ORDER BY id')
+                             + bind(results=[1]) + execute() + packet(b'S'))
+                result = until_ready(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+                self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'], values)
+            restored.kill()
+
+    def test_array_catalog_corruption_rejected_with_valid_checksum(self):
+        base = self.copy('array-corruption-base')
+        server = self.start(base)
+        self.ok(server, 'CREATE TABLE array_values (items integer[])')
+        self.ok(server, "INSERT INTO array_values VALUES ('{1}')")
+        server.kill()
+        for label, element, dimensions, values in [
+            ('shape', 'Int4', [{'length': 2, 'lower': 1}], [{'Integer': 1}]),
+            ('bounds', 'Int4', [{'length': 1, 'lower': 2147483647}], [{'Integer': 1}]),
+            ('element', 'Text', [{'length': 1, 'lower': 1}], [{'Text': 'one'}]),
+            ('value', 'Int4', [{'length': 1, 'lower': 1}], [{'Text': 'one'}]),
+        ]:
+            with self.subTest(label=label):
+                root = self.path / f'array-corrupt-{label}'
+                shutil.copytree(base, root)
+                wal = self.file(root, 'wal')
+                data = wal.read_bytes()
+                offset = 40
+                while offset < len(data):
+                    last = offset
+                    length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+                    offset += 56 + length
+                catalog = json.loads(data[last + 56:])
+                catalog['tables']['array_values']['rows'] = [[{'Array': {
+                    'element': element, 'dimensions': dimensions, 'values': values}}]]
+                payload = json.dumps(catalog).encode()
+                fields = data[last + 8:last + 16] + struct.pack('!Q', len(payload))
+                record = b'SQREC001' + fields + hashlib.sha256(fields + payload).digest() + payload
+                wal.write_bytes(data[:last] + record)
+                self.fails_startup(root, 'stored value does not match column type')
+
     def test_timestamp_catalog_corruption_rejected_with_valid_checksum(self):
         base = self.copy('timestamp-corruption-base')
         server = self.start(base)

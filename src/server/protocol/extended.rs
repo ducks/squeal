@@ -88,6 +88,11 @@ fn expand_formats(formats: &[i16], count: usize) -> Result<Vec<i16>> {
 
 fn type_oid(oid: i32) -> Result<Type> {
     match oid {
+        1007 => Ok(Type::Array(sql::array::Element::Int4)),
+        1016 => Ok(Type::Array(sql::array::Element::Int8)),
+        1009 => Ok(Type::Array(sql::array::Element::Text)),
+        1015 => Ok(Type::Array(sql::array::Element::Varchar(None))),
+        1041 => Ok(Type::Array(sql::array::Element::Inet)),
         0 => Ok(Type::Unknown),
         16 => Ok(Type::Bool),
         21 => Ok(Type::Int2),
@@ -106,6 +111,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         19 => Ok(Type::Name),
         18 => Ok(Type::Char),
         2275 => Ok(Type::Cstring),
+        2277 => Ok(Type::AnyArray),
         _ => Err(SqlError::new(
             "0A000",
             format!("parameter type OID {oid} is not supported"),
@@ -127,6 +133,13 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         return sql::decode_text_value(text(bytes)?, ty);
     }
     match (ty, bytes.len()) {
+        (Type::AnyArray, _) => Err(SqlError::new(
+            "0A000",
+            "cannot accept a value of type anyarray",
+        )),
+        (Type::Array(element), _) => {
+            Ok(Value::Array(Box::new(sql::array::decode(bytes, element)?)))
+        }
         (Type::Inet, _) => Ok(Value::Inet(sql::inet::decode(bytes)?)),
         (Type::Json, _) => sql::decode_text_value(text(bytes)?, ty),
         (Type::Date, 4) => {
@@ -216,6 +229,7 @@ pub(super) fn encode(
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
         (Value::Inet(value), Type::Inet) => Some(value.binary()),
+        (Value::Array(value), Type::Array(_) | Type::AnyArray) => Some(sql::array::encode(value)?),
         (Value::Json(value), Type::Json) => Some(value.as_bytes().to_vec()),
         (Value::Date(value), Type::Date) => Some(value.to_be_bytes().to_vec()),
         (Value::Timestamp(value), Type::Timestamp(_)) => {

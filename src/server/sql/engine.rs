@@ -137,6 +137,7 @@ impl Catalog {
                             + match value {
                                 Value::Text(text) | Value::Json(text) => text.len(),
                                 Value::Bytes(bytes) => bytes.len(),
+                                Value::Array(value) => super::array::heap_bytes(value),
                                 _ => 0,
                             },
                         budget,
@@ -180,7 +181,8 @@ impl Catalog {
                 if column.name.is_empty()
                     || column.name.contains('\0')
                     || !names.insert(&column.name)
-                    || matches!(column.ty, Type::Unknown | Type::Cstring)
+                    || matches!(column.ty, Type::Unknown | Type::Cstring | Type::AnyArray)
+                    || matches!(column.ty, Type::Array(super::array::Element::Varchar(Some(n))) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || matches!(column.ty, Type::Varchar(Some(n)) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || matches!(column.ty, Type::Timestamp(Some(precision)) if precision > 6)
                     || column.qualifier.as_ref() != Some(name)
@@ -217,6 +219,9 @@ impl Catalog {
                         (Value::Inet(value), Type::Inet) => value.valid(),
                         (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
                         (Value::Date(value), Type::Date) => super::date::valid(*value),
+                        (Value::Array(value), Type::Array(element)) => {
+                            super::array::valid(value, element)
+                        }
                         _ => false,
                     };
                     if !valid {
@@ -327,10 +332,10 @@ pub fn execute_with_context(
             let mut names = BTreeSet::new();
             let mut columns = Vec::new();
             for (column, ty) in definitions {
-                if ty == Type::Cstring {
+                if matches!(ty, Type::Cstring | Type::AnyArray) {
                     return Err(SqlError::new(
                         "42P16",
-                        format!("column \"{column}\" has pseudo-type cstring"),
+                        format!("column \"{column}\" has pseudo-type {}", ty.name()),
                     ));
                 }
                 if !names.insert(column.clone()) {
@@ -734,6 +739,11 @@ fn prepare_select_bound<'a>(
     // unknown output literals to text. Early coercion can hide ambiguity.
     if inference.is_none() || select.distinct {
         resolve_unknown_projections(&mut projections)?;
+    }
+    if select.distinct {
+        for expr in &projections {
+            super::array_cast::require_concrete(expr.ty)?;
+        }
     }
     if let Some(expr) = projections
         .iter()

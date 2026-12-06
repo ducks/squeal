@@ -144,6 +144,11 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             ));
         }
         match (ty, value) {
+            (Type::Array(element), Value::Array(value)) => {
+                if !super::array::valid(value, *element) {
+                    return Err(SqlError::new("22P03", "invalid array parameter"));
+                }
+            }
             (Type::Inet, Value::Inet(value)) => {
                 if !value.valid() {
                     return Err(SqlError::new("22P03", "invalid inet parameter"));
