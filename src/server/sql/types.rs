@@ -49,6 +49,7 @@ impl SqlError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Type {
+    Inet,
     Date,
     Bytea,
     Bool,
@@ -70,6 +71,7 @@ impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
             "date" => Ok(Self::Date),
+            "inet" => Ok(Self::Inet),
             "bytea" => Ok(Self::Bytea),
             "bool" | "boolean" => Ok(Self::Bool),
             "smallint" | "int2" => Ok(Self::Int2),
@@ -94,6 +96,7 @@ impl Type {
     pub fn name(self) -> &'static str {
         match self {
             Self::Date => "date",
+            Self::Inet => "inet",
             Self::Bytea => "bytea",
             Self::Bool => "bool",
             Self::Int2 => "int2",
@@ -113,6 +116,7 @@ impl Type {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Date => "date",
+            Self::Inet => "inet",
             Self::Bytea => "bytea",
             Self::Bool => "boolean",
             Self::Int2 => "smallint",
@@ -133,6 +137,7 @@ impl Type {
     pub fn oid(self) -> i32 {
         match self {
             Self::Date => 1082,
+            Self::Inet => 869,
             Self::Bytea => 17,
             Self::Bool => 16,
             Self::Int2 => 21,
@@ -194,6 +199,7 @@ pub enum Value {
     Float8(super::float8::Float8),
     Bytes(Vec<u8>),
     Date(i32),
+    Inet(super::inet::Inet),
 }
 impl Value {
     #[cfg(test)]
@@ -202,6 +208,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Inet(v) => Some(v.output(false)),
             Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
             Self::Date(v) => Some(super::date::output(*v, context.postgres_date_style)),
             Self::Null => None,
@@ -219,6 +226,7 @@ impl Value {
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
             Self::Text(s) => s.len() + 24,
+            Self::Inet(_) => 72,
             _ => 24,
         }
     }
@@ -284,6 +292,7 @@ pub fn cast_context(
     let source = source.string_cast_type();
     validate_timestamp_cast(source, target)?;
     super::date::validate_cast(source, target)?;
+    super::inet::validate_cast(source, target)?;
     super::float8::validate_cast(source, target)?;
     super::bytea::validate_cast(source, target)?;
     super::integer::validate_cast(source, target)?;
@@ -295,6 +304,8 @@ pub fn cast_context(
         return Ok(value);
     }
     let result = match (value, target) {
+        (Value::Text(value), Type::Inet) => Value::Inet(super::inet::input(&value)?),
+        (Value::Inet(value), Type::Text) => Value::Text(value.output(true)),
         (Value::Text(value), Type::Date) => Value::Date(super::date::input(&value)?),
         (Value::Date(value), Type::Text) => {
             Value::Text(super::date::output(value, context.postgres_date_style))
@@ -353,6 +364,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::Inet(value) => value.output(false),
                 Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
                 Value::Text(text) => text,

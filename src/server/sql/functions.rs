@@ -16,6 +16,7 @@ pub enum Function {
     VarcharIn = 1046,
     TimestampIn = 1312,
     DateIn = 1084,
+    InetIn = 910,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -40,6 +41,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("varcharin", Function::VarcharIn),
     ("timestamp_in", Function::TimestampIn),
     ("date_in", Function::DateIn),
+    ("inet_in", Function::InetIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
@@ -65,6 +67,7 @@ impl Function {
             Self::VarcharIn => Type::Varchar(None),
             Self::TimestampIn => Type::Timestamp(None),
             Self::DateIn => Type::Date,
+            Self::InetIn => Type::Inet,
             _ => return None,
         })
     }

@@ -118,6 +118,8 @@ column types. Custom schemas, defaults, sequences and constraints remain open.
 including binary parameters, text encodings and durable storage.
 [Date](DATE.md) covers the 28 date columns with its full independent range,
 date/timestamp conversions, COPY, adapter decoding and recovery.
+[Inet](INET.md) adds the address type returned by the captured workload,
+including real adapter decoding and prefix-aware ordering.
 
 The demo target is a small default forum without optional plugins. A fresh core
 fixture must be explicitly named and captured separately from the retained

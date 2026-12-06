@@ -120,6 +120,17 @@ begin
     bind = ActiveRecord::Relation::QueryAttribute.new('data', bytes, ActiveRecord::Type::Binary.new)
     read_binary_rows(connection, 'SELECT id, data FROM adapter_binary WHERE data = $1', [[1, bytes]], [bind], prepare: true)
     connection.execute('DROP TABLE adapter_binary')
+    connection.execute('CREATE TABLE adapter_addresses (id int, ip inet)')
+    connection.execute("INSERT INTO adapter_addresses VALUES (1, '192.0.2.1'), (2, '2001:db8::1/64'), (3, NULL)")
+    addresses = connection.exec_query('SELECT id, ip FROM adapter_addresses ORDER BY id')
+    expect(addresses.rows, [[1, '192.0.2.1'], [2, '2001:db8::1/64'], [3, nil]], 'raw inet values')
+    expect(addresses.cast_values, [[1, IPAddr.new('192.0.2.1')], [2, IPAddr.new('2001:db8::1/64')], [3, nil]], 'decoded inet values')
+    report[:outcomes][:inet_rows] = addresses.rows
+    bind = ActiveRecord::Relation::QueryAttribute.new('ip', IPAddr.new('192.0.2.1'), ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Inet.new)
+    addresses = connection.exec_query('SELECT id, ip FROM adapter_addresses WHERE ip = $1', 'inet_read', [bind], prepare: true)
+    expect(addresses.cast_values, [[1, IPAddr.new('192.0.2.1')]], 'prepared inet value')
+    connection.execute('DROP TABLE adapter_addresses')
+
     connection.execute('CREATE TABLE adapter_dates (id int, day date)')
     connection.execute("INSERT INTO adapter_dates VALUES (1, '2026-12-05'), (2, NULL)")
     dates = connection.exec_query('SELECT id, day FROM adapter_dates ORDER BY id')
