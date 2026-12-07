@@ -99,6 +99,41 @@ impl Call {
                 ExprKind::Literal(Value::Text(name), Type::Unknown) => {
                     Some(catalog.sequence_id(&crate::sql::parser::parse_relation_name(name)?)?)
                 }
+                ExprKind::Literal(Value::Relation(oid), Type::Regclass) => {
+                    Some(catalog.sequence_id_for_oid(*oid)?)
+                }
+                ExprKind::Cast(inner, Type::Regclass, ..) => {
+                    let ExprKind::Literal(value, source) = &inner.kind else {
+                        return Err(unsupported());
+                    };
+                    if !matches!(
+                        source,
+                        Type::Unknown
+                            | Type::Regclass
+                            | Type::Int2
+                            | Type::Int4
+                            | Type::Int8
+                            | Type::Oid
+                    ) {
+                        return Err(unsupported());
+                    }
+                    let value = super::super::regclass::cast(
+                        value.clone(),
+                        *source,
+                        Type::Regclass,
+                        true,
+                        EvaluationContext::default().with_relations(&catalog.relation_names()),
+                    )
+                    .map_err(|error| error.at(inner.position))?;
+                    match value {
+                        Value::Null => {
+                            null = true;
+                            None
+                        }
+                        Value::Relation(oid) => Some(catalog.sequence_id_for_oid(oid)?),
+                        _ => return Err(unsupported()),
+                    }
+                }
                 _ => return Err(unsupported()),
             }
         };

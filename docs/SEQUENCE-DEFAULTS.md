@@ -3,7 +3,7 @@
 Slice 011b20 binds `DEFAULT nextval('sequence_name')` to an existing sequence's
 internal identity. Qualified `pg_catalog.nextval` and quoted/public sequence
 names use the same binding. These internal identities are not PostgreSQL OIDs.
-The captured dump's explicit `::regclass` cast syntax remains separate work.
+Slice [011b24](REGCLASS.md) adds the captured dump's explicit `::regclass` casts.
 
 INSERT evaluates a default only when its column is omitted or explicitly DEFAULT.
 Explicit values, including SQL NULL, bypass it. Defaults run once per attempted
@@ -33,7 +33,7 @@ allocation behavior when a later input value fails conversion. COPY supplying
 every sequence-default column can still use the normal typed input path.
 
 General volatile expressions, sequence calls as supplied INSERT expressions,
-regclass OIDs/casts, SERIAL/identity shorthand, dependency CASCADE
+SERIAL/identity shorthand, dependency CASCADE
 and full PostgreSQL planning remain separate work. Supported INSERT expressions
 must preserve constant-conversion errors before any default side effects. Effectful
 INSERT accepts literal cast/unary chains and direct typed parameters. Parameter

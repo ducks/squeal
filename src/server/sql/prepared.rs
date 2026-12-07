@@ -13,6 +13,7 @@ pub(super) enum Plan {
     Select {
         syntax: Select,
         initial_types: Vec<Type>,
+        regclass_targets: Vec<u32>,
     },
     Insert(engine::PreparedInsert),
     SequenceCall(super::sequence::call::Call),
@@ -57,7 +58,9 @@ impl PreparedStatement {
         initial: &[Type],
     ) -> Result<Self, SqlError> {
         match statement {
-            Statement::Select(syntax) => {
+            Statement::Select(mut syntax) => {
+                let regclass_targets =
+                    super::regclass::resolve_select(&mut syntax, &catalog.relation_names())?;
                 if let Some(call) = super::sequence::call::Call::prepare(&syntax, catalog)? {
                     if !initial.is_empty() {
                         return Err(SqlError::new(
@@ -82,6 +85,7 @@ impl PreparedStatement {
                     plan: Plan::Select {
                         syntax,
                         initial_types: initial.to_vec(),
+                        regclass_targets,
                     },
                 })
             }
@@ -123,13 +127,28 @@ impl PreparedStatement {
         values: &[Value],
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
+        if let Plan::Select {
+            regclass_targets, ..
+        } = &self.plan
+        {
+            let names = catalog.relation_names();
+            super::regclass::validate_targets(
+                regclass_targets,
+                context.relations.unwrap_or(&names),
+            )?;
+        }
         self.rebind_select(catalog)?
             .execute_with_context(values, context)
     }
 
     pub(super) fn revalidate(&self, catalog: &Catalog) -> Result<(), SqlError> {
         match &self.plan {
-            Plan::Select { .. } => self.rebind_select(catalog).map(|_| ()),
+            Plan::Select {
+                regclass_targets, ..
+            } => {
+                super::regclass::validate_targets(regclass_targets, &catalog.relation_names())?;
+                self.rebind_select(catalog).map(|_| ())
+            }
             Plan::Insert(plan) => plan.validate_schema(catalog),
             Plan::SequenceCall(call) => call.validate(catalog),
             Plan::Utility(_) => Ok(()),
@@ -143,6 +162,7 @@ impl PreparedStatement {
         let Plan::Select {
             syntax,
             initial_types,
+            ..
         } = &self.plan
         else {
             return Err(SqlError::new("XX000", "prepared statement is not a SELECT"));

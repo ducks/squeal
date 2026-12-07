@@ -4,6 +4,10 @@ Slice 011b23 establishes relation OIDs for actual user tables and sequences as a
 prerequisite for regclass and dynamic schema discovery. It does not yet add the
 regclass SQL type, pg_class queries, or a complete Discourse import/boot.
 
+The subsequent [011b24 slice](REGCLASS.md) builds bounded SQL casts, codecs and
+sequence/default integration on this registry. Dynamic pg_class and full import
+remain open.
+
 The per-database registry maps real public relation names to unique u32 OIDs.
 User allocation begins at 16384, separate from the existing internal u64 sequence
 identities. Fixed OIDs refer only to the implemented pg_type (1247) and pg_range

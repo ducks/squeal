@@ -7,6 +7,10 @@ brings current whole-test coverage to 2/235 without changing the engine.
 
 ## Implemented
 
+- [Regclass](REGCLASS.md) explicit casts, stored relation identities, text/binary
+  parameters/results and literal sequence/default integration. General regclass
+  defaults and automatic stale-plan replanning remain unsupported.
+
 - Scalar [IN and NOT IN](IN-EXPRESSIONS.md) lists, with NULL semantics and
   parameter inference; subqueries and row constructors remain unsupported.
 

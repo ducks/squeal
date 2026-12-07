@@ -20,6 +20,39 @@ pub(super) fn entry_bytes(name: &str) -> usize {
 }
 
 impl Catalog {
+    pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
+        super::super::regclass::RelationNames {
+            names: self.relation_oids.clone(),
+        }
+    }
+
+    pub(in super::super) fn sequence_id_for_oid(&self, oid: u32) -> Result<u64> {
+        if matches!(oid, 1247 | 3541) {
+            return Err(SqlError::new(
+                "42809",
+                format!(
+                    "cannot open relation \"{}\"",
+                    if oid == 1247 { "pg_type" } else { "pg_range" }
+                ),
+            ));
+        }
+        let name = self
+            .relation_oids
+            .iter()
+            .find(|(_, value)| **value == oid)
+            .map(|(name, _)| name)
+            .ok_or_else(|| {
+                SqlError::new("XX000", format!("could not open relation with OID {oid}"))
+            })?;
+        if !self.sequences.contains_key(name) {
+            return Err(SqlError::new(
+                "42809",
+                format!("cannot open relation \"{name}\""),
+            ));
+        }
+        self.sequence_id(&RelationName::new(Some("public".into()), name.clone()))
+    }
+
     pub(super) fn relation_oid_bytes(&self) -> usize {
         self.relation_oids
             .keys()

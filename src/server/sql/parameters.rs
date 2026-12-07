@@ -186,6 +186,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Int8, Value::Integer(_))
             | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))
+            | (Type::Regclass, Value::Relation(_))
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Int4, Value::Integer(n)) => {
                 if i32::try_from(*n).is_err() {

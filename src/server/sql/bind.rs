@@ -52,6 +52,39 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 }
 
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
+    if expr.ty == Type::Regclass || target == Type::Regclass {
+        super::regclass::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
+        if expr.ty == target {
+            return Ok(expr);
+        }
+        if expr.ty == Type::Unknown {
+            if !explicit
+                && target == Type::Regclass
+                && matches!(&expr.kind, Kind::Literal(Value::Text(_)))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "regclass literals require an explicit cast",
+                ));
+            }
+            if let Kind::InferredParameter(parameter) = &expr.kind {
+                parameter.coerce(target)?;
+                return Ok(Bound { ty: target, ..expr });
+            }
+            if let Kind::Literal(value) = &expr.kind {
+                return Ok(Bound {
+                    kind: Kind::Literal(cast_mode(value.clone(), expr.ty, target, explicit)?),
+                    ty: target,
+                    label: expr.label,
+                });
+            }
+        }
+        return Ok(Bound {
+            label: expr.label.clone(),
+            ty: target,
+            kind: Kind::Cast(Box::new(expr), explicit),
+        });
+    }
     super::array_cast::validate(expr.ty, target)?;
     super::jsonb_cast::validate(expr.ty, target)?;
     validate_timestamp_cast(expr.ty, target)?;
@@ -126,6 +159,7 @@ pub fn common_type(
                 target
             }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
+            (Type::Regclass, Type::Oid) | (Type::Oid, Type::Regclass) => target,
             (t, Type::Unknown) => t,
             (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => {
                 Type::Int8
@@ -428,6 +462,13 @@ fn bind_depth(
                     ));
                 }
                 let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
+                    (
+                        Type::Regclass,
+                        Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8,
+                    )
+                    | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => {
+                        Type::Oid
+                    }
                     (
                         Type::Regproc,
                         Type::Regproc
@@ -771,7 +812,7 @@ pub fn evaluate(
         Kind::Input(target, input) => {
             let value = evaluate(input, row, parameters, context)?;
             // These are actual type input calls, not SQL casts from cstring.
-            cast(value, Type::Unknown, *target)?
+            cast_context(value, Type::Unknown, *target, false, context)?
         }
         Kind::ArrayInput(args) => {
             let values = args
@@ -859,10 +900,12 @@ pub fn evaluate(
             evaluate(input, row, parameters, context)?,
             evaluate(datatype, row, parameters, context)?,
         ) {
-            (Value::Text(input), Value::Text(datatype)) => match cast(
+            (Value::Text(input), Value::Text(datatype)) => match cast_context(
                 Value::Text(input),
                 Type::Unknown,
                 super::parser::parse_type_name(&datatype)?,
+                false,
+                context,
             ) {
                 Err(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
                 result => Value::Bool(result.is_ok()),

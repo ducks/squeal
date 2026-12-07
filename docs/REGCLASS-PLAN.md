@@ -77,5 +77,9 @@ smallest default-forum workload.
 
 Slice 011b23 now supplies the bounded durable identity registry, validated
 reservations/migration and snapshot accounting described in stage 2. See
-[relation identities](RELATION-IDENTITIES.md). It does not expose regclass casts,
-dynamic pg_class or wire relation identity metadata yet; stages 3-5 remain open.
+[relation identities](RELATION-IDENTITIES.md).
+
+Slice [011b24](REGCLASS.md) implements bounded catalog-aware casts, text/binary
+codecs, stored values and sequence integration from stages 3-4. Dynamic pg_class,
+general regclass defaults with relation dependencies, automatic prepared replan,
+and stage 5's complete import/introspection remain open.
