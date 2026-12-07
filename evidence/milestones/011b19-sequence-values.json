@@ -1,0 +1,54 @@
+{
+  "scope": "Bounded direct sequence value calls with durable non-rollback state",
+  "postgresql": "18.7",
+  "direct_sequence_calls_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1521,
+  "new_sequence_value_statements": 29,
+  "sequence_value_exact_protocol_conversations": 60,
+  "sequence_value_sqlstate_primary_checks": 17,
+  "sequence_value_persistent_scripts": 2,
+  "rust_tests": 147,
+  "python_tests": 15,
+  "storage_tests": 54,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 63,
+  "session_sequence_identity_cache_limit": 1024,
+  "artifacts": "evidence/runs/20261207-sequence-values",
+  "artifact_sha256": {
+    "checks.log": "73c6025e9bf05eef6631266e3a5fc17be47b035b034c6b21eeca9b5fa598c8b6",
+    "focused.log": "d597ee8f62649b1b692efc95e864ca3651f7dbd107eb3277818cdef71ada58cd",
+    "initial-catalog-shape-assertion.log": "872798a8897daedc6e1c7b5109da64017e3eb854179aa9208ffe896ef12d48fc",
+    "reference-behavior.json": "3733b114c17da6dab15ef97ed8afa702221c1b30937d033465cdd65eaebafc26",
+    "reference-probes.py": "9cb4abfde3bebf95c594d852d744384603b44d0948b4eb4b2194e9fe7d116129",
+    "regressions.log": "ad9e944ee1dad838c4a746d0ece098655f97872fad9b03088e5f216895c23aeb",
+    "sql.log": "7003e0861e673419c9851ac33da521b0035db521acc6fccea2f4e5b9959a6954"
+  },
+  "squeal_sha256": "023f7a522e6c92fbef8e8809176ec955625660928968dafd4a3ce50cf6c84f45",
+  "commands": [
+    "nix-shell --run 'make lint test'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py --sequence-values-only'",
+    "nix-shell --run 'python3 tests/sql_differential.py'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run 'python3 /tmp/squeal-sequence-value-probes.py'"
+  ],
+  "durability": "Committed-only allocation publication, independent durable identity reservation, provisional rollback, WAL/checkpoint recovery, one-time prelisten migration, 11 corrupt-state variants in both storage forms, 8 crash boundaries and 3 I/O poisoning failures.",
+  "review_corrections": [
+    "Empty catalog serialization assertion updated for sequence runtime metadata; retained initial failure log.",
+    "Literal sequence names use identifier splitting rather than SQL comment tokenization; final focused comparison rerun after correction.",
+    "PostgreSQL prepared dependency invalidation automatically replans; Squeal stale-identity rejection tested separately without parity credit."
+  ],
+  "limitations": [
+    "Only one direct SELECT call with literal arguments and optional alias; no general volatile expressions, parameters or sequence defaults.",
+    "Removed prepared identity fails 0A000 instead of automatic PostgreSQL replan.",
+    "Internal identities are not SQL relation OIDs; numeric regclass, database qualification and name components over 63 bytes unsupported.",
+    "Database-wide serialized locking retained; full-catalog WAL updates favor correctness over sequence throughput.",
+    "No pg_sequence introspection, ownership/dependencies, ALTER/restart, temporary/unlogged sequences or CACHE above one.",
+    "Actual ActiveRecord probe and full upstream schedule not rerun; Discourse import/replay/boot remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

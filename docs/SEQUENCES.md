@@ -13,7 +13,7 @@ Recovery validates normalized definitions and namespace collisions. Older catalo
 without sequence metadata remain readable. Tests inspect persisted definition
 fields independently, rather than treating CREATE command tags as proof of state.
 
-This slice does **not** allocate sequence values. It does not provide nextval,
+The original definition slice does **not** allocate sequence values. It does not provide nextval,
 setval, currval, lastval, regclass resolution, SELECT from sequences, pg_sequence
 introspection, ownership/dependencies, ALTER SEQUENCE, restart, temporary/unlogged
 sequences, caching beyond one, or IF EXISTS/IF NOT EXISTS. Those operations fail
@@ -21,6 +21,11 @@ explicitly. START and CYCLE are stored definition properties, not claims that
 value allocation or cycling already works.
 
 ## Why values need a separate path
+
+Follow-up slice [011b19](SEQUENCE-VALUES.md) implements bounded direct value
+calls, stable identities, migration and committed-only durable state updates.
+The prerequisites below record the original design boundary. General volatile
+expressions, sequence defaults and independent concurrent allocation remain open.
 
 Current transactions hold the database mutex and clone Catalog into a working
 copy. Commit publishes that copy; rollback discards it. Store commits are

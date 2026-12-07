@@ -1,5 +1,9 @@
 use super::parser::Statement;
+use super::sequence::call::{Call as SequenceCall, Operation as SequenceOperation};
+#[cfg(test)]
+mod sequence_tests;
 use super::{Catalog, Output, SqlError, engine, parser};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -18,12 +22,17 @@ impl Database {
             failed: None,
         }
     }
-    pub fn durable(catalog: Catalog, store: crate::storage::Store) -> Self {
-        Self {
+    pub fn durable(mut catalog: Catalog, store: crate::storage::Store) -> Result<Self, SqlError> {
+        let migrated = catalog.migrate_sequences()?;
+        let mut database = Self {
             catalog,
             store: Some(store),
             failed: None,
+        };
+        if migrated {
+            database.publish(database.catalog.clone())?;
         }
+        Ok(database)
     }
     fn available(&self) -> Result<(), SqlError> {
         if self.store.as_ref().is_some_and(|store| !store.healthy()) {
@@ -58,6 +67,32 @@ impl Database {
         crate::fault::point("after_publish");
         Ok(())
     }
+
+    fn publish_transaction(&mut self, mut working: Catalog) -> Result<(), SqlError> {
+        working.merge_sequence_state(&self.catalog);
+        self.publish(working)
+    }
+
+    fn execute_working(
+        &mut self,
+        working: &mut Catalog,
+        statement: Statement,
+        context: super::EvaluationContext,
+    ) -> Result<Output, SqlError> {
+        let new_sequence = if let Statement::CreateSequence(name, _) = &statement {
+            Some(name.name.clone())
+        } else {
+            None
+        };
+        let output = engine::execute_with_context(statement, working, context)?;
+        if let Some(name) = new_sequence {
+            let mut reserved = self.catalog.clone();
+            let id = reserved.reserve_sequence_id()?;
+            self.publish(reserved)?;
+            working.remap_sequence_id(&name, id)?;
+        }
+        Ok(output)
+    }
 }
 
 struct Transaction {
@@ -85,9 +120,105 @@ pub struct Session {
     transaction_ended: bool,
     snapshot_leases: Vec<std::sync::Weak<engine::SnapshotData>>,
     settings: super::settings_state::SettingsState,
+    sequence_currvals: BTreeMap<u64, i64>,
+    sequence_last: Option<u64>,
 }
 
 impl Session {
+    fn execute_sequence_call(&mut self, call: &SequenceCall) -> Result<Output, SqlError> {
+        let tx = match &mut self.ownership {
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx,
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "sequence call has no catalog ownership",
+                ));
+            }
+        };
+        tx.committed.available()?;
+        call.validate(&tx.working)?;
+        let value = if call.null {
+            super::Value::Null
+        } else {
+            let id = if call.operation == SequenceOperation::Last {
+                self.sequence_last
+                    .filter(|id| tx.working.sequence(*id).is_some())
+                    .ok_or_else(|| {
+                        SqlError::new("55000", "lastval is not yet defined in this session")
+                    })?
+            } else {
+                call.identity
+                    .ok_or_else(|| SqlError::new("XX000", "sequence call has no identity"))?
+            };
+            let (name, definition, provisional) = tx.working.sequence(id).ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "prepared sequence target no longer exists; prepare the statement again",
+                )
+            })?;
+            let name = name.to_owned();
+            let definition = definition.clone();
+            match call.operation {
+                SequenceOperation::Current | SequenceOperation::Last => {
+                    super::Value::Integer(*self.sequence_currvals.get(&id).ok_or_else(|| {
+                        SqlError::new(
+                            "55000",
+                            format!(
+                                "currval of sequence \"{name}\" is not yet defined in this session"
+                            ),
+                        )
+                    })?)
+                }
+                SequenceOperation::Next | SequenceOperation::Set => {
+                    let update_currval = call.operation == SequenceOperation::Next || call.called;
+                    if update_currval
+                        && !self.sequence_currvals.contains_key(&id)
+                        && self.sequence_currvals.len() >= 1024
+                    {
+                        return Err(SqlError::new(
+                            "54000",
+                            "session sequence cache limit exceeded",
+                        ));
+                    }
+                    let committed_state =
+                        tx.committed.catalog.sequence(id).map(|(_, _, state)| state);
+                    let state = match call.operation {
+                        SequenceOperation::Next => {
+                            definition.next(&name, committed_state.unwrap_or(provisional))?
+                        }
+                        _ => definition.set(
+                            &name,
+                            call.value
+                                .ok_or_else(|| SqlError::new("XX000", "setval has no value"))?,
+                            call.called,
+                        )?,
+                    };
+                    if committed_state.is_some() {
+                        let mut published = tx.committed.catalog.clone();
+                        published.set_sequence_state(id, state)?;
+                        tx.committed.publish(published)?;
+                    } else {
+                        tx.dirty = true;
+                    }
+                    tx.working.set_sequence_state(id, state)?;
+                    if update_currval {
+                        self.sequence_currvals.insert(id, state.last_value);
+                    }
+                    if call.operation == SequenceOperation::Next {
+                        self.sequence_last = Some(id);
+                    }
+                    super::Value::Integer(state.last_value)
+                }
+            }
+        };
+        tx.executed = true;
+        Ok(Output {
+            columns: call.columns(),
+            rows: vec![vec![value]],
+            tag: "SELECT 1".into(),
+        })
+    }
+
     pub fn evaluation_context(&self) -> super::types::EvaluationContext {
         self.settings.evaluation_context()
     }
@@ -175,6 +306,11 @@ impl Session {
                     .execute_prepared_insert(plan.clone(), values)
                     .await
                     .map(|output| (output, None)),
+                super::prepared::Plan::SequenceCall(call) => {
+                    self.start_extended_command().await?;
+                    self.execute_sequence_call(call)
+                        .map(|output| (output, None))
+                }
                 super::prepared::Plan::Select { .. } => {
                     self.start_extended_command().await?;
                     match &mut self.ownership {
@@ -213,6 +349,8 @@ impl Session {
             transaction_ended: false,
             snapshot_leases: Vec::new(),
             settings: super::settings_state::SettingsState::new(defaults),
+            sequence_currvals: BTreeMap::new(),
+            sequence_last: None,
         }
     }
 
@@ -335,7 +473,7 @@ impl Session {
             self.snapshot_leases.clear();
             let result = tx.committed.available().and_then(|()| {
                 if tx.dirty {
-                    tx.committed.publish(tx.working)
+                    tx.committed.publish_transaction(tx.working)
                 } else {
                     Ok(())
                 }
@@ -460,7 +598,7 @@ impl Session {
                     let result = if commit {
                         tx.committed.available().and_then(|()| {
                             if tx.dirty {
-                                tx.committed.publish(tx.working)
+                                tx.committed.publish_transaction(tx.working)
                             } else {
                                 Ok(())
                             }
@@ -494,6 +632,25 @@ impl Session {
         }
         if matches!(self.ownership, Ownership::FailedExplicit) {
             return Err(Self::aborted());
+        }
+        if let Statement::Select(select) = &statement {
+            let direct = matches!(select.items.as_slice(), [super::parser::Item::Expr(super::parser::Expr { kind: super::parser::ExprKind::Call(name, _), .. }, _)] if super::sequence::call::function(name).is_some());
+            if direct {
+                let idle = matches!(self.ownership, Ownership::Idle);
+                self.start_extended_command().await?;
+                let call = match &self.ownership {
+                    Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                        SequenceCall::prepare(select, &tx.working)?
+                            .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?
+                    }
+                    _ => unreachable!(),
+                };
+                let output = self.execute_sequence_call(&call)?;
+                if idle {
+                    self.sync().await?;
+                }
+                return Ok((output, None));
+            }
         }
         if matches!(statement, Statement::Begin) {
             if matches!(self.ownership, Ownership::Explicit(_)) {
@@ -559,9 +716,9 @@ impl Session {
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                let output = engine::execute_with_context(
-                    statement,
+                let output = tx.committed.execute_working(
                     &mut tx.working,
+                    statement,
                     self.settings.evaluation_context(),
                 )?;
                 tx.dirty |= write;
@@ -572,12 +729,12 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output = engine::execute_with_context(
-                        statement,
+                    let output = catalog.execute_working(
                         &mut working,
+                        statement,
                         self.settings.evaluation_context(),
                     )?;
-                    catalog.publish(working)?;
+                    catalog.publish_transaction(working)?;
                     output
                 } else {
                     engine::execute_with_context(

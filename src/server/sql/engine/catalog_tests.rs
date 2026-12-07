@@ -120,7 +120,8 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
     assert!(catalog.tables.is_empty());
     assert_eq!(
         serde_json::to_value(&catalog).unwrap(),
-        serde_json::json!({"tables": {}, "sequences": {}})
+        serde_json::json!({"tables": {}, "sequences": {}, "sequence_format": 1,
+            "next_sequence_id": 1, "sequence_ids": {}, "sequence_values": {}})
     );
     catalog.validate().unwrap();
 }

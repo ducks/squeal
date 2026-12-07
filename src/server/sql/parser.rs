@@ -388,7 +388,7 @@ impl Parser {
                 if self.eat("(") {
                     ExprKind::Call(s, self.arguments()?)
                 } else if self.eat(".") {
-                    ExprKind::Column(Some(s), self.identifier()?)
+                    self.qualified_expression(s)?
                 } else {
                     ExprKind::Column(None, s)
                 }
@@ -510,7 +510,7 @@ impl Parser {
                     let value = self.expr(7)?;
                     ExprKind::Cast(Box::new(value), Type::named(&s)?, None, None)
                 } else if self.eat(".") {
-                    ExprKind::Column(Some(s), self.identifier()?)
+                    self.qualified_expression(s)?
                 } else {
                     ExprKind::Column(None, s)
                 }
@@ -605,6 +605,21 @@ impl Parser {
         self.depth -= 1;
         Ok(left)
     }
+    fn qualified_expression(&mut self, schema: String) -> Result<ExprKind> {
+        let name = self.identifier()?;
+        if self.eat("(") {
+            if schema != "pg_catalog" {
+                return Err(SqlError::new(
+                    "0A000",
+                    "function schemas other than pg_catalog are not supported",
+                ));
+            }
+            Ok(ExprKind::Call(name, self.arguments()?))
+        } else {
+            Ok(ExprKind::Column(Some(schema), name))
+        }
+    }
+
     fn integer(s: &str) -> Result<ExprKind> {
         let value = s.parse::<i64>().map_err(|_| {
             SqlError::new(
@@ -1161,6 +1176,78 @@ pub fn parse_type_name(name: &str) -> Result<Type> {
         return Err(SqlError::new("42601", "invalid type name"));
     }
     Ok(ty)
+}
+
+pub fn parse_relation_name(name: &str) -> Result<RelationName> {
+    // Relation-name input follows SplitIdentifierString, not the SQL lexer:
+    // comment markers are identifier text here, never executable SQL trivia.
+    let invalid = || SqlError::new("42602", "invalid name syntax");
+    let numeric = name.trim().trim_start_matches(['+', '-']);
+    if name == "-" || (!numeric.is_empty() && numeric.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(SqlError::new(
+            "0A000",
+            "numeric regclass identifiers are not supported",
+        ));
+    }
+    let space = |c: char| matches!(c, ' ' | '\t'..='\r');
+    let mut input = name.chars().peekable();
+    let mut parts = Vec::new();
+    loop {
+        while input.peek().is_some_and(|c| space(*c)) {
+            input.next();
+        }
+        if input.peek().is_none() {
+            return Err(invalid());
+        }
+        let mut part = String::new();
+        if input.peek() == Some(&'"') {
+            input.next();
+            loop {
+                match input.next() {
+                    Some('"') if input.peek() == Some(&'"') => {
+                        input.next();
+                        part.push('"');
+                    }
+                    Some('"') => break,
+                    Some(c) => part.push(c),
+                    None => return Err(invalid()),
+                }
+            }
+        } else {
+            while input.peek().is_some_and(|c| *c != '.' && !space(*c)) {
+                part.push(input.next().unwrap().to_ascii_lowercase());
+            }
+            if part.is_empty() {
+                return Err(invalid());
+            }
+        }
+        if part.contains('\0') {
+            return Err(invalid());
+        }
+        if part.len() > 63 {
+            return Err(SqlError::new(
+                "0A000",
+                "sequence name components longer than 63 bytes are not supported",
+            ));
+        }
+        parts.push(part);
+        while input.peek().is_some_and(|c| space(*c)) {
+            input.next();
+        }
+        match input.next() {
+            None => break,
+            Some('.') if parts.len() < 2 => {}
+            Some('.') => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "database-qualified sequence names are not supported",
+                ));
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    let relation = parts.pop().ok_or_else(invalid)?;
+    Ok(RelationName::new(parts.pop(), relation))
 }
 
 pub fn parse(sql: &str) -> Result<Statement> {

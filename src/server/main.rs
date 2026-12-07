@@ -67,12 +67,15 @@ async fn main() -> Result<()> {
                 .databases
                 .into_iter()
                 .map(|db| {
-                    (
+                    Ok((
                         db.name,
-                        Arc::new(Mutex::new(sql::Database::durable(db.catalog, db.store))),
-                    )
+                        Arc::new(Mutex::new(
+                            sql::Database::durable(db.catalog, db.store)
+                                .map_err(|error| anyhow::anyhow!(error.message))?,
+                        )),
+                    ))
                 })
-                .collect(),
+                .collect::<Result<Databases>>()?,
         )
     } else {
         (

@@ -3,6 +3,7 @@ mod catalog_tests;
 mod defaults;
 #[cfg(test)]
 mod join_tests;
+mod sequence_catalog;
 mod system_catalogs;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
@@ -15,12 +16,74 @@ pub(super) use write::{prepare_insert_with_inferred_parameters, prepare_utility}
 
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
-#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     tables: BTreeMap<String, Table>,
     #[serde(default)]
     sequences: BTreeMap<String, super::sequence::Definition>,
+    #[serde(default)]
+    sequence_format: Option<u8>,
+    #[serde(default)]
+    next_sequence_id: Option<u64>,
+    #[serde(default)]
+    sequence_ids: BTreeMap<String, u64>,
+    #[serde(default)]
+    sequence_values: BTreeMap<u64, super::sequence::State>,
+}
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            tables: BTreeMap::new(),
+            sequences: BTreeMap::new(),
+            sequence_format: Some(1),
+            next_sequence_id: Some(1),
+            sequence_ids: BTreeMap::new(),
+            sequence_values: BTreeMap::new(),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Catalog {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Stored {
+            tables: BTreeMap<String, Table>,
+            #[serde(default)]
+            sequences: BTreeMap<String, super::sequence::Definition>,
+            sequence_format: Option<u8>,
+            next_sequence_id: Option<u64>,
+            sequence_ids: Option<BTreeMap<String, u64>>,
+            sequence_values: Option<BTreeMap<u64, super::sequence::State>>,
+        }
+        let stored = Stored::deserialize(deserializer)?;
+        if stored.sequence_format.is_some()
+            && (stored.next_sequence_id.is_none()
+                || stored.sequence_ids.is_none()
+                || stored.sequence_values.is_none())
+        {
+            return Err(serde::de::Error::custom("invalid stored sequence state"));
+        }
+        if stored.sequence_format.is_none()
+            && (stored.next_sequence_id.is_some()
+                || stored.sequence_ids.is_some()
+                || stored.sequence_values.is_some())
+        {
+            return Err(serde::de::Error::custom("invalid stored sequence format"));
+        }
+        Ok(Self {
+            tables: stored.tables,
+            sequences: stored.sequences,
+            sequence_format: stored.sequence_format,
+            next_sequence_id: stored.next_sequence_id,
+            sequence_ids: stored.sequence_ids.unwrap_or_default(),
+            sequence_values: stored.sequence_values.unwrap_or_default(),
+        })
+    }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +257,7 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
         }
+        self.validate_sequence_state()?;
         for (name, table) in &self.tables {
             if name.is_empty()
                 || system_catalogs::is_reserved(name)
@@ -502,7 +566,7 @@ pub fn execute_with_context(
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
-            catalog.sequences.insert(name.name, definition);
+            catalog.insert_sequence(name.name, definition)?;
             Ok(Output::command("CREATE SEQUENCE"))
         }
         Statement::DropSequence(name) => {
@@ -513,7 +577,7 @@ pub fn execute_with_context(
                         .hint("Use DROP TABLE to remove a table."),
                 );
             }
-            if catalog.sequences.remove(&name.name).is_none() {
+            if !catalog.remove_sequence(&name.name) {
                 return Err(SqlError::new(
                     "42P01",
                     format!("sequence \"{name}\" does not exist"),

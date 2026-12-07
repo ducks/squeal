@@ -245,6 +245,200 @@ class StorageTest(unittest.TestCase):
                 self.ok(server, 'DROP SEQUENCE legacy_sequence')
                 self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger ORDER BY n'), '1|seed\n2|\n')
 
+    def sequence_query(self, sock, sql):
+        sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+        messages = until_ready(sock)
+        self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+        return [row_values(body) for tag, body in messages if tag == b'D']
+
+    def test_sequence_values_publish_without_uncommitted_tables_or_rows(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'sequence-values-{checkpoint}')
+                filename = 'checkpoint' if checkpoint == 1 else 'wal'
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE SEQUENCE durable_value START 10')
+                with server.client() as sock:
+                    for sql in ['BEGIN', 'CREATE TABLE hidden_table (n int)',
+                                "INSERT INTO ledger VALUES (2, 'uncommitted')"]:
+                        self.sequence_query(sock, sql)
+                    self.assertEqual(self.sequence_query(sock, "SELECT nextval('durable_value')"), [[b'10']])
+                    self.assertEqual(self.sequence_query(sock, "SELECT setval('durable_value', 40, false)"), [[b'40']])
+                    server.kill()
+                catalog = self.latest_catalog(root, filename)
+                self.assertNotIn('hidden_table', catalog['tables'])
+                self.assertEqual(len(catalog['tables']['ledger']['rows']), 1)
+                identity = catalog['sequence_ids']['durable_value']
+                self.assertEqual(catalog['sequence_values'][str(identity)], {'last_value': 40, 'is_called': False})
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger'), '1|seed\n')
+                self.ok(server, 'CREATE TABLE hidden_table (n int)')
+                self.assertEqual(self.ok(server, "SELECT nextval('durable_value')"), '40\n')
+                # A later table commit must not overwrite already published state.
+                with server.client() as sock:
+                    self.sequence_query(sock, 'BEGIN')
+                    self.sequence_query(sock, "INSERT INTO ledger VALUES (3, 'committed')")
+                    self.assertEqual(self.sequence_query(sock, "SELECT nextval('durable_value')"), [[b'41']])
+                    self.sequence_query(sock, 'COMMIT')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT nextval('durable_value')"), '42\n')
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger ORDER BY n'), '1|seed\n3|committed\n')
+
+    def test_sequence_identity_reservations_and_provisional_values(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'sequence-identity-{checkpoint}')
+                filename = 'checkpoint' if checkpoint == 1 else 'wal'
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE SEQUENCE identity_value START 5')
+                self.assertEqual(self.ok(server, "SELECT nextval('identity_value')"), '5\n')
+                server.kill()
+                original = self.latest_catalog(root, filename)
+                old_id = original['sequence_ids']['identity_value']
+                old_next = original['next_sequence_id']
+                server = self.start(root, checkpoint=checkpoint)
+                with server.client() as sock:
+                    for sql in ['BEGIN', 'DROP SEQUENCE identity_value',
+                                'CREATE SEQUENCE identity_value START 90']:
+                        self.sequence_query(sock, sql)
+                    self.assertEqual(self.sequence_query(sock, "SELECT nextval('identity_value')"), [[b'90']])
+                    server.kill()
+                reserved = self.latest_catalog(root, filename)
+                self.assertEqual(reserved['sequence_ids']['identity_value'], old_id)
+                self.assertEqual(reserved['sequence_values'][str(old_id)], {'last_value': 5, 'is_called': True})
+                self.assertGreater(reserved['next_sequence_id'], old_next)
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT nextval('identity_value')"), '6\n')
+                with server.client() as sock:
+                    for sql in ['BEGIN', 'DROP SEQUENCE identity_value',
+                                'CREATE SEQUENCE identity_value START 90']:
+                        self.sequence_query(sock, sql)
+                    self.assertEqual(self.sequence_query(sock, "SELECT nextval('identity_value')"), [[b'90']])
+                    self.sequence_query(sock, 'COMMIT')
+                server.kill()
+                committed = self.latest_catalog(root, filename)
+                new_id = committed['sequence_ids']['identity_value']
+                self.assertGreaterEqual(new_id, reserved['next_sequence_id'])
+                self.assertNotIn(str(old_id), committed['sequence_values'])
+                self.assertEqual(committed['sequence_values'][str(new_id)], {'last_value': 90, 'is_called': True})
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT nextval('identity_value')"), '91\n')
+
+    def test_sequence_definition_only_legacy_migrates_once(self):
+        fields = ['sequence_format', 'next_sequence_id', 'sequence_ids', 'sequence_values']
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'sequence-migration-{checkpoint}')
+                filename = 'checkpoint' if checkpoint == 1 else 'wal'
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE SEQUENCE legacy_value START 17')
+                server.kill()
+
+                def legacy(catalog):
+                    for field in fields:
+                        catalog.pop(field, None)
+
+                self.rewrite_catalog_records(root, filename, legacy)
+                server = self.start(root, checkpoint=checkpoint)
+                # Migration is durable before any SQL request.
+                server.kill()
+                migrated = self.latest_catalog(root, filename)
+                self.assertEqual(migrated['sequence_format'], 1)
+                identity = migrated['sequence_ids']['legacy_value']
+                self.assertEqual(migrated['sequence_values'][str(identity)], {'last_value': 17, 'is_called': False})
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT nextval('legacy_value')"), '17\n')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT nextval('legacy_value')"), '18\n')
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger'), '1|seed\n')
+
+    def test_sequence_state_corruption_rejected_with_valid_checksum(self):
+        cases = ['missing-counter', 'missing-ids-map', 'missing-values-map', 'reused-counter', 'zero-id', 'missing-id', 'missing-state',
+                 'out-of-bounds', 'extra-state', 'unknown-format', 'partial-legacy']
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'sequence-state-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE SEQUENCE state_value AS smallint')
+            server.kill()
+            for case in cases:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'sequence-state-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def corrupt(catalog):
+                        if 'state_value' not in catalog.get('sequence_ids', {}):
+                            return
+                        identity = catalog['sequence_ids']['state_value']
+                        if case == 'missing-counter':
+                            catalog.pop('next_sequence_id')
+                        elif case == 'missing-ids-map':
+                            catalog.pop('sequence_ids')
+                        elif case == 'missing-values-map':
+                            catalog.pop('sequence_values')
+                        elif case == 'reused-counter':
+                            catalog['next_sequence_id'] = identity
+                        elif case == 'zero-id':
+                            catalog['sequence_ids']['state_value'] = 0
+                        elif case == 'missing-id':
+                            catalog['sequence_ids'].pop('state_value')
+                        elif case == 'missing-state':
+                            catalog['sequence_values'].pop(str(identity))
+                        elif case == 'out-of-bounds':
+                            catalog['sequence_values'][str(identity)]['last_value'] = 32768
+                        elif case == 'extra-state':
+                            catalog['sequence_values'][str(identity + 1)] = {'last_value': 1, 'is_called': False}
+                        elif case == 'unknown-format':
+                            catalog['sequence_format'] = 99
+                        else:
+                            catalog.pop('sequence_format')
+
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    error = 'invalid stored sequence format' if case in ['unknown-format', 'partial-legacy'] else 'invalid stored sequence state'
+                    self.fails_startup(root, error)
+
+    def test_sequence_allocation_durable_before_result_and_poison_on_failure(self):
+        base = self.copy('sequence-fault-base')
+        server = self.start(base)
+        self.ok(server, 'CREATE SEQUENCE fault_value START 10')
+        server.kill()
+        for point in ['before_wal_write', 'after_wal_header', 'after_wal_sync',
+                      'after_checkpoint_sync', 'after_checkpoint_rename',
+                      'after_checkpoint_directory_sync', 'after_wal_truncate', 'after_publish']:
+            with self.subTest(point=point):
+                root = self.path / f'sequence-fault-{point}'
+                shutil.copytree(base, root)
+                server = self.start(root, binary=FAULTS, fault=point, checkpoint=1)
+                with server.client() as sock:
+                    sock.sendall(packet(b'Q', b"SELECT nextval('fault_value')\0"))
+                    server.pause()
+                    # RowDescription may precede execution; no value or success may.
+                    sock.settimeout(0.1)
+                    try:
+                        while True:
+                            tag, _ = message(sock)
+                            self.assertNotIn(tag, [b'D', b'C', b'Z'])
+                    except socket.timeout:
+                        pass
+                    server.kill()
+                server = self.start(root)
+                expected = '10\n' if point in ['before_wal_write', 'after_wal_header'] else '11\n'
+                self.assertEqual(self.ok(server, "SELECT nextval('fault_value')"), expected)
+                server.kill()
+        for fault in ['short_write', 'disk_full', 'sync_failure']:
+            with self.subTest(fault=fault):
+                root = self.path / f'sequence-io-{fault}'
+                shutil.copytree(base, root)
+                server = self.start(root, binary=FAULTS, fault=fault)
+                with server.client() as sock:
+                    for sql in ["SELECT nextval('fault_value')", "SELECT nextval('fault_value')", 'COMMIT']:
+                        sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                        messages = until_ready(sock)
+                        self.assertTrue(any(tag == b'E' and b'C58030\0' in body for tag, body in messages), messages)
+                        self.assertFalse(any(tag in [b'D', b'C'] for tag, _ in messages), messages)
+
     def test_column_defaults_and_deferred_coercion_survive_recovery(self):
         select = 'SELECT id, label, items, document, flag, stamp, score FROM default_values ORDER BY id'
         suffix = '|{1,NULL}|{"a": 2, "bb": 1}|f|2026-12-07 12:34:56.13|-0.5\n'
