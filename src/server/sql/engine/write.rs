@@ -5,6 +5,7 @@ use super::*;
 pub(crate) struct PreparedInsert {
     target: RelationName,
     schema: Vec<(String, Type)>,
+    not_null: BTreeSet<usize>,
     indexes: Vec<usize>,
     rows: Vec<Vec<Bound>>,
     parameter_types: Vec<Type>,
@@ -157,6 +158,7 @@ fn prepare_bound(
     };
     Ok(PreparedInsert {
         target: name,
+        not_null: table.not_null.clone(),
         schema: table
             .columns
             .iter()
@@ -178,6 +180,7 @@ impl PreparedInsert {
         rows: Vec<Vec<Option<String>>>,
         catalog: &Catalog,
     ) -> Result<Self> {
+        self.validate_schema(catalog)?;
         let columns = self
             .indexes
             .iter()
@@ -235,7 +238,8 @@ impl PreparedInsert {
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
         require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
-        if target.columns.len() != self.schema.len()
+        if target.not_null != self.not_null
+            || target.columns.len() != self.schema.len()
             || target
                 .columns
                 .iter()
@@ -272,6 +276,17 @@ impl PreparedInsert {
                 let value = bind::evaluate(expr, &[], values, context)?;
                 bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
                 row[*index] = value;
+            }
+            for index in &self.not_null {
+                if row[*index] == Value::Null {
+                    return Err(SqlError::new(
+                        "23502",
+                        format!(
+                            "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
+                            self.schema[*index].0, self.target.name
+                        ),
+                    ));
+                }
             }
             staged.push(row);
         }

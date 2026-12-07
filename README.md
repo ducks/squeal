@@ -49,6 +49,8 @@ wire formats, COPY and recovery, with explicit guards for absent JSON operators.
 int4, int8, text, varchar and inet arrays, including protocol and adapter support.
 [JSONB](docs/JSONB.md) adds canonical objects, exact decimal numbers, typed
 comparison, binary codecs and durable recovery with real ActiveRecord binds.
+[NOT NULL constraints](docs/NOT-NULL.md) enforce required columns atomically
+across INSERT, prepared parameters, COPY and durable recovery.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

@@ -1,0 +1,44 @@
+{
+  "scope": "unnamed column NOT NULL enforcement for INSERT, prepared statements, COPY and durable recovery",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1448,
+  "new_not_null_sql_statements": 13,
+  "not_null_exact_success_readback_conversations": 17,
+  "not_null_sqlstate_primary_failure_checks": 17,
+  "not_null_persistent_scripts": 2,
+  "rust_tests": 135,
+  "python_tests": 15,
+  "storage_tests": 43,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 60,
+  "artifacts": "evidence/runs/20261207-not-null",
+  "artifact_sha256": {
+    "checks.log": "6eb99728bd7a852c886f0928062b82bff1073b5aa5fbfcfff65e965ec2e16252",
+    "focused.log": "fc8fa86214cd41e237b2d13840f7b91fb326d5bf14baf5a7950601f3bd6877a1",
+    "sql.log": "9a1af532cb7174182b795757a7f69c0cb48f58f721a88e70ed8042d7f437d7f5",
+    "regressions.log": "e0614a35127f8aa5bb430bc2487444582bbd1fe4c6327fcfe87eb67c41aceb4d",
+    "default-timing-reference.json": "a208e4eb42bf90ea56a73728f6a01721ee04cfc548b94e1ec81ffcf0553a95c5"
+  },
+  "squeal_sha256": "56ab8df46f98a4d582e9c5b18203590207bcca27452003fc940d332c9a370f7c",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py --not-null-only'",
+    "nix-shell --run 'python3 tests/sql_differential.py'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'"
+  ],
+  "durability": "WAL/checkpoint constraint persistence, statement atomicity, valid-checksum corruption rejection and legacy unconstrained catalog recovery passed.",
+  "next_slice_reference_only": "Default varchar length errors and division by zero are deferred to insertion; invalid unknown integer literals fail CREATE; explicit NULL bypasses a default; explicit varchar casts can truncate. Reference-only timing probes, no Squeal pass credit.",
+  "limitations": [
+    "Defaults, sequences, ALTER TABLE, named/table constraints, inheritance and constraint catalog discovery remain unsupported.",
+    "23502 diagnostic comparison covers SQLSTATE and primary message only; failing-row DETAIL and schema/table/column fields remain unimplemented.",
+    "Prepared statements reject changed constraints explicitly rather than automatically replanning.",
+    "Discourse import/replay/boot remain unqualified; actual ActiveRecord probe not rerun for this constraint slice."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full upstream schedule not rerun"
+}

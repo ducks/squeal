@@ -22,6 +22,40 @@ fn values(query: &str, catalog: &mut Catalog) -> Vec<Vec<Value>> {
 }
 
 #[test]
+fn prepared_insert_and_copy_reject_changed_nullability() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE required_values (id int)", &mut catalog).unwrap();
+    let plan = prepare(
+        "INSERT INTO required_values VALUES ($1)",
+        &catalog,
+        &[Type::Int4],
+    )
+    .unwrap();
+    run("DROP TABLE required_values", &mut catalog).unwrap();
+    run(
+        "CREATE TABLE required_values (id int NOT NULL)",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        plan.clone()
+            .execute_with_parameters(&mut catalog, &[Value::Null])
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    assert_eq!(
+        plan.with_copy_rows(vec![vec![None]], &catalog)
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    assert!(values("SELECT * FROM required_values", &mut catalog).is_empty());
+}
+
+#[test]
 fn preparing_and_describing_insert_does_not_change_rows() {
     let mut catalog = Catalog::default();
     run(

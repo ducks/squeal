@@ -1,0 +1,16 @@
+what = "Persist and enforce unnamed column NOT NULL constraints"
+why = "The retained Discourse schema has 2606 NOT NULL columns; accepting NULL would violate real import and write semantics."
+how = "Store column constraint indexes, enforce each fully evaluated INSERT/COPY row before committing any staged rows, and validate constraints on recovery."
+backup = "Keep defaults, sequences, named/table constraints and ALTER TABLE unsupported until separate qualified slices."
+
+[context]
+id = "011b16-not-null"
+status = "complete"
+evidence = ["docs/NOT-NULL.md", "tests/not_null_cases.py", "tests/storage.py", "evidence/milestones/011b16-not-null.json"]
+branch = "feat/not-null"
+depends_on = ["011b15-jsonb"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c", "src/backend/executor/execMain.c", "src/backend/commands/copyfrom.c"]
+acceptance = ["Explicit and omitted NULL fail at execution with 23502 and no partial multirow writes.", "Prepared statements and COPY enforce the same persisted constraint semantics.", "WAL/checkpoint recovery rejects constraint corruption and retains enforcement; legacy unconstrained catalogs remain readable."]
+validation = ["Compare valid SQL and prepared/COPY behavior with PostgreSQL; separately check constraint SQLSTATE and primary messages, transaction abort and atomicity; run recovery and regression suites."]

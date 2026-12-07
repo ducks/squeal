@@ -24,6 +24,8 @@ pub struct Catalog {
 struct Table {
     columns: Vec<Column>,
     rows: Vec<Vec<Value>>,
+    #[serde(default)]
+    not_null: BTreeSet<usize>,
 }
 
 pub struct SelectSnapshot {
@@ -116,7 +118,10 @@ impl Catalog {
             let table = table(self, name)?;
             charge(
                 &mut bytes,
-                std::mem::size_of::<Table>() + 1024 + name.name.len(),
+                std::mem::size_of::<Table>()
+                    + 1024
+                    + name.name.len()
+                    + table.not_null.len() * (std::mem::size_of::<usize>() + 64),
                 budget,
             )?;
             for column in &table.columns {
@@ -174,6 +179,10 @@ impl Catalog {
                 || table.columns.is_empty()
                 || table.columns.len() > 64
                 || table.rows.len() > MAX_ROWS
+                || table
+                    .not_null
+                    .iter()
+                    .any(|index| *index >= table.columns.len())
             {
                 return Err(limit("invalid stored table shape"));
             }
@@ -194,6 +203,13 @@ impl Catalog {
             for row in &table.rows {
                 if row.len() != table.columns.len() {
                     return Err(limit("invalid stored row width"));
+                }
+                if table
+                    .not_null
+                    .iter()
+                    .any(|index| row[*index] == Value::Null)
+                {
+                    return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
                     let valid = match (value, column.ty) {
@@ -316,7 +332,7 @@ pub fn execute_with_context(
         Statement::Create(name, definitions) => {
             require_writable(&name)?;
             let name = name.name;
-            if name.is_empty() || definitions.iter().any(|(n, _)| n.is_empty()) {
+            if name.is_empty() || definitions.iter().any(|(n, _, _)| n.is_empty()) {
                 return Err(SqlError::new(
                     "42602",
                     "empty identifiers are not supported",
@@ -333,7 +349,8 @@ pub fn execute_with_context(
             }
             let mut names = BTreeSet::new();
             let mut columns = Vec::new();
-            for (column, ty) in definitions {
+            let mut not_null = BTreeSet::new();
+            for (column, ty, required) in definitions {
                 if matches!(ty, Type::Cstring | Type::AnyArray) {
                     return Err(SqlError::new(
                         "42P16",
@@ -346,6 +363,9 @@ pub fn execute_with_context(
                         format!("column \"{column}\" specified more than once"),
                     ));
                 }
+                if required {
+                    not_null.insert(columns.len());
+                }
                 columns.push(Column {
                     qualifier: Some(name.clone()),
                     name: column,
@@ -357,6 +377,7 @@ pub fn execute_with_context(
                 Table {
                     columns,
                     rows: vec![],
+                    not_null,
                 },
             );
             Ok(Output::command("CREATE TABLE"))

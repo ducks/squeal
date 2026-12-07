@@ -11,6 +11,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     match name {
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
         "pg_range" => Some(RANGES.get_or_init(|| Table {
+            not_null: Default::default(),
             columns: columns(
                 "pg_range",
                 &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
@@ -36,6 +37,7 @@ fn type_catalog() -> Table {
     let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
+        not_null: Default::default(),
         columns: columns(
             "pg_type",
             &[
