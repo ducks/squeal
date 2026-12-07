@@ -1,0 +1,60 @@
+{
+  "scope": "bounded literal column defaults, explicit casts/unary signs, omitted INSERT/COPY fields, DEFAULT and DEFAULT VALUES, durable metadata",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1472,
+  "new_default_sql_statements": 24,
+  "default_exact_success_readback_conversations": 27,
+  "default_sqlstate_primary_failure_checks": 26,
+  "default_persistent_scripts": 3,
+  "rust_tests": 140,
+  "python_tests": 15,
+  "storage_tests": 46,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 61,
+  "actual_activerecord_qualified": true,
+  "artifacts": "evidence/runs/20261207-column-defaults",
+  "artifact_sha256": {
+    "checks.log": "587bf5c27566f0e7c18704c79aa0c48616037f53ac2cc051690d91cc1bdfe20e",
+    "focused.log": "6df0641a77152d78fbbd9a0d085ca259b4a3056e6b8dc80c441b641b08c0b31f",
+    "sql.log": "9e65c6c5aceacff395060cdfa4e0c1ae6590d8985ea6bfeb595b37d46b932a54",
+    "regressions.log": "acbab7b38ff571d115add27ed0547275b4b4709070a55e8a8deb336517eed97b",
+    "adapter.log": "da9a14bcaee87f428a3c665b3c7a38af5241affb3b175d64d2a8c8226ba80c4e",
+    "syntax-reference.json": "3a086405c08f72221708828af2969c9522af3301cc81c78a339fc879b28d2dc3",
+    "initial-parenthesized-default-failure.log": "1a82e45817b59075631e03f33324b56772d15c1202b529be01c712c3f21b92d4",
+    "empty-values-diagnostic-failure.log": "86564845d3e0b21a0b626afe783f25d12989faa690a5f27a35e45c00d5e0ada3"
+  },
+  "squeal_sha256": "11995e96dedc9cd3097eb883108e39fbd64cca7ea60aba1d0cf118518e787579",
+  "integration_and_adapter_engine_sha256": "ea8e2485774386e08a458f010d89b85ad67037cde0f2d861fed48c9c25b04e44",
+  "final_source_change_after_integration": "Only the primary message for rejected INSERT VALUES () changed to PostgreSQL wording; final focused/full SQL and unit/lint qualification cover that diagnostic change.",
+  "commands": [
+    "nix-shell --run 'cargo fmt && cargo build --bin squeal && python3 tests/sql_differential.py --defaults-only'",
+    "nix-shell --run 'make lint test'",
+    "nix-shell --run 'python3 tests/sql_differential.py'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "bounds": {
+    "conversion_steps": 64,
+    "catalog_and_prepared_expansion_bytes": 33554432
+  },
+  "durability": "WAL/checkpoint recovery preserves typed defaults, deferred failing conversions and stable input casts; checksummed corrupt metadata rejected; legacy missing metadata remains readable.",
+  "review_corrections": [
+    "Parenthesized DEFAULT recognized; nested/context-invalid DEFAULT and column-list DEFAULT VALUES rejected according to reference.",
+    "COPY checks immutable prefixes before accepting data but defers stable I/O conversions until a row uses them; empty COPY semantics compared with PostgreSQL.",
+    "Prepared metadata identity preserves JSONB display scale and float signed-zero bits, unlike SQL equality.",
+    "Metadata budgets are checked before validation clones; repeated prepared default expansion is bounded."
+  ],
+  "limitations": [
+    "Only literals, explicit casts and unary signs. Arithmetic/functions, decimal numeric literals, sequences, transaction timestamps, UUID generation and ALTER TABLE defaults remain unsupported.",
+    "Default catalog introspection and full Discourse import/replay/boot remain unqualified.",
+    "Prepared default errors occur at PostgreSQL Bind versus Squeal Execute in three measured cases; SQLSTATE/primary message match, not full diagnostic/phase parity.",
+    "COPY failure phases matched in six measured cases; error CONTEXT and other supplemental fields remain outside diagnostic comparison."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full upstream schedule not rerun"
+}

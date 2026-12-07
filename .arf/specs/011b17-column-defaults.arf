@@ -1,0 +1,16 @@
+what = "Persist and execute bounded literal column defaults"
+why = "The retained schema has hundreds of literal defaults; omitted INSERT/COPY columns must use their declared defaults while explicit NULL remains NULL."
+how = "Store validated literal/cast expressions with explicit bounds, preserve CREATE-time input coercion versus execution-time assignment, and expand DEFAULT and omitted fields through the shared typed write path."
+backup = "Reject arithmetic/function defaults, volatility, sequences, decimal numeric literals and ALTER TABLE defaults until their semantics are implemented; do not evaluate everything eagerly."
+
+[context]
+id = "011b17-column-defaults"
+status = "complete"
+evidence = ["docs/COLUMN-DEFAULTS.md", "tests/default_cases.py", "tests/storage.py", "evidence/milestones/011b17-column-defaults.json"]
+branch = "feat/column-defaults"
+depends_on = ["011b16-not-null"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/heap.c", "src/backend/parser/parse_coerce.c", "src/backend/rewrite/rewriteHandler.c", "src/backend/commands/copyfrom.c"]
+acceptance = ["Supported defaults distinguish explicit NULL, omitted columns, VALUES DEFAULT and DEFAULT VALUES.", "Unknown literal type input failures occur at CREATE; deferred assignment typmod failures occur only when defaults are used.", "Prepared INSERT, COPY and atomic batches share default semantics, with bounded durable metadata and corruption rejection."]
+validation = ["Compare SQL/protocol outcomes and error timing with PostgreSQL18.7; exercise literal casts, arrays/JSONB, NOT NULL interaction, prepared binds, omitted COPY columns, WAL/checkpoint recovery and explicit unsupported defaults."]

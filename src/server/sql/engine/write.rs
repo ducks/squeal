@@ -6,6 +6,7 @@ pub(crate) struct PreparedInsert {
     target: RelationName,
     schema: Vec<(String, Type)>,
     not_null: BTreeSet<usize>,
+    defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
     rows: Vec<Vec<Bound>>,
     parameter_types: Vec<Type>,
@@ -64,6 +65,11 @@ fn prepare_bound(
         indexes.push(index);
     }
     let mut rows = Vec::with_capacity(inputs.len());
+    let mut default_bytes = table
+        .defaults
+        .values()
+        .map(defaults::StoredDefault::bytes)
+        .sum::<usize>();
     let width = inputs.first().map_or(0, Vec::len);
     for input in inputs {
         if input.len() != width {
@@ -82,51 +88,20 @@ fn prepare_bound(
         // PostgreSQL transforms a whole VALUES row before assigning its target types.
         let expressions = input
             .iter()
-            .map(|expr| bind::bind(expr, &[]))
+            .zip(&indexes)
+            .map(|(expr, index)| {
+                if matches!(expr.kind, super::super::parser::ExprKind::Default) {
+                    default_bound(table, *index, &mut default_bytes)
+                } else {
+                    bind::bind(expr, &[])
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         for ((bound, index), expr) in expressions.into_iter().zip(&indexes).zip(&input) {
             let target = table.columns[*index].ty;
-            if bound.ty != target
-                && bound.ty != Type::Unknown
-                && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
-                && !matches!((bound.ty, target), (Type::Text, Type::Char))
-                && !matches!(
-                    (bound.ty, target),
-                    (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
-                        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
-                        | (Type::Timestamp(_), Type::Timestamp(_))
-                        | (Type::Array(_), Type::Array(_))
-                        | (Type::Json, Type::Jsonb)
-                        | (Type::Jsonb, Type::Json)
-                        | (Type::Date, Type::Timestamp(_))
-                        | (Type::Timestamp(_), Type::Date)
-                        | (
-                            Type::Int2 | Type::Int4 | Type::Int8,
-                            Type::Int2 | Type::Int4 | Type::Int8
-                        )
-                        | (Type::Oid, Type::Int4 | Type::Int8)
-                        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid)
-                        | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
-                        | (
-                            Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid,
-                            Type::Regproc
-                        )
-                )
-            {
-                return Err(SqlError::new(
-                    "42804",
-                    format!(
-                        "column \"{}\" is of type {} but expression is of type {}",
-                        table.columns[*index].name,
-                        target.display_name(),
-                        bound.ty.display_name()
-                    ),
-                )
-                .at(expr.position)
-                .hint("You will need to rewrite or cast the expression."));
-            }
+            validate_assignment(&bound, &table.columns[*index], expr.position)?;
             let unknown = bound.ty == Type::Unknown;
-            row.push(bind::coerce(bound, target).map_err(|error| {
+            row.push(Some(bind::coerce(bound, target).map_err(|error| {
                 if unknown
                     && matches!(
                         target,
@@ -144,9 +119,27 @@ fn prepare_bound(
                 } else {
                     error
                 }
-            })?);
+            })?));
         }
-        rows.push(row);
+        // Materialize all omitted columns as expressions, preserving deferred
+        // errors and session-dependent formatting until execution.
+        let mut complete = Vec::with_capacity(table.columns.len());
+        for index in 0..table.columns.len() {
+            if let Some(position) = indexes
+                .iter()
+                .position(|i| *i == index)
+                .filter(|p| *p < row.len())
+            {
+                complete.push(
+                    row[position].take().ok_or_else(|| {
+                        SqlError::new("XX000", "duplicate prepared INSERT column")
+                    })?,
+                );
+            } else {
+                complete.push(default_bound(table, index, &mut default_bytes)?);
+            }
+        }
+        rows.push(complete);
     }
     let parameter_types = if let Some(context) = inference {
         for expr in rows.iter_mut().flatten() {
@@ -159,6 +152,7 @@ fn prepare_bound(
     Ok(PreparedInsert {
         target: name,
         not_null: table.not_null.clone(),
+        defaults: table.defaults.clone(),
         schema: table
             .columns
             .iter()
@@ -170,7 +164,84 @@ fn prepare_bound(
     })
 }
 
+fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound> {
+    if let Some(default) = table.defaults.get(&index) {
+        *bytes = bytes
+            .checked_add(default.bytes())
+            .filter(|total| *total <= MAX_BYTES)
+            .ok_or_else(|| limit("prepared INSERT default memory limit exceeded"))?;
+    }
+    table.defaults.get(&index).map_or_else(
+        || {
+            Ok(Bound {
+                kind: Kind::Literal(Value::Null),
+                ty: table.columns[index].ty,
+                label: "?column?".into(),
+            })
+        },
+        |default| default.bound(table.columns[index].ty),
+    )
+}
+
+pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usize) -> Result<()> {
+    let target = column.ty;
+    if bound.ty != target
+        && bound.ty != Type::Unknown
+        && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
+        && !matches!((bound.ty, target), (Type::Text, Type::Char))
+        && !matches!(
+            (bound.ty, target),
+            (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
+                | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
+                | (Type::Timestamp(_), Type::Timestamp(_))
+                | (Type::Array(_), Type::Array(_))
+                | (Type::Json, Type::Jsonb)
+                | (Type::Jsonb, Type::Json)
+                | (Type::Date, Type::Timestamp(_))
+                | (Type::Timestamp(_), Type::Date)
+                | (
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Type::Int2 | Type::Int4 | Type::Int8
+                )
+                | (Type::Oid, Type::Int4 | Type::Int8)
+                | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid)
+                | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
+                | (
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid,
+                    Type::Regproc
+                )
+        )
+    {
+        return Err(SqlError::new(
+            "42804",
+            format!(
+                "column \"{}\" is of type {} but expression is of type {}",
+                column.name,
+                target.display_name(),
+                bound.ty.display_name()
+            ),
+        )
+        .at(position)
+        .hint("You will need to rewrite or cast the expression."));
+    }
+    Ok(())
+}
+
 impl PreparedInsert {
+    pub(in super::super) fn validate_copy_defaults(
+        &self,
+        context: EvaluationContext,
+    ) -> Result<()> {
+        // PostgreSQL plans omitted-column defaults before entering COPY mode,
+        // including constant-folding errors when no data rows will arrive.
+        for (index, default) in &self.defaults {
+            if !self.indexes.contains(index) {
+                default.validate_copy_planning(context)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn copy_width(&self) -> usize {
         self.indexes.len()
     }
@@ -239,6 +310,7 @@ impl PreparedInsert {
         require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
         if target.not_null != self.not_null
+            || target.defaults != self.defaults
             || target.columns.len() != self.schema.len()
             || target
                 .columns
@@ -263,19 +335,25 @@ impl PreparedInsert {
         let mut bytes: usize = catalog
             .tables
             .values()
-            .flat_map(|t| &t.rows)
-            .flatten()
-            .map(Value::bytes)
-            .sum();
+            .flat_map(|t| t.defaults.values())
+            .map(defaults::StoredDefault::bytes)
+            .sum::<usize>()
+            + catalog
+                .tables
+                .values()
+                .flat_map(|t| &t.rows)
+                .flatten()
+                .map(Value::bytes)
+                .sum::<usize>();
         let mut staged = Vec::with_capacity(self.rows.len());
         for input in self.rows {
             // Count NULL placeholders before allocating, then replace their charge per field.
             bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
             let mut row = vec![Value::Null; self.schema.len()];
-            for (expr, index) in input.iter().zip(&self.indexes) {
+            for (index, expr) in input.iter().enumerate() {
                 let value = bind::evaluate(expr, &[], values, context)?;
                 bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
-                row[*index] = value;
+                row[index] = value;
             }
             for index in &self.not_null {
                 if row[*index] == Value::Null {

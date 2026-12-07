@@ -173,6 +173,14 @@ begin
     arrays = connection.exec_query('SELECT id, ids FROM adapter_arrays WHERE ids = $1', 'array_read', [array_bind], prepare: true)
     expect(arrays.cast_values, [[1, [1, nil, -3]]], 'prepared array values')
     connection.execute('DROP TABLE adapter_arrays')
+    connection.execute("CREATE TABLE adapter_defaults (id int NOT NULL, label varchar(8) DEFAULT 'guest', document jsonb DEFAULT '{}'::jsonb)")
+    id_bind = ActiveRecord::Relation::QueryAttribute.new('id', 1, ActiveRecord::Type::Integer.new)
+    connection.exec_query('INSERT INTO adapter_defaults (id) VALUES ($1)', 'default_write', [id_bind], prepare: true)
+    connection.execute('INSERT INTO adapter_defaults VALUES (2, NULL, DEFAULT)')
+    defaults = connection.exec_query('SELECT id, label, document FROM adapter_defaults ORDER BY id')
+    expect(defaults.cast_values, [[1, 'guest', {}], [2, nil, {}]], 'default and explicit NULL values')
+    report[:outcomes][:default_rows] = defaults.cast_values
+    connection.execute('DROP TABLE adapter_defaults')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

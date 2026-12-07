@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod catalog_tests;
+mod defaults;
 #[cfg(test)]
 mod join_tests;
 mod system_catalogs;
@@ -26,6 +27,8 @@ struct Table {
     rows: Vec<Vec<Value>>,
     #[serde(default)]
     not_null: BTreeSet<usize>,
+    #[serde(default)]
+    defaults: BTreeMap<usize, defaults::StoredDefault>,
 }
 
 pub struct SelectSnapshot {
@@ -133,6 +136,9 @@ impl Catalog {
                     budget,
                 )?;
             }
+            for default in table.defaults.values() {
+                charge(&mut bytes, default.bytes(), budget)?;
+            }
             for row in &table.rows {
                 charge(&mut bytes, std::mem::size_of::<Vec<Value>>(), budget)?;
                 for value in row {
@@ -183,6 +189,10 @@ impl Catalog {
                     .not_null
                     .iter()
                     .any(|index| *index >= table.columns.len())
+                || table
+                    .defaults
+                    .keys()
+                    .any(|index| *index >= table.columns.len())
             {
                 return Err(limit("invalid stored table shape"));
             }
@@ -200,6 +210,13 @@ impl Catalog {
                     return Err(limit("invalid stored column"));
                 }
             }
+            for (index, default) in &table.defaults {
+                bytes += default.bytes();
+                if bytes > MAX_BYTES {
+                    return Err(limit("stored catalog exceeds memory budget"));
+                }
+                default.bound(table.columns[*index].ty)?;
+            }
             for row in &table.rows {
                 if row.len() != table.columns.len() {
                     return Err(limit("invalid stored row width"));
@@ -212,36 +229,7 @@ impl Catalog {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
-                    let valid = match (value, column.ty) {
-                        (Value::Null, _)
-                        | (Value::Bool(_), Type::Bool)
-                        | (Value::Byte(_), Type::Char)
-                        | (Value::Procedure(_), Type::Regproc)
-                        | (Value::Integer(_), Type::Int8)
-                        | (Value::Float8(_), Type::Float8)
-                        | (Value::Bytes(_), Type::Bytea) => true,
-                        (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
-                        (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
-                        (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
-                        (Value::Timestamp(value), Type::Timestamp(precision)) => {
-                            super::timestamp::valid(*value)
-                                && super::timestamp::round(*value, precision)
-                                    .is_ok_and(|rounded| rounded == *value)
-                        }
-                        (Value::Text(text), Type::Text) => !text.contains('\0'),
-                        (Value::Text(text), Type::Varchar(length)) => {
-                            super::varchar::valid(text, length)
-                        }
-                        (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
-                        (Value::Inet(value), Type::Inet) => value.valid(),
-                        (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
-                        (Value::Jsonb(value), Type::Jsonb) => super::jsonb::valid(value),
-                        (Value::Date(value), Type::Date) => super::date::valid(*value),
-                        (Value::Array(value), Type::Array(element)) => {
-                            super::array::valid(value, element)
-                        }
-                        _ => false,
-                    };
+                    let valid = stored_value_valid(value, column.ty);
                     if !valid {
                         return Err(limit("stored value does not match column type"));
                     }
@@ -253,6 +241,34 @@ impl Catalog {
             }
         }
         Ok(())
+    }
+}
+
+fn stored_value_valid(value: &Value, ty: Type) -> bool {
+    match (value, ty) {
+        (Value::Null, _)
+        | (Value::Bool(_), Type::Bool)
+        | (Value::Byte(_), Type::Char)
+        | (Value::Procedure(_), Type::Regproc)
+        | (Value::Integer(_), Type::Int8)
+        | (Value::Float8(_), Type::Float8)
+        | (Value::Bytes(_), Type::Bytea) => true,
+        (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
+        (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
+        (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
+        (Value::Timestamp(value), Type::Timestamp(precision)) => {
+            super::timestamp::valid(*value)
+                && super::timestamp::round(*value, precision).is_ok_and(|rounded| rounded == *value)
+        }
+        (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Text(text), Type::Varchar(length)) => super::varchar::valid(text, length),
+        (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
+        (Value::Inet(value), Type::Inet) => value.valid(),
+        (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
+        (Value::Jsonb(value), Type::Jsonb) => super::jsonb::valid(value),
+        (Value::Date(value), Type::Date) => super::date::valid(*value),
+        (Value::Array(value), Type::Array(element)) => super::array::valid(value, element),
+        _ => false,
     }
 }
 pub struct Output {
@@ -332,7 +348,7 @@ pub fn execute_with_context(
         Statement::Create(name, definitions) => {
             require_writable(&name)?;
             let name = name.name;
-            if name.is_empty() || definitions.iter().any(|(n, _, _)| n.is_empty()) {
+            if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {
                 return Err(SqlError::new(
                     "42602",
                     "empty identifiers are not supported",
@@ -350,7 +366,20 @@ pub fn execute_with_context(
             let mut names = BTreeSet::new();
             let mut columns = Vec::new();
             let mut not_null = BTreeSet::new();
-            for (column, ty, required) in definitions {
+            let mut defaults = BTreeMap::new();
+            let mut bytes = catalog
+                .tables
+                .values()
+                .map(|table| {
+                    table
+                        .defaults
+                        .values()
+                        .map(defaults::StoredDefault::bytes)
+                        .sum::<usize>()
+                        + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                })
+                .sum::<usize>();
+            for (column, ty, required, default) in definitions {
                 if matches!(ty, Type::Cstring | Type::AnyArray) {
                     return Err(SqlError::new(
                         "42P16",
@@ -366,11 +395,20 @@ pub fn execute_with_context(
                 if required {
                     not_null.insert(columns.len());
                 }
-                columns.push(Column {
+                let column = Column {
                     qualifier: Some(name.clone()),
                     name: column,
                     ty,
-                });
+                };
+                if let Some(expr) = default {
+                    let value = defaults::StoredDefault::new(&expr, &column)?;
+                    bytes = bytes
+                        .checked_add(value.bytes())
+                        .filter(|n| *n <= MAX_BYTES)
+                        .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
+                    defaults.insert(columns.len(), value);
+                }
+                columns.push(column);
             }
             catalog.tables.insert(
                 name,
@@ -378,6 +416,7 @@ pub fn execute_with_context(
                     columns,
                     rows: vec![],
                     not_null,
+                    defaults,
                 },
             );
             Ok(Output::command("CREATE TABLE"))
