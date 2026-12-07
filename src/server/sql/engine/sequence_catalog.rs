@@ -44,8 +44,10 @@ impl Catalog {
 
     pub(in super::super) fn migrate_sequences(&mut self) -> Result<bool> {
         self.validate()?;
+        let ownership_migrated = self.ownership_format.is_none();
+        self.ownership_format = Some(1);
         if self.sequence_format.is_some() {
-            return Ok(false);
+            return Ok(ownership_migrated);
         }
         self.sequence_format = Some(1);
         self.next_sequence_id = Some(1);
@@ -84,6 +86,7 @@ impl Catalog {
         }
         if let Some(id) = self.sequence_ids.remove(name) {
             self.sequence_values.remove(&id);
+            self.sequence_owners.remove(&id);
         }
         true
     }
@@ -99,6 +102,9 @@ impl Catalog {
             .ok_or_else(|| limit("new sequence state missing"))?;
         self.sequence_ids.insert(name.into(), id);
         self.sequence_values.insert(id, state);
+        if let Some(owner) = self.sequence_owners.remove(&old) {
+            self.sequence_owners.insert(id, owner);
+        }
         self.next_sequence_id = Some(
             self.next_sequence_id.unwrap_or(1).max(
                 id.checked_add(1)

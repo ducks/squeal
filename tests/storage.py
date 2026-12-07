@@ -251,6 +251,107 @@ class StorageTest(unittest.TestCase):
         self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
         return [row_values(body) for tag, body in messages if tag == b'D']
 
+    def test_sequence_ownership_corruption_is_rejected(self):
+        cases = ['missing-map', 'missing-format', 'bad-format', 'dangling-sequence',
+                 'missing-table', 'bad-column', 'null-map']
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'ownership-corrupt-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE ownership_parent (id int)')
+            self.ok(server, 'CREATE SEQUENCE ownership_ids')
+            self.ok(server, 'ALTER SEQUENCE ownership_ids OWNED BY ownership_parent.id')
+            server.kill()
+            for case in cases:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'ownership-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def corrupt(catalog):
+                        if not catalog.get('sequence_owners'):
+                            return
+                        owners = catalog['sequence_owners']
+                        identity = next(iter(owners))
+                        if case == 'missing-map':
+                            catalog.pop('sequence_owners')
+                        elif case == 'missing-format':
+                            catalog.pop('ownership_format')
+                        elif case == 'bad-format':
+                            catalog['ownership_format'] = 99
+                        elif case == 'dangling-sequence':
+                            owners[str(catalog['next_sequence_id'] + 50)] = owners.pop(identity)
+                        elif case == 'missing-table':
+                            owners[identity]['table'] = 'missing_parent'
+                        elif case == 'bad-column':
+                            owners[identity]['column'] = 999
+                        else:
+                            catalog['sequence_owners'] = None
+
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    self.fails_startup(root, 'ownership')
+
+    def test_legacy_sequence_ownership_metadata_migrates(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'ownership-legacy-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE legacy_owner (id int)')
+                self.ok(server, 'CREATE SEQUENCE legacy_owned_ids START 17')
+                self.assertEqual(self.ok(server, "SELECT nextval('legacy_owned_ids')"), '17\n')
+                server.kill()
+
+                def legacy(catalog):
+                    catalog.pop('ownership_format', None)
+                    catalog.pop('sequence_owners', None)
+
+                self.rewrite_catalog_records(root, 'checkpoint' if checkpoint == 1 else 'wal', legacy)
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT nextval('legacy_owned_ids')"), '18\n')
+                self.ok(server, 'ALTER SEQUENCE legacy_owned_ids OWNED BY legacy_owner.id')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'DROP TABLE legacy_owner')
+                self.assertNotEqual(server.query("SELECT nextval('legacy_owned_ids')").returncode, 0)
+
+    def test_sequence_ownership_recovery_and_transactional_lifecycle(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'ownership-recovery-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE owner_rows (id int)')
+                self.ok(server, 'CREATE TABLE other_rows (id int)')
+                self.ok(server, 'CREATE SEQUENCE owned_ids START 10')
+                self.ok(server, 'ALTER SEQUENCE owned_ids OWNED BY public.owner_rows.id')
+                self.ok(server, "ALTER TABLE owner_rows ALTER id SET DEFAULT nextval('owned_ids')")
+                self.ok(server, 'INSERT INTO owner_rows DEFAULT VALUES')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO owner_rows DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM owner_rows ORDER BY id'), '10\n11\n')
+                with server.client() as sock:
+                    self.sequence_query(sock, 'BEGIN')
+                    self.sequence_query(sock, 'ALTER SEQUENCE owned_ids OWNED BY NONE')
+                    self.sequence_query(sock, 'DROP TABLE owner_rows')
+                    server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, "ALTER TABLE other_rows ALTER id SET DEFAULT nextval('owned_ids')")
+                self.assertNotEqual(server.query('DROP TABLE owner_rows').returncode, 0)
+                self.ok(server, 'INSERT INTO owner_rows DEFAULT VALUES')
+                self.ok(server, 'ALTER TABLE other_rows ALTER id DROP DEFAULT')
+                self.ok(server, 'DROP TABLE owner_rows')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query("SELECT nextval('owned_ids')").returncode, 0)
+                self.ok(server, 'CREATE SEQUENCE owned_ids START 90')
+                self.assertEqual(self.ok(server, "SELECT nextval('owned_ids')"), '90\n')
+                self.ok(server, 'ALTER SEQUENCE owned_ids OWNED BY other_rows.id')
+                self.ok(server, 'ALTER SEQUENCE owned_ids OWNED BY NONE')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'DROP TABLE other_rows')
+                self.assertEqual(self.ok(server, "SELECT nextval('owned_ids')"), '91\n')
+                self.ok(server, 'DROP SEQUENCE owned_ids')
+
     def test_altered_defaults_recover_and_uncommitted_changes_disappear(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):

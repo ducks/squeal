@@ -1,0 +1,51 @@
+{
+  "scope": "Transactional sequence lifecycle ownership, independent default references, durable recovery and legacy migration",
+  "postgresql": "18.7",
+  "sequence_ownership_qualified": true,
+  "activerecord_ownership_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "full_sql_differential_statements": 1583,
+  "new_statements": 24,
+  "exact_ownership_protocol_conversations": 54,
+  "expected_ownership_failures": 15,
+  "expected_failures_with_primary_message": 11,
+  "persistent_ownership_scripts": 1,
+  "rust_tests": 161,
+  "python_tests": 15,
+  "storage_tests": 61,
+  "storage_corruption_variants": 7,
+  "storage_modes": [
+    "WAL",
+    "checkpoint"
+  ],
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 66,
+  "artifacts": "evidence/runs/20261207-sequence-ownership",
+  "artifact_sha256": {
+    "focused.log": "e0ee0353ef04592b5a323eb17f576ab22a17c2cc8aa700d8af8ac074afff89e4",
+    "reference-audit.json": "7c8a05820a39fca87bb492eaf0b3b5654246164590190aac5b9ca4521807d479",
+    "regressions-and-adapter.log": "c1a77a7781fb8cad66ae6c7b85b5adf29f37b3d825c8e1fe074bcc8d1b596b69"
+  },
+  "adapter_artifacts": "/home/ducks/dev/squeal/evidence/runs/1796670245164172893-693475-activerecord",
+  "squeal_sha256": "b1616c318507066ce887f548752995df41a20ec70b1a6cfeb4edc2fce310072e",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/sql_differential.py --sequence-ownership-only'",
+    "nix-shell --run 'make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "reference_audit_note": "Independent initial reference-audit.json used fsync/synchronous_commit off to inspect functional semantics amid host IO delays. Final normal qualification harness retained ordinary durability settings.",
+  "review": "Independent test/reference agent reviewed ownership engine dependency preflight, name reuse, metadata recovery and snapshot projection. Root finished error wording, system-column rejection and nonexecution/unsupported-form test.",
+  "limitations": [
+    "Standalone public tables and existing columns only; no system-column targets, privileges, custom schemas, inheritance or partitions.",
+    "CREATE SEQUENCE OWNED BY, other ALTER SEQUENCE options and CASCADE remain unsupported.",
+    "Owner table names/column indexes are safe only while rename/drop-column operations remain unsupported.",
+    "Explicit regclass and durable relation OIDs remain separate planned slices; no cast stripping.",
+    "Legacy metadata with both new fields absent migrates as unowned; format checking is not tamper authentication.",
+    "Full Discourse import/replay/boot remains unqualified; full upstream schedule not rerun."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

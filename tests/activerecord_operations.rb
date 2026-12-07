@@ -216,6 +216,31 @@ begin
     connection.execute('DROP SEQUENCE adapter_altered_ids')
     connection.execute('DROP TABLE adapter_altered')
 
+    report[:phase] = 'sequence_ownership'
+    connection.execute('CREATE TABLE adapter_owned (id bigint)')
+    connection.execute('CREATE SEQUENCE adapter_owned_ids START 40')
+    connection.execute('ALTER SEQUENCE adapter_owned_ids OWNED BY public.adapter_owned.id')
+    connection.execute("ALTER TABLE adapter_owned ALTER id SET DEFAULT nextval('adapter_owned_ids')")
+    connection.exec_query('INSERT INTO adapter_owned DEFAULT VALUES', 'owned_write', [], prepare: true)
+    owned = connection.exec_query('SELECT id FROM adapter_owned')
+    expect(owned.cast_values, [40], 'owned sequence generated value')
+    connection.execute('DROP TABLE adapter_owned')
+    begin
+      connection.execute("SELECT nextval('adapter_owned_ids')")
+      raise 'owned sequence survived its table'
+    rescue ActiveRecord::StatementInvalid => error
+      expect(sqlstate(error), '42P01', 'owner drop removes sequence')
+    end
+    connection.execute('CREATE SEQUENCE adapter_owned_ids START 70')
+    connection.execute('CREATE TABLE adapter_owner_again (id bigint)')
+    connection.execute('ALTER SEQUENCE adapter_owned_ids OWNED BY adapter_owner_again.id')
+    connection.execute('ALTER SEQUENCE adapter_owned_ids OWNED BY NONE')
+    connection.execute('DROP TABLE adapter_owner_again')
+    detached = connection.exec_query("SELECT nextval('adapter_owned_ids')")
+    expect(detached.cast_values, [70], 'detached sequence survives its former owner')
+    report[:outcomes][:sequence_ownership] = [owned.cast_values, detached.cast_values]
+    connection.execute('DROP SEQUENCE adapter_owned_ids')
+
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

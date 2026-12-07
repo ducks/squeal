@@ -365,11 +365,12 @@ impl PreparedInsert {
         context: EvaluationContext,
         allocate: &mut effects::Allocator<'_>,
     ) -> Result<Output> {
-        let mut bytes: usize = catalog
-            .sequences
-            .iter()
-            .map(|(name, definition)| definition.bytes(name))
-            .sum::<usize>()
+        let mut bytes: usize = catalog.ownership_bytes()
+            + catalog
+                .sequences
+                .iter()
+                .map(|(name, definition)| definition.bytes(name))
+                .sum::<usize>()
             + catalog
                 .tables
                 .values()
@@ -434,6 +435,7 @@ pub(crate) struct PreparedUtility {
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
     if let Statement::Create(name, _)
     | Statement::AlterDefault(name, _, _)
+    | Statement::AlterSequenceOwner(name, _)
     | Statement::Drop(name)
     | Statement::CreateSequence(name, _)
     | Statement::DropSequence(name) = &statement
@@ -455,6 +457,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     match statement {
         Statement::Create(..)
         | Statement::AlterDefault(..)
+        | Statement::AlterSequenceOwner(..)
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
