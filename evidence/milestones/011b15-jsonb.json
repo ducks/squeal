@@ -1,0 +1,61 @@
+{
+  "scope": "bounded JSONB with exact decimals, canonical objects, ordering, SQL casts, wire codecs, COPY, recovery and actual ActiveRecord",
+  "postgresql": "18.7",
+  "squeal_qualified": true,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1435,
+  "new_jsonb_sql_statements": 44,
+  "jsonb_exact_protocol_conversations": 439,
+  "randomized_stored_documents": 64,
+  "malformed_input_sqlstate_cases": 28,
+  "jsonb_persistent_scripts": 3,
+  "full_run_jsonb_scripts": 2,
+  "additional_focused_qualification": "Final focused run adds JSON/JSONB assignment script; engine unchanged after full run except equivalent Clippy predicate rewrite and tests.",
+  "rust_tests": 134,
+  "python_tests": 15,
+  "storage_tests": 40,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "actual_activerecord_qualified": true,
+  "implemented_catalog_types": 24,
+  "specs_validated": 59,
+  "artifacts": "evidence/runs/20261206-jsonb",
+  "artifact_sha256": {
+    "checks.log": "9f3aaf5ca964742c587c7427dc2cbc8f5b16d16e0027eb8e5ceefcdbd0e391a3",
+    "focused.log": "1b02a05312b62f2366991d635eb2a437251e90b98fd1aa3849cefc001b44a9c7",
+    "sql.log": "3043d928f55638f418033996503fecf03c002f50718b3a0c3af4b3c29246779f",
+    "regressions-and-missing-ruby.log": "2917e6474dc4f64571259886ecd596ebe5391eeb4ac786117123ef95b03509d9",
+    "adapter.log": "d2b1942329d0fa5d032ee6722f1ae1c63d8c385f2fea1bab7a8680798c0cc05e",
+    "reference-input.json": "f9255689d2172c4e26c98915795893d25bb1ef1a6dd868b4fb806881cb2b83c8"
+  },
+  "squeal_sha256": "9415a2274475484dac78eca8d3d5e4564ec81736aa17c9ae881b62039149b9cd",
+  "commands": [
+    "nix-shell --run 'make lint test'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py --jsonb-only'",
+    "nix-shell --run 'python3 tests/sql_differential.py'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions test-activerecord'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_corrections": [
+    "Clippy findings corrected before successful final lint/unit checks; final added regression test import and error assertion corrected before pass.",
+    "Integration command passed storage/wire/transactions but adapter invocation lacked Ruby; actual adapter rerun passed through installed Discourse environment."
+  ],
+  "limits": {
+    "user_input_bytes": 1048576,
+    "stored_input_bytes": 33554432,
+    "container_depth": 128,
+    "memory_output_budget_bytes": 33554432,
+    "numeric_digits_before_decimal": 131072,
+    "numeric_scale": 16383
+  },
+  "limitations": [
+    "Extraction, containment, SQL/JSON functions, JSONB arrays and scalar numeric/boolean casts remain unsupported.",
+    "Invalid input compared for SQLSTATE separately, not full diagnostics; PostgreSQL JSON error CONTEXT remains unimplemented.",
+    "String comparison qualified for C collation only.",
+    "Full Discourse import, replay and boot remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full upstream schedule not rerun"
+}

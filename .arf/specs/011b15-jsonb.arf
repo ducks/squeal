@@ -1,0 +1,16 @@
+what = "Implement bounded JSONB values with exact numbers and PostgreSQL ordering"
+why = "The retained Discourse schema has 63 JSONB columns; text placeholders lose normalization, equality and ordering semantics."
+how = "Implement typed normalized JSONB with bounded exact decimals, integrate SQL and wire codecs, and compare with PostgreSQL 18.7 including durable recovery."
+backup = "Reject unsupported operators and casts explicitly; keep full Discourse import unqualified."
+
+[context]
+id = "011b15-jsonb"
+status = "complete"
+evidence = ["docs/JSONB.md", "tests/jsonb_cases.py", "tests/storage.py", "evidence/milestones/011b15-jsonb.json"]
+branch = "feat/jsonb"
+depends_on = ["011b14-array-import"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/jsonb.c", "src/backend/utils/adt/jsonb_util.c", "src/backend/utils/adt/numeric.c", "src/include/catalog/pg_type.dat"]
+acceptance = ["Normalization and comparison retain exact numeric values, duplicate-key behavior and container ordering.", "Text/binary wire, COPY, typed storage and recovery retain canonical values.", "Resource limits and unsupported operations fail explicitly."]
+validation = ["Compare SQL and wire cases against the pinned PostgreSQL reference; test malformed input, durable recovery, resource bounds and actual ActiveRecord decoding."]

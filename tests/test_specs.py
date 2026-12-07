@@ -32,7 +32,7 @@ class SpecsTest(unittest.TestCase):
         self.first.write_text(self.first.read_text().replace(old, new))
 
     def test_valid_specs(self):
-        self.assertEqual(validator.validate(self.root), 58)
+        self.assertEqual(validator.validate(self.root), 59)
 
     def test_missing_dependency(self):
         self.replace("depends_on = []", 'depends_on = ["absent"]')

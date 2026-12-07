@@ -47,6 +47,8 @@ comparisons, text/binary codecs, COPY and recovery.
 wire formats, COPY and recovery, with explicit guards for absent JSON operators.
 [Typed arrays](docs/ARRAYS.md) preserve dimensions, bounds and NULL elements for
 int4, int8, text, varchar and inet arrays, including protocol and adapter support.
+[JSONB](docs/JSONB.md) adds canonical objects, exact decimal numbers, typed
+comparison, binary codecs and durable recovery with real ActiveRecord binds.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

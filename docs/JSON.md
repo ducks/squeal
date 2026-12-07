@@ -20,7 +20,8 @@ ActiveRecord adapter handles decoded documents and prepared JSON binds.
 PostgreSQL json has no equality or ordering operators. Comparisons, IN, NULLIF,
 DISTINCT, ORDER BY and GREATEST/LEAST reject JSON instead of treating it as
 lexically comparable text. Extraction operators, SQL/JSON functions, aggregates,
-JSONB, arrays of JSON and JSONB conversions remain separate work.
+and arrays of JSON remain separate work. [JSONB](JSONB.md) and JSON/JSONB
+conversions are implemented by slice 011b15.
 
 ## Bounds and diagnostics
 

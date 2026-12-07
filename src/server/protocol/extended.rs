@@ -104,6 +104,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         701 => Ok(Type::Float8),
         17 => Ok(Type::Bytea),
         114 => Ok(Type::Json),
+        3802 => Ok(Type::Jsonb),
         1082 => Ok(Type::Date),
         869 => Ok(Type::Inet),
         26 => Ok(Type::Oid),
@@ -142,6 +143,18 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         }
         (Type::Inet, _) => Ok(Value::Inet(sql::inet::decode(bytes)?)),
         (Type::Json, _) => sql::decode_text_value(text(bytes)?, ty),
+        (Type::Jsonb, _) => {
+            let Some((&version, payload)) = bytes.split_first() else {
+                return Err(SqlError::new("08P01", "insufficient data left in message"));
+            };
+            if version != 1 {
+                return Err(SqlError::new(
+                    "XX000",
+                    format!("unsupported jsonb version number {version}"),
+                ));
+            }
+            sql::decode_text_value(text(payload)?, ty)
+        }
         (Type::Date, 4) => {
             let value = i32::from_be_bytes(bytes.try_into().expect("checked width"));
             if !sql::date::valid(value) {
@@ -231,6 +244,11 @@ pub(super) fn encode(
         (Value::Inet(value), Type::Inet) => Some(value.binary()),
         (Value::Array(value), Type::Array(_) | Type::AnyArray) => Some(sql::array::encode(value)?),
         (Value::Json(value), Type::Json) => Some(value.as_bytes().to_vec()),
+        (Value::Jsonb(value), Type::Jsonb) => {
+            let mut bytes = vec![1];
+            bytes.extend_from_slice(sql::jsonb::output(value).as_bytes());
+            Some(bytes)
+        }
         (Value::Date(value), Type::Date) => Some(value.to_be_bytes().to_vec()),
         (Value::Timestamp(value), Type::Timestamp(_)) => {
             if !sql::timestamp::valid(*value) {
@@ -249,6 +267,45 @@ pub(super) fn encode(
         }
         _ => return Err(SqlError::new("XX000", "result type does not match value")),
     })
+}
+
+#[cfg(test)]
+mod jsonb_tests {
+    use super::*;
+
+    #[test]
+    fn jsonb_binary_carries_version_and_canonical_utf8() {
+        assert_eq!(type_oid(3802).unwrap(), Type::Jsonb);
+        let value = decode(b"\x01{\"bb\":1,\"a\":2}", Type::Jsonb, 1).unwrap();
+        let context = sql::EvaluationContext::default();
+        assert_eq!(
+            encode(&value, Type::Jsonb, 1, context).unwrap(),
+            Some(b"\x01{\"a\": 2, \"bb\": 1}".to_vec())
+        );
+        assert_eq!(
+            encode(&value, Type::Jsonb, 0, context).unwrap(),
+            Some(b"{\"a\": 2, \"bb\": 1}".to_vec())
+        );
+        assert_eq!(encode(&Value::Null, Type::Jsonb, 1, context).unwrap(), None);
+    }
+
+    #[test]
+    fn jsonb_binary_rejects_bad_version_truncation_and_encoding() {
+        assert_eq!(decode(b"", Type::Jsonb, 1).unwrap_err().code, "08P01");
+        for version in [0, 2, 255] {
+            assert_eq!(
+                decode(&[version, b'{', b'}'], Type::Jsonb, 1)
+                    .unwrap_err()
+                    .code,
+                "XX000"
+            );
+        }
+        assert_eq!(
+            decode(b"\x01\xff", Type::Jsonb, 1).unwrap_err().code,
+            "22021"
+        );
+        assert_eq!(decode(b"\x01", Type::Jsonb, 1).unwrap_err().code, "22P02");
+    }
 }
 
 struct StoredStatement {
