@@ -1,0 +1,16 @@
+what = "Give actual tables and sequences durable relation OIDs"
+why = "Faithful regclass resolution and application catalog introspection require stable relation identities, not text aliases or internal sequence allocator IDs."
+how = "Maintain a validated per-database u32 OID registry with durable reservations, legacy migration, real name/kind lookup, drop cleanup and bounded snapshot projection."
+backup = "Fail closed on partial/corrupt metadata and exhausted OID space; keep regclass and dynamic SQL catalogs unsupported until their own semantics are implemented."
+
+[context]
+id = "011b23-relation-identities"
+status = "complete"
+evidence = ["docs/RELATION-IDENTITIES.md", "docs/RELATION-IDENTITY-AUDIT.md", "src/server/sql/transaction/relation_identity_tests.rs", "tests/storage.py", "evidence/milestones/011b23-relation-identities.json"]
+branch = "feat/relation-identities"
+depends_on = ["011b22-sequence-ownership"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/catalog.c", "src/backend/access/transam/varsup.c", "src/include/access/transam.h", "src/include/catalog/pg_type.h", "src/include/catalog/pg_range.h", "src/backend/utils/adt/regproc.c"]
+acceptance = ["Every real user table and sequence has a unique nonzero u32 relation OID independent of internal sequence IDs.", "Successful allocation reservations survive transaction abort and restart; dropping or recreating a relation never aliases an old OID.", "Metadata migration, exhaustion, corrupt or dangling identities and bounded snapshots are qualified without inventing SQL catalog rows."]
+validation = ["Run internal catalog and transaction checks plus real-server WAL/checkpoint/crash tests, existing differential SQL and wire/adapter regression suites. Record OID lifecycle properties rather than requiring reference servers to assign equal OIDs."]

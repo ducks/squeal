@@ -1,0 +1,348 @@
+use super::*;
+
+pub(super) const FIRST_USER_OID: u64 = 16_384;
+const EXHAUSTED: u64 = u32::MAX as u64 + 1;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in super::super) enum RelationKind {
+    Table,
+    Sequence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in super::super) struct RelationIdentity {
+    pub oid: u32,
+    pub kind: RelationKind,
+}
+
+pub(super) fn entry_bytes(name: &str) -> usize {
+    std::mem::size_of::<(String, u32)>() + name.len() + 128
+}
+
+impl Catalog {
+    pub(super) fn relation_oid_bytes(&self) -> usize {
+        self.relation_oids
+            .keys()
+            .map(|name| entry_bytes(name))
+            .sum()
+    }
+
+    pub(in super::super) fn relation_identity(
+        &self,
+        name: &RelationName,
+    ) -> Result<RelationIdentity> {
+        if name.catalog_visible() {
+            let oid = match name.name.as_str() {
+                "pg_type" => Some(1247),
+                "pg_range" => Some(3541),
+                _ => None,
+            };
+            if let Some(oid) = oid {
+                return Ok(RelationIdentity {
+                    oid,
+                    kind: RelationKind::Table,
+                });
+            }
+        }
+        if name.public_visible() {
+            let kind = if self.tables.contains_key(&name.name) {
+                Some(RelationKind::Table)
+            } else if self.sequences.contains_key(&name.name) {
+                Some(RelationKind::Sequence)
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                let oid =
+                    self.relation_oids.get(&name.name).copied().ok_or_else(|| {
+                        limit("stored relation identity missing; migration required")
+                    })?;
+                return Ok(RelationIdentity { oid, kind });
+            }
+        }
+        Err(SqlError::new(
+            "42P01",
+            format!("relation \"{name}\" does not exist"),
+        ))
+    }
+
+    pub(super) fn validate_relation_state(&self) -> Result<()> {
+        let invalid = || limit("invalid stored relation identity state");
+        if self.relation_format.is_none() {
+            return if self.next_relation_oid.is_none() && self.relation_oids.is_empty() {
+                Ok(())
+            } else {
+                Err(invalid())
+            };
+        }
+        let next = self.next_relation_oid.ok_or_else(invalid)?;
+        if self.relation_format != Some(1)
+            || !(FIRST_USER_OID..=EXHAUSTED).contains(&next)
+            || self.relation_oids.len() != self.tables.len() + self.sequences.len()
+        {
+            return Err(invalid());
+        }
+        let mut seen = BTreeSet::new();
+        for (name, expected_kind) in self
+            .tables
+            .keys()
+            .map(|name| (name, RelationKind::Table))
+            .chain(
+                self.sequences
+                    .keys()
+                    .map(|name| (name, RelationKind::Sequence)),
+            )
+        {
+            let identity = self
+                .relation_identity(&RelationName::new(Some("public".into()), name.clone()))
+                .map_err(|_| invalid())?;
+            if identity.kind != expected_kind
+                || u64::from(identity.oid) < FIRST_USER_OID
+                || u64::from(identity.oid) >= next
+                || !seen.insert(identity.oid)
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    pub(in super::super) fn migrate_relations(&mut self) -> Result<bool> {
+        self.validate()?;
+        if self.relation_format.is_some() {
+            return Ok(false);
+        }
+        let mut names: Vec<_> = self
+            .tables
+            .keys()
+            .chain(self.sequences.keys())
+            .cloned()
+            .collect();
+        names.sort();
+        let additional: usize = names.iter().map(|name| entry_bytes(name)).sum();
+        let bytes = self.ownership_bytes()
+            + self
+                .sequences
+                .iter()
+                .map(|(name, definition)| definition.bytes(name))
+                .sum::<usize>()
+            + self
+                .tables
+                .values()
+                .map(|table| {
+                    table
+                        .defaults
+                        .values()
+                        .map(defaults::StoredDefault::bytes)
+                        .sum::<usize>()
+                        + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                })
+                .sum::<usize>();
+        if bytes
+            .checked_add(additional)
+            .is_none_or(|bytes| bytes > MAX_BYTES)
+        {
+            return Err(limit(
+                "stored catalog exceeds memory budget after relation identity migration",
+            ));
+        }
+        self.relation_format = Some(1);
+        self.next_relation_oid = Some(FIRST_USER_OID);
+        for name in names {
+            let oid = self.reserve_relation_oid()?;
+            self.relation_oids.insert(name, oid);
+        }
+        self.validate()?;
+        Ok(true)
+    }
+
+    pub(super) fn check_relation_oid_capacity(&self) -> Result<()> {
+        match (self.relation_format, self.next_relation_oid) {
+            (Some(1), Some(next)) if (FIRST_USER_OID..EXHAUSTED).contains(&next) => Ok(()),
+            (Some(1), Some(EXHAUSTED)) => Err(limit("relation OID space exhausted")),
+            _ => Err(limit("relation catalog requires migration")),
+        }
+    }
+
+    pub(in super::super) fn reserve_relation_oid(&mut self) -> Result<u32> {
+        self.check_relation_oid_capacity()?;
+        let oid = self.next_relation_oid.expect("validated allocator");
+        self.next_relation_oid = Some(oid + 1);
+        Ok(oid as u32)
+    }
+
+    pub(in super::super) fn remap_relation_oid(&mut self, name: &str, oid: u32) -> Result<()> {
+        if !self.relation_oids.contains_key(name)
+            || u64::from(oid) < FIRST_USER_OID
+            || self
+                .relation_oids
+                .iter()
+                .any(|(other, value)| other != name && *value == oid)
+        {
+            return Err(limit("invalid relation identity remap"));
+        }
+        self.relation_oids.insert(name.into(), oid);
+        self.next_relation_oid = Some(
+            self.next_relation_oid
+                .unwrap_or(FIRST_USER_OID)
+                .max(u64::from(oid) + 1),
+        );
+        Ok(())
+    }
+
+    pub(in super::super) fn merge_relation_allocator(&mut self, committed: &Catalog) {
+        self.next_relation_oid = Some(
+            self.next_relation_oid
+                .unwrap_or(FIRST_USER_OID)
+                .max(committed.next_relation_oid.unwrap_or(FIRST_USER_OID)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{parser, run};
+
+    #[test]
+    fn actual_relations_have_distinct_stable_kind_aware_oids() {
+        let mut catalog = Catalog::default();
+        for sql in ["CREATE TABLE entries (id int)", "CREATE SEQUENCE ids"] {
+            run(sql, &mut catalog).unwrap();
+        }
+        let table = catalog
+            .relation_identity(&RelationName::new(None, "entries".into()))
+            .unwrap();
+        let sequence = catalog
+            .relation_identity(&RelationName::new(Some("public".into()), "ids".into()))
+            .unwrap();
+        assert_eq!(table.kind, RelationKind::Table);
+        assert_eq!(sequence.kind, RelationKind::Sequence);
+        assert_ne!(table.oid, sequence.oid);
+        assert_ne!(u64::from(sequence.oid), catalog.sequence_ids["ids"]);
+        for (name, oid) in [("pg_type", 1247), ("pg_range", 3541)] {
+            assert_eq!(
+                catalog
+                    .relation_identity(&RelationName::new(Some("pg_catalog".into()), name.into()))
+                    .unwrap()
+                    .oid,
+                oid
+            );
+            assert!(
+                catalog
+                    .relation_identity(&RelationName::new(Some("public".into()), name.into()))
+                    .is_err()
+            );
+        }
+        assert!(
+            catalog
+                .relation_identity(&RelationName::new(None, "pg_class".into()))
+                .is_err()
+        );
+        run("DROP TABLE entries", &mut catalog).unwrap();
+        run("CREATE TABLE entries (id int)", &mut catalog).unwrap();
+        assert_ne!(catalog.relation_oids["entries"], table.oid);
+        catalog.validate().unwrap();
+    }
+
+    #[test]
+    fn allocator_exhausts_without_wrap_or_partial_relation() {
+        let mut catalog = Catalog {
+            next_relation_oid: Some(u64::from(u32::MAX)),
+            ..Catalog::default()
+        };
+        run("CREATE TABLE final_oid (id int)", &mut catalog).unwrap();
+        assert_eq!(catalog.relation_oids["final_oid"], u32::MAX);
+        assert_eq!(catalog.next_relation_oid, Some(EXHAUSTED));
+        let before = serde_json::to_value(&catalog).unwrap();
+        for sql in [
+            "CREATE TABLE exhausted (id int)",
+            "CREATE SEQUENCE exhausted",
+        ] {
+            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "54000");
+            assert_eq!(serde_json::to_value(&catalog).unwrap(), before);
+        }
+        catalog.validate().unwrap();
+    }
+
+    #[test]
+    fn registry_corruption_is_rejected_and_legacy_migrates_once() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE entries (id int)", &mut catalog).unwrap();
+        run("CREATE SEQUENCE ids", &mut catalog).unwrap();
+        let original = serde_json::to_value(&catalog).unwrap();
+        for field in ["relation_format", "next_relation_oid", "relation_oids"] {
+            let mut damaged = original.clone();
+            damaged.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<Catalog>(damaged).is_err());
+        }
+        for (field, value) in [
+            ("relation_format", serde_json::json!(2)),
+            ("next_relation_oid", serde_json::json!(16384)),
+            ("next_relation_oid", serde_json::json!(4294967297_u64)),
+            (
+                "relation_oids",
+                serde_json::json!({"entries":16384,"ids":16384}),
+            ),
+            (
+                "relation_oids",
+                serde_json::json!({"entries":1247,"ids":16385}),
+            ),
+            (
+                "relation_oids",
+                serde_json::json!({"wrong":16384,"ids":16385}),
+            ),
+            ("relation_oids", serde_json::json!({"entries":16384})),
+        ] {
+            let mut damaged = original.clone();
+            damaged[field] = value;
+            assert!(
+                serde_json::from_value::<Catalog>(damaged)
+                    .unwrap()
+                    .validate()
+                    .is_err(),
+                "{field}"
+            );
+        }
+        let mut legacy = original;
+        for field in ["relation_format", "next_relation_oid", "relation_oids"] {
+            legacy.as_object_mut().unwrap().remove(field);
+        }
+        let mut legacy: Catalog = serde_json::from_value(legacy).unwrap();
+        legacy.validate().unwrap();
+        assert!(legacy.migrate_relations().unwrap());
+        assert!(!legacy.migrate_relations().unwrap());
+        legacy.validate().unwrap();
+    }
+
+    #[test]
+    fn snapshots_project_identity_registry_and_charge_before_cloning() {
+        let mut catalog = Catalog::default();
+        for sql in [
+            "CREATE SEQUENCE ids",
+            "CREATE TABLE entries (id int DEFAULT nextval('ids'))",
+            "CREATE TABLE unrelated (id int)",
+        ] {
+            run(sql, &mut catalog).unwrap();
+        }
+        let Statement::Select(select) = parser::parse("SELECT * FROM entries").unwrap() else {
+            panic!()
+        };
+        let snapshot = catalog.snapshot_for_select(&select, MAX_BYTES).unwrap();
+        snapshot.catalog().validate().unwrap();
+        assert_eq!(snapshot.catalog().relation_oids.len(), 2);
+        assert_eq!(
+            snapshot.catalog().relation_oids["entries"],
+            catalog.relation_oids["entries"]
+        );
+        assert_eq!(
+            snapshot.catalog().relation_oids["ids"],
+            catalog.relation_oids["ids"]
+        );
+        assert!(
+            catalog
+                .snapshot_for_select(&select, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
+    }
+}

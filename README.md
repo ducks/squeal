@@ -27,6 +27,8 @@ PostgreSQL or ready for production data.
 - The unchanged Ruby `pg` driver and ActiveRecord PostgreSQL adapter: typed reads,
   prepared writes, transactions and recovery from errors. See
   [adapter qualification](docs/ADAPTER-OPERATIONS.md).
+- [Durable relation identities](docs/RELATION-IDENTITIES.md) for real tables and
+  sequences, including rollback-safe reservations, migration and exhaustion checks.
 - [Sequence ownership](docs/SEQUENCE-OWNERSHIP.md), including transactional owner
   deletion, detach/retarget, surviving dependencies and recovery.
 - [Post-creation defaults](docs/ALTER-DEFAULTS.md) through ALTER TABLE, including
@@ -50,14 +52,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 1,583 statements matched PostgreSQL |
-| Rust / Python unit tests | 161 / 15 passed |
-| Storage and crash-recovery tests | 61 passed |
+| Rust / Python unit tests | 169 / 15 passed |
+| Storage and crash-recovery tests | 64 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest milestone evidence](evidence/milestones/011b22-sequence-ownership.json),
+[latest milestone evidence](evidence/milestones/011b23-relation-identities.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 ## Try it locally
