@@ -112,6 +112,6 @@ implementation merges do not automatically produce releases.
 
 ## License
 
-Squeal's project license has not yet been selected. Vendored Ryu code retains its
+Squeal is licensed under [Apache-2.0](LICENSE). Vendored Ryu code retains its
 [Boost license and copyright notices](src/server/sql/float8/LICENSE-BOOST).
 Downloaded PostgreSQL sources retain their upstream license.
