@@ -83,7 +83,7 @@ fn whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t'..=b'\r')
 }
 
-fn identifiers(value: &str) -> Result<Vec<String>> {
+pub(super) fn identifiers(value: &str) -> Result<Vec<String>> {
     let invalid = || SqlError::new("42602", "invalid name syntax");
     let bytes = value.as_bytes();
     let mut pos = 0;

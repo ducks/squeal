@@ -246,13 +246,25 @@ impl Session {
         };
         tx.executed = true;
         Ok(Output {
+            relations: Default::default(),
             columns: call.columns(),
             rows: vec![vec![value]],
             tag: "SELECT 1".into(),
         })
     }
 
-    pub fn evaluation_context(&self) -> super::types::EvaluationContext {
+    pub async fn relation_names(&mut self) -> Result<super::regclass::RelationNames, SqlError> {
+        match &self.ownership {
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                tx.committed.available()?;
+                Ok(tx.working.relation_names())
+            }
+            Ownership::FailedExplicit => Err(Self::aborted()),
+            Ownership::Idle => Ok(self.lock().await?.catalog.relation_names()),
+        }
+    }
+
+    pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         self.settings.evaluation_context()
     }
     pub async fn bind_snapshot(
@@ -347,14 +359,19 @@ impl Session {
                 super::prepared::Plan::Select { .. } => {
                     self.start_extended_command().await?;
                     match &mut self.ownership {
-                        Ownership::Implicit(tx) | Ownership::Explicit(tx) => statement
-                            .execute_select(
-                                snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
-                                values,
-                                self.settings.evaluation_context(),
-                            )
-                            .inspect(|_| tx.executed = true)
-                            .map(|output| (output, None)),
+                        Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                            let relations = tx.working.relation_names();
+                            statement
+                                .execute_select(
+                                    snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
+                                    values,
+                                    self.settings
+                                        .evaluation_context()
+                                        .with_relations(&relations),
+                                )
+                                .inspect(|_| tx.executed = true)
+                                .map(|output| (output, None))
+                        }
                         _ => Err(SqlError::new(
                             "XX000",
                             "extended SELECT has no catalog ownership",

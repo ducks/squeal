@@ -9,20 +9,36 @@ pub struct SqlError {
 pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
-pub struct EvaluationContext {
+pub struct EvaluationContext<'a> {
+    pub relations: Option<&'a super::regclass::RelationNames>,
     pub bytea_escape: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
 }
-impl Default for EvaluationContext {
+impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            relations: None,
             bytea_escape: false,
             postgres_date_style: false,
             extra_float_digits: 1,
         }
     }
 }
+impl EvaluationContext<'_> {
+    pub fn with_relations(
+        self,
+        relations: &super::regclass::RelationNames,
+    ) -> EvaluationContext<'_> {
+        EvaluationContext {
+            relations: Some(relations),
+            bytea_escape: self.bytea_escape,
+            postgres_date_style: self.postgres_date_style,
+            extra_float_digits: self.extra_float_digits,
+        }
+    }
+}
+
 impl SqlError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
@@ -63,6 +79,7 @@ pub enum Type {
     Float8,
     Oid,
     Regproc,
+    Regclass,
     Text,
     Varchar(Option<u32>),
     Timestamp(Option<u8>),
@@ -98,7 +115,7 @@ impl Type {
             "char" => Err(SqlError::new("0A000", "SQL CHAR is not supported")),
             "oid" => Ok(Self::Oid),
             "regproc" => Ok(Self::Regproc),
-            "regclass" => Err(SqlError::new("0A000", "regclass is not supported")),
+            "regclass" => Ok(Self::Regclass),
             "cstring" => Ok(Self::Cstring),
             _ => Err(SqlError::new(
                 "42704",
@@ -122,6 +139,7 @@ impl Type {
             Self::Float8 => "float8",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
+            Self::Regclass => "regclass",
             Self::Name => "name",
             Self::Char => "char",
             Self::Cstring => "cstring",
@@ -146,6 +164,7 @@ impl Type {
             Self::Float8 => "double precision",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
+            Self::Regclass => "regclass",
             Self::Text => "text",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
@@ -171,6 +190,7 @@ impl Type {
             Self::Float8 => 701,
             Self::Oid => 26,
             Self::Regproc => 24,
+            Self::Regclass => 2205,
             Self::Name => 19,
             Self::Char => 18,
             Self::Cstring => 2275,
@@ -183,7 +203,7 @@ impl Type {
         match self {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
-            Self::Int4 | Self::Oid | Self::Regproc | Self::Date => 4,
+            Self::Int4 | Self::Oid | Self::Regproc | Self::Regclass | Self::Date => 4,
             Self::Int8 | Self::Float8 | Self::Timestamp(_) => 8,
             Self::Name => 64,
             Self::Cstring => -2,
@@ -223,6 +243,7 @@ pub enum Value {
     Text(String),
     Byte(u8),
     Procedure(u32),
+    Relation(u32),
     Timestamp(i64),
     Float8(super::float8::Float8),
     Bytes(Vec<u8>),
@@ -250,6 +271,7 @@ impl Value {
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output(*v)),
+            Self::Relation(v) => Some(super::regclass::output(*v, context.relations)),
             Self::Timestamp(v) => Some(super::timestamp::output(*v, context.postgres_date_style)),
         }
     }
@@ -315,6 +337,9 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if source == Type::Regclass || target == Type::Regclass {
+        return super::regclass::cast(value, source, target, explicit, context);
+    }
     if matches!(source, Type::Array(_) | Type::AnyArray)
         || matches!(target, Type::Array(_) | Type::AnyArray)
     {
@@ -423,6 +448,7 @@ pub fn cast_context(
                 Value::Float8(value) => super::float8::render(value, context.extra_float_digits),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
+                Value::Relation(value) => super::regclass::output(value, context.relations),
                 Value::Timestamp(value) => {
                     super::timestamp::output(value, context.postgres_date_style)
                 }

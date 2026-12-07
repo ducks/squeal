@@ -34,6 +34,8 @@ mod prepare_tests;
 mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
+pub mod regclass;
+mod regclass_keywords;
 mod regproc;
 mod relation;
 mod sequence;

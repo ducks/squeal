@@ -29,6 +29,8 @@ PostgreSQL or ready for production data.
   [adapter qualification](docs/ADAPTER-OPERATIONS.md).
 - [Durable relation identities](docs/RELATION-IDENTITIES.md) for real tables and
   sequences, including rollback-safe reservations, migration and exhaustion checks.
+- [Catalog-aware regclass](docs/REGCLASS.md) casts and stored references, with
+  text/binary client values and explicit sequence/default integration.
 - [Sequence ownership](docs/SEQUENCE-OWNERSHIP.md), including transactional owner
   deletion, detach/retarget, surviving dependencies and recovery.
 - [Post-creation defaults](docs/ALTER-DEFAULTS.md) through ALTER TABLE, including
@@ -51,9 +53,9 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | --- | --- |
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
-| SQL differential comparisons | 1,583 statements matched PostgreSQL |
-| Rust / Python unit tests | 169 / 15 passed |
-| Storage and crash-recovery tests | 64 passed |
+| SQL differential comparisons | 1,636 statements matched PostgreSQL |
+| Rust / Python unit tests | 172 / 15 passed |
+| Storage and crash-recovery tests | 66 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test

@@ -131,3 +131,17 @@ with non-reuse across abort/drop/restart, legacy migration and bounded snapshots
 See [relation identities](../docs/RELATION-IDENTITIES.md). Next is catalog-aware
 regclass binding, codecs and sequence integration; a registry alone is not SQL
 introspection or a completed application import.
+
+011b24 adds bounded [regclass](../docs/REGCLASS.md): explicit catalog-aware casts,
+stored identities, text/binary codecs, prepared contexts and the dump's literal
+sequence/default forms. General dependency-bearing regclass defaults and automatic
+replanning remain explicit limits. Next are the remaining schema constraints and
+original dump replay, followed by catalog/query gaps measured from real requests.
+
+The retained plugin-bearing dump identifies a small next slice: 42 named NOT NULL
+declarations across 21 tables. Preserve their names as schema metadata instead of
+stripping CONSTRAINT clauses. Another default gate is CURRENT_TIMESTAMP (14
+defaults across 13 tables), requiring transaction-time semantics. Primary keys,
+foreign keys, CHECK, indexes and plugin extension/function/trigger objects remain
+larger import gates. These measurements do not establish a minimal core fixture
+or qualify the original dump as restored into Squeal.

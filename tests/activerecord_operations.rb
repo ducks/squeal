@@ -241,6 +241,34 @@ begin
     report[:outcomes][:sequence_ownership] = [owned.cast_values, detached.cast_values]
     connection.execute('DROP SEQUENCE adapter_owned_ids')
 
+    report[:phase] = 'regclass'
+    connection.execute('CREATE TABLE adapter_regclass_target (id bigint)')
+    connection.execute('CREATE TABLE adapter_regclass_refs (id int, target regclass)')
+    connection.execute("INSERT INTO adapter_regclass_refs VALUES (1,'public.adapter_regclass_target'::regclass)")
+    resolved = connection.exec_query('SELECT target::text FROM adapter_regclass_refs')
+    expect(resolved.cast_values, ['adapter_regclass_target'], 'stored regclass name resolution')
+    original_oid = connection.exec_query('SELECT target::oid FROM adapter_regclass_refs').rows.first.first.to_s
+    name_bind = ActiveRecord::Relation::QueryAttribute.new('name', 'public.adapter_regclass_target', ActiveRecord::Type::String.new)
+    2.times do
+      named = connection.exec_query('SELECT $1::text::regclass::text', 'regclass_name', [name_bind], prepare: true)
+      expect(named.cast_values, ['adapter_regclass_target'], 'prepared runtime relation lookup')
+    end
+    connection.execute('DROP TABLE adapter_regclass_target')
+    missing = connection.exec_query('SELECT target::text FROM adapter_regclass_refs')
+    expect(missing.cast_values, [original_oid], 'dropped target retains numeric identity')
+    connection.execute('CREATE TABLE adapter_regclass_target (id bigint)')
+    stale = connection.exec_query('SELECT target::text FROM adapter_regclass_refs')
+    expect(stale.cast_values, [original_oid], 'recreated name does not retarget stored regclass')
+    connection.execute('CREATE SEQUENCE adapter_regclass_ids START 80')
+    connection.execute("ALTER TABLE adapter_regclass_target ALTER id SET DEFAULT nextval('public.adapter_regclass_ids'::regclass)")
+    connection.exec_query('INSERT INTO adapter_regclass_target DEFAULT VALUES', 'regclass_default', [], prepare: true)
+    generated = connection.exec_query('SELECT id FROM adapter_regclass_target')
+    expect(generated.cast_values, [80], 'explicit regclass sequence default')
+    report[:outcomes][:regclass] = { resolved: resolved.cast_values, stale_identity_preserved: stale.cast_values == [original_oid], generated: generated.cast_values }
+    connection.execute('DROP TABLE adapter_regclass_refs')
+    connection.execute('DROP TABLE adapter_regclass_target')
+    connection.execute('DROP SEQUENCE adapter_regclass_ids')
+
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

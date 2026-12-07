@@ -1,0 +1,16 @@
+what = "Resolve and carry real regclass relation references through SQL and clients"
+why = "Discourse dump defaults use explicit regclass casts and schema discovery needs relation references with real identity semantics."
+how = "Add OID-backed regclass values, explicit catalog-aware binding/execution contexts and output snapshots, codecs, storage validation and sequence/default integration."
+backup = "Reject unimplemented dependency-bearing defaults or dynamic expression forms explicitly instead of treating regclass as text or retargeting stale OIDs."
+
+[context]
+id = "011b24-regclass-type"
+status = "complete"
+evidence = ["docs/REGCLASS.md", "tests/regclass_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b24-regclass-type.json"]
+branch = "feat/regclass-type"
+depends_on = ["011b23-relation-identities"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regproc.c", "src/backend/utils/adt/oid.c", "src/backend/commands/sequence.c", "src/backend/catalog/dependency.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Regclass values contain real u32 relation identities; names, NULL, zero, numeric/dangling references and drop/recreate preserve identity semantics.", "Name input and output use explicit catalog context at the correct phase; no global resolver or persisted cached display names.", "The dump's literal regclass sequence references/defaults operate through existing sequence identities and dependencies.", "Supported text/binary clients, storage/restart and reference behaviors are tested; unsupported forms fail explicitly and cannot receive compatibility credit."]
+validation = ["Compare actual PostgreSQL SQL/protocol behavior using equal named results and per-server resolved user OIDs; run storage, client, wire, transaction, unit and lint checks and record exact boundaries."]

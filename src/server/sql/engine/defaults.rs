@@ -160,6 +160,10 @@ fn normalize(expr: &Expr, depth: usize) -> Result<Bound> {
             Err(SqlError::new("42601", "DEFAULT is not allowed in this context").at(expr.position))
         }
         ExprKind::Literal(..) => bind::bind(expr, &[]),
+        ExprKind::Cast(_, Type::Regclass, ..) => Err(SqlError::new(
+            "0A000",
+            "regclass-valued defaults require relation dependency support",
+        )),
         ExprKind::Cast(inner, target, ..) => cast(normalize(inner, depth + 1)?, *target, true),
         ExprKind::UnaryPlus(inner) => unary(normalize(inner, depth + 1)?, false, expr.position),
         ExprKind::UnaryMinus(inner) => unary(normalize(inner, depth + 1)?, true, expr.position),
@@ -213,6 +217,12 @@ impl StoredDefault {
         column: &Column,
         catalog: &Catalog,
     ) -> Result<Self> {
+        if column.ty == Type::Regclass {
+            return Err(SqlError::new(
+                "0A000",
+                "regclass-valued defaults require relation dependency support",
+            ));
+        }
         if let ExprKind::Call(name, _) = &expr.kind {
             if super::super::sequence::call::function(name)
                 == Some(super::super::sequence::call::Operation::Next)
@@ -310,7 +320,18 @@ impl StoredDefault {
 
     pub(super) fn bound(&self, target: Type) -> Result<Bound> {
         let invalid = || limit("invalid stored column default");
-        if !supported_type(self.ty)
+        if self.ty == Type::Regclass
+            || target == Type::Regclass
+            || self.steps.iter().any(|step| {
+                matches!(
+                    step,
+                    Step::Cast {
+                        target: Type::Regclass,
+                        ..
+                    }
+                )
+            })
+            || !supported_type(self.ty)
             || !stored_value_valid(&self.value, self.ty)
             || self.steps.len() > MAX_STEPS
         {

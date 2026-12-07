@@ -12,6 +12,7 @@ pub(crate) struct PreparedInsert {
     evaluation_order: Vec<usize>,
     rows: Vec<Vec<Bound>>,
     parameter_types: Vec<Type>,
+    regclass_targets: Vec<u32>,
 }
 
 pub(in super::super) fn prepare_insert(
@@ -21,8 +22,12 @@ pub(in super::super) fn prepare_insert(
     catalog: &Catalog,
     parameter_types: &[Type],
 ) -> Result<PreparedInsert> {
+    let targets = super::super::regclass::resolve_rows(&mut inputs, &catalog.relation_names())?;
     parameters::resolve_rows(&mut inputs, parameter_types)?;
-    prepare_bound(name, columns, inputs, catalog, parameter_types, None)
+    prepare_bound(name, columns, inputs, catalog, parameter_types, None).map(|mut plan| {
+        plan.regclass_targets = targets;
+        plan
+    })
 }
 
 pub(in super::super) fn prepare_insert_with_inferred_parameters(
@@ -32,8 +37,12 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters(
     catalog: &Catalog,
     initial_types: &[Type],
 ) -> Result<PreparedInsert> {
+    let targets = super::super::regclass::resolve_rows(&mut inputs, &catalog.relation_names())?;
     let context = inference::attach_rows(&mut inputs, initial_types)?;
-    prepare_bound(name, columns, inputs, catalog, initial_types, Some(context))
+    prepare_bound(name, columns, inputs, catalog, initial_types, Some(context)).map(|mut plan| {
+        plan.regclass_targets = targets;
+        plan
+    })
 }
 
 fn prepare_bound(
@@ -165,6 +174,7 @@ fn prepare_bound(
         initial_types.to_vec()
     };
     Ok(PreparedInsert {
+        regclass_targets: Vec::new(),
         target: name,
         not_null: table.not_null.clone(),
         defaults: table.defaults.clone(),
@@ -221,6 +231,11 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                 )
                 | (Type::Oid, Type::Int4 | Type::Int8)
                 | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid)
+                | (Type::Regclass, Type::Int4 | Type::Int8 | Type::Oid)
+                | (
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid,
+                    Type::Regclass
+                )
                 | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
                 | (
                     Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid,
@@ -248,6 +263,12 @@ impl PreparedInsert {
         &self,
         context: EvaluationContext,
     ) -> Result<()> {
+        if self.schema.iter().any(|(_, ty)| *ty == Type::Regclass) {
+            return Err(SqlError::new(
+                "0A000",
+                "COPY with regclass columns is not supported",
+            ));
+        }
         // PostgreSQL plans omitted-column defaults before entering COPY mode,
         // including constant-folding errors when no data rows will arrive.
         for (index, default) in &self.defaults {
@@ -339,6 +360,10 @@ impl PreparedInsert {
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
+        super::super::regclass::validate_targets(
+            &self.regclass_targets,
+            &catalog.relation_names(),
+        )?;
         require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
         if target.not_null != self.not_null
@@ -365,6 +390,8 @@ impl PreparedInsert {
         context: EvaluationContext,
         allocate: &mut effects::Allocator<'_>,
     ) -> Result<Output> {
+        let relations = catalog.relation_names();
+        let context = context.with_relations(&relations);
         let mut bytes: usize = catalog.ownership_bytes()
             + catalog.relation_oid_bytes()
             + catalog

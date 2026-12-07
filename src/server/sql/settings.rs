@@ -43,8 +43,9 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn evaluation_context(&self) -> super::types::EvaluationContext {
+    pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
+            relations: None,
             bytea_escape: self.bytea_output == "escape",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self

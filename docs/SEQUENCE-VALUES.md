@@ -78,3 +78,7 @@ Results, exact limits and retained hashes are in
 
 Post-creation ownership is now qualified in [slice 011b22](SEQUENCE-OWNERSHIP.md).
 The earlier scope statements above record the original implementation boundary.
+
+Slice [011b24](REGCLASS.md) adds explicit regclass literal arguments and checks
+numeric identities against real sequences. See that document for supported casts,
+namespace bounds and the distinct stored-reference semantics.

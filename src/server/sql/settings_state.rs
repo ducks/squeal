@@ -14,7 +14,7 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
-    pub fn evaluation_context(&self) -> super::types::EvaluationContext {
+    pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         self.current.evaluation_context()
     }
     pub fn new(defaults: Settings) -> Self {
@@ -66,6 +66,7 @@ impl SettingsState {
                 let (name, value) = self.current.get(&name)?;
                 Ok((
                     Output {
+                        relations: Default::default(),
                         columns: vec![Column {
                             qualifier: None,
                             name: name.into(),

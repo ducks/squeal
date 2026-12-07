@@ -22,6 +22,8 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }
     match (left.string_cast_type(), right.string_cast_type()) {
+        (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => Ok(Type::Oid),
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Timestamp(_), Type::Timestamp(_)) => Ok(Type::Timestamp(None)),

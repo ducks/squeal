@@ -433,6 +433,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Bool(_), Type::Bool)
         | (Value::Byte(_), Type::Char)
         | (Value::Procedure(_), Type::Regproc)
+        | (Value::Relation(_), Type::Regclass)
         | (Value::Integer(_), Type::Int8)
         | (Value::Float8(_), Type::Float8)
         | (Value::Bytes(_), Type::Bytea) => true,
@@ -455,6 +456,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
     }
 }
 pub struct Output {
+    pub relations: super::regclass::RelationNames,
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<Value>>,
     pub tag: String,
@@ -462,6 +464,7 @@ pub struct Output {
 impl Output {
     pub(super) fn command(tag: impl Into<String>) -> Self {
         Self {
+            relations: Default::default(),
             columns: vec![],
             rows: vec![],
             tag: tag.into(),
@@ -927,10 +930,12 @@ fn source_rows(
                 text_argument(&args[0], parameters, context)?,
                 text_argument(&args[1], parameters, context)?,
             ) {
-                (Some(input), Some(datatype)) => cast(
+                (Some(input), Some(datatype)) => cast_context(
                     Value::Text(input),
                     Type::Unknown,
                     super::parser::parse_type_name(&datatype)?,
+                    false,
+                    context,
                 )
                 .err(),
                 _ => None,
@@ -960,6 +965,7 @@ fn source_rows(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
@@ -979,6 +985,7 @@ pub(super) fn prepare_select_with_parameters<'a>(
     catalog: &'a Catalog,
     parameter_types: &[Type],
 ) -> Result<PreparedSelect<'a>> {
+    super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
     super::parameters::resolve(&mut select, parameter_types)?;
     prepare_select_bound(select, catalog, parameter_types, None)
 }
@@ -988,6 +995,7 @@ pub(super) fn prepare_select_with_inferred_parameters<'a>(
     catalog: &'a Catalog,
     initial_types: &[Type],
 ) -> Result<PreparedSelect<'a>> {
+    super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
     let context = super::inference::attach(&mut select, initial_types)?;
     prepare_select_bound(select, catalog, initial_types, Some(context))
 }
@@ -1151,6 +1159,7 @@ fn prepare_select_bound<'a>(
         parameter_types.to_vec()
     };
     Ok(PreparedSelect {
+        relations: catalog.relation_names(),
         parameter_types,
         plans,
         filter,
@@ -1221,6 +1230,7 @@ impl PreparedSelect<'_> {
         super::parameters::validate(self.parameter_types(), parameters)?;
         let columns = self.describe();
         let Self {
+            relations,
             parameter_types: _,
             plans,
             filter,
@@ -1230,6 +1240,8 @@ impl PreparedSelect<'_> {
             count,
             distinct,
         } = self;
+        let relations = context.relations.cloned().unwrap_or(relations);
+        let context = context.with_relations(&relations);
         let mut results = Vec::new();
         let offset = page_count(offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
         let count = page_count(count.as_ref(), "LIMIT", parameters, context)?;
@@ -1247,7 +1259,10 @@ impl PreparedSelect<'_> {
                 )?;
             }
         }
-        let mut bytes = 0usize;
+        let mut bytes = relations.bytes();
+        if bytes > MAX_BYTES {
+            return Err(limit("query relation-name memory limit exceeded"));
+        }
         for row in rows {
             if count == Some(0) {
                 break;
@@ -1325,6 +1340,7 @@ impl PreparedSelect<'_> {
             .collect();
         let tag = format!("SELECT {}", output.len());
         Ok(Output {
+            relations,
             columns,
             rows: output,
             tag,

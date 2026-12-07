@@ -251,7 +251,7 @@ async fn description(
 async fn send_reply(
     stream: &mut TcpStream,
     reply: extended::Reply,
-    context: sql::EvaluationContext,
+    context: sql::EvaluationContext<'_>,
 ) -> Result<()> {
     match reply {
         extended::Reply::Complete(tag) => send(stream, tag, &[]).await,
@@ -285,6 +285,7 @@ async fn send_reply(
             if output.tag.is_empty() {
                 return send(stream, b'I', &[]).await;
             }
+            let context = context.with_relations(&output.relations);
             for values in &output.rows {
                 let mut row = (values.len() as i16).to_be_bytes().to_vec();
                 for ((value, column), format) in values.iter().zip(&output.columns).zip(&formats) {

@@ -3,7 +3,15 @@
 Updated 2026-12-07. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b23 durable relation identities](RELATION-IDENTITIES.md) assigns
+Latest slice: [011b24 catalog-aware regclass](REGCLASS.md) adds real stored relation
+references, catalog-aware casts/output, text/binary codecs and the dump's explicit
+sequence/default casts. Qualification covers 1,636 differential statements,
+172 Rust/15 Python tests, 66 storage tests and the real ActiveRecord workflow.
+Prepared stale-literal rejection and unsupported dependency-bearing defaults are
+reported separately from exact parity. Dynamic catalogs and full Discourse
+import/replay/boot remain open; whole upstream files remain 2/235, not rerun.
+
+Previous slice: [011b23 durable relation identities](RELATION-IDENTITIES.md) assigns
 real table/sequence OIDs independently of sequence value identities. Reservation
 high-water marks survive rollback and restart, and dropped names never alias old
 identities. Current checks: 169 Rust/15 Python tests, 64 storage tests, unchanged

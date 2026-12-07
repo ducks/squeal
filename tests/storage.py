@@ -251,6 +251,62 @@ class StorageTest(unittest.TestCase):
         self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
         return [row_values(body) for tag, body in messages if tag == b'D']
 
+    def test_regclass_values_recover_without_retargeting_recreated_names(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'regclass-values-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE rc_target (id int)')
+                self.ok(server, 'CREATE TABLE rc_values (id int, target regclass)')
+                self.ok(server, "INSERT INTO rc_values VALUES (1,'rc_target'::regclass),(2,'pg_type'::regclass),(3,'4294967295'::regclass),(4,NULL)")
+                original_oid = self.ok(server, 'SELECT target::oid FROM rc_values WHERE id=1').strip()
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT target FROM rc_values ORDER BY id'), 'rc_target\npg_type\n4294967295\n\n')
+                self.ok(server, 'DROP TABLE rc_target')
+                self.assertEqual(self.ok(server, 'SELECT target FROM rc_values WHERE id=1'), original_oid+'\n')
+                self.ok(server, 'CREATE TABLE rc_target (id int)')
+                self.ok(server, "INSERT INTO rc_values VALUES (5,'rc_target'::regclass)")
+                self.assertNotEqual(self.ok(server, 'SELECT target::oid FROM rc_values WHERE id=5').strip(), original_oid)
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT target FROM rc_values WHERE id=1'), original_oid+'\n')
+                self.assertEqual(self.ok(server, 'SELECT target FROM rc_values WHERE id=5'), 'rc_target\n')
+                self.ok(server, 'CREATE SEQUENCE rc_ids START 50')
+                self.ok(server, 'CREATE TABLE rc_generated (id bigint)')
+                self.ok(server, 'ALTER SEQUENCE rc_ids OWNED BY rc_generated.id')
+                self.ok(server, "ALTER TABLE rc_generated ALTER id SET DEFAULT nextval('public.rc_ids'::regclass)")
+                self.ok(server, 'INSERT INTO rc_generated DEFAULT VALUES')
+                self.ok(server, "INSERT INTO rc_values VALUES (6,'rc_ids'::regclass)")
+                sequence_oid = self.ok(server, 'SELECT target::oid FROM rc_values WHERE id=6').strip()
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO rc_generated DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM rc_generated ORDER BY id'), '50\n51\n')
+                self.ok(server, 'DROP TABLE rc_generated')
+                self.assertEqual(self.ok(server, 'SELECT target FROM rc_values WHERE id=6'), sequence_oid+'\n')
+                self.assertNotEqual(server.query("SELECT nextval('rc_ids'::regclass)").returncode, 0)
+
+    def test_regclass_storage_rejects_invalid_identity_payloads(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'regclass-corrupt-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE rc_stored (target regclass)')
+            self.ok(server, "INSERT INTO rc_stored VALUES ('pg_type'::regclass)")
+            server.kill()
+            for case in ['negative', 'overflow', 'wrong-value-kind']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'regclass-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+                    def corrupt(catalog):
+                        rows = catalog.get('tables', {}).get('rc_stored', {}).get('rows', [])
+                        if not rows:
+                            return
+                        rows[0][0] = {'Integer':1247} if case == 'wrong-value-kind' else {'Relation':-1 if case == 'negative' else 4294967296}
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    self.fails_startup(root, 'invalid')
+
     def test_relation_oids_are_durable_and_not_reused_after_abort(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):
@@ -857,7 +913,7 @@ class StorageTest(unittest.TestCase):
             self.ok(server, "CREATE TABLE default_metadata (id int DEFAULT 7, label varchar(2) DEFAULT 'long')")
             self.ok(server, "INSERT INTO default_metadata VALUES (1, 'ok')")
             server.kill()
-            for corruption in ['index', 'value-type', 'integer-range', 'literal-type', 'step', 'final-target']:
+            for corruption in ['index', 'value-type', 'integer-range', 'literal-type', 'step', 'final-target', 'regclass-source', 'regclass-step']:
                 with self.subTest(checkpoint=checkpoint, corruption=corruption):
                     root = self.path / f'default-corrupt-{checkpoint}-{corruption}'
                     shutil.copytree(base, root)
@@ -877,6 +933,15 @@ class StorageTest(unittest.TestCase):
                                 defaults['0']['ty'] = 'Text'
                             elif corruption == 'step':
                                 defaults['1']['steps'].append('Minus')
+                            elif corruption == 'regclass-source':
+                                defaults['0']['ty'] = 'Regclass'
+                                defaults['0']['value'] = {'Relation': 1247}
+                                defaults['0']['steps'] = [{'Cast': {'target': 'Int4', 'explicit': True}}]
+                            elif corruption == 'regclass-step':
+                                defaults['0']['steps'] = [
+                                    {'Cast': {'target': 'Regclass', 'explicit': True}},
+                                    {'Cast': {'target': 'Int4', 'explicit': True}},
+                                ]
                             else:
                                 defaults['0']['steps'].append({'Cast': {'target': 'Text', 'explicit': True}})
 

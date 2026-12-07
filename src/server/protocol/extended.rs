@@ -109,6 +109,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         869 => Ok(Type::Inet),
         26 => Ok(Type::Oid),
         24 => Ok(Type::Regproc),
+        2205 => Ok(Type::Regclass),
         19 => Ok(Type::Name),
         18 => Ok(Type::Char),
         2275 => Ok(Type::Cstring),
@@ -129,7 +130,23 @@ fn text(bytes: &[u8]) -> Result<&str> {
     Ok(value)
 }
 
+#[cfg(test)]
 fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
+    decode_with_relations(bytes, ty, format, None)
+}
+
+fn decode_with_relations(
+    bytes: &[u8],
+    ty: Type,
+    format: i16,
+    relations: Option<&sql::regclass::RelationNames>,
+) -> Result<Value> {
+    if ty == Type::Regclass && format == 0 {
+        return Ok(Value::Relation(sql::regclass::input(
+            text(bytes)?,
+            relations,
+        )?));
+    }
     if format == 0 {
         return sql::decode_text_value(text(bytes)?, ty);
     }
@@ -174,6 +191,9 @@ fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
         (Type::Oid, 4) => Ok(Value::Integer(u32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ) as i64)),
+        (Type::Regclass, 4) => Ok(Value::Relation(u32::from_be_bytes(
+            bytes.try_into().expect("checked width"),
+        ))),
         (Type::Regproc, 4) => Ok(Value::Procedure(u32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -225,6 +245,7 @@ pub(super) fn encode(
         (Value::Null, _) => None,
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
         (Value::Byte(value), Type::Char) => Some(vec![*value]),
+        (Value::Relation(value), Type::Regclass) => Some(value.to_be_bytes().to_vec()),
         (Value::Procedure(value), Type::Regproc) => Some(value.to_be_bytes().to_vec()),
         (Value::Integer(value), Type::Int4) => Some(
             i32::try_from(*value)
@@ -466,6 +487,11 @@ impl State {
                     ));
                 }
                 let formats = expand_formats(&formats, count)?;
+                let relations = if statement.parameter_types().contains(&Type::Regclass) {
+                    session.relation_names().await?
+                } else {
+                    Default::default()
+                };
                 let mut values = Vec::with_capacity(count);
                 for (ty, format) in statement.parameter_types().iter().zip(formats) {
                     let length = reader.i32()?;
@@ -475,7 +501,12 @@ impl State {
                         if length < 0 {
                             return Err(malformed("invalid parameter length"));
                         }
-                        decode(reader.bytes(length as usize)?, *ty, format)?
+                        decode_with_relations(
+                            reader.bytes(length as usize)?,
+                            *ty,
+                            format,
+                            Some(&relations),
+                        )?
                     });
                 }
                 let formats = expand_formats(&reader.formats(false)?, statement.describe().len())?;
@@ -593,6 +624,7 @@ impl State {
                     }
                     return Ok(Reply::Executed {
                         output: sql::Output {
+                            relations: Default::default(),
                             columns: vec![],
                             rows: vec![],
                             tag: tag.clone(),
