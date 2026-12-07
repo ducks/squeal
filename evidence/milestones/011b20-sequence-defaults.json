@@ -1,0 +1,62 @@
+{
+  "scope": "Early-bound sequence column defaults with atomic INSERT rows and independent durable allocation effects",
+  "postgresql": "18.7",
+  "sequence_insert_defaults_qualified": true,
+  "activerecord_generated_writes_qualified": true,
+  "activerecord_scope": "Unchanged adapter/pg driver, prepared exec_query INSERTs, failed batch atomicity and observed generated IDs 10,11,14. Not model introspection or INSERT RETURNING.",
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1543,
+  "new_default_statements": 22,
+  "sequence_default_exact_protocol_conversations": 59,
+  "sequence_default_sqlstate_primary_checks": 10,
+  "dependency_sqlstate_only_checks": 1,
+  "sequence_default_persistent_scripts": 2,
+  "rust_tests": 151,
+  "python_tests": 15,
+  "storage_tests": 57,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 64,
+  "artifacts": "evidence/runs/20261207-sequence-defaults",
+  "artifact_sha256": {
+    "checks.log": "e318b3a2e5db3c4fa811e80de21f151df75f8cd20eb942f24d77841f1379fa5c",
+    "focused.log": "23440af8e67cc2cae3810130699e977bef1306ae8a538390784b73fd2d3c6dfb",
+    "initial-corruption-diagnostic.log": "1b48b398b0517c9a79347157d6ffe5c387ca01c9438d14c748c063bd9ca41714",
+    "initial-multirow-order.log": "8e102ccbd287b5b74042afae65b036adc52566806406b803ac22aac312a62fd2",
+    "reference-behavior.json": "ef87b637f7391b9da0ab26d96f86efa778f2c68725f27f64aeb84e390741f061",
+    "reference-order-probes.py": "044d3740655e729851c6a588bf8b82908af7235af8278f394b048d247de21bf4",
+    "reference-order.json": "62411c6c88cb64ecb1cbfebba36b45096567c3661e68d71dec281d913178de35",
+    "reference-probes.py": "885ad002ba6b5efe89bba5af761bd3d5a82262420b2370ebce4193e1c44f0714",
+    "regressions.log": "ea61d003495d6337792203e0af11d7c156fe0856786e8dedfc471f85b6c44789",
+    "sql-and-adapter.log": "6dd2edc03937d5fa3c0d693d10f4b23af2461461ece977be636c166c3a472350"
+  },
+  "adapter_artifacts": "evidence/runs/1796661960958423513-183552-activerecord",
+  "adapter_report_sha256": "8998e47a05efcb9579483325220d13cd43feaa14e56354b4959ecd35c3f9337b",
+  "squeal_sha256": "73bee3adb4f0c0ea2a4fa1e9301464927befd2f5b84813a837a922c5fcffa46b",
+  "commands": [
+    "nix-shell --run 'make lint test'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py --sequence-defaults-only'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py && /home/ducks/discourse/bin/discourse-env python3 tests/activerecord_probe.py --operations'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run 'python3 /tmp/squeal-sequence-default-probes.py'",
+    "nix-shell --run 'python3 /tmp/squeal-sequence-default-order-probes.py'"
+  ],
+  "durability": "WAL/checkpoint recovery preserves dependencies and failed-write allocations; seven corrupt-default variants in both storage forms rejected; three crash boundaries prove allocated IDs can persist before any row is published.",
+  "review_corrections": [
+    "Initial single-row reference probe did not cover multirow VALUES ordering. Differential test caught swapped generated values; executor now preserves supplied-expression order then omitted-column defaults for multirow inserts.",
+    "Parameter coercions rejected for effectful INSERT to avoid custom/generic PostgreSQL planning differences changing allocation outcomes.",
+    "Corruption test diagnostic assertion aligned with explicit invalid stored sequence default error; startup correctly rejected corruption throughout."
+  ],
+  "limitations": [
+    "Only bare or pg_catalog nextval with literal sequence name or strict NULL as default; explicit regclass casts remain unsupported.",
+    "COPY omitting an effectful default rejected before CopyIn; explicitly supplied default columns still work.",
+    "Effectful INSERT supports literal cast/unary expressions and direct typed parameters; parameter cast/unary and other expression trees rejected before allocation.",
+    "No ALTER defaults, SERIAL/identity shorthand, CASCADE, ownership or general volatile expression support.",
+    "Existing database-wide locking, full-catalog WAL and 1024-identity session cache bound retained.",
+    "Discourse import/replay/boot and full model introspection unqualified; full upstream schedule not rerun."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

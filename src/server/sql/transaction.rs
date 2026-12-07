@@ -102,6 +102,51 @@ struct Transaction {
     executed: bool,
 }
 
+fn mutate_sequence(
+    committed: &mut Database,
+    working: &mut Catalog,
+    currvals: &mut BTreeMap<u64, i64>,
+    last: &mut Option<u64>,
+    id: u64,
+    setting: Option<(i64, bool)>,
+) -> Result<i64, SqlError> {
+    committed.available()?;
+    let (name, definition, provisional) = working.sequence(id).ok_or_else(|| {
+        SqlError::new(
+            "0A000",
+            "prepared sequence target no longer exists; prepare the statement again",
+        )
+    })?;
+    let name = name.to_owned();
+    let definition = definition.clone();
+    let update_currval = setting.is_none_or(|(_, called)| called);
+    if update_currval && !currvals.contains_key(&id) && currvals.len() >= 1024 {
+        return Err(SqlError::new(
+            "54000",
+            "session sequence cache limit exceeded",
+        ));
+    }
+    let committed_state = committed.catalog.sequence(id).map(|(_, _, state)| state);
+    let state = if let Some((value, called)) = setting {
+        definition.set(&name, value, called)?
+    } else {
+        definition.next(&name, committed_state.unwrap_or(provisional))?
+    };
+    if committed_state.is_some() {
+        let mut published = committed.catalog.clone();
+        published.set_sequence_state(id, state)?;
+        committed.publish(published)?;
+    }
+    working.set_sequence_state(id, state)?;
+    if update_currval {
+        currvals.insert(id, state.last_value);
+    }
+    if setting.is_none() {
+        *last = Some(id);
+    }
+    Ok(state.last_value)
+}
+
 enum Ownership {
     Idle,
     Implicit(Transaction),
@@ -150,14 +195,13 @@ impl Session {
                 call.identity
                     .ok_or_else(|| SqlError::new("XX000", "sequence call has no identity"))?
             };
-            let (name, definition, provisional) = tx.working.sequence(id).ok_or_else(|| {
+            let (name, _, _) = tx.working.sequence(id).ok_or_else(|| {
                 SqlError::new(
                     "0A000",
                     "prepared sequence target no longer exists; prepare the statement again",
                 )
             })?;
             let name = name.to_owned();
-            let definition = definition.clone();
             match call.operation {
                 SequenceOperation::Current | SequenceOperation::Last => {
                     super::Value::Integer(*self.sequence_currvals.get(&id).ok_or_else(|| {
@@ -170,44 +214,23 @@ impl Session {
                     })?)
                 }
                 SequenceOperation::Next | SequenceOperation::Set => {
-                    let update_currval = call.operation == SequenceOperation::Next || call.called;
-                    if update_currval
-                        && !self.sequence_currvals.contains_key(&id)
-                        && self.sequence_currvals.len() >= 1024
-                    {
-                        return Err(SqlError::new(
-                            "54000",
-                            "session sequence cache limit exceeded",
-                        ));
-                    }
-                    let committed_state =
-                        tx.committed.catalog.sequence(id).map(|(_, _, state)| state);
-                    let state = match call.operation {
-                        SequenceOperation::Next => {
-                            definition.next(&name, committed_state.unwrap_or(provisional))?
-                        }
-                        _ => definition.set(
-                            &name,
+                    let setting = if call.operation == SequenceOperation::Set {
+                        Some((
                             call.value
                                 .ok_or_else(|| SqlError::new("XX000", "setval has no value"))?,
                             call.called,
-                        )?,
-                    };
-                    if committed_state.is_some() {
-                        let mut published = tx.committed.catalog.clone();
-                        published.set_sequence_state(id, state)?;
-                        tx.committed.publish(published)?;
+                        ))
                     } else {
-                        tx.dirty = true;
-                    }
-                    tx.working.set_sequence_state(id, state)?;
-                    if update_currval {
-                        self.sequence_currvals.insert(id, state.last_value);
-                    }
-                    if call.operation == SequenceOperation::Next {
-                        self.sequence_last = Some(id);
-                    }
-                    super::Value::Integer(state.last_value)
+                        None
+                    };
+                    super::Value::Integer(mutate_sequence(
+                        &mut tx.committed,
+                        &mut tx.working,
+                        &mut self.sequence_currvals,
+                        &mut self.sequence_last,
+                        id,
+                        setting,
+                    )?)
                 }
             }
         };
@@ -442,16 +465,30 @@ impl Session {
     ) -> Result<Output, SqlError> {
         let result = match self.start_extended_command().await {
             Ok(()) => match &mut self.ownership {
-                Ownership::Implicit(tx) | Ownership::Explicit(tx) => plan
-                    .execute_with_context(
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    let mut allocate = |working: &mut Catalog, id| {
+                        mutate_sequence(
+                            &mut tx.committed,
+                            working,
+                            &mut self.sequence_currvals,
+                            &mut self.sequence_last,
+                            id,
+                            None,
+                        )
+                        .map(super::Value::Integer)
+                    };
+                    let result = plan.execute_with_sequence_access(
                         &mut tx.working,
                         values,
                         self.settings.evaluation_context(),
-                    )
-                    .inspect(|_| {
+                        &mut allocate,
+                    );
+                    if result.is_ok() {
                         tx.dirty = true;
                         tx.executed = true;
-                    }),
+                    }
+                    result
+                }
                 _ => unreachable!("successful extended start owns a catalog"),
             },
             Err(error) => Err(error),
@@ -632,6 +669,25 @@ impl Session {
         }
         if matches!(self.ownership, Ownership::FailedExplicit) {
             return Err(Self::aborted());
+        }
+        if let Statement::Insert(name, columns, inputs) = &statement {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            let plan = match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => engine::prepare_insert(
+                    name.clone(),
+                    columns.clone(),
+                    inputs.clone(),
+                    &tx.working,
+                    &[],
+                )?,
+                _ => unreachable!(),
+            };
+            let output = self.execute_prepared_insert(plan, &[]).await?;
+            if idle {
+                self.sync().await?;
+            }
+            return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
             let direct = matches!(select.items.as_slice(), [super::parser::Item::Expr(super::parser::Expr { kind: super::parser::ExprKind::Call(name, _), .. }, _)] if super::sequence::call::function(name).is_some());

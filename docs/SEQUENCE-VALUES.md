@@ -61,7 +61,8 @@ Qualified pg_catalog function calls and public sequence names, including quoted
 identifiers containing dots, are supported. Numeric regclass inputs, database
 qualification and name components longer than 63 bytes are explicitly unsupported.
 
-Sequence defaults, complete regclass binding, dynamic catalog discovery,
+[Sequence defaults](SEQUENCE-DEFAULTS.md) extend this allocator to INSERT.
+Complete regclass binding, dynamic catalog discovery,
 ownership/dependencies, ALTER/restart, temporary/unlogged sequences and CACHE
 above one remain separate work. Full Discourse import/replay/boot is unqualified.
 

@@ -3,17 +3,69 @@ use super::*;
 
 const MAX_STEPS: usize = 64;
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StoredDefault {
     value: Value,
     ty: Type,
     steps: Vec<Step>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<Source>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence_id: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    Nextval,
+}
+
+impl<'de> serde::Deserialize<'de> for Source {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let source = String::deserialize(deserializer)?;
+        if source == "nextval" {
+            Ok(Self::Nextval)
+        } else {
+            Err(serde::de::Error::custom("invalid stored sequence default"))
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for StoredDefault {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Stored {
+            value: Value,
+            ty: Type,
+            steps: Vec<Step>,
+            source: Option<Source>,
+            sequence_id: Option<u64>,
+        }
+        let stored = Stored::deserialize(deserializer)?;
+        if stored.source.is_some() != stored.sequence_id.is_some() {
+            return Err(serde::de::Error::custom("invalid stored sequence default"));
+        }
+        Ok(Self {
+            value: stored.value,
+            ty: stored.ty,
+            steps: stored.steps,
+            source: stored.source,
+            sequence_id: stored.sequence_id,
+        })
+    }
 }
 
 impl PartialEq for StoredDefault {
     fn eq(&self, other: &Self) -> bool {
         self.ty == other.ty
+            && self.source == other.source
+            && self.sequence_id == other.sequence_id
             && self.steps == other.steps
             && match (&self.value, &other.value) {
                 // SQL equality deliberately ignores JSONB numeric scale and float
@@ -42,7 +94,7 @@ fn supported_type(ty: Type) -> bool {
         && !matches!(ty, Type::Timestamp(Some(n)) if n > 6)
 }
 
-fn stable_cast(source: Type, target: Type) -> bool {
+pub(super) fn stable_cast(source: Type, target: Type) -> bool {
     // pg_proc.dat marks these I/O routines stable in PostgreSQL 18.7.
     // Direct date/timestamp and array element coercions do not invoke them.
     let string = |ty| matches!(ty, Type::Text | Type::Varchar(_) | Type::Name);
@@ -121,6 +173,12 @@ fn normalize(expr: &Expr, depth: usize) -> Result<Bound> {
 
 impl StoredDefault {
     pub(super) fn validate_copy_planning(&self, context: EvaluationContext) -> Result<()> {
+        if self.sequence_id.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "COPY omitting sequence-backed defaults is not supported",
+            ));
+        }
         let mut value = self.value.clone();
         let mut ty = self.ty;
         for step in &self.steps {
@@ -147,7 +205,52 @@ impl StoredDefault {
 
     pub(super) fn new(expr: &Expr, column: &Column) -> Result<Self> {
         let bound = normalize(expr, 0)?;
-        write::validate_assignment(&bound, column, expr.position).map_err(|mut error| {
+        Self::from_bound(bound, column, expr.position)
+    }
+
+    pub(super) fn new_with_catalog(
+        expr: &Expr,
+        column: &Column,
+        catalog: &Catalog,
+    ) -> Result<Self> {
+        if let ExprKind::Call(name, _) = &expr.kind {
+            if super::super::sequence::call::function(name)
+                == Some(super::super::sequence::call::Operation::Next)
+            {
+                let select = Select {
+                    distinct: false,
+                    items: vec![Item::Expr(expr.clone(), None)],
+                    sources: vec![],
+                    filter: None,
+                    order: vec![],
+                    limit: None,
+                    offset: None,
+                };
+                let call = super::super::sequence::call::Call::prepare(&select, catalog)?
+                    .ok_or_else(|| SqlError::new("XX000", "default sequence call disappeared"))?;
+                let kind = if call.null {
+                    Kind::Literal(Value::Null)
+                } else {
+                    Kind::Nextval(call.identity.ok_or_else(|| {
+                        SqlError::new("XX000", "default sequence identity missing")
+                    })?)
+                };
+                return Self::from_bound(
+                    Bound {
+                        kind,
+                        ty: Type::Int8,
+                        label: "nextval".into(),
+                    },
+                    column,
+                    expr.position,
+                );
+            }
+        }
+        Self::new(expr, column)
+    }
+
+    fn from_bound(bound: Bound, column: &Column, position: usize) -> Result<Self> {
+        write::validate_assignment(&bound, column, position).map_err(|mut error| {
             if error.code == "42804" {
                 error.message = format!(
                     "column \"{}\" is of type {} but default expression is of type {}",
@@ -171,6 +274,18 @@ impl StoredDefault {
                         value,
                         ty: bound.ty,
                         steps,
+                        source: None,
+                        sequence_id: None,
+                    });
+                }
+                Kind::Nextval(id) => {
+                    steps.reverse();
+                    return Ok(Self {
+                        value: Value::Null,
+                        ty: Type::Int8,
+                        steps,
+                        source: Some(Source::Nextval),
+                        sequence_id: Some(id),
                     });
                 }
                 Kind::Cast(inner, explicit) => {
@@ -201,8 +316,16 @@ impl StoredDefault {
         {
             return Err(invalid());
         }
+        if self
+            .sequence_id
+            .is_some_and(|id| id == 0 || self.ty != Type::Int8 || self.value != Value::Null)
+        {
+            return Err(limit("invalid stored sequence default"));
+        }
         let mut bound = Bound {
-            kind: Kind::Literal(self.value.clone()),
+            kind: self
+                .sequence_id
+                .map_or_else(|| Kind::Literal(self.value.clone()), Kind::Nextval),
             ty: self.ty,
             label: "?column?".into(),
         };
@@ -226,12 +349,62 @@ impl StoredDefault {
             + self.steps.len() * std::mem::size_of::<Step>()
             + 128
     }
+
+    pub(super) fn sequence_id(&self) -> Option<u64> {
+        self.sequence_id
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sql::{parser, run};
+
+    #[test]
+    fn sequence_default_metadata_keeps_dependencies_in_snapshots() {
+        let mut catalog = Catalog::default();
+        run("CREATE SEQUENCE generated", &mut catalog).unwrap();
+        run("CREATE TABLE generated_rows (id int DEFAULT nextval('generated'), literal int DEFAULT 2)",&mut catalog).unwrap();
+        catalog.validate().unwrap();
+        let Statement::Select(select) = parser::parse("SELECT * FROM generated_rows").unwrap()
+        else {
+            panic!()
+        };
+        let snapshot = catalog.snapshot_for_select(&select, MAX_BYTES).unwrap();
+        snapshot.catalog().validate().unwrap();
+        assert!(
+            catalog
+                .snapshot_for_select(&select, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
+        let encoded = serde_json::to_value(&catalog).unwrap();
+        assert_eq!(
+            encoded["tables"]["generated_rows"]["defaults"]["0"]["source"],
+            "nextval"
+        );
+        assert!(
+            encoded["tables"]["generated_rows"]["defaults"]["1"]
+                .get("source")
+                .is_none()
+        );
+        for field in ["source", "sequence_id"] {
+            let mut corrupt = encoded.clone();
+            corrupt["tables"]["generated_rows"]["defaults"]["0"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(serde_json::from_value::<Catalog>(corrupt).is_err());
+        }
+        let mut corrupt = encoded;
+        corrupt["tables"]["generated_rows"]["defaults"]["0"]["sequence_id"] =
+            serde_json::json!(999);
+        assert!(
+            serde_json::from_value::<Catalog>(corrupt)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
 
     #[test]
     fn defaults_preserve_input_and_deferred_coercion_timing() {
@@ -341,7 +514,7 @@ mod tests {
         for sql in [
             "CREATE TABLE unsupported (v int DEFAULT (1 + 2))",
             "CREATE TABLE unsupported (v float8 DEFAULT 0.0)",
-            "CREATE TABLE unsupported (v int DEFAULT nextval('seq'))",
+            "CREATE TABLE unsupported (v int DEFAULT currval('seq'))",
         ] {
             assert_eq!(
                 run(sql, &mut Catalog::default()).err().unwrap().code,

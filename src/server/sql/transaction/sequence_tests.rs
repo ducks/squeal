@@ -6,6 +6,214 @@ async fn scalar(session: &mut Session, query: &str) -> Value {
 }
 
 #[tokio::test]
+async fn sequence_defaults_preserve_failed_batch_allocations_and_prepare_without_effects() {
+    let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+    session.query("CREATE SEQUENCE generated").await.unwrap();
+    session.query("CREATE TABLE generated_rows (id int DEFAULT pg_catalog.nextval('generated'), payload int NOT NULL)").await.unwrap();
+    assert_eq!(
+        session
+            .query("INSERT INTO generated_rows (payload) VALUES (1),(NULL),(3)")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "23502"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(2)
+    );
+    assert!(
+        session
+            .query("SELECT * FROM generated_rows")
+            .await
+            .unwrap()
+            .0
+            .rows
+            .is_empty()
+    );
+    let plan = session
+        .prepare_statement(
+            "INSERT INTO generated_rows(payload) VALUES($1)",
+            &[super::super::Type::Int4],
+        )
+        .await
+        .unwrap();
+    session.sync().await.unwrap();
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(2)
+    );
+    session
+        .execute_prepared(&plan, &[Value::Integer(7)])
+        .await
+        .unwrap();
+    session.sync().await.unwrap();
+    assert_eq!(
+        session
+            .query("SELECT * FROM generated_rows")
+            .await
+            .unwrap()
+            .0
+            .rows,
+        vec![vec![Value::Integer(3), Value::Integer(7)]]
+    );
+    assert_eq!(
+        session
+            .query("DROP SEQUENCE generated")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "2BP01"
+    );
+    session.query("DROP TABLE generated_rows").await.unwrap();
+    session.query("DROP SEQUENCE generated").await.unwrap();
+}
+
+#[tokio::test]
+async fn sequence_defaults_distinguish_immutable_preflight_from_runtime_failure() {
+    let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+    session.query("CREATE SEQUENCE generated").await.unwrap();
+    session.query("CREATE TABLE generated_rows (id int DEFAULT nextval('generated'), small int2, stamp timestamp)").await.unwrap();
+    assert_eq!(
+        session
+            .query("INSERT INTO generated_rows (small) VALUES (32768)")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "22003"
+    );
+    assert_eq!(
+        session
+            .query("SELECT currval('generated')")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "55000"
+    );
+    assert_eq!(
+        session
+            .query("INSERT INTO generated_rows (stamp) VALUES (''::text::timestamp)")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "22007"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(1)
+    );
+    assert_eq!(
+        session
+            .query("INSERT INTO generated_rows (small) VALUES (COALESCE(NULL,1))")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(1)
+    );
+    let plan = session
+        .prepare_statement(
+            "INSERT INTO generated_rows(small) VALUES($1)",
+            &[super::super::Type::Int8],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        session
+            .execute_prepared(&plan, &[Value::Integer(2)])
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(1)
+    );
+    assert_eq!(
+        session
+            .start_copy("COPY generated_rows (small) FROM STDIN")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(1)
+    );
+}
+
+#[tokio::test]
+async fn sequence_defaults_follow_single_row_projection_and_multirow_values_order() {
+    let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+    session.query("CREATE SEQUENCE generated").await.unwrap();
+    session.query("CREATE TABLE generated_rows (a int DEFAULT nextval('generated'), b int DEFAULT nextval('generated'), c int DEFAULT nextval('generated'))").await.unwrap();
+    session
+        .query("INSERT INTO generated_rows (b,a) VALUES (DEFAULT,DEFAULT)")
+        .await
+        .unwrap();
+    session
+        .query("INSERT INTO generated_rows (b,a) VALUES (DEFAULT,DEFAULT),(DEFAULT,DEFAULT)")
+        .await
+        .unwrap();
+    assert_eq!(
+        session
+            .query("SELECT * FROM generated_rows ORDER BY c")
+            .await
+            .unwrap()
+            .0
+            .rows,
+        vec![
+            vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)],
+            vec![Value::Integer(5), Value::Integer(4), Value::Integer(6)],
+            vec![Value::Integer(8), Value::Integer(7), Value::Integer(9)],
+        ]
+    );
+    session
+        .query("CREATE TABLE failed_rows (a int DEFAULT nextval('generated'), stamp timestamp)")
+        .await
+        .unwrap();
+    assert_eq!(
+        session
+            .query("INSERT INTO failed_rows (stamp) VALUES (''::text::timestamp), (NULL)")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "22007"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(9)
+    );
+    assert_eq!(
+        session
+            .query("INSERT INTO failed_rows (stamp) VALUES (''::text::timestamp)")
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "22007"
+    );
+    assert_eq!(
+        scalar(&mut session, "SELECT currval('generated')").await,
+        Value::Integer(10)
+    );
+}
+
+#[tokio::test]
 async fn sequence_values_survive_abort_without_publishing_other_changes() {
     let database = Arc::new(Mutex::new(Database::memory()));
     let mut session = Session::new(database.clone());

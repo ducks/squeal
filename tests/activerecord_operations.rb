@@ -181,6 +181,26 @@ begin
     expect(defaults.cast_values, [[1, 'guest', {}], [2, nil, {}]], 'default and explicit NULL values')
     report[:outcomes][:default_rows] = defaults.cast_values
     connection.execute('DROP TABLE adapter_defaults')
+
+    report[:phase] = 'sequence_defaults'
+    connection.execute('CREATE SEQUENCE adapter_generated_ids START 10')
+    connection.execute("CREATE TABLE adapter_generated (id bigint DEFAULT nextval('adapter_generated_ids'), label text NOT NULL)")
+    generated_label = ActiveRecord::Relation::QueryAttribute.new('label', 'generated', ActiveRecord::Type::String.new)
+    2.times do
+      connection.exec_query('INSERT INTO adapter_generated (label) VALUES ($1)', 'generated_write', [generated_label], prepare: true)
+    end
+    begin
+      connection.execute("INSERT INTO adapter_generated (label) VALUES ('staged'), (NULL)")
+      raise 'failed generated row unexpectedly succeeded'
+    rescue ActiveRecord::StatementInvalid => error
+      expect(sqlstate(error), '23502', 'generated row constraint failure')
+    end
+    connection.execute("INSERT INTO adapter_generated (label) VALUES ('after failure')")
+    generated = connection.exec_query('SELECT id, label FROM adapter_generated ORDER BY id')
+    expect(generated.cast_values, [[10, 'generated'], [11, 'generated'], [14, 'after failure']], 'generated IDs preserve failed allocation gaps')
+    report[:outcomes][:sequence_default_rows] = generated.cast_values
+    connection.execute('DROP TABLE adapter_generated')
+    connection.execute('DROP SEQUENCE adapter_generated_ids')
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|

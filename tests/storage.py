@@ -251,6 +251,106 @@ class StorageTest(unittest.TestCase):
         self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
         return [row_values(body) for tag, body in messages if tag == b'D']
 
+    def test_sequence_defaults_recovery_and_failed_rows_preserve_allocations(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'sequence-default-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE SEQUENCE default_ids START 10')
+                self.ok(server, "CREATE TABLE generated_rows (id int DEFAULT nextval('default_ids'), label text NOT NULL)")
+                self.ok(server, "INSERT INTO generated_rows (label) VALUES ('committed')")
+                failed = server.query("INSERT INTO generated_rows (label) VALUES ('staged'), (NULL)")
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn('violates not-null constraint', failed.stderr)
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT * FROM generated_rows'), '10|committed\n')
+                self.ok(server, "INSERT INTO generated_rows (label) VALUES ('recovered')")
+                self.assertEqual(self.ok(server, 'SELECT * FROM generated_rows ORDER BY id'), '10|committed\n13|recovered\n')
+                with server.client() as sock:
+                    self.sequence_query(sock, 'BEGIN')
+                    self.sequence_query(sock, "INSERT INTO generated_rows (label) VALUES ('private')")
+                    server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT * FROM generated_rows ORDER BY id'), '10|committed\n13|recovered\n')
+                self.ok(server, "INSERT INTO generated_rows (label) VALUES ('after-crash')")
+                self.assertEqual(self.ok(server, 'SELECT * FROM generated_rows ORDER BY id'), '10|committed\n13|recovered\n15|after-crash\n')
+                blocked = server.query('DROP SEQUENCE default_ids')
+                self.assertNotEqual(blocked.returncode, 0)
+                self.ok(server, 'DROP TABLE generated_rows')
+                self.ok(server, 'DROP SEQUENCE default_ids')
+                self.ok(server, 'CREATE SEQUENCE default_ids START 90')
+                self.ok(server, "CREATE TABLE generated_rows (id int DEFAULT nextval('default_ids'))")
+                self.ok(server, 'INSERT INTO generated_rows DEFAULT VALUES')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO generated_rows DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM generated_rows ORDER BY id'), '90\n91\n')
+
+    def test_sequence_default_dependencies_reject_corrupt_metadata(self):
+        cases = ['missing-id', 'missing-source', 'null-id', 'unknown-source',
+                 'dangling-id', 'wrong-type', 'non-null-source']
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'default-dependency-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE SEQUENCE dependency_ids')
+            self.ok(server, "CREATE TABLE dependency_rows (id int DEFAULT nextval('dependency_ids'))")
+            server.kill()
+            for case in cases:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'default-dependency-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def corrupt(catalog):
+                        if 'dependency_rows' not in catalog['tables']:
+                            return
+                        default = catalog['tables']['dependency_rows']['defaults']['0']
+                        if case == 'missing-id':
+                            default.pop('sequence_id')
+                        elif case == 'missing-source':
+                            default.pop('source')
+                        elif case == 'null-id':
+                            default['sequence_id'] = None
+                        elif case == 'unknown-source':
+                            default['source'] = 'other'
+                        elif case == 'dangling-id':
+                            default['sequence_id'] = catalog['next_sequence_id'] + 50
+                        elif case == 'wrong-type':
+                            default['ty'] = 'Text'
+                        else:
+                            default['value'] = {'Integer': 5}
+
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    self.fails_startup(root, 'default')
+
+    def test_sequence_default_allocation_crash_keeps_rows_private(self):
+        base = self.copy('sequence-default-fault-base')
+        server = self.start(base)
+        self.ok(server, 'CREATE SEQUENCE fault_default_ids START 20')
+        self.ok(server, "CREATE TABLE fault_default_rows (id int DEFAULT nextval('fault_default_ids'))")
+        server.kill()
+        for point in ['after_wal_sync', 'after_checkpoint_directory_sync', 'after_publish']:
+            with self.subTest(point=point):
+                root = self.path / f'default-fault-{point}'
+                shutil.copytree(base, root)
+                server = self.start(root, binary=FAULTS, fault=point, checkpoint=1)
+                with server.client() as sock:
+                    sock.sendall(packet(b'Q', b'INSERT INTO fault_default_rows DEFAULT VALUES\0'))
+                    server.pause()
+                    sock.settimeout(0.1)
+                    try:
+                        while True:
+                            tag, _ = message(sock)
+                            self.assertNotIn(tag, [b'D', b'C', b'Z'])
+                    except socket.timeout:
+                        pass
+                    server.kill()
+                server = self.start(root)
+                self.assertEqual(self.ok(server, 'SELECT * FROM fault_default_rows'), '')
+                self.ok(server, 'INSERT INTO fault_default_rows DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM fault_default_rows'), '21\n')
+
     def test_sequence_values_publish_without_uncommitted_tables_or_rows(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):

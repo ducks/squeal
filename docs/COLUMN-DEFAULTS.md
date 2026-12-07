@@ -30,6 +30,10 @@ display scale when validating prepared schemas.
 
 ## Scope and qualification
 
+Follow-up [sequence defaults](SEQUENCE-DEFAULTS.md) adds bounded nextval defaults
+for INSERT. Its effectful execution and COPY restrictions are documented separately;
+the original literal-only qualification below remains historical evidence.
+
 Functions, arithmetic expressions, unquoted decimal numeric literals, transaction
 timestamps, UUID generation, sequences, ALTER TABLE defaults and default catalog
 introspection remain separate work. This is not full import support for the
