@@ -1,6 +1,8 @@
 use super::parser::Statement;
 use super::sequence::call::{Call as SequenceCall, Operation as SequenceOperation};
 #[cfg(test)]
+mod clock_tests;
+#[cfg(test)]
 mod relation_identity_tests;
 #[cfg(test)]
 mod sequence_tests;
@@ -107,6 +109,7 @@ impl Database {
 }
 
 struct Transaction {
+    started_at: super::clock::MessageTime,
     committed: OwnedMutexGuard<Database>,
     working: Catalog,
     dirty: bool,
@@ -171,6 +174,8 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    message_time: Option<super::clock::MessageTime>,
+    failed_transaction_time: Option<super::clock::MessageTime>,
     catalog: Arc<Mutex<Database>>,
     ownership: Ownership,
     transaction_ended: bool,
@@ -266,7 +271,31 @@ impl Session {
     }
 
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
-        self.settings.evaluation_context()
+        let mut context = self.settings.evaluation_context();
+        context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
+        context.transaction_timestamp = match &self.ownership {
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => Some(tx.started_at.micros()),
+            Ownership::Idle => None,
+            Ownership::FailedExplicit => self
+                .failed_transaction_time
+                .map(super::clock::MessageTime::micros),
+        };
+        context
+    }
+
+    // The protocol supplies one epoch per complete Q/P/B/E/D message. A later
+    // message changes statement time without changing an existing transaction.
+    pub fn start_message(&mut self, time: super::clock::MessageTime) {
+        self.message_time = Some(time);
+    }
+
+    fn command_context(&self) -> super::types::EvaluationContext<'static> {
+        let mut context = self.evaluation_context();
+        if matches!(self.ownership, Ownership::Idle) {
+            // Simple idle execution does not retain a Transaction object.
+            context.transaction_timestamp = context.statement_timestamp;
+        }
+        context
     }
     pub async fn bind_snapshot(
         &mut self,
@@ -359,6 +388,7 @@ impl Session {
                 }
                 super::prepared::Plan::Select { .. } => {
                     self.start_extended_command().await?;
+                    let context = self.command_context();
                     match &mut self.ownership {
                         Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                             let relations = tx.working.relation_names();
@@ -366,9 +396,7 @@ impl Session {
                                 .execute_select(
                                     snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
                                     values,
-                                    self.settings
-                                        .evaluation_context()
-                                        .with_relations(&relations),
+                                    context.with_relations(&relations),
                                 )
                                 .inspect(|_| tx.executed = true)
                                 .map(|output| (output, None))
@@ -395,6 +423,8 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            message_time: None,
+            failed_transaction_time: None,
             catalog,
             ownership: Ownership::Idle,
             transaction_ended: false,
@@ -424,6 +454,11 @@ impl Session {
     pub fn extended_error(&mut self) {
         self.settings.finish(false);
         let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+        self.failed_transaction_time = match &previous {
+            Ownership::Explicit(tx) => Some(tx.started_at),
+            Ownership::FailedExplicit => self.failed_transaction_time,
+            Ownership::Idle | Ownership::Implicit(_) => None,
+        };
         self.ownership = match previous {
             Ownership::Explicit(_) | Ownership::FailedExplicit => Ownership::FailedExplicit,
             Ownership::Implicit(_) | Ownership::Idle => Ownership::Idle,
@@ -453,10 +488,16 @@ impl Session {
             Ownership::FailedExplicit => Err(Self::aborted()),
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available(),
             Ownership::Idle => {
+                // Capture before waiting for another session's catalog ownership.
+                // Internal callers without a protocol message get a fresh epoch.
+                let started_at = self
+                    .message_time
+                    .map_or_else(super::clock::MessageTime::now, Ok)?;
                 let committed = self.lock().await?;
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    started_at,
                     committed,
                     working,
                     dirty: false,
@@ -491,9 +532,11 @@ impl Session {
         plan: engine::PreparedInsert,
         values: &[super::types::Value],
     ) -> Result<Output, SqlError> {
+        let mut context = self.command_context();
         let result = match self.start_extended_command().await {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    context.transaction_timestamp = Some(tx.started_at.micros());
                     let mut allocate = |working: &mut Catalog, id| {
                         mutate_sequence(
                             &mut tx.committed,
@@ -508,7 +551,7 @@ impl Session {
                     let result = plan.execute_with_sequence_access(
                         &mut tx.working,
                         values,
-                        self.settings.evaluation_context(),
+                        context,
                         &mut allocate,
                     );
                     if result.is_ok() {
@@ -607,7 +650,7 @@ impl Session {
                 "simple Query during an unsynchronized extended cycle is not supported",
             ));
         }
-        let context = self.settings.evaluation_context();
+        let context = self.command_context();
         self.prepare_extended(|catalog| {
             let plan = engine::prepare_insert(name, columns, vec![], catalog, &[])?;
             plan.validate_copy_defaults(context)?;
@@ -656,6 +699,7 @@ impl Session {
             // implicit execution block. Such an exit still warns like idle.
             let prepare_only = matches!(&self.ownership, Ownership::Implicit(tx) if !tx.executed);
             let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
+            self.failed_transaction_time = None;
             self.transaction_ended = true;
             self.snapshot_leases.clear();
             return match previous {
@@ -799,14 +843,13 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
+        let context = self.command_context();
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                let output = tx.committed.execute_working(
-                    &mut tx.working,
-                    statement,
-                    self.settings.evaluation_context(),
-                )?;
+                let output = tx
+                    .committed
+                    .execute_working(&mut tx.working, statement, context)?;
                 tx.dirty |= write;
                 tx.executed = true;
                 output
@@ -815,19 +858,11 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output = catalog.execute_working(
-                        &mut working,
-                        statement,
-                        self.settings.evaluation_context(),
-                    )?;
+                    let output = catalog.execute_working(&mut working, statement, context)?;
                     catalog.publish_transaction(working)?;
                     output
                 } else {
-                    engine::execute_with_context(
-                        statement,
-                        &mut catalog.catalog,
-                        self.settings.evaluation_context(),
-                    )?
+                    engine::execute_with_context(statement, &mut catalog.catalog, context)?
                 }
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),

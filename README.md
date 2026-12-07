@@ -56,7 +56,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 1,662 statements matched PostgreSQL |
-| Rust / Python unit tests | 174 / 15 passed |
+| Rust / Python unit tests | 181 / 15 passed |
 | Storage and crash-recovery tests | 69 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 

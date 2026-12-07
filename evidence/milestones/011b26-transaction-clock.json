@@ -1,0 +1,45 @@
+{
+  "scope": "Internal transient transaction/statement wall-clock context prerequisite for real timestamptz and timestamp defaults",
+  "postgresql": "18.7",
+  "clock_context_qualified": true,
+  "new_sql_surface": false,
+  "current_timestamp_sql_qualified": false,
+  "timestamptz_qualified": false,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "full_sql_differential_statements": 1662,
+  "rust_engine_tests": 174,
+  "rust_runner_tests": 7,
+  "new_clock_tests": 7,
+  "python_tests": 15,
+  "storage_tests": 69,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 70,
+  "artifacts": "evidence/runs/20261207-current-timestamp-plan",
+  "artifact_sha256": {
+    "README.md": "378eba24dc72ac6bb3c3933609b4d2de76c85f62d3ae7aded7c0b7f2c840de6f",
+    "clock-qualification.log": "8e4e7b5c9e408c7aac476d4222e880ea057d9d1ee4ac0acaf92437963f118975",
+    "reference-audit.json": "0a71162e2e8a12ae6d8fb927cd9409070978b88562a92bb75f5a83bb1009b054",
+    "reference-audit.py": "e3d63eb9968209f809096170f847890092a2998749fa69e844a8e64398e32ec9"
+  },
+  "adapter_artifacts": "/home/ducks/dev/squeal/evidence/runs/1796680235621152006-2249836-activerecord",
+  "squeal_sha256": "7228407f9c0794a056664f82136971617aa70bde651dad8167ca07cf73d1462f",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261207-current-timestamp-plan/reference-audit.py'"
+  ],
+  "review": "Independent source/live PostgreSQL audit and implementation review cover Q/P/B/E/D capture, discarded messages, pre-lock timestamps, implicit/explicit/failed lifecycle, Describe, prepared reuse and COPY. Root added backwards wall-clock behavior and post-Sync Describe tests.",
+  "qualification_note": "Clock lifecycle tests drive actual Session state with deterministic supplied SystemTime values. SQL/client suites are unchanged regression coverage, not clock-function parity. Live reference uses actual wall clocks and compares timing relationships, never absolute timestamps across engines.",
+  "limitations": [
+    "CURRENT_TIMESTAMP, now(), statement_timestamp(), timestamptz, timezone-sensitive casts and timestamp defaults remain unsupported.",
+    "Simple multi-command Query remains unsupported; PostgreSQL batch behavior is recorded as future guidance only.",
+    "Internal callers without start_message have no statement epoch; a new internal transaction captures its own pre-lock wall clock.",
+    "Clock fields are transient and not persisted in schema, defaults, WAL or checkpoints.",
+    "Existing serialized lock and error-release policies are unchanged; no production readiness or Discourse boot claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

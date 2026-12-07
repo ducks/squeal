@@ -1,0 +1,16 @@
+what = "Carry real transaction and statement wall-clock timestamps through session execution"
+why = "CURRENT_TIMESTAMP defaults require a stable transaction clock and true timestamptz semantics; evaluation-time clock reads would silently change values within a transaction."
+how = "Capture command timestamps after complete protocol messages and before catalog lock waits, retain transaction epochs across explicit and extended lifecycles, and pass optional clock values through evaluation contexts without exposing premature SQL functions."
+backup = "Keep CURRENT_TIMESTAMP and timestamptz explicitly unsupported until type, timezone and default-expression slices are independently qualified."
+
+[context]
+id = "011b26-transaction-clock"
+status = "complete"
+evidence = ["docs/TRANSACTION-CLOCK.md", "docs/CURRENT-TIMESTAMP-PLAN.md", "src/server/sql/clock.rs", "src/server/sql/transaction/clock_tests.rs", "evidence/milestones/011b26-transaction-clock.json"]
+branch = "feat/transaction-clock"
+depends_on = ["011b25-named-not-null", "007g-extended-protocol"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/backend/access/transam/xact.c", "src/backend/utils/adt/timestamp.c"]
+acceptance = ["Checked wall-clock conversion uses PostgreSQL epoch microseconds and is independent of timeout clocks.", "Transaction epochs are captured before lock waits, retained through explicit and extended execution, and reset at real transaction boundaries.", "Supported simple requests, prepared reuse, failed transactions and COPY do not accidentally recapture or retain stale epochs; multi-command Query remains unsupported.", "Clock context is transient, not persisted in schema/default values; no SQL clock/type/default compatibility is claimed prematurely."]
+validation = ["Retain live PostgreSQL message-boundary audits, drive real session state transitions with deterministic supplied command times, and run SQL/client/wire/storage regression suites."]
