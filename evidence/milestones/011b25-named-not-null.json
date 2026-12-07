@@ -1,0 +1,52 @@
+{
+  "scope": "Named inline NOT NULL declarations, real stored names, generated-name collision rules and durable legacy migration",
+  "postgresql": "18.7",
+  "named_not_null_subset_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "full_sql_differential_statements": 1662,
+  "focused_sql_statements": 26,
+  "exact_conversations": 52,
+  "sqlstate_primary_message_checks": 13,
+  "reserved_keyword_sqlstate_only_checks": 4,
+  "unsupported_forms_checked_separately": 7,
+  "rust_engine_tests": 167,
+  "rust_runner_tests": 7,
+  "python_tests": 15,
+  "storage_tests": 69,
+  "new_storage_tests": 3,
+  "new_corruption_variants_per_storage_mode": 10,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 69,
+  "artifacts": "evidence/runs/20261207-named-not-null",
+  "artifact_sha256": {
+    "README.md": "065a3f4e5a24d8fa9aa45543f99499328e861f51f92c9bdb5d084d7a4be3a050",
+    "qualification.log": "7dcf767f4a83434087fc14c8361bfc53aaac573e5976944268a72ba6804d6b05",
+    "reference-audit.json": "0f74155a1f7b3831cc64eabd44d029bdfc7e23f7817b3c1e37717efd0a7fd102",
+    "reference-audit.py": "b3b82c4ec3136816689424eb90ae648f2e3ba85aa70ddfe57fde310b54028cb6",
+    "regressions.log": "b83443bc0d907fa1823b2314783d69fb7bb225b89cb2560b830b545a83f150b3",
+    "wire.log": "5edd4cd128f83d580fa76547560cdf6ae03208561fa9272545699a66cb03bb65"
+  },
+  "adapter_artifacts": "/home/ducks/dev/squeal/evidence/runs/1796678551563456027-2003497-activerecord",
+  "squeal_sha256": "7ff732f0f97a169b780a62113c5b990f08e258ac65291ec801b03083326545d0",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/sql_differential.py --named-not-null-only && make test-storage && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run 'make test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run 'python3 evidence/runs/20261207-named-not-null/reference-audit.py'"
+  ],
+  "review": "Independent live PostgreSQL/source audit and source review covered naming order, schema-wide collision avoidance, metadata/recovery/accounting, and parser boundaries. Review caught permissive unquoted reserved names; new constraint-name parsing now uses pinned ColId categories.",
+  "qualification_note": "The full SQL suite passed, then fragmented wire startup failed immediately after connection-limit saturation on the shared test server. WireTest now uses an isolated server per test, eliminating inter-test cleanup timing dependence without weakening assertions or adding retries. All wire/transaction suites reran successfully. The original failed run is retained.",
+  "limitations": [
+    "Explicit names longer than 63 UTF-8 bytes reject 0A000; PostgreSQL truncation/notices are not implemented.",
+    "Named NULL/defaults, other constraint kinds, table forms, NO INHERIT/validation/deferrability options and ALTER CONSTRAINT remain unsupported.",
+    "Legacy names are generated deterministically, not reconstructed historical names. Both absent naming fields trigger migration; current metadata mismatches reject.",
+    "PostgreSQL NOT NULL failure DETAIL and diagnostic fields remain unimplemented; primary/SQLSTATE checks are labeled separately.",
+    "No pg_constraint discovery, full Discourse import/replay/boot or upstream full schedule qualification."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

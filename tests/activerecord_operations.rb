@@ -241,6 +241,21 @@ begin
     report[:outcomes][:sequence_ownership] = [owned.cast_values, detached.cast_values]
     connection.execute('DROP SEQUENCE adapter_owned_ids')
 
+    report[:phase] = 'named_not_null'
+    connection.execute('CREATE TABLE adapter_named_required (id int CONSTRAINT "Required ID" NOT NULL DEFAULT 7, label text CONSTRAINT required_label NOT NULL)')
+    label_bind = ActiveRecord::Relation::QueryAttribute.new('label', 'present', ActiveRecord::Type::String.new)
+    connection.exec_query('INSERT INTO adapter_named_required (label) VALUES ($1)', 'named_required_write', [label_bind], prepare: true)
+    begin
+      connection.execute("INSERT INTO adapter_named_required VALUES (8, 'staged'), (9, NULL)")
+      raise 'named NOT NULL accepted NULL'
+    rescue ActiveRecord::StatementInvalid => error
+      expect(sqlstate(error), '23502', 'named constraint rejects NULL')
+    end
+    required_rows = connection.exec_query('SELECT id, label FROM adapter_named_required ORDER BY id')
+    expect(required_rows.cast_values, [[7, 'present']], 'named NOT NULL statement atomicity')
+    report[:outcomes][:named_not_null] = required_rows.cast_values
+    connection.execute('DROP TABLE adapter_named_required')
+
     report[:phase] = 'regclass'
     connection.execute('CREATE TABLE adapter_regclass_target (id bigint)')
     connection.execute('CREATE TABLE adapter_regclass_refs (id int, target regclass)')

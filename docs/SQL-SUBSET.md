@@ -7,6 +7,9 @@ brings current whole-test coverage to 2/235 without changing the engine.
 
 ## Implemented
 
+- Inline [named NOT NULL constraints](NAMED-NOT-NULL.md) with stored explicit and
+  generated names. Broader constraint kinds and pg_constraint remain unsupported.
+
 - [Regclass](REGCLASS.md) explicit casts, stored relation identities, text/binary
   parameters/results and literal sequence/default integration. General regclass
   defaults and automatic stale-plan replanning remain unsupported.

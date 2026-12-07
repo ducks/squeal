@@ -12,6 +12,8 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
         "pg_range" => Some(RANGES.get_or_init(|| Table {
             not_null: Default::default(),
+            not_null_format: Some(1),
+            not_null_names: Some(Default::default()),
             defaults: Default::default(),
             columns: columns(
                 "pg_range",
@@ -39,6 +41,8 @@ fn type_catalog() -> Table {
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
         not_null: Default::default(),
+        not_null_format: Some(1),
+        not_null_names: Some(Default::default()),
         defaults: Default::default(),
         columns: columns(
             "pg_type",

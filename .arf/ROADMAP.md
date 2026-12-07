@@ -138,9 +138,10 @@ sequence/default forms. General dependency-bearing regclass defaults and automat
 replanning remain explicit limits. Next are the remaining schema constraints and
 original dump replay, followed by catalog/query gaps measured from real requests.
 
-The retained plugin-bearing dump identifies a small next slice: 42 named NOT NULL
-declarations across 21 tables. Preserve their names as schema metadata instead of
-stripping CONSTRAINT clauses. Another default gate is CURRENT_TIMESTAMP (14
+011b25 implements the retained plugin-bearing dump's named NOT NULL syntax,
+preserving names rather than stripping CONSTRAINT clauses. The audit found 42
+declarations across 21 tables. See [named NOT NULL](../docs/NAMED-NOT-NULL.md).
+The next default gate is CURRENT_TIMESTAMP (14
 defaults across 13 tables), requiring transaction-time semantics. Primary keys,
 foreign keys, CHECK, indexes and plugin extension/function/trigger objects remain
 larger import gates. These measurements do not establish a minimal core fixture

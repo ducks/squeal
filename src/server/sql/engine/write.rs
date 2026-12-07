@@ -7,6 +7,7 @@ pub(crate) struct PreparedInsert {
     target: RelationName,
     schema: Vec<(String, Type)>,
     not_null: BTreeSet<usize>,
+    not_null_names: Option<BTreeMap<usize, String>>,
     defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
     evaluation_order: Vec<usize>,
@@ -76,11 +77,12 @@ fn prepare_bound(
         indexes.push(index);
     }
     let mut rows = Vec::with_capacity(inputs.len());
-    let mut default_bytes = table
-        .defaults
-        .values()
-        .map(defaults::StoredDefault::bytes)
-        .sum::<usize>();
+    let mut default_bytes = table.not_null_name_bytes()
+        + table
+            .defaults
+            .values()
+            .map(defaults::StoredDefault::bytes)
+            .sum::<usize>();
     let width = inputs.first().map_or(0, Vec::len);
     // A multirow VALUES RTE evaluates its supplied expressions before the
     // INSERT projection fills omitted columns. Single-row VALUES is projected
@@ -177,6 +179,7 @@ fn prepare_bound(
         regclass_targets: Vec::new(),
         target: name,
         not_null: table.not_null.clone(),
+        not_null_names: table.not_null_names.clone(),
         defaults: table.defaults.clone(),
         schema: table
             .columns
@@ -366,7 +369,8 @@ impl PreparedInsert {
         )?;
         require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
-        if target.not_null != self.not_null
+        if target.not_null_names != self.not_null_names
+            || target.not_null != self.not_null
             || target.defaults != self.defaults
             || target.columns.len() != self.schema.len()
             || target
@@ -392,7 +396,8 @@ impl PreparedInsert {
     ) -> Result<Output> {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
-        let mut bytes: usize = catalog.ownership_bytes()
+        let mut bytes: usize = catalog.not_null_name_bytes()
+            + catalog.ownership_bytes()
             + catalog.relation_oid_bytes()
             + catalog
                 .sequences

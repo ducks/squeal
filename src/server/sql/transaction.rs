@@ -27,12 +27,13 @@ impl Database {
     pub fn durable(mut catalog: Catalog, store: crate::storage::Store) -> Result<Self, SqlError> {
         let sequences_migrated = catalog.migrate_sequences()?;
         let relations_migrated = catalog.migrate_relations()?;
+        let not_null_migrated = catalog.migrate_not_null_names()?;
         let mut database = Self {
             catalog,
             store: Some(store),
             failed: None,
         };
-        if sequences_migrated || relations_migrated {
+        if sequences_migrated || relations_migrated || not_null_migrated {
             database.publish(database.catalog.clone())?;
         }
         Ok(database)

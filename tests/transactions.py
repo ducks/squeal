@@ -6,13 +6,8 @@ from wire_server import packet, until_ready
 
 
 class TransactionTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        wire.WireTest.setUpClass.__func__(cls)
-
-    @classmethod
-    def tearDownClass(cls):
-        wire.WireTest.tearDownClass.__func__(cls)
+    setUp = wire.WireTest.setUp
+    tearDown = wire.WireTest.tearDown
 
     connect = wire.WireTest.connect
     startup = wire.WireTest.startup

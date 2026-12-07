@@ -1,0 +1,186 @@
+use super::*;
+
+pub(super) fn name_bytes(name: &str) -> usize {
+    name.len() + std::mem::size_of::<(usize, String)>() + 64
+}
+
+fn generated(table: &str, column: &str, suffix: usize) -> String {
+    let label = if suffix == 0 {
+        "not_null".into()
+    } else {
+        format!("not_null{suffix}")
+    };
+    let available = 63 - label.len() - 2;
+    let (mut left, mut right) = (table.len(), column.len());
+    while left + right > available {
+        if left > right {
+            left -= 1;
+        } else {
+            right -= 1;
+        }
+    }
+    while !table.is_char_boundary(left) {
+        left -= 1;
+    }
+    while !column.is_char_boundary(right) {
+        right -= 1;
+    }
+    format!("{}_{}_{}", &table[..left], &column[..right], label)
+}
+
+pub(super) fn choose(
+    table: &str,
+    column: &str,
+    explicit: Option<String>,
+    given: &mut BTreeSet<String>,
+    used: &mut BTreeSet<String>,
+    local: &BTreeMap<usize, String>,
+) -> Result<String> {
+    if let Some(name) = explicit {
+        if name.is_empty() || name.contains('\0') || name.len() > 63 {
+            return Err(SqlError::new(
+                "0A000",
+                "constraint names must contain 1 to 63 bytes and no zero byte",
+            ));
+        }
+        if !given.insert(name.clone()) {
+            return Err(SqlError::new(
+                "42710",
+                format!("constraint \"{name}\" for relation \"{table}\" already exists"),
+            ));
+        }
+        if local.values().any(|existing| existing == &name) {
+            return Err(SqlError::new(
+                "23505",
+                "duplicate key value violates unique constraint \"pg_constraint_conrelid_contypid_conname_index\"",
+            ));
+        }
+        used.insert(name.clone());
+        return Ok(name);
+    }
+    // The catalog is bounded, so at most one more candidate than existing names
+    // is needed. PostgreSQL checks the whole schema for generated names.
+    for suffix in 0..=used.len() {
+        let name = generated(table, column, suffix);
+        if used.insert(name.clone()) {
+            return Ok(name);
+        }
+    }
+    Err(limit("NOT NULL constraint name capacity exceeded"))
+}
+
+impl Table {
+    pub(super) fn not_null_name_bytes(&self) -> usize {
+        self.not_null_names
+            .as_ref()
+            .map_or(0, |names| names.values().map(|name| name_bytes(name)).sum())
+    }
+
+    pub(super) fn validate_not_null_names(&self) -> Result<()> {
+        let invalid = || limit("invalid stored NOT NULL names");
+        match (self.not_null_format, &self.not_null_names) {
+            (None, None) => Ok(()),
+            (Some(1), Some(names)) => {
+                let mut seen = BTreeSet::new();
+                if names.len() != self.not_null.len()
+                    || names.iter().any(|(index, name)| {
+                        !self.not_null.contains(index)
+                            || *index >= self.columns.len()
+                            || name.is_empty()
+                            || name.contains('\0')
+                            || name.len() > 63
+                            || !seen.insert(name)
+                    })
+                {
+                    return Err(invalid());
+                }
+                Ok(())
+            }
+            _ => Err(invalid()),
+        }
+    }
+}
+
+impl Catalog {
+    pub(super) fn not_null_names(&self) -> BTreeSet<String> {
+        self.tables
+            .values()
+            .filter_map(|table| table.not_null_names.as_ref())
+            .flat_map(|names| names.values().cloned())
+            .collect()
+    }
+
+    pub(super) fn not_null_name_bytes(&self) -> usize {
+        self.tables.values().map(Table::not_null_name_bytes).sum()
+    }
+
+    pub(in super::super) fn migrate_not_null_names(&mut self) -> Result<bool> {
+        self.validate()?;
+        let mut used = self.not_null_names();
+        let mut migrated = false;
+        for (name, table) in &mut self.tables {
+            if table.not_null_format.is_some() {
+                continue;
+            }
+            let mut names = BTreeMap::new();
+            for index in &table.not_null {
+                let constraint = choose(
+                    name,
+                    &table.columns[*index].name,
+                    None,
+                    &mut BTreeSet::new(),
+                    &mut used,
+                    &names,
+                )?;
+                names.insert(*index, constraint);
+            }
+            table.not_null_names = Some(names);
+            table.not_null_format = Some(1);
+            migrated = true;
+        }
+        self.validate()?;
+        Ok(migrated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{PreparedStatement, parser, run};
+
+    #[test]
+    fn generated_names_balance_bytes_without_splitting_unicode() {
+        assert_eq!(
+            generated(&format!("nn_{}", "t".repeat(60)), &"c".repeat(63), 0),
+            format!("nn_{}_{}_not_null", "t".repeat(24), "c".repeat(26))
+        );
+        assert_eq!(
+            generated(&"é".repeat(30), &"é".repeat(30), 0),
+            format!("{}_{}_not_null", "é".repeat(13), "é".repeat(13))
+        );
+    }
+
+    #[test]
+    fn renamed_constraint_invalidates_retained_insert_schema() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE required (id int CONSTRAINT before_name NOT NULL)",
+            &mut catalog,
+        )
+        .unwrap();
+        let prepared = PreparedStatement::prepare(
+            parser::parse("INSERT INTO required VALUES ($1)").unwrap(),
+            &catalog,
+            &[],
+        )
+        .unwrap();
+        run("DROP TABLE required", &mut catalog).unwrap();
+        run(
+            "CREATE TABLE required (id int CONSTRAINT after_name NOT NULL)",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(prepared.revalidate(&catalog).unwrap_err().code, "0A000");
+        catalog.validate().unwrap();
+    }
+}

@@ -34,7 +34,8 @@ pub(super) fn execute(
             defaults::StoredDefault::new_with_catalog(expr, &target.columns[index], catalog)
         })
         .transpose()?;
-    let bytes = catalog.ownership_bytes()
+    let bytes = catalog.not_null_name_bytes()
+        + catalog.ownership_bytes()
         + catalog.relation_oid_bytes()
         + catalog
             .sequences
