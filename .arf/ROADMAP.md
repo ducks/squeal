@@ -115,3 +115,12 @@ default machinery, with transactional metadata and recovery. See
 [ALTER defaults](../docs/ALTER-DEFAULTS.md). Explicit regclass syntax, sequence
 ownership, remaining constraints, faithful full schema import and actual application
 boot are still gates. Client/adapter qualification is not a running Discourse forum.
+
+
+011b22 implements post-creation sequence ownership and lifecycle deletion, with
+separate default references, atomic dependency preflight and durable metadata.
+See [sequence ownership](../docs/SEQUENCE-OWNERSHIP.md). Next, establish durable
+relation OIDs and catalog-aware regclass before accepting the dump's explicit
+casts; [the plan](../docs/REGCLASS-PLAN.md) records the needed boundaries. The
+retained dump has 367 ownership declarations and 366 regclass defaults, including
+plugin schema. Full import and actual Discourse boot remain unqualified.

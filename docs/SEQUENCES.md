@@ -78,3 +78,6 @@ nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire 
 See [the milestone evidence](../evidence/milestones/011b18-sequence-definitions.json).
 Discourse import/replay/boot remains unqualified. Whole-file upstream score stays
 2/235; the full upstream schedule is not rerun for this definition slice.
+
+Post-creation ownership is now qualified in [slice 011b22](SEQUENCE-OWNERSHIP.md).
+The earlier scope statements above record the original implementation boundary.

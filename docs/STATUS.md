@@ -3,10 +3,16 @@
 Updated 2026-12-07. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b21 ALTER DEFAULT](ALTER-DEFAULTS.md) installs/removes defaults
+Latest slice: [011b22 sequence ownership](SEQUENCE-OWNERSHIP.md) implements real
+OWNED BY lifecycle dependencies, detach/retarget, atomic owner-table drops and
+recovery/migration. Unchanged ActiveRecord exercises the ownership lifecycle.
+The [regclass plan](REGCLASS-PLAN.md) separates durable relation identities from
+catalog-aware casts/codecs. Discourse still has not booted against Squeal.
+
+Previous slice: [011b21 ALTER DEFAULT](ALTER-DEFAULTS.md) installs/removes defaults
 after table creation, including sequence dependencies and WAL/checkpoint recovery.
 The unchanged ActiveRecord adapter passes this workflow. Current qualification:
-1,559 differential statements, 156 Rust/15 Python tests, 58 storage tests.
+1,583 differential statements, 161 Rust/15 Python tests, 61 storage tests.
 Discourse import/replay/boot remains unqualified. Read-only adapter queries are
 not a running read-only forum. Full upstream files remain 2/235, not rerun.
 The older slice narratives below retain their original scope and counts.

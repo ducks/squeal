@@ -765,6 +765,7 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::AlterDefault(..)
+                | Statement::AlterSequenceOwner(..)
                 | Statement::Insert(..)
                 | Statement::Drop(..)
                 | Statement::CreateSequence(..)

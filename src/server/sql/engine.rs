@@ -5,6 +5,7 @@ mod defaults;
 #[cfg(test)]
 mod join_tests;
 mod sequence_catalog;
+mod sequence_ownership;
 mod system_catalogs;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
@@ -31,6 +32,8 @@ pub struct Catalog {
     sequence_ids: BTreeMap<String, u64>,
     #[serde(default)]
     sequence_values: BTreeMap<u64, super::sequence::State>,
+    ownership_format: Option<u8>,
+    sequence_owners: BTreeMap<u64, sequence_ownership::Owner>,
 }
 
 impl Default for Catalog {
@@ -42,6 +45,8 @@ impl Default for Catalog {
             next_sequence_id: Some(1),
             sequence_ids: BTreeMap::new(),
             sequence_values: BTreeMap::new(),
+            ownership_format: Some(1),
+            sequence_owners: BTreeMap::new(),
         }
     }
 }
@@ -60,8 +65,15 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             next_sequence_id: Option<u64>,
             sequence_ids: Option<BTreeMap<String, u64>>,
             sequence_values: Option<BTreeMap<u64, super::sequence::State>>,
+            ownership_format: Option<u8>,
+            sequence_owners: Option<BTreeMap<u64, sequence_ownership::Owner>>,
         }
         let stored = Stored::deserialize(deserializer)?;
+        if stored.ownership_format.is_some() != stored.sequence_owners.is_some() {
+            return Err(serde::de::Error::custom(
+                "invalid stored sequence ownership format",
+            ));
+        }
         if stored.sequence_format.is_some()
             && (stored.next_sequence_id.is_none()
                 || stored.sequence_ids.is_none()
@@ -83,6 +95,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             next_sequence_id: stored.next_sequence_id,
             sequence_ids: stored.sequence_ids.unwrap_or_default(),
             sequence_values: stored.sequence_values.unwrap_or_default(),
+            ownership_format: stored.ownership_format,
+            sequence_owners: stored.sequence_owners.unwrap_or_default(),
         })
     }
 }
@@ -237,6 +251,11 @@ impl Catalog {
                 .sequence(*id)
                 .ok_or_else(|| limit("stored column default references missing sequence"))?;
             charge(&mut bytes, definition.bytes(name), budget)?;
+            if let Some(owner) = self.sequence_owners.get(id) {
+                if public_names.contains(owner.table.as_str()) {
+                    charge(&mut bytes, owner.bytes(), budget)?;
+                }
+            }
         }
         let mut catalog = Catalog {
             next_sequence_id: self.next_sequence_id,
@@ -250,6 +269,13 @@ impl Catalog {
             catalog.sequences.insert(name.into(), definition.clone());
             catalog.sequence_ids.insert(name.into(), id);
             catalog.sequence_values.insert(id, state);
+            // SELECT snapshots never perform DDL or publish a catalog. Project
+            // lifecycle edges only when both endpoints are in this read snapshot.
+            if let Some(owner) = self.sequence_owners.get(&id) {
+                if public_names.contains(owner.table.as_str()) {
+                    catalog.sequence_owners.insert(id, owner.clone());
+                }
+            }
         }
         for name in names {
             catalog
@@ -270,7 +296,8 @@ impl Catalog {
         if self.tables.len() + self.sequences.len() > 128 {
             return Err(limit("too many stored relations"));
         }
-        let mut bytes = 0;
+        self.validate_sequence_ownership()?;
+        let mut bytes = self.ownership_bytes();
         for (name, definition) in &self.sequences {
             if name.is_empty()
                 || name.contains('\0')
@@ -468,6 +495,7 @@ pub fn execute_with_context(
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default)
         }
+        Statement::AlterSequenceOwner(name, owner) => catalog.alter_sequence_owner(name, owner),
         Statement::Create(name, definitions) => {
             require_writable(&name)?;
             let name = name.name;
@@ -490,11 +518,12 @@ pub fn execute_with_context(
             let mut columns = Vec::new();
             let mut not_null = BTreeSet::new();
             let mut defaults = BTreeMap::new();
-            let mut bytes = catalog
-                .sequences
-                .iter()
-                .map(|(name, definition)| definition.bytes(name))
-                .sum::<usize>()
+            let mut bytes = catalog.ownership_bytes()
+                + catalog
+                    .sequences
+                    .iter()
+                    .map(|(name, definition)| definition.bytes(name))
+                    .sum::<usize>()
                 + catalog
                     .tables
                     .values()
@@ -558,6 +587,7 @@ pub fn execute_with_context(
                 );
             }
             table(catalog, &name)?;
+            catalog.remove_owned_sequences(&name.name)?;
             catalog.tables.remove(&name.name);
             Ok(Output::command("DROP TABLE"))
         }
@@ -580,11 +610,12 @@ pub fn execute_with_context(
             if catalog.tables.len() + catalog.sequences.len() >= 128 {
                 return Err(limit("catalog capacity exceeded"));
             }
-            let bytes = catalog
-                .sequences
-                .iter()
-                .map(|(name, definition)| definition.bytes(name))
-                .sum::<usize>()
+            let bytes = catalog.ownership_bytes()
+                + catalog
+                    .sequences
+                    .iter()
+                    .map(|(name, definition)| definition.bytes(name))
+                    .sum::<usize>()
                 + catalog
                     .tables
                     .values()

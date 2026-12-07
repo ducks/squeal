@@ -1,0 +1,16 @@
+what = "Track sequence ownership as real transactional lifecycle dependencies"
+why = "Discourse logical dumps declare owned sequences separately from nextval defaults; acknowledging those commands without lifecycle semantics would corrupt later schema operations."
+how = "Persist ownership of stable sequence identities by existing table columns, implement ALTER SEQUENCE OWNED BY/NONE and atomic owner-table deletion, and validate recovery/snapshots."
+backup = "Reject unsupported ownership targets and dependent drops; never silently orphan metadata or delete objects depended on by surviving tables."
+
+[context]
+id = "011b22-sequence-ownership"
+status = "complete"
+evidence = ["docs/SEQUENCE-OWNERSHIP.md", "tests/sequence_ownership_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b22-sequence-ownership.json"]
+branch = "feat/sequence-ownership"
+depends_on = ["011b21-alter-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/sequence.c", "src/backend/catalog/dependency.c", "src/backend/commands/tablecmds.c"]
+acceptance = ["Ownership and column-default dependencies remain distinct and obey PostgreSQL behavior for the supported standalone table subset.", "Retarget, NONE, direct sequence drop and owner-table drop preserve atomicity, rollback and surviving dependencies.", "Metadata migration, WAL/checkpoint recovery, corruption rejection and real adapter operations are independently qualified."]
+validation = ["Compare actual PostgreSQL results and error codes; run SQL/storage/protocol/unit/lint tests and retain independent results and limits."]

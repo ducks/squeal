@@ -75,3 +75,6 @@ nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire 
 
 Results, exact limits and retained hashes are in
 [the milestone report](../evidence/milestones/011b19-sequence-values.json).
+
+Post-creation ownership is now qualified in [slice 011b22](SEQUENCE-OWNERSHIP.md).
+The earlier scope statements above record the original implementation boundary.

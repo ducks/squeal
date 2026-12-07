@@ -62,6 +62,7 @@ pub enum Statement {
     Select(Select),
     Create(RelationName, Vec<(String, Type, bool, Option<Expr>)>),
     AlterDefault(RelationName, String, Option<Expr>),
+    AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
@@ -790,6 +791,24 @@ impl Parser {
     }
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("alter") {
+            if self.eat("sequence") {
+                let name = self.relation_name()?;
+                self.expect("owned")?;
+                self.expect("by")?;
+                let owner = if self.eat("none") {
+                    None
+                } else {
+                    let first = self.identifier()?;
+                    self.expect(".")?;
+                    let second = self.identifier()?;
+                    if self.eat(".") {
+                        Some((RelationName::new(Some(first), second), self.identifier()?))
+                    } else {
+                        Some((RelationName::new(None, first), second))
+                    }
+                };
+                return Ok(Statement::AlterSequenceOwner(name, owner));
+            }
             self.expect("table")?;
             self.eat("only");
             let name = self.relation_name()?;

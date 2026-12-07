@@ -34,11 +34,12 @@ pub(super) fn execute(
             defaults::StoredDefault::new_with_catalog(expr, &target.columns[index], catalog)
         })
         .transpose()?;
-    let bytes = catalog
-        .sequences
-        .iter()
-        .map(|(name, definition)| definition.bytes(name))
-        .sum::<usize>()
+    let bytes = catalog.ownership_bytes()
+        + catalog
+            .sequences
+            .iter()
+            .map(|(name, definition)| definition.bytes(name))
+            .sum::<usize>()
         + catalog
             .tables
             .values()
