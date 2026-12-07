@@ -10,6 +10,8 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub statement_timestamp: Option<i64>,
+    pub transaction_timestamp: Option<i64>,
     pub relations: Option<&'a super::regclass::RelationNames>,
     pub bytea_escape: bool,
     pub postgres_date_style: bool,
@@ -19,6 +21,8 @@ impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
             relations: None,
+            statement_timestamp: None,
+            transaction_timestamp: None,
             bytea_escape: false,
             postgres_date_style: false,
             extra_float_digits: 1,
@@ -32,6 +36,8 @@ impl EvaluationContext<'_> {
     ) -> EvaluationContext<'_> {
         EvaluationContext {
             relations: Some(relations),
+            statement_timestamp: self.statement_timestamp,
+            transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,

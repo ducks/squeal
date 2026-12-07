@@ -146,3 +146,9 @@ defaults across 13 tables), requiring transaction-time semantics. Primary keys,
 foreign keys, CHECK, indexes and plugin extension/function/trigger objects remain
 larger import gates. These measurements do not establish a minimal core fixture
 or qualify the original dump as restored into Squeal.
+
+011b26 adds internal [transaction clock context](../docs/TRANSACTION-CLOCK.md),
+without exposing SQL clock functions or timestamptz. The live reference audit
+separates message time, transaction time, lock waits and prepared/COPY lifecycles.
+Next is real timestamptz and timezone-sensitive conversion, then current-time
+expressions/defaults. See [the ordered plan](../docs/CURRENT-TIMESTAMP-PLAN.md).

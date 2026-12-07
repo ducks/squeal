@@ -3,7 +3,16 @@
 Updated 2026-12-07. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b25 named NOT NULL](NAMED-NOT-NULL.md) preserves explicit and
+Latest slice: [011b26 transaction clocks](TRANSACTION-CLOCK.md) adds transient
+message/transaction epochs and explicit execution context, captured before lock
+waits and retained through prepared, COPY and failed-transaction lifecycles. It
+adds no SQL functions or timestamptz type. Qualification passed 181 Rust/15 Python
+tests, the unchanged 1,662 SQL comparisons, 69 storage tests and all wire/client
+regressions. [Remaining timestamp-default gates](CURRENT-TIMESTAMP-PLAN.md) are
+real timezone-aware values/conversions, followed by clock expressions/defaults.
+Full Discourse import/boot remains unqualified; upstream remains 2/235, not rerun.
+
+Previous slice: [011b25 named NOT NULL](NAMED-NOT-NULL.md) preserves explicit and
 generated constraint names, including declaration-order collisions, schema-wide
 generation, durable migration and prepared schema validation. Qualification passed
 1,662 SQL comparisons, 174 Rust/15 Python tests, 69 storage tests, all wire and

@@ -412,6 +412,15 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
         if extended.discard && !matches!(frame.0, b'S' | b'X') {
             continue;
         }
+        if matches!(frame.0, b'Q' | b'P' | b'B' | b'E' | b'D') {
+            match sql::clock::MessageTime::now() {
+                Ok(time) => session.start_message(time),
+                Err(failure) => {
+                    error(&mut stream, true, failure.code, &failure.message).await?;
+                    return Ok(());
+                }
+            }
+        }
         match frame {
             // PostgreSQL ignores leftover copy frames after an input error.
             (b'd' | b'c' | b'f', _) => continue,
