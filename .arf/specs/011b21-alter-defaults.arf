@@ -1,0 +1,16 @@
+what = "Install and remove column defaults after table creation"
+why = "Logical schema import installs sequence defaults using ALTER TABLE; inline CREATE defaults alone cannot restore those declarations."
+how = "Parse bounded ALTER COLUMN SET/DROP DEFAULT and reuse default binding, dependencies, budget checks and transactional durable publication."
+backup = "Reject unsupported ALTER forms and expressions rather than ignoring schema changes."
+
+[context]
+id = "011b21-alter-defaults"
+status = "complete"
+evidence = ["docs/ALTER-DEFAULTS.md", "tests/alter_default_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b21-alter-defaults.json"]
+branch = "feat/alter-column-defaults"
+depends_on = ["011b20-sequence-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c", "src/backend/catalog/heap.c", "src/backend/parser/gram.y"]
+acceptance = ["SET and DROP affect future defaults without rewriting rows or allocating sequence values.", "Failed replacement preserves previous metadata; dependency changes are atomic and reversible.", "Prepared utility execution, transactions, crash recovery and unsupported forms are tested explicitly."]
+validation = ["Compare SQL and protocol results against PostgreSQL 18.7; run storage, protocol, SQL, unit and lint checks and record remaining import gaps."]

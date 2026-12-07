@@ -433,6 +433,7 @@ pub(crate) struct PreparedUtility {
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
     if let Statement::Create(name, _)
+    | Statement::AlterDefault(name, _, _)
     | Statement::Drop(name)
     | Statement::CreateSequence(name, _)
     | Statement::DropSequence(name) = &statement
@@ -453,6 +454,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         };
     match statement {
         Statement::Create(..)
+        | Statement::AlterDefault(..)
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)

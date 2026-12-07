@@ -33,7 +33,7 @@ allocation behavior when a later input value fails conversion. COPY supplying
 every sequence-default column can still use the normal typed input path.
 
 General volatile expressions, sequence calls as supplied INSERT expressions,
-regclass OIDs/casts, ALTER defaults, SERIAL/identity shorthand, dependency CASCADE
+regclass OIDs/casts, SERIAL/identity shorthand, dependency CASCADE
 and full PostgreSQL planning remain separate work. Supported INSERT expressions
 must preserve constant-conversion errors before any default side effects. Effectful
 INSERT accepts literal cast/unary chains and direct typed parameters. Parameter
@@ -59,3 +59,5 @@ introspection, automatic INSERT RETURNING or a complete Rails application.
 
 Qualification results and retained artifact hashes are in
 [the milestone report](../evidence/milestones/011b20-sequence-defaults.json).
+
+Post-creation SET/DROP DEFAULT is now qualified in [slice 011b21](ALTER-DEFAULTS.md).

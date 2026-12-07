@@ -1,3 +1,4 @@
+mod alter_default;
 #[cfg(test)]
 mod catalog_tests;
 mod defaults;
@@ -464,6 +465,9 @@ pub fn execute_with_context(
             SqlError::new("0A000", "transaction control requires a session"),
         ),
         Statement::Empty => Ok(Output::command("")),
+        Statement::AlterDefault(name, column, default) => {
+            alter_default::execute(catalog, name, column, default)
+        }
         Statement::Create(name, definitions) => {
             require_writable(&name)?;
             let name = name.name;

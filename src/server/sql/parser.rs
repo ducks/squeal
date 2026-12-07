@@ -61,6 +61,7 @@ pub enum Statement {
     Empty,
     Select(Select),
     Create(RelationName, Vec<(String, Type, bool, Option<Expr>)>),
+    AlterDefault(RelationName, String, Option<Expr>),
     CreateSequence(RelationName, super::sequence::Options),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
@@ -788,6 +789,23 @@ impl Parser {
         })
     }
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("alter") {
+            self.expect("table")?;
+            self.eat("only");
+            let name = self.relation_name()?;
+            self.expect("alter")?;
+            self.eat("column");
+            let column = self.identifier()?;
+            let default = if self.eat("set") {
+                self.expect("default")?;
+                Some(self.expr(0)?)
+            } else {
+                self.expect("drop")?;
+                self.expect("default")?;
+                None
+            };
+            return Ok(Statement::AlterDefault(name, column, default));
+        }
         if self.eat("set") {
             let local = if self.eat("local") {
                 true

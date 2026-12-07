@@ -201,6 +201,21 @@ begin
     report[:outcomes][:sequence_default_rows] = generated.cast_values
     connection.execute('DROP TABLE adapter_generated')
     connection.execute('DROP SEQUENCE adapter_generated_ids')
+    report[:phase] = 'altered_defaults'
+    connection.execute('CREATE SEQUENCE adapter_altered_ids START 30')
+    connection.execute('CREATE TABLE adapter_altered (id bigint, label text)')
+    connection.execute("ALTER TABLE ONLY public.adapter_altered ALTER COLUMN id SET DEFAULT nextval('adapter_altered_ids')")
+    connection.execute("ALTER TABLE adapter_altered ALTER label SET DEFAULT 'installed'")
+    connection.exec_query('INSERT INTO adapter_altered DEFAULT VALUES', 'altered_write', [], prepare: true)
+    connection.execute('ALTER TABLE adapter_altered ALTER label DROP DEFAULT')
+    connection.execute('INSERT INTO adapter_altered (id) VALUES (DEFAULT)')
+    altered = connection.exec_query('SELECT id, label FROM adapter_altered ORDER BY id')
+    expect(altered.cast_values, [[30, 'installed'], [31, nil]], 'post-creation defaults and removal')
+    report[:outcomes][:altered_default_rows] = altered.cast_values
+    connection.execute('ALTER TABLE adapter_altered ALTER id DROP DEFAULT')
+    connection.execute('DROP SEQUENCE adapter_altered_ids')
+    connection.execute('DROP TABLE adapter_altered')
+
     report[:outcomes][:typed_rows] = read_rows(connection, "#{projection} ORDER BY id", initial)
     expect(report[:outcomes][:typed_rows][:columns], columns, 'typed column names')
     report[:outcomes][:prepared_reuse] = [1, 2, 1].map do |id|
