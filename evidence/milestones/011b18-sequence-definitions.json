@@ -1,0 +1,60 @@
+{
+  "scope": "durable sequence definitions and transactional CREATE/DROP only; no allocation functions",
+  "postgresql": "18.7",
+  "definitions_qualified": true,
+  "sequence_value_allocation_qualified": false,
+  "discourse_import_qualified": false,
+  "full_sql_differential_statements": 1492,
+  "new_sequence_sql_statements": 20,
+  "sequence_exact_protocol_conversations": 50,
+  "sequence_sqlstate_primary_failure_checks": 27,
+  "focused_failure_checks": 26,
+  "final_full_run_addition": "The final full run includes invalid options taking precedence over an existing relation; initial focused run had26 failure cases.",
+  "sequence_persistent_scripts": 2,
+  "independently_reference_verified_definitions": 7,
+  "rust_tests": 143,
+  "python_tests": 15,
+  "storage_tests": 49,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 62,
+  "combined_relation_limit": 128,
+  "supported_cache_size": 1,
+  "artifacts": "evidence/runs/20261207-sequence-definitions",
+  "artifact_sha256": {
+    "checks.log": "742da70fbcdf900666511b6ef98ece98434f413cd57f8df7e861838b91786121",
+    "focused.log": "9d1ed0b2dbf15ac3a4ed0bc8f8297fe0753624f1f7a17bcdf6fa39937b72d317",
+    "sql.log": "82f9d1f12c370a6f3df7aa0240c6e23d6b98040167944e2182948967c828047f",
+    "regressions.log": "5112ec733eab586d4aed3d9ae7f888f12c564ab93e87948a81b23c497c199088",
+    "reference-behavior.json": "55a426e90dd5b11d9d4340c57c09ace3ae055ad4773d2e1e46078c746b22f898",
+    "reference-normalization.json": "58f2f7e1dbddc0ff99572fe253171d42ec4b211308d085ea16047a22fdcb85ab",
+    "reference-probes.py": "d4bd475cb84bf53070ac318738bc43ec7cb58a8757064700002c01b52edca0cd",
+    "reference-normalization.py": "f7bf7f4dcf2eb8868a72e9a0b4b228c9a434750109fd64f4d25fa572dc695c83",
+    "initial-catalog-shape-assertion.log": "f1fc4a7892748212bf112ee95325717ed1b3d63c1cbbdb1672fe4ddb33bc2180"
+  },
+  "squeal_sha256": "f3816652065e9541919432c3299d7df816647cec6ca8b4e88e898320577785ce",
+  "commands": [
+    "nix-shell --run 'cargo fmt && cargo build --bin squeal && python3 tests/sql_differential.py --sequences-only'",
+    "nix-shell --run 'make lint test'",
+    "nix-shell --run 'python3 tests/sql_differential.py'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run 'python3 /tmp/squeal-sequence-probes.py'",
+    "nix-shell --run 'python3 /tmp/squeal-sequence-normalization.py'"
+  ],
+  "durability": "WAL/checkpoint normalized metadata assertions, uncommitted DDL crash rollback, committed drop/name reuse,22 valid-checksum corruption scenarios and legacy missing metadata recovery.",
+  "review_corrections": [
+    "Empty catalog serialization assertion updated to include the new empty sequences map.",
+    "Definition validation moved before namespace collision handling to match PostgreSQL init_params precedence."
+  ],
+  "reference_only_findings": "Existing nextval/setval changes survive rollback; newly created sequences disappear on rollback; drop/recreate uses different state. These probes give no Squeal value-allocation pass credit.",
+  "limitations": [
+    "No nextval,setval,currval,lastval,regclass/value reads,pg_sequence catalog,ownership/dependencies,ALTER/restart,temporary/unlogged sequences or cache sizes beyond1.",
+    "Definition diagnostics compare SQLSTATE and primary message separately, not complete error/phase parity.",
+    "Existing database-wide transaction lock is unchanged; independent sequence concurrency is not qualified.",
+    "Actual ActiveRecord probe not rerun; Discourse import/replay/boot remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full upstream schedule not rerun"
+}

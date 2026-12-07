@@ -1,0 +1,16 @@
+what = "Persist transactional sequence definitions as distinct relations"
+why = "Sequence defaults require real sequence objects before non-rollback allocation can be implemented without weakening table durability."
+how = "Implement bounded CREATE/DROP SEQUENCE definitions using PostgreSQL validation, shared relation names and transactional catalog persistence; audit the separate value-state path."
+backup = "Reject allocation functions, sequence reads/catalog introspection, cache sizes beyond one and unsupported DDL options explicitly until separately qualified."
+
+[context]
+id = "011b18-sequence-definitions"
+status = "complete"
+evidence = ["docs/SEQUENCES.md", "tests/sequence_cases.py", "tests/storage.py", "evidence/milestones/011b18-sequence-definitions.json"]
+branch = "feat/sequence-definitions"
+depends_on = ["011b17-column-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/sequence.c", "src/include/catalog/pg_sequence.h", "src/backend/catalog/heap.c"]
+acceptance = ["CREATE/DROP SEQUENCE retain real validated definitions and share namespace/capacity with tables.", "Creation/drop commit and rollback atomically through normal storage; WAL/checkpoint recovery rejects invalid definitions.", "No value allocation or sequence catalog support is advertised prematurely; document the non-rollback state design requirements."]
+validation = ["Compare definition grammar, defaults, errors and transactional DDL with PostgreSQL; independently inspect stored metadata, exercise corruption/legacy recovery and rerun regression suites."]
