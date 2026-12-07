@@ -59,7 +59,7 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
-    Create(RelationName, Vec<(String, Type)>),
+    Create(RelationName, Vec<(String, Type, bool)>),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
     CopyFrom(RelationName, Option<Vec<String>>),
@@ -849,7 +849,30 @@ impl Parser {
             self.expect("(")?;
             let mut columns = Vec::new();
             loop {
-                columns.push((self.identifier()?, self.datatype()?));
+                let column = self.identifier()?;
+                let ty = self.datatype()?;
+                let mut nullability = None;
+                loop {
+                    let not_null = if self.eat("not") {
+                        self.expect("null")?;
+                        true
+                    } else if self.eat("null") {
+                        false
+                    } else {
+                        break;
+                    };
+                    if nullability.is_some_and(|previous| previous != not_null) {
+                        return Err(SqlError::new(
+                            "42601",
+                            format!(
+                                "conflicting NULL/NOT NULL declarations for column \"{column}\" of table \"{}\"",
+                                name.name
+                            ),
+                        ));
+                    }
+                    nullability = Some(not_null);
+                }
+                columns.push((column, ty, nullability.unwrap_or(false)));
                 if self.eat(")") {
                     break;
                 }

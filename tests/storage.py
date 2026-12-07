@@ -113,6 +113,103 @@ class StorageTest(unittest.TestCase):
         self.assertIn(text, result.stderr)
         self.assertNotIn('listening', result.stdout)
 
+    def rewrite_catalog_records(self, root, filename, mutate):
+        path = self.file(root, filename)
+        data = path.read_bytes()
+        rewritten = bytearray(data[:40])
+        offset = 40
+        while offset < len(data):
+            self.assertEqual(data[offset:offset + 8], b'SQREC001')
+            length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+            end = offset + 56 + length
+            catalog = json.loads(data[offset + 56:end])
+            mutate(catalog)
+            payload = json.dumps(catalog).encode()
+            fields = data[offset + 8:offset + 16] + struct.pack('!Q', len(payload))
+            rewritten.extend(b'SQREC001' + fields + hashlib.sha256(fields + payload).digest() + payload)
+            offset = end
+        self.assertEqual(offset, len(data))
+        path.write_bytes(rewritten)
+
+    def test_not_null_constraints_and_failed_inserts_survive_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'not-null-recovery-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE required_values (id int NOT NULL, label text NOT NULL, optional text)')
+                self.ok(server, "INSERT INTO required_values VALUES (1, 'seed', NULL)")
+                with server.client() as sock:
+                    sql = "INSERT INTO required_values VALUES (2, 'first', NULL), (3, NULL, 'x')"
+                    sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                    messages = until_ready(sock)
+                    errors = [body for tag, body in messages if tag == b'E']
+                    self.assertEqual(len(errors), 1, messages)
+                    self.assertIn(b'C23502\0', errors[0])
+                    self.assertFalse(any(tag == b'C' for tag, _ in messages), messages)
+                    self.assertEqual(messages[-1], (b'Z', b'I'))
+                select = 'SELECT id, label, optional IS NULL FROM required_values ORDER BY id'
+                self.assertEqual(self.ok(server, select), '1|seed|t\n')
+                server.kill()
+                restored = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(restored, select), '1|seed|t\n')
+                for sql in ["INSERT INTO required_values VALUES (NULL, 'missing id', NULL)",
+                            'INSERT INTO required_values (id) VALUES (4)']:
+                    with restored.client() as sock:
+                        sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                        messages = until_ready(sock)
+                        self.assertTrue(any(tag == b'E' and b'C23502\0' in body
+                                            for tag, body in messages), messages)
+                self.ok(restored, "INSERT INTO required_values VALUES (5, 'after recovery', NULL)")
+                restored.kill()
+                again = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(again, select), '1|seed|t\n5|after recovery|t\n')
+
+    def test_not_null_catalog_corruption_rejected_with_valid_checksum(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            base = self.copy(f'not-null-corrupt-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE required_values (id int NOT NULL, label text NOT NULL)')
+            self.ok(server, "INSERT INTO required_values VALUES (1, 'seed')")
+            server.kill()
+            for corruption, error in [('index', 'invalid stored table shape'),
+                                      ('null', 'stored row violates NOT NULL constraint')]:
+                with self.subTest(checkpoint=checkpoint, corruption=corruption):
+                    root = self.path / f'not-null-corrupt-{checkpoint}-{corruption}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        table = catalog['tables'].get('required_values')
+                        if table and table['rows']:
+                            self.assertEqual(table['not_null'], [0, 1])
+                            if corruption == 'index':
+                                table['not_null'].append(2)
+                            else:
+                                table['rows'][0][1] = 'Null'
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, error)
+
+    def test_legacy_catalog_without_not_null_fields_remains_nullable(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'not-null-legacy-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO ledger VALUES (2, NULL)')
+                server.kill()
+
+                def mutate(catalog):
+                    for table in catalog['tables'].values():
+                        table.pop('not_null', None)
+
+                self.rewrite_catalog_records(root, filename, mutate)
+                restored = self.start(root, checkpoint=checkpoint)
+                select = 'SELECT n, label IS NULL FROM ledger ORDER BY n'
+                self.assertEqual(self.ok(restored, select), '1|f\n2|t\n')
+                self.ok(restored, 'INSERT INTO ledger VALUES (3, NULL)')
+                restored.kill()
+                again = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(again, select), '1|f\n2|t\n3|t\n')
+
     def test_acknowledged_commit_and_uncommitted_ddl_recovery(self):
         root = self.copy('acknowledged')
         server = self.start(root)
