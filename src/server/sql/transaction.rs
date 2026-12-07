@@ -1,6 +1,8 @@
 use super::parser::Statement;
 use super::sequence::call::{Call as SequenceCall, Operation as SequenceOperation};
 #[cfg(test)]
+mod relation_identity_tests;
+#[cfg(test)]
 mod sequence_tests;
 use super::{Catalog, Output, SqlError, engine, parser};
 use std::collections::BTreeMap;
@@ -23,13 +25,14 @@ impl Database {
         }
     }
     pub fn durable(mut catalog: Catalog, store: crate::storage::Store) -> Result<Self, SqlError> {
-        let migrated = catalog.migrate_sequences()?;
+        let sequences_migrated = catalog.migrate_sequences()?;
+        let relations_migrated = catalog.migrate_relations()?;
         let mut database = Self {
             catalog,
             store: Some(store),
             failed: None,
         };
-        if migrated {
+        if sequences_migrated || relations_migrated {
             database.publish(database.catalog.clone())?;
         }
         Ok(database)
@@ -70,6 +73,7 @@ impl Database {
 
     fn publish_transaction(&mut self, mut working: Catalog) -> Result<(), SqlError> {
         working.merge_sequence_state(&self.catalog);
+        working.merge_relation_allocator(&self.catalog);
         self.publish(working)
     }
 
@@ -79,17 +83,23 @@ impl Database {
         statement: Statement,
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
-        let new_sequence = if let Statement::CreateSequence(name, _) = &statement {
-            Some(name.name.clone())
-        } else {
-            None
+        let new_relation = match &statement {
+            Statement::Create(name, _) => Some((name.name.clone(), false)),
+            Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
+            _ => None,
         };
         let output = engine::execute_with_context(statement, working, context)?;
-        if let Some(name) = new_sequence {
+        if let Some((name, sequence)) = new_relation {
             let mut reserved = self.catalog.clone();
-            let id = reserved.reserve_sequence_id()?;
+            let oid = reserved.reserve_relation_oid()?;
+            let sequence_id = sequence
+                .then(|| reserved.reserve_sequence_id())
+                .transpose()?;
             self.publish(reserved)?;
-            working.remap_sequence_id(&name, id)?;
+            working.remap_relation_oid(&name, oid)?;
+            if let Some(id) = sequence_id {
+                working.remap_sequence_id(&name, id)?;
+            }
         }
         Ok(output)
     }

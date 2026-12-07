@@ -1,0 +1,56 @@
+{
+  "scope": "Durable real table/sequence OID registry prerequisite for regclass and catalog discovery",
+  "postgresql": "18.7",
+  "relation_identity_registry_qualified": true,
+  "regclass_sql_qualified": false,
+  "dynamic_pg_class_qualified": false,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "full_sql_differential_statements": 1583,
+  "new_sql_surface": false,
+  "rust_engine_tests": 162,
+  "rust_runner_tests": 7,
+  "rust_tests": 169,
+  "python_tests": 15,
+  "storage_tests": 64,
+  "new_storage_tests": 3,
+  "storage_corruption_variants": 11,
+  "storage_modes": [
+    "WAL",
+    "checkpoint"
+  ],
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 67,
+  "artifacts": "evidence/runs/20261207-relation-identities",
+  "artifact_sha256": {
+    "engine-checks.log": "b0e0b7a62c44b2cee6574800a68acbde43148491b5ea3645375c913a3c807fa4",
+    "focused-storage.log": "f825ff072e0c42e16f3dbf057be752f789cdf963f1bddb93a9f8e84b1b83dc22",
+    "reference-audit.json": "91d6ce756b7212e5438e76d5d46ca4b97631b9ed2c3bb54f1628a3f7e6f2a30d",
+    "reference-audit.log": "91d6ce756b7212e5438e76d5d46ca4b97631b9ed2c3bb54f1628a3f7e6f2a30d",
+    "reference-audit.py": "3e91ca111ec149986a0a2cc2cc32349683508dc9e7b7d3b726ac076f3223db7d",
+    "regressions-and-adapter.log": "a86862e43881bcced02e6a4f7be6dd69aab157441e68e33a27e973c1613a3891",
+    "runner-checks.log": "0d6e46fbaec2806bac2af3540c7e6254aa86b74b899417aefd86470438131128"
+  },
+  "adapter_artifacts": "/home/ducks/dev/squeal/evidence/runs/1796672312119184883-869478-activerecord",
+  "squeal_sha256": "871b349acc11d589f31cc5a16c2b33c08f26124afdf9ac96f7b871bf11d27af1",
+  "commands": [
+    "nix-shell --run 'cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test --bin squeal'",
+    "nix-shell --run 'cargo test --bin squeal-regress'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/storage.py StorageTest.test_relation_oids_are_durable_and_not_reused_after_abort StorageTest.test_relation_oid_legacy_migration_and_corruption StorageTest.test_relation_oid_exhaustion_preserves_existing_data'",
+    "nix-shell --run 'make check && python3 -m unittest discover -s tests -p \"test_*.py\" && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "reference_audit_note": "Independent functional PostgreSQL OID probes use sync-disabled disposable reference. Normal Squeal durability uses synced storage and actual killed-process tests; cross-engine numeric OID equality is not claimed.",
+  "review": "Independent source/reference audit reviewed reservation publication, migration, ownership cleanup and snapshot invariants. Root authored real-server persistence, corruption, rollback/recreate and exhaustion checks.",
+  "limitations": [
+    "Per-database monotonic u32 allocation with exhaustion sentinel, not PostgreSQL cluster-wide wrap/collision-search behavior.",
+    "Regclass SQL type, dynamic pg_class, catalog-aware casts and wire identity exposure remain unsupported.",
+    "Legacy all-fields-absent group migrates; format validation is not tamper authentication.",
+    "OID reservations add full-catalog WAL writes under existing serialized transactions.",
+    "No Discourse import/replay/boot qualification and no full upstream schedule rerun."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

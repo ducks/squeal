@@ -121,7 +121,7 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
     assert_eq!(
         serde_json::to_value(&catalog).unwrap(),
         serde_json::json!({"tables": {}, "sequences": {}, "sequence_format": 1,
-            "next_sequence_id": 1, "sequence_ids": {}, "sequence_values": {}, "ownership_format": 1, "sequence_owners": {}})
+            "next_sequence_id": 1, "sequence_ids": {}, "sequence_values": {}, "ownership_format": 1, "sequence_owners": {}, "relation_format": 1, "next_relation_oid": 16384, "relation_oids": {}})
     );
     catalog.validate().unwrap();
 }

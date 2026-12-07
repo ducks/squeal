@@ -91,6 +91,7 @@ impl Catalog {
             .transpose()?;
         let current = self.sequence_owners.get(&id).map_or(0, Owner::bytes);
         let payload = self.ownership_bytes()
+            + self.relation_oid_bytes()
             + self
                 .sequences
                 .iter()

@@ -3,7 +3,14 @@
 Updated 2026-12-07. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b22 sequence ownership](SEQUENCE-OWNERSHIP.md) implements real
+Latest slice: [011b23 durable relation identities](RELATION-IDENTITIES.md) assigns
+real table/sequence OIDs independently of sequence value identities. Reservation
+high-water marks survive rollback and restart, and dropped names never alias old
+identities. Current checks: 169 Rust/15 Python tests, 64 storage tests, unchanged
+1,583 differential statements and passing ActiveRecord regression. SQL regclass,
+dynamic pg_class, full import/replay and Discourse boot remain unqualified.
+
+Previous slice: [011b22 sequence ownership](SEQUENCE-OWNERSHIP.md) implements real
 OWNED BY lifecycle dependencies, detach/retarget, atomic owner-table drops and
 recovery/migration. Unchanged ActiveRecord exercises the ownership lifecycle.
 The [regclass plan](REGCLASS-PLAN.md) separates durable relation identities from

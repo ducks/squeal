@@ -124,3 +124,10 @@ relation OIDs and catalog-aware regclass before accepting the dump's explicit
 casts; [the plan](../docs/REGCLASS-PLAN.md) records the needed boundaries. The
 retained dump has 367 ownership declarations and 366 regclass defaults, including
 plugin schema. Full import and actual Discourse boot remain unqualified.
+
+
+011b23 establishes real durable relation OIDs, separate from sequence value IDs,
+with non-reuse across abort/drop/restart, legacy migration and bounded snapshots.
+See [relation identities](../docs/RELATION-IDENTITIES.md). Next is catalog-aware
+regclass binding, codecs and sequence integration; a registry alone is not SQL
+introspection or a completed application import.

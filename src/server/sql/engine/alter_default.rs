@@ -35,6 +35,7 @@ pub(super) fn execute(
         })
         .transpose()?;
     let bytes = catalog.ownership_bytes()
+        + catalog.relation_oid_bytes()
         + catalog
             .sequences
             .iter()

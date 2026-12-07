@@ -4,6 +4,7 @@ mod catalog_tests;
 mod defaults;
 #[cfg(test)]
 mod join_tests;
+mod relation_identity;
 mod sequence_catalog;
 mod sequence_ownership;
 mod system_catalogs;
@@ -34,6 +35,9 @@ pub struct Catalog {
     sequence_values: BTreeMap<u64, super::sequence::State>,
     ownership_format: Option<u8>,
     sequence_owners: BTreeMap<u64, sequence_ownership::Owner>,
+    relation_format: Option<u8>,
+    next_relation_oid: Option<u64>,
+    relation_oids: BTreeMap<String, u32>,
 }
 
 impl Default for Catalog {
@@ -47,6 +51,9 @@ impl Default for Catalog {
             sequence_values: BTreeMap::new(),
             ownership_format: Some(1),
             sequence_owners: BTreeMap::new(),
+            relation_format: Some(1),
+            next_relation_oid: Some(relation_identity::FIRST_USER_OID),
+            relation_oids: BTreeMap::new(),
         }
     }
 }
@@ -67,8 +74,18 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             sequence_values: Option<BTreeMap<u64, super::sequence::State>>,
             ownership_format: Option<u8>,
             sequence_owners: Option<BTreeMap<u64, sequence_ownership::Owner>>,
+            relation_format: Option<u8>,
+            next_relation_oid: Option<u64>,
+            relation_oids: Option<BTreeMap<String, u32>>,
         }
         let stored = Stored::deserialize(deserializer)?;
+        if stored.relation_format.is_some() != stored.next_relation_oid.is_some()
+            || stored.relation_format.is_some() != stored.relation_oids.is_some()
+        {
+            return Err(serde::de::Error::custom(
+                "invalid stored relation identity format",
+            ));
+        }
         if stored.ownership_format.is_some() != stored.sequence_owners.is_some() {
             return Err(serde::de::Error::custom(
                 "invalid stored sequence ownership format",
@@ -97,6 +114,9 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             sequence_values: stored.sequence_values.unwrap_or_default(),
             ownership_format: stored.ownership_format,
             sequence_owners: stored.sequence_owners.unwrap_or_default(),
+            relation_format: stored.relation_format,
+            next_relation_oid: stored.next_relation_oid,
+            relation_oids: stored.relation_oids.unwrap_or_default(),
         })
     }
 }
@@ -199,6 +219,13 @@ impl Catalog {
         // overhead before cloning any table. Multiple aliases share one copy.
         for name in &names {
             let table = table(self, name)?;
+            if self.relation_format.is_some() {
+                charge(
+                    &mut bytes,
+                    relation_identity::entry_bytes(&name.name),
+                    budget,
+                )?;
+            }
             charge(
                 &mut bytes,
                 std::mem::size_of::<Table>()
@@ -251,6 +278,9 @@ impl Catalog {
                 .sequence(*id)
                 .ok_or_else(|| limit("stored column default references missing sequence"))?;
             charge(&mut bytes, definition.bytes(name), budget)?;
+            if self.relation_format.is_some() {
+                charge(&mut bytes, relation_identity::entry_bytes(name), budget)?;
+            }
             if let Some(owner) = self.sequence_owners.get(id) {
                 if public_names.contains(owner.table.as_str()) {
                     charge(&mut bytes, owner.bytes(), budget)?;
@@ -260,6 +290,8 @@ impl Catalog {
         let mut catalog = Catalog {
             next_sequence_id: self.next_sequence_id,
             sequence_format: self.sequence_format,
+            relation_format: self.relation_format,
+            next_relation_oid: self.next_relation_oid,
             ..Catalog::default()
         };
         for id in dependencies {
@@ -269,6 +301,9 @@ impl Catalog {
             catalog.sequences.insert(name.into(), definition.clone());
             catalog.sequence_ids.insert(name.into(), id);
             catalog.sequence_values.insert(id, state);
+            if let Some(oid) = self.relation_oids.get(name) {
+                catalog.relation_oids.insert(name.into(), *oid);
+            }
             // SELECT snapshots never perform DDL or publish a catalog. Project
             // lifecycle edges only when both endpoints are in this read snapshot.
             if let Some(owner) = self.sequence_owners.get(&id) {
@@ -278,6 +313,9 @@ impl Catalog {
             }
         }
         for name in names {
+            if let Some(oid) = self.relation_oids.get(&name.name) {
+                catalog.relation_oids.insert(name.name.clone(), *oid);
+            }
             catalog
                 .tables
                 .insert(name.name.clone(), table(self, name)?.clone());
@@ -297,7 +335,7 @@ impl Catalog {
             return Err(limit("too many stored relations"));
         }
         self.validate_sequence_ownership()?;
-        let mut bytes = self.ownership_bytes();
+        let mut bytes = self.ownership_bytes() + self.relation_oid_bytes();
         for (name, definition) in &self.sequences {
             if name.is_empty()
                 || name.contains('\0')
@@ -380,6 +418,10 @@ impl Catalog {
                     }
                 }
             }
+        }
+        self.validate_relation_state()?;
+        if bytes > MAX_BYTES {
+            return Err(limit("stored catalog exceeds memory budget"));
         }
         Ok(())
     }
@@ -519,6 +561,7 @@ pub fn execute_with_context(
             let mut not_null = BTreeSet::new();
             let mut defaults = BTreeMap::new();
             let mut bytes = catalog.ownership_bytes()
+                + catalog.relation_oid_bytes()
                 + catalog
                     .sequences
                     .iter()
@@ -536,6 +579,10 @@ pub fn execute_with_context(
                             + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
                     })
                     .sum::<usize>();
+            bytes = bytes
+                .checked_add(relation_identity::entry_bytes(&name))
+                .filter(|bytes| *bytes <= MAX_BYTES)
+                .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
                 if matches!(ty, Type::Cstring | Type::AnyArray) {
                     return Err(SqlError::new(
@@ -567,6 +614,8 @@ pub fn execute_with_context(
                 }
                 columns.push(column);
             }
+            let oid = catalog.reserve_relation_oid()?;
+            catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
                 name,
                 Table {
@@ -589,6 +638,7 @@ pub fn execute_with_context(
             table(catalog, &name)?;
             catalog.remove_owned_sequences(&name.name)?;
             catalog.tables.remove(&name.name);
+            catalog.relation_oids.remove(&name.name);
             Ok(Output::command("DROP TABLE"))
         }
         Statement::CreateSequence(name, options) => {
@@ -611,6 +661,7 @@ pub fn execute_with_context(
                 return Err(limit("catalog capacity exceeded"));
             }
             let bytes = catalog.ownership_bytes()
+                + catalog.relation_oid_bytes()
                 + catalog
                     .sequences
                     .iter()
@@ -629,7 +680,9 @@ pub fn execute_with_context(
                     })
                     .sum::<usize>();
             if bytes
-                .checked_add(definition.bytes(&name.name))
+                .checked_add(
+                    definition.bytes(&name.name) + relation_identity::entry_bytes(&name.name),
+                )
                 .is_none_or(|total| total > MAX_BYTES)
             {
                 return Err(limit("volatile catalog memory limit exceeded"));

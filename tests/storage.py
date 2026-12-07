@@ -251,6 +251,140 @@ class StorageTest(unittest.TestCase):
         self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
         return [row_values(body) for tag, body in messages if tag == b'D']
 
+    def test_relation_oids_are_durable_and_not_reused_after_abort(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'relation-identity-{checkpoint}')
+                filename = 'checkpoint' if checkpoint == 1 else 'wal'
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE oid_rows (id int)')
+                self.ok(server, 'CREATE SEQUENCE oid_ids START 10')
+                self.ok(server, 'ALTER SEQUENCE oid_ids OWNED BY oid_rows.id')
+                self.ok(server, "ALTER TABLE oid_rows ALTER id SET DEFAULT nextval('oid_ids')")
+                self.ok(server, 'INSERT INTO oid_rows DEFAULT VALUES')
+                first = self.latest_catalog(root, filename)
+                identities = first['relation_oids'].copy()
+                self.assertEqual(len(set(identities.values())), len(identities))
+                self.assertTrue(all(16384 <= oid <= 4294967295 for oid in identities.values()))
+                self.assertNotEqual(identities['oid_ids'], first['sequence_ids']['oid_ids'])
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO oid_rows DEFAULT VALUES')
+                self.assertEqual(self.latest_catalog(root, filename)['relation_oids'], identities)
+                self.assertEqual(self.ok(server, 'SELECT * FROM oid_rows ORDER BY id'), '10\n11\n')
+                with server.client() as sock:
+                    self.sequence_query(sock, 'BEGIN')
+                    self.sequence_query(sock, 'DROP TABLE oid_rows')
+                    self.sequence_query(sock, 'CREATE TABLE oid_rows (id int)')
+                    self.sequence_query(sock, 'CREATE SEQUENCE oid_ids')
+                    self.sequence_query(sock, 'ROLLBACK')
+                self.assertEqual(self.latest_catalog(root, filename)['relation_oids'], identities)
+                self.assertEqual(self.ok(server, 'SELECT * FROM oid_rows ORDER BY id'), '10\n11\n')
+                with server.client() as sock:
+                    self.sequence_query(sock, 'BEGIN')
+                    self.sequence_query(sock, 'CREATE TABLE aborted_oid (id int)')
+                    self.sequence_query(sock, 'CREATE SEQUENCE aborted_seq')
+                    reserved = self.latest_catalog(root, filename)
+                    self.assertNotIn('aborted_oid', reserved['relation_oids'])
+                    self.assertNotIn('aborted_seq', reserved['relation_oids'])
+                    self.assertGreaterEqual(reserved['next_relation_oid'], first['next_relation_oid'] + 2)
+                    server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query('SELECT * FROM aborted_oid').returncode, 0)
+                self.ok(server, 'CREATE TABLE aborted_oid (id int)')
+                after_abort = self.latest_catalog(root, filename)
+                self.assertGreaterEqual(after_abort['relation_oids']['aborted_oid'], reserved['next_relation_oid'])
+                self.ok(server, 'DROP TABLE oid_rows')
+                dropped = self.latest_catalog(root, filename)
+                self.assertNotIn('oid_rows', dropped['relation_oids'])
+                self.assertNotIn('oid_ids', dropped['relation_oids'])
+                self.ok(server, 'CREATE TABLE oid_rows (id int)')
+                self.ok(server, 'CREATE SEQUENCE oid_ids')
+                recreated = self.latest_catalog(root, filename)
+                self.assertGreater(recreated['relation_oids']['oid_rows'], identities['oid_rows'])
+                self.assertGreater(recreated['relation_oids']['oid_ids'], identities['oid_ids'])
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO oid_rows VALUES (9)')
+                self.assertEqual(self.latest_catalog(root, filename)['relation_oids'], recreated['relation_oids'])
+
+    def test_relation_oid_legacy_migration_and_corruption(self):
+        cases = ['missing-format', 'missing-next', 'missing-map', 'bad-format',
+                 'duplicate', 'missing-relation', 'dangling-relation', 'reserved-oid',
+                 'beyond-u32', 'low-next', 'invalid-next']
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'relation-legacy-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE identity_owner (id int)')
+            self.ok(server, 'CREATE SEQUENCE identity_ids START 10')
+            self.ok(server, 'ALTER SEQUENCE identity_ids OWNED BY identity_owner.id')
+            self.ok(server, "ALTER TABLE identity_owner ALTER id SET DEFAULT nextval('identity_ids')")
+            self.ok(server, 'INSERT INTO identity_owner DEFAULT VALUES')
+            server.kill()
+
+            def legacy(catalog):
+                for key in ['relation_format', 'next_relation_oid', 'relation_oids']:
+                    catalog.pop(key, None)
+
+            self.rewrite_catalog_records(base, filename, legacy)
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'INSERT INTO identity_owner DEFAULT VALUES')
+            self.assertEqual(self.ok(server, 'SELECT * FROM identity_owner ORDER BY id'), '10\n11\n')
+            migrated = self.latest_catalog(base, filename)
+            self.assertEqual(migrated['relation_format'], 1)
+            self.assertEqual(set(migrated['relation_oids']), set(migrated['tables']) | set(migrated['sequences']))
+            server.kill()
+            for case in cases:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'relation-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def corrupt(catalog):
+                        if 'identity_owner' not in catalog.get('relation_oids', {}):
+                            return
+                        mapping = catalog['relation_oids']
+                        if case.startswith('missing-') and case != 'missing-relation':
+                            field = {'missing-format':'relation_format', 'missing-next':'next_relation_oid', 'missing-map':'relation_oids'}[case]
+                            catalog.pop(field)
+                        elif case == 'bad-format': catalog['relation_format'] = 99
+                        elif case == 'duplicate': mapping['identity_owner'] = mapping['identity_ids']
+                        elif case == 'missing-relation': mapping.pop('identity_owner')
+                        elif case == 'dangling-relation': mapping['absent'] = catalog['next_relation_oid'] - 1
+                        elif case == 'reserved-oid': mapping['identity_owner'] = 1247
+                        elif case == 'beyond-u32': mapping['identity_owner'] = 4294967296
+                        elif case == 'low-next': catalog['next_relation_oid'] = mapping['identity_owner']
+                        elif case == 'invalid-next': catalog['next_relation_oid'] = 4294967297
+
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    self.fails_startup(root, 'invalid value' if case == 'beyond-u32' else 'relation')
+
+    def test_relation_oid_exhaustion_preserves_existing_data(self):
+        root = self.copy('relation-exhaustion')
+        server = self.start(root, checkpoint=1)
+        self.ok(server, 'CREATE TABLE final_relation (id int)')
+        self.ok(server, 'INSERT INTO final_relation VALUES (7)')
+        server.kill()
+        def exhaust(catalog):
+            catalog['next_relation_oid'] = 4294967295
+        self.rewrite_catalog_records(root, 'checkpoint', exhaust)
+        server = self.start(root, checkpoint=1)
+        self.ok(server, 'CREATE SEQUENCE last_oid')
+        latest = self.latest_catalog(root, 'checkpoint')
+        self.assertEqual(latest['relation_oids']['last_oid'], 4294967295)
+        self.assertEqual(latest['next_relation_oid'], 4294967296)
+        for sql in ['CREATE TABLE no_oid (id int)', 'CREATE SEQUENCE no_oid_seq']:
+            failed = server.query(sql)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn('relation OID space exhausted', failed.stderr)
+        self.assertEqual(self.ok(server, 'SELECT * FROM final_relation'), '7\n')
+        self.ok(server, 'DROP SEQUENCE last_oid')
+        self.assertNotEqual(server.query('CREATE SEQUENCE last_oid').returncode, 0)
+        server.kill()
+        server = self.start(root, checkpoint=1)
+        self.assertEqual(self.ok(server, 'SELECT * FROM final_relation'), '7\n')
+        self.assertNotEqual(server.query('CREATE TABLE no_oid (id int)').returncode, 0)
+
     def test_sequence_ownership_corruption_is_rejected(self):
         cases = ['missing-map', 'missing-format', 'bad-format', 'dangling-sequence',
                  'missing-table', 'bad-column', 'null-map']

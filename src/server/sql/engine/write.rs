@@ -366,6 +366,7 @@ impl PreparedInsert {
         allocate: &mut effects::Allocator<'_>,
     ) -> Result<Output> {
         let mut bytes: usize = catalog.ownership_bytes()
+            + catalog.relation_oid_bytes()
             + catalog
                 .sequences
                 .iter()

@@ -73,3 +73,9 @@ explicit regclass casts. These are counts from the retained plugin-bearing
 measured import requirements; neither may be stripped and called a faithful
 restore. A separately named core-only fixture remains necessary to establish the
 smallest default-forum workload.
+
+
+Slice 011b23 now supplies the bounded durable identity registry, validated
+reservations/migration and snapshot accounting described in stage 2. See
+[relation identities](RELATION-IDENTITIES.md). It does not expose regclass casts,
+dynamic pg_class or wire relation identity metadata yet; stages 3-5 remain open.

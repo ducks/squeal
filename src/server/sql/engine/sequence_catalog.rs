@@ -73,7 +73,10 @@ impl Catalog {
     }
 
     pub(super) fn insert_sequence(&mut self, name: String, definition: Definition) -> Result<()> {
+        self.check_relation_oid_capacity()?;
         let id = self.reserve_sequence_id()?;
+        let oid = self.reserve_relation_oid()?;
+        self.relation_oids.insert(name.clone(), oid);
         self.sequence_values.insert(id, definition.initial_state());
         self.sequence_ids.insert(name.clone(), id);
         self.sequences.insert(name, definition);
@@ -84,6 +87,7 @@ impl Catalog {
         if self.sequences.remove(name).is_none() {
             return false;
         }
+        self.relation_oids.remove(name);
         if let Some(id) = self.sequence_ids.remove(name) {
             self.sequence_values.remove(&id);
             self.sequence_owners.remove(&id);
