@@ -213,7 +213,10 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
-        ExprKind::Literal(..) | ExprKind::Parameter(..) | ExprKind::InferredParameter(..) => None,
+        ExprKind::Default
+        | ExprKind::Literal(..)
+        | ExprKind::Parameter(..)
+        | ExprKind::InferredParameter(..) => None,
         ExprKind::Case(branches, fallback) => branches
             .iter()
             .find_map(|(condition, result)| {
@@ -276,6 +279,11 @@ fn bind_depth(
     }
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases);
     let (kind, ty, label) = match &expr.kind {
+        ExprKind::Default => {
+            return Err(
+                SqlError::new("42601", "DEFAULT is not allowed in this context").at(expr.position),
+            );
+        }
         ExprKind::InferredParameter(number, context) => {
             return context.reference(*number, expr.position);
         }

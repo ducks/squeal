@@ -8,6 +8,7 @@ pub struct Expr {
 }
 #[derive(Clone, Debug)]
 pub enum ExprKind {
+    Default,
     InferredParameter(usize, std::sync::Arc<super::inference::Context>),
     Parameter(usize, Option<Type>),
     Literal(Value, Type),
@@ -59,7 +60,7 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
-    Create(RelationName, Vec<(String, Type, bool)>),
+    Create(RelationName, Vec<(String, Type, bool, Option<Expr>)>),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
     CopyFrom(RelationName, Option<Vec<String>>),
@@ -430,6 +431,7 @@ impl Parser {
                 ExprKind::Literal(Value::Bool(s == "true"), Type::Bool)
             }
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
+            TokenKind::Word(s) if s == "default" => ExprKind::Default,
             TokenKind::Word(s) if s == "case" => {
                 if !self.is("when") {
                     return Err(SqlError::new("0A000", "simple CASE is not supported").at(position));
@@ -852,7 +854,38 @@ impl Parser {
                 let column = self.identifier()?;
                 let ty = self.datatype()?;
                 let mut nullability = None;
+                let mut default = None;
                 loop {
+                    if self.eat("default") {
+                        if default.is_some() {
+                            return Err(SqlError::new(
+                                "42601",
+                                format!(
+                                    "multiple default values specified for column \"{column}\" of table \"{}\"",
+                                    name.name
+                                ),
+                            ));
+                        }
+                        default = Some(self.expr(0).map_err(|error| {
+                            if ["+", "-", "*", "/", "."].iter().any(|token| self.is(token)) {
+                                SqlError::new("0A000", "column default expression is not supported")
+                            } else {
+                                error
+                            }
+                        })?);
+                        if !self.is(",")
+                            && !self.is(")")
+                            && !self.is("not")
+                            && !self.is("null")
+                            && !self.is("default")
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "column default expression is not supported",
+                            ));
+                        }
+                        continue;
+                    }
                     let not_null = if self.eat("not") {
                         self.expect("null")?;
                         true
@@ -872,7 +905,7 @@ impl Parser {
                     }
                     nullability = Some(not_null);
                 }
-                columns.push((column, ty, nullability.unwrap_or(false)));
+                columns.push((column, ty, nullability.unwrap_or(false), default));
                 if self.eat(")") {
                     break;
                 }
@@ -914,11 +947,30 @@ impl Parser {
             } else {
                 None
             };
+            if self.is("default") {
+                if columns.is_some() {
+                    return Err(self.fail("syntax error at or near \"DEFAULT\""));
+                }
+                self.cursor += 1;
+                self.expect("values")?;
+                return Ok(Statement::Insert(name, columns, vec![vec![]]));
+            }
             self.expect("values")?;
             let mut rows = Vec::new();
             loop {
                 self.expect("(")?;
-                rows.push(self.arguments()?);
+                if self.is(")") {
+                    return Err(self.fail("syntax error at or near \")\""));
+                }
+                let mut row = Vec::new();
+                loop {
+                    row.push(self.expr(0)?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+                rows.push(row);
                 if !self.eat(",") {
                     break;
                 }

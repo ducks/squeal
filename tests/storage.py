@@ -131,6 +131,109 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(offset, len(data))
         path.write_bytes(rewritten)
 
+    def test_column_defaults_and_deferred_coercion_survive_recovery(self):
+        select = 'SELECT id, label, items, document, flag, stamp, score FROM default_values ORDER BY id'
+        suffix = '|{1,NULL}|{"a": 2, "bb": 1}|f|2026-12-07 12:34:56.13|-0.5\n'
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'default-recovery-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, "CREATE TABLE default_values (id int DEFAULT 7 NOT NULL, label varchar(2) DEFAULT 'long'::varchar(2), items int[] DEFAULT '{1,NULL}'::int[], document jsonb DEFAULT '{\"bb\":1,\"a\":2}'::jsonb, flag bool DEFAULT false, stamp timestamp(2) DEFAULT '2026-12-07 12:34:56.129'::timestamp, score float8 DEFAULT '-0.5'::float8)")
+                self.ok(server, "CREATE TABLE default_bad (id int, word varchar(2) DEFAULT 'long', words varchar(2)[] DEFAULT '{long}')")
+                self.ok(server, 'CREATE TABLE default_null (id int NOT NULL DEFAULT NULL)')
+                self.ok(server, 'CREATE TABLE default_overflow (id int DEFAULT 2147483648::int)')
+                self.ok(server, "CREATE TABLE default_stable (id int, stamp timestamp DEFAULT ''::text::timestamp)")
+                server.kill()
+
+                restored = self.start(root, checkpoint=checkpoint)
+                self.ok(restored, 'INSERT INTO default_values DEFAULT VALUES')
+                self.ok(restored, 'INSERT INTO default_values (id, label) VALUES (8, NULL)')
+                self.assertEqual(self.ok(restored, select), '7|lo' + suffix + '8|' + suffix)
+                self.ok(restored, 'INSERT INTO default_bad VALUES (1, NULL, NULL)')
+                for sql, code in [('INSERT INTO default_bad DEFAULT VALUES', b'C22001\0'),
+                                  ('INSERT INTO default_bad (id, word) VALUES (2, NULL)', b'C22001\0'),
+                                  ('INSERT INTO default_null DEFAULT VALUES', b'C23502\0'),
+                                  ('INSERT INTO default_overflow DEFAULT VALUES', b'C22003\0'),
+                                  ('INSERT INTO default_stable DEFAULT VALUES', b'C22007\0')]:
+                    with restored.client() as sock:
+                        sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                        messages = until_ready(sock)
+                        self.assertTrue(any(tag == b'E' and code in body for tag, body in messages), messages)
+                        self.assertFalse(any(tag == b'C' for tag, _ in messages), messages)
+                self.assertEqual(self.ok(restored, 'SELECT * FROM default_bad'), '1||\n')
+                self.ok(restored, 'INSERT INTO default_null VALUES (1)')
+                self.ok(restored, 'INSERT INTO default_overflow VALUES (1), (NULL)')
+                self.ok(restored, 'INSERT INTO default_stable VALUES (1, NULL)')
+                restored.kill()
+
+                again = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(again, 'SELECT id FROM default_overflow ORDER BY id'), '1\n\n')
+                self.assertEqual(self.ok(again, 'SELECT id, stamp IS NULL FROM default_stable'), '1|t\n')
+                self.assertEqual(self.ok(again, select), '7|lo' + suffix + '8|' + suffix)
+                with again.client() as sock:
+                    sock.sendall(parse('INSERT INTO default_values (id) VALUES ($1)', [23])
+                                 + bind([struct.pack('!i', 9)], [1]) + execute() + packet(b'S'))
+                    messages = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                self.assertEqual(self.ok(again, select), '7|lo' + suffix + '8|' + suffix + '9|lo' + suffix)
+
+    def test_default_catalog_corruption_rejected_with_valid_checksum(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            base = self.copy(f'default-corrupt-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, "CREATE TABLE default_metadata (id int DEFAULT 7, label varchar(2) DEFAULT 'long')")
+            self.ok(server, "INSERT INTO default_metadata VALUES (1, 'ok')")
+            server.kill()
+            for corruption in ['index', 'value-type', 'integer-range', 'literal-type', 'step', 'final-target']:
+                with self.subTest(checkpoint=checkpoint, corruption=corruption):
+                    root = self.path / f'default-corrupt-{checkpoint}-{corruption}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        table = catalog['tables'].get('default_metadata')
+                        if table and table['rows']:
+                            defaults = table['defaults']
+                            self.assertEqual(set(defaults), {'0', '1'})
+                            if corruption == 'index':
+                                defaults['2'] = defaults['0']
+                            elif corruption == 'value-type':
+                                defaults['0']['value'] = {'Text': 'wrong'}
+                            elif corruption == 'integer-range':
+                                defaults['0']['value'] = {'Integer': 2147483648}
+                            elif corruption == 'literal-type':
+                                defaults['0']['ty'] = 'Text'
+                            elif corruption == 'step':
+                                defaults['1']['steps'].append('Minus')
+                            else:
+                                defaults['0']['steps'].append({'Cast': {'target': 'Text', 'explicit': True}})
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    error = 'invalid stored table shape' if corruption == 'index' else 'invalid stored column default'
+                    self.fails_startup(root, error)
+
+    def test_legacy_catalog_without_defaults_preserves_implicit_nulls(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'default-legacy-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO ledger VALUES (2, NULL)')
+                server.kill()
+
+                def mutate(catalog):
+                    for table in catalog['tables'].values():
+                        table.pop('defaults', None)
+
+                self.rewrite_catalog_records(root, filename, mutate)
+                restored = self.start(root, checkpoint=checkpoint)
+                self.ok(restored, 'INSERT INTO ledger (n) VALUES (3)')
+                self.ok(restored, 'INSERT INTO ledger DEFAULT VALUES')
+                select = 'SELECT n, label IS NULL FROM ledger ORDER BY n'
+                expected = '1|f\n2|t\n3|t\n|t\n'
+                self.assertEqual(self.ok(restored, select), expected)
+                restored.kill()
+                again = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(again, select), expected)
+
     def test_not_null_constraints_and_failed_inserts_survive_recovery(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):

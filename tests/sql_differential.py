@@ -36,6 +36,7 @@ import jsonb_cases
 import array_cases
 import array_randomized_cases
 import not_null_cases
+import default_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -205,10 +206,11 @@ def check():
             queries.extend(jsonb_cases.QUERIES)
             queries.extend(array_cases.QUERIES)
             queries.extend(not_null_cases.QUERIES)
+            queries.extend(default_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
-            focused = array_cases if '--array-only' in sys.argv else json_cases if '--json-only' in sys.argv else jsonb_cases if '--jsonb-only' in sys.argv else not_null_cases if '--not-null-only' in sys.argv else None
+            focused = array_cases if '--array-only' in sys.argv else json_cases if '--json-only' in sys.argv else jsonb_cases if '--jsonb-only' in sys.argv else not_null_cases if '--not-null-only' in sys.argv else default_cases if '--defaults-only' in sys.argv else None
             if focused is not None:
                 queries = focused.QUERIES
             for sql in queries:
@@ -250,6 +252,7 @@ def check():
             array_cases.check_protocol(reference_port, squeal_port)
             array_randomized_cases.check_protocol(reference_port, squeal_port)
             not_null_cases.check_protocol(reference_port, squeal_port)
+            default_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);
@@ -289,7 +292,7 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
-            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases, int2_cases, varchar_cases, timestamp_cases, float8_cases, namespace_cases, copy_cases, bytea_cases, date_cases, inet_cases, json_cases, jsonb_cases, array_cases, not_null_cases]:
+            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases, int2_cases, varchar_cases, timestamp_cases, float8_cases, namespace_cases, copy_cases, bytea_cases, date_cases, inet_cases, json_cases, jsonb_cases, array_cases, not_null_cases, default_cases]:
                 for script in cases.SCRIPTS:
                     if script.startswith('\\'):
                         assert script.startswith('\\t off\n'), repr(script)

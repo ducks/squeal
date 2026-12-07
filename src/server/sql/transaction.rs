@@ -404,9 +404,14 @@ impl Session {
                 "simple Query during an unsynchronized extended cycle is not supported",
             ));
         }
-        self.prepare_extended(|catalog| engine::prepare_insert(name, columns, vec![], catalog, &[]))
-            .await
-            .map(|plan| Some(super::copy_input::CopyInput::new(plan)))
+        let context = self.settings.evaluation_context();
+        self.prepare_extended(|catalog| {
+            let plan = engine::prepare_insert(name, columns, vec![], catalog, &[])?;
+            plan.validate_copy_defaults(context)?;
+            Ok(plan)
+        })
+        .await
+        .map(|plan| Some(super::copy_input::CopyInput::new(plan)))
     }
 
     pub async fn finish_copy(

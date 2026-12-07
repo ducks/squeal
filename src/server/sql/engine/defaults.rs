@@ -1,0 +1,465 @@
+use super::super::parser::ExprKind;
+use super::*;
+
+const MAX_STEPS: usize = 64;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoredDefault {
+    value: Value,
+    ty: Type,
+    steps: Vec<Step>,
+}
+
+impl PartialEq for StoredDefault {
+    fn eq(&self, other: &Self) -> bool {
+        self.ty == other.ty
+            && self.steps == other.steps
+            && match (&self.value, &other.value) {
+                // SQL equality deliberately ignores JSONB numeric scale and float
+                // sign/payload bits; schema identity must retain stored output.
+                (Value::Jsonb(left), Value::Jsonb(right)) => {
+                    super::super::jsonb::output(left) == super::super::jsonb::output(right)
+                }
+                (Value::Float8(left), Value::Float8(right)) => left.bits() == right.bits(),
+                _ => self.value == other.value,
+            }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+enum Step {
+    Cast { target: Type, explicit: bool },
+    Plus,
+    Minus,
+}
+
+fn supported_type(ty: Type) -> bool {
+    !matches!(ty, Type::Unknown | Type::Cstring | Type::AnyArray)
+        && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
+        && !matches!(ty, Type::Array(super::super::array::Element::Varchar(Some(n))) if n == 0 || n > super::super::varchar::MAX_LENGTH)
+        && !matches!(ty, Type::Timestamp(Some(n)) if n > 6)
+}
+
+fn stable_cast(source: Type, target: Type) -> bool {
+    // pg_proc.dat marks these I/O routines stable in PostgreSQL 18.7.
+    // Direct date/timestamp and array element coercions do not invoke them.
+    let string = |ty| matches!(ty, Type::Text | Type::Varchar(_) | Type::Name);
+    let stable_io = |ty| {
+        matches!(
+            ty,
+            Type::Date | Type::Timestamp(_) | Type::Regproc | Type::Array(_)
+        )
+    };
+    (string(source) && stable_io(target)) || (stable_io(source) && string(target))
+}
+
+fn cast(bound: Bound, target: Type, explicit: bool) -> Result<Bound> {
+    if !supported_type(target) {
+        return Err(SqlError::new("0A000", "default cast type is not supported"));
+    }
+    // Unknown constants undergo input conversion during CREATE, but typmod
+    // coercion is an expression evaluated only when the default is used.
+    let bound = if bound.ty == Type::Unknown {
+        bind::coerce_mode(bound, target.base_type(), explicit)?
+    } else {
+        bound
+    };
+    bind::coerce_mode(bound, target, explicit)
+}
+
+fn unary(bound: Bound, negative: bool, position: usize) -> Result<Bound> {
+    let probe = Expr {
+        position,
+        kind: ExprKind::Literal(Value::Null, bound.ty),
+    };
+    let probe = Expr {
+        position,
+        kind: if negative {
+            ExprKind::UnaryMinus(Box::new(probe))
+        } else {
+            ExprKind::UnaryPlus(Box::new(probe))
+        },
+    };
+    let checked = bind::bind(&probe, &[])?;
+    let bound = if bound.ty == Type::Unknown {
+        cast(bound, checked.ty, false)?
+    } else {
+        bound
+    };
+    Ok(Bound {
+        ty: checked.ty,
+        label: "?column?".into(),
+        kind: if negative {
+            Kind::UnaryMinus(Box::new(bound))
+        } else {
+            Kind::UnaryPlus(Box::new(bound))
+        },
+    })
+}
+
+fn normalize(expr: &Expr, depth: usize) -> Result<Bound> {
+    if depth > MAX_STEPS {
+        return Err(limit("column default expression limit exceeded"));
+    }
+    match &expr.kind {
+        ExprKind::Default => {
+            Err(SqlError::new("42601", "DEFAULT is not allowed in this context").at(expr.position))
+        }
+        ExprKind::Literal(..) => bind::bind(expr, &[]),
+        ExprKind::Cast(inner, target, ..) => cast(normalize(inner, depth + 1)?, *target, true),
+        ExprKind::UnaryPlus(inner) => unary(normalize(inner, depth + 1)?, false, expr.position),
+        ExprKind::UnaryMinus(inner) => unary(normalize(inner, depth + 1)?, true, expr.position),
+        _ => Err(SqlError::new(
+            "0A000",
+            "only literal column defaults with casts and unary signs are supported",
+        )
+        .at(expr.position)),
+    }
+}
+
+impl StoredDefault {
+    pub(super) fn validate_copy_planning(&self, context: EvaluationContext) -> Result<()> {
+        let mut value = self.value.clone();
+        let mut ty = self.ty;
+        for step in &self.steps {
+            let bound = Bound {
+                kind: Kind::Literal(value),
+                ty,
+                label: "?column?".into(),
+            };
+            let bound = match step {
+                Step::Cast { target, explicit } => {
+                    if stable_cast(ty, *target) {
+                        return Ok(());
+                    }
+                    cast(bound, *target, *explicit)?
+                }
+                Step::Plus => unary(bound, false, 1)?,
+                Step::Minus => unary(bound, true, 1)?,
+            };
+            ty = bound.ty;
+            value = bind::evaluate(&bound, &[], &[], context)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn new(expr: &Expr, column: &Column) -> Result<Self> {
+        let bound = normalize(expr, 0)?;
+        write::validate_assignment(&bound, column, expr.position).map_err(|mut error| {
+            if error.code == "42804" {
+                error.message = format!(
+                    "column \"{}\" is of type {} but default expression is of type {}",
+                    column.name,
+                    column.ty.display_name(),
+                    bound.ty.display_name()
+                );
+            }
+            error
+        })?;
+        let mut bound = cast(bound, column.ty, false)?;
+        let mut steps = Vec::new();
+        loop {
+            if steps.len() > MAX_STEPS {
+                return Err(limit("column default expression limit exceeded"));
+            }
+            match bound.kind {
+                Kind::Literal(value) => {
+                    steps.reverse();
+                    return Ok(Self {
+                        value,
+                        ty: bound.ty,
+                        steps,
+                    });
+                }
+                Kind::Cast(inner, explicit) => {
+                    steps.push(Step::Cast {
+                        target: bound.ty,
+                        explicit,
+                    });
+                    bound = *inner;
+                }
+                Kind::UnaryPlus(inner) => {
+                    steps.push(Step::Plus);
+                    bound = *inner;
+                }
+                Kind::UnaryMinus(inner) => {
+                    steps.push(Step::Minus);
+                    bound = *inner;
+                }
+                _ => return Err(SqlError::new("XX000", "invalid normalized column default")),
+            }
+        }
+    }
+
+    pub(super) fn bound(&self, target: Type) -> Result<Bound> {
+        let invalid = || limit("invalid stored column default");
+        if !supported_type(self.ty)
+            || !stored_value_valid(&self.value, self.ty)
+            || self.steps.len() > MAX_STEPS
+        {
+            return Err(invalid());
+        }
+        let mut bound = Bound {
+            kind: Kind::Literal(self.value.clone()),
+            ty: self.ty,
+            label: "?column?".into(),
+        };
+        for step in &self.steps {
+            bound = match step {
+                Step::Cast { target, explicit } => cast(bound, *target, *explicit),
+                Step::Plus => unary(bound, false, 1),
+                Step::Minus => unary(bound, true, 1),
+            }
+            .map_err(|_| invalid())?;
+        }
+        if bound.ty != target {
+            return Err(invalid());
+        }
+        Ok(bound)
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.value.bytes()
+            + self.steps.len() * std::mem::size_of::<Step>()
+            + 128
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{parser, run};
+
+    #[test]
+    fn defaults_preserve_input_and_deferred_coercion_timing() {
+        let mut catalog = Catalog::default();
+        assert_eq!(
+            run("CREATE TABLE bad (v int DEFAULT 'bad')", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "22P02"
+        );
+        assert!(!catalog.tables.contains_key("bad"));
+        for (name, ty, expr, code) in [
+            ("strings", "varchar(2)", "'long'", "22001"),
+            ("arrays", "varchar(2)[]", "'{long}'", "22001"),
+            ("narrow", "int2", "40000::int2", "22003"),
+        ] {
+            run(
+                &format!("CREATE TABLE {name} (v {ty} DEFAULT {expr})"),
+                &mut catalog,
+            )
+            .unwrap();
+            catalog.validate().unwrap();
+            let encoded = serde_json::to_vec(&catalog).unwrap();
+            catalog = serde_json::from_slice(&encoded).unwrap();
+            catalog.validate().unwrap();
+            run(&format!("INSERT INTO {name} VALUES (NULL)"), &mut catalog).unwrap();
+            assert_eq!(
+                run(&format!("INSERT INTO {name} DEFAULT VALUES"), &mut catalog)
+                    .err()
+                    .unwrap()
+                    .code,
+                code
+            );
+            assert_eq!(catalog.tables[name].rows, vec![vec![Value::Null]]);
+        }
+        run(
+            "CREATE TABLE truncated (v varchar(2) DEFAULT 'long'::varchar(2))",
+            &mut catalog,
+        )
+        .unwrap();
+        run("INSERT INTO truncated DEFAULT VALUES", &mut catalog).unwrap();
+        assert_eq!(
+            catalog.tables["truncated"].rows,
+            vec![vec![Value::Text("lo".into())]]
+        );
+    }
+
+    #[test]
+    fn defaults_apply_to_omitted_columns_and_copy_and_detect_stale_schema() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE values_test (id int DEFAULT -7 NOT NULL, label text DEFAULT 'seed', doc jsonb DEFAULT '{\"b\":2,\"a\":1}'::jsonb, ids int[] DEFAULT '{1,NULL,3}'::int[])", &mut catalog).unwrap();
+        run(
+            "INSERT INTO values_test (label) VALUES ('first'), (DEFAULT)",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(catalog.tables["values_test"].rows[0][0], Value::Integer(-7));
+        assert_eq!(
+            catalog.tables["values_test"].rows[1][1],
+            Value::Text("seed".into())
+        );
+        let name = RelationName::new(None, "values_test".into());
+        let plan = prepare_insert(name, Some(vec!["label".into()]), vec![], &catalog, &[]).unwrap();
+        plan.clone()
+            .with_copy_rows(vec![vec![Some("copy".into())]], &catalog)
+            .unwrap()
+            .execute_with_parameters(&mut catalog, &[])
+            .unwrap();
+        assert_eq!(catalog.tables["values_test"].rows[2][0], Value::Integer(-7));
+        let Statement::Create(_, definitions) =
+            parser::parse("CREATE TABLE replacement (id int DEFAULT -8)").unwrap()
+        else {
+            panic!()
+        };
+        let expr = definitions[0].3.as_ref().unwrap();
+        let table = catalog.tables.get_mut("values_test").unwrap();
+        table
+            .defaults
+            .insert(0, StoredDefault::new(expr, &table.columns[0]).unwrap());
+        assert_eq!(plan.validate_schema(&catalog).unwrap_err().code, "0A000");
+    }
+
+    #[test]
+    fn default_metadata_is_bounded_and_snapshot_accounted() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE values_test (v text DEFAULT 'payload')",
+            &mut catalog,
+        )
+        .unwrap();
+        let Statement::Select(select) = parser::parse("SELECT * FROM values_test").unwrap() else {
+            panic!()
+        };
+        let snapshot = catalog.snapshot_for_select(&select, MAX_BYTES).unwrap();
+        let bytes = snapshot.payload_bytes();
+        assert!(catalog.snapshot_for_select(&select, bytes - 1).is_err());
+        let default = catalog
+            .tables
+            .get_mut("values_test")
+            .unwrap()
+            .defaults
+            .get_mut(&0)
+            .unwrap();
+        default.steps = vec![Step::Plus; 65];
+        assert!(catalog.validate().is_err());
+        for sql in [
+            "CREATE TABLE unsupported (v int DEFAULT (1 + 2))",
+            "CREATE TABLE unsupported (v float8 DEFAULT 0.0)",
+            "CREATE TABLE unsupported (v int DEFAULT nextval('seq'))",
+        ] {
+            assert_eq!(
+                run(sql, &mut Catalog::default()).err().unwrap().code,
+                "0A000",
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_syntax_copy_start_and_representation_identity() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE values_test (id int DEFAULT 3, label varchar(2) DEFAULT 'long')",
+            &mut catalog,
+        )
+        .unwrap();
+        run(
+            "INSERT INTO values_test VALUES ((DEFAULT), NULL)",
+            &mut catalog,
+        )
+        .unwrap();
+        for sql in [
+            "INSERT INTO values_test (id) DEFAULT VALUES",
+            "SELECT DEFAULT",
+            "SELECT DEFAULT::int",
+            "INSERT INTO values_test VALUES (COALESCE(DEFAULT, 1), NULL)",
+            "INSERT INTO values_test VALUES (DEFAULT::int, NULL)",
+        ] {
+            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42601", "{sql}");
+        }
+        let name = RelationName::new(None, "values_test".into());
+        let omitted =
+            prepare_insert(name.clone(), Some(vec!["id".into()]), vec![], &catalog, &[]).unwrap();
+        assert_eq!(
+            omitted
+                .validate_copy_defaults(EvaluationContext::default())
+                .unwrap_err()
+                .code,
+            "22001"
+        );
+        let supplied =
+            prepare_insert(name, Some(vec!["label".into()]), vec![], &catalog, &[]).unwrap();
+        supplied
+            .validate_copy_defaults(EvaluationContext::default())
+            .unwrap();
+        for (ty, first, second) in [
+            ("jsonb", "'1.0'::jsonb", "'1'::jsonb"),
+            ("float8", "'-0'::float8", "'0'::float8"),
+        ] {
+            run(
+                &format!("CREATE TABLE identity_test (v {ty} DEFAULT {first})"),
+                &mut catalog,
+            )
+            .unwrap();
+            let plan = prepare_insert(
+                RelationName::new(None, "identity_test".into()),
+                None,
+                vec![vec![]],
+                &catalog,
+                &[],
+            )
+            .unwrap();
+            run("DROP TABLE identity_test", &mut catalog).unwrap();
+            run(
+                &format!("CREATE TABLE identity_test (v {ty} DEFAULT {second})"),
+                &mut catalog,
+            )
+            .unwrap();
+            assert_eq!(plan.validate_schema(&catalog).unwrap_err().code, "0A000");
+            run("DROP TABLE identity_test", &mut catalog).unwrap();
+        }
+    }
+
+    #[test]
+    fn copy_planning_only_evaluates_immutable_default_prefixes() {
+        for (ty, expression, startup, insertion) in [
+            ("timestamp", "''::text::timestamp", None, "22007"),
+            ("date", "''::text::date", None, "22007"),
+            ("int[]", "'bad'::text::int[]", None, "22P02"),
+            ("int", "'2026-12-07'::timestamp::text::int", None, "22P02"),
+            (
+                "timestamp",
+                "40000::int2::text::timestamp",
+                Some("22003"),
+                "22003",
+            ),
+            ("varchar(2)[]", "'{long}'", Some("22001"), "22001"),
+        ] {
+            let mut catalog = Catalog::default();
+            run(
+                &format!("CREATE TABLE copy_values (id int, v {ty} DEFAULT {expression})"),
+                &mut catalog,
+            )
+            .unwrap();
+            let plan = prepare_insert(
+                RelationName::new(None, "copy_values".into()),
+                Some(vec!["id".into()]),
+                vec![],
+                &catalog,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(
+                plan.validate_copy_defaults(EvaluationContext::default())
+                    .err()
+                    .map(|e| e.code),
+                startup,
+                "{expression}"
+            );
+            assert_eq!(
+                run("INSERT INTO copy_values (id) VALUES (1)", &mut catalog)
+                    .err()
+                    .unwrap()
+                    .code,
+                insertion,
+                "{expression}"
+            );
+        }
+    }
+}
