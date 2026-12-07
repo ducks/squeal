@@ -222,7 +222,34 @@ impl Catalog {
                 }
             }
         }
-        let mut catalog = Catalog::default();
+        let mut dependencies = BTreeSet::new();
+        for name in &names {
+            dependencies.extend(
+                table(self, name)?
+                    .defaults
+                    .values()
+                    .filter_map(defaults::StoredDefault::sequence_id),
+            );
+        }
+        for id in &dependencies {
+            let (name, definition, _) = self
+                .sequence(*id)
+                .ok_or_else(|| limit("stored column default references missing sequence"))?;
+            charge(&mut bytes, definition.bytes(name), budget)?;
+        }
+        let mut catalog = Catalog {
+            next_sequence_id: self.next_sequence_id,
+            sequence_format: self.sequence_format,
+            ..Catalog::default()
+        };
+        for id in dependencies {
+            let (name, definition, state) = self
+                .sequence(id)
+                .ok_or_else(|| limit("stored column default references missing sequence"))?;
+            catalog.sequences.insert(name.into(), definition.clone());
+            catalog.sequence_ids.insert(name.into(), id);
+            catalog.sequence_values.insert(id, state);
+        }
         for name in names {
             catalog
                 .tables
@@ -296,6 +323,12 @@ impl Catalog {
                     return Err(limit("stored catalog exceeds memory budget"));
                 }
                 default.bound(table.columns[*index].ty)?;
+                if default
+                    .sequence_id()
+                    .is_some_and(|id| self.sequence(id).is_none())
+                {
+                    return Err(limit("stored column default references missing sequence"));
+                }
             }
             for row in &table.rows {
                 if row.len() != table.columns.len() {
@@ -492,7 +525,7 @@ pub fn execute_with_context(
                     ty,
                 };
                 if let Some(expr) = default {
-                    let value = defaults::StoredDefault::new(&expr, &column)?;
+                    let value = defaults::StoredDefault::new_with_catalog(&expr, &column, catalog)?;
                     bytes = bytes
                         .checked_add(value.bytes())
                         .filter(|n| *n <= MAX_BYTES)
@@ -571,6 +604,22 @@ pub fn execute_with_context(
         }
         Statement::DropSequence(name) => {
             require_writable(&name)?;
+            if let Ok(id) = catalog.sequence_id(&name) {
+                if catalog.tables.values().any(|table| {
+                    table
+                        .defaults
+                        .values()
+                        .any(|default| default.sequence_id() == Some(id))
+                }) {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "cannot drop sequence {} because other objects depend on it",
+                            name.name
+                        ),
+                    ));
+                }
+            }
             if catalog.tables.contains_key(&name.name) {
                 return Err(
                     SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))

@@ -1,0 +1,16 @@
+what = "Generate column values from real sequence-backed defaults"
+why = "Imported Discourse tables need per-row generated identifiers without rolling back sequence allocations or publishing failed row batches."
+how = "Bind supported nextval defaults to stable sequence identities, preserve dependencies, and evaluate effects through the session during atomic INSERT execution."
+backup = "Explicitly reject unsupported volatile expressions, regclass forms and COPY paths rather than preallocating values or weakening statement atomicity."
+
+[context]
+id = "011b20-sequence-defaults"
+status = "complete"
+evidence = ["docs/SEQUENCE-DEFAULTS.md", "tests/sequence_default_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b20-sequence-defaults.json"]
+branch = "feat/sequence-defaults"
+depends_on = ["011b19-sequence-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/sequence.c", "src/backend/executor/execExprInterp.c", "src/backend/executor/nodeModifyTable.c", "src/backend/catalog/dependency.c", "src/backend/optimizer/util/clauses.c", "src/backend/parser/analyze.c", "src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Supported defaults allocate once for each row needing the default, only at execution.", "Failed writes and rollback preserve committed sequence effects while staged rows remain atomic.", "Stored identity dependencies survive recovery and prevent dangling defaults or name reuse retargeting.", "Prepared execution, explicit values and NULL, bounds and failures are tested against PostgreSQL; unsupported paths fail explicitly."]
+validation = ["Run PostgreSQL differential comparisons, durable recovery and corruption tests, existing SQL/protocol/storage regressions and lint/unit tests; record limits separately."]

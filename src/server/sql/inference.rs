@@ -222,7 +222,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             }
             bound.kind = Kind::Parameter(parameter.index);
         }
-        Kind::Parameter(_) | Kind::Literal(_) | Kind::Column(_) => {}
+        Kind::Nextval(_) | Kind::Parameter(_) | Kind::Literal(_) | Kind::Column(_) => {}
         Kind::In(plan) => {
             finish(&mut plan.left)?;
             for group in &mut plan.groups {

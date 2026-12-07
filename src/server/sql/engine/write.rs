@@ -1,5 +1,6 @@
 use super::super::{inference, parameters};
 use super::*;
+mod effects;
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
@@ -8,6 +9,7 @@ pub(crate) struct PreparedInsert {
     not_null: BTreeSet<usize>,
     defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
+    evaluation_order: Vec<usize>,
     rows: Vec<Vec<Bound>>,
     parameter_types: Vec<Type>,
 }
@@ -71,6 +73,19 @@ fn prepare_bound(
         .map(defaults::StoredDefault::bytes)
         .sum::<usize>();
     let width = inputs.first().map_or(0, Vec::len);
+    // A multirow VALUES RTE evaluates its supplied expressions before the
+    // INSERT projection fills omitted columns. Single-row VALUES is projected
+    // directly in attribute order (PostgreSQL analyze.c:transformInsertStmt).
+    let mut evaluation_order: Vec<usize> = if inputs.len() > 1 {
+        indexes.iter().take(width).copied().collect()
+    } else {
+        Vec::new()
+    };
+    for index in 0..table.columns.len() {
+        if !evaluation_order.contains(&index) {
+            evaluation_order.push(index);
+        }
+    }
     for input in inputs {
         if input.len() != width {
             return Err(SqlError::new(
@@ -159,6 +174,7 @@ fn prepare_bound(
             .map(|c| (c.name.clone(), c.ty))
             .collect(),
         indexes,
+        evaluation_order,
         rows,
         parameter_types,
     })
@@ -297,13 +313,29 @@ impl PreparedInsert {
         values: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
+        self.execute_with_sequence_access(catalog, values, context, &mut |_, _| {
+            Err(SqlError::new(
+                "0A000",
+                "sequence defaults require session execution",
+            ))
+        })
+    }
+
+    pub(in super::super) fn execute_with_sequence_access(
+        self,
+        catalog: &mut Catalog,
+        values: &[Value],
+        context: EvaluationContext,
+        allocate: &mut effects::Allocator<'_>,
+    ) -> Result<Output> {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
         if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
             return Err(limit("table row limit exceeded"));
         }
-        self.execute_validated(catalog, values, context)
+        effects::preflight(&self.rows, values, context)?;
+        self.execute_validated(catalog, values, context, allocate)
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
@@ -331,6 +363,7 @@ impl PreparedInsert {
         catalog: &mut Catalog,
         values: &[Value],
         context: EvaluationContext,
+        allocate: &mut effects::Allocator<'_>,
     ) -> Result<Output> {
         let mut bytes: usize = catalog
             .sequences
@@ -355,10 +388,11 @@ impl PreparedInsert {
             // Count NULL placeholders before allocating, then replace their charge per field.
             bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
             let mut row = vec![Value::Null; self.schema.len()];
-            for (index, expr) in input.iter().enumerate() {
-                let value = bind::evaluate(expr, &[], values, context)?;
+            for index in &self.evaluation_order {
+                let expr = &input[*index];
+                let value = effects::evaluate(expr, catalog, values, context, allocate)?;
                 bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
-                row[index] = value;
+                row[*index] = value;
             }
             for index in &self.not_null {
                 if row[*index] == Value::Null {

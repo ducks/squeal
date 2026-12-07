@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    Nextval(u64),
     InferredParameter(super::inference::Parameter),
     Parameter(usize),
     Literal(Value),
@@ -664,6 +665,12 @@ pub fn evaluate(
     context: EvaluationContext,
 ) -> Result<Value> {
     let result = match &expr.kind {
+        Kind::Nextval(_) => {
+            return Err(SqlError::new(
+                "0A000",
+                "sequence defaults require session execution",
+            ));
+        }
         Kind::InferredParameter(_) => {
             return Err(SqlError::new(
                 "XX000",
