@@ -109,3 +109,9 @@ Do not attempt broad SQL, MVCC, replication and an optimizer in one change.
 
 The first engine milestone is 002. Persistence arrives in 004; it is not implied
 by the earlier SQL milestone. Claim no production readiness from this roadmap.
+
+011b21 adds post-creation SET/DROP DEFAULT using the existing literal and sequence
+default machinery, with transactional metadata and recovery. See
+[ALTER defaults](../docs/ALTER-DEFAULTS.md). Explicit regclass syntax, sequence
+ownership, remaining constraints, faithful full schema import and actual application
+boot are still gates. Client/adapter qualification is not a running Discourse forum.

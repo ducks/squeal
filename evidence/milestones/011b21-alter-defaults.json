@@ -1,0 +1,43 @@
+{
+  "scope": "Post-creation SET/DROP DEFAULT with atomic metadata, real dependencies and durable transactions",
+  "postgresql": "18.7",
+  "alter_defaults_qualified": true,
+  "activerecord_altered_defaults_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "full_sql_differential_statements": 1559,
+  "new_statements": 16,
+  "new_exact_protocol_conversations": 39,
+  "new_expected_error_checks": 11,
+  "dependency_sqlstate_only_checks": 2,
+  "rust_tests": 156,
+  "python_tests": 15,
+  "storage_tests": 58,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 65,
+  "artifacts": "evidence/runs/20261207-alter-defaults",
+  "artifact_sha256": {
+    "adapter.log": "21c281d95a96303c45f6a00a9f9b583e65571a8fe94a4072e8a0974692df6043",
+    "checks.log": "d83ec420b6c29b8e996703d58c99f1f2ee64ebe13ea60dfa5a122747b193c35b",
+    "initial-typmod-diagnostic.log": "03cf0f28f300ededfafb73072a827302c01fdc265f6cc21f97ff379820973231",
+    "regressions.log": "da0be9468f89b16d553730eb67b43d7557f51d7708525e9e015f346c857bd7b3"
+  },
+  "squeal_sha256": "1ed223fa6fe3580f7fcaeb75f9da645618afc6eff0db43131b05cfbc0498ca7b",
+  "adapter_artifacts": "evidence/runs/1796667415997593778-470026-activerecord",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test'",
+    "nix-shell --run 'make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "limitations": [
+    "Only existing default expression subset; no explicit regclass casts, sequence ownership, inheritance, identity or other ALTER actions.",
+    "Prepared INSERT plans reject changed defaults rather than automatically replan.",
+    "Existing COALESCE(varchar(2),NULL) typmod mismatch retained as unresolved diagnostic; default probe uses explicit text cast, not altered expected output.",
+    "No Discourse schema import or boot claim; no full upstream schedule rerun."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

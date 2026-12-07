@@ -521,3 +521,68 @@ fn utility_description_has_no_catalog_or_transaction_side_effects() {
         ));
     }
 }
+
+#[test]
+fn prepared_insert_rejects_stale_default_then_reprepares() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE altered (id int DEFAULT 1)", &mut catalog).unwrap();
+    let plan = prepare("INSERT INTO altered DEFAULT VALUES", &catalog, &[]).unwrap();
+    run("ALTER TABLE altered ALTER id SET DEFAULT 2", &mut catalog).unwrap();
+    assert_eq!(
+        plan.execute_with_parameters(&mut catalog, &[])
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    let plan = prepare("INSERT INTO altered DEFAULT VALUES", &catalog, &[]).unwrap();
+    plan.execute_with_parameters(&mut catalog, &[]).unwrap();
+    assert_eq!(
+        values("SELECT * FROM altered", &mut catalog),
+        vec![vec![Value::Integer(2)]]
+    );
+}
+
+#[test]
+fn alter_default_preparation_is_nonexecuting() {
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE altered_utility (id int DEFAULT 1)",
+        &mut catalog,
+    )
+    .unwrap();
+    let plan = engine::prepare_utility(
+        parser::parse("ALTER TABLE altered_utility ALTER id SET DEFAULT 2").unwrap(),
+    )
+    .unwrap();
+    assert!(plan.describe().is_empty());
+    run("INSERT INTO altered_utility DEFAULT VALUES", &mut catalog).unwrap();
+    engine::execute(plan.into_statement(), &mut catalog).unwrap();
+    run("INSERT INTO altered_utility DEFAULT VALUES", &mut catalog).unwrap();
+    assert_eq!(
+        values("SELECT * FROM altered_utility ORDER BY id", &mut catalog),
+        vec![vec![Value::Integer(1)], vec![Value::Integer(2)]]
+    );
+}
+
+#[test]
+fn unsupported_alter_forms_leave_metadata_unchanged() {
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE bounded_alter (id int DEFAULT 1)",
+        &mut catalog,
+    )
+    .unwrap();
+    let original = serde_json::to_value(&catalog).unwrap();
+    for sql in [
+        "ALTER TABLE bounded_alter ALTER id SET DEFAULT 2, ALTER id DROP DEFAULT",
+        "ALTER TABLE bounded_alter ALTER id TYPE bigint",
+        "ALTER TABLE bounded_alter ADD COLUMN extra int",
+        "ALTER TABLE bounded_alter ALTER id SET DEFAULT id",
+        "ALTER TABLE bounded_alter ALTER id SET DEFAULT $1",
+        "ALTER TABLE bounded_alter ALTER id SET DEFAULT DEFAULT",
+    ] {
+        assert!(run(sql, &mut catalog).is_err(), "{sql}");
+        assert_eq!(serde_json::to_value(&catalog).unwrap(), original, "{sql}");
+    }
+}

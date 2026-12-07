@@ -1,6 +1,15 @@
 # Implementation status
 
-Updated 2026-12-06. Read-only Discourse is the next application milestone.
+Updated 2026-12-07. Read-only Discourse is the next application milestone.
+
+
+Latest slice: [011b21 ALTER DEFAULT](ALTER-DEFAULTS.md) installs/removes defaults
+after table creation, including sequence dependencies and WAL/checkpoint recovery.
+The unchanged ActiveRecord adapter passes this workflow. Current qualification:
+1,559 differential statements, 156 Rust/15 Python tests, 58 storage tests.
+Discourse import/replay/boot remains unqualified. Read-only adapter queries are
+not a running read-only forum. Full upstream files remain 2/235, not rerun.
+The older slice narratives below retain their original scope and counts.
 
 The unchanged ActiveRecord adapter now passes type discovery, typed table reads,
 prepared reuse, commit, rollback and failed-transaction recovery. Slice 007i3

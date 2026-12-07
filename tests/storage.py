@@ -251,6 +251,36 @@ class StorageTest(unittest.TestCase):
         self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
         return [row_values(body) for tag, body in messages if tag == b'D']
 
+    def test_altered_defaults_recover_and_uncommitted_changes_disappear(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'alter-default-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE SEQUENCE altered_ids START 10')
+                self.ok(server, 'CREATE TABLE altered_rows (id int, label text)')
+                self.ok(server, "ALTER TABLE altered_rows ALTER id SET DEFAULT nextval('altered_ids')")
+                self.ok(server, "ALTER TABLE altered_rows ALTER label SET DEFAULT 'stored'")
+                self.ok(server, 'INSERT INTO altered_rows DEFAULT VALUES')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO altered_rows DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM altered_rows ORDER BY id'), '10|stored\n11|stored\n')
+                with server.client() as sock:
+                    self.sequence_query(sock, 'BEGIN')
+                    self.sequence_query(sock, 'ALTER TABLE altered_rows ALTER id DROP DEFAULT')
+                    self.sequence_query(sock, "ALTER TABLE altered_rows ALTER label SET DEFAULT 'private'")
+                    server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO altered_rows DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM altered_rows ORDER BY id'), '10|stored\n11|stored\n12|stored\n')
+                self.assertNotEqual(server.query('DROP SEQUENCE altered_ids').returncode, 0)
+                self.ok(server, 'ALTER TABLE altered_rows ALTER id DROP DEFAULT')
+                self.ok(server, 'DROP SEQUENCE altered_ids')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO altered_rows DEFAULT VALUES')
+                self.assertEqual(self.ok(server, 'SELECT * FROM altered_rows ORDER BY id'), '10|stored\n11|stored\n12|stored\n|stored\n')
+
     def test_sequence_defaults_recovery_and_failed_rows_preserve_allocations(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):
