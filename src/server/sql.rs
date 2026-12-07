@@ -19,6 +19,8 @@ mod inference;
 mod inference_tests;
 mod integer;
 pub(crate) mod json;
+pub(crate) mod jsonb;
+mod jsonb_cast;
 mod minmax;
 mod nullif;
 mod oid;

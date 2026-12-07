@@ -10,8 +10,13 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     }
     if matches!(
         (source, target),
-        (Type::Json, Type::Json | Type::Text | Type::Name)
-            | (Type::Unknown | Type::Text | Type::Name, Type::Json)
+        (
+            Type::Json,
+            Type::Json | Type::Jsonb | Type::Text | Type::Name
+        ) | (
+            Type::Unknown | Type::Text | Type::Name | Type::Jsonb,
+            Type::Json
+        )
     ) {
         return Ok(());
     }

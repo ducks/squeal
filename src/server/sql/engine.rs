@@ -138,6 +138,7 @@ impl Catalog {
                                 Value::Text(text) | Value::Json(text) => text.len(),
                                 Value::Bytes(bytes) => bytes.len(),
                                 Value::Array(value) => super::array::heap_bytes(value),
+                                Value::Jsonb(value) => super::jsonb::heap_bytes(value),
                                 _ => 0,
                             },
                         budget,
@@ -218,6 +219,7 @@ impl Catalog {
                         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
                         (Value::Inet(value), Type::Inet) => value.valid(),
                         (Value::Json(text), Type::Json) => super::json::validate(text).is_ok(),
+                        (Value::Jsonb(value), Type::Jsonb) => super::jsonb::valid(value),
                         (Value::Date(value), Type::Date) => super::date::valid(*value),
                         (Value::Array(value), Type::Array(element)) => {
                             super::array::valid(value, element)

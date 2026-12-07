@@ -96,7 +96,7 @@ def check_protocol(reference_port, squeal_port):
                         ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['701', 'float8'],
                         ['869', 'inet'], ['1007', '_int4'], ['1009', '_text'], ['1015', '_varchar'],
                         ['1016', '_int8'], ['1041', '_inet'], ['1043', 'varchar'], ['1082', 'date'],
-                        ['1114', 'timestamp'], ['2275', 'cstring'], ['2277', 'anyarray']], rows
+                        ['1114', 'timestamp'], ['2275', 'cstring'], ['2277', 'anyarray'], ['3802', 'jsonb']], rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] in ('D', 'E') for e in events), events

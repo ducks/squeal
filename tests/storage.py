@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from wire_server import message, packet, until_ready
+from wire_server import exact, message, packet, until_ready
 from extended_wire import bind, execute, parse, row_values
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -371,6 +371,82 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'],
                                  values)
             restored.kill()
+
+    def test_jsonb_canonical_values_deep_and_expanded_documents_survive_recovery(self):
+        deep = b'[' * 128 + b'0' + b']' * 128
+        expanded_input = b'[' + b','.join([b'1e131071'] * 9) + b']'
+        expanded_output = b'[' + b', '.join([b'1' + b'0' * 131071] * 9) + b']'
+        self.assertGreater(len(expanded_output), 1024 * 1024)
+        values = [(b'{"bb":1,"a":2,"bb":3}', b'{"a": 2, "bb": 3}'),
+                  (b'1.2300e2', b'123.00'), (b'-0.00', b'0.00'), (b'null', b'null'),
+                  (deep, deep), (expanded_input, expanded_output), (None, None)]
+
+        def expanded_response(sock):
+            # This case deliberately exceeds the ordinary test helper's 1 MiB
+            # response cap through legal numeric expansion, not a large request.
+            messages = []
+            for _ in range(256):
+                tag = exact(sock, 1)
+                size = struct.unpack('!I', exact(sock, 4))[0]
+                self.assertTrue(4 <= size <= 32 * 1024 * 1024, size)
+                messages.append((tag, exact(sock, size - 4)))
+                if tag == b'Z':
+                    return messages
+            self.fail('JSONB recovery response did not reach ReadyForQuery')
+
+        for checkpoint in [1, 1000]:
+            root = self.copy(f'jsonb-values-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE jsonb_values (n int, document jsonb)')
+            with server.client() as sock:
+                for number, (raw, _) in enumerate(values):
+                    parameter = None if raw is None else b'\x01' + raw
+                    sock.sendall(parse('INSERT INTO jsonb_values VALUES ($1, $2)', [23, 3802])
+                                 + bind([struct.pack('!i', number), parameter], [1])
+                                 + execute() + packet(b'S'))
+                    result = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+            server.kill()
+            restored = self.start(root)
+            with restored.client() as sock:
+                sock.sendall(parse('SELECT document FROM jsonb_values ORDER BY n')
+                             + bind(results=[1]) + execute() + packet(b'S'))
+                result = expanded_response(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+                expected = [None if canonical is None else b'\x01' + canonical for _, canonical in values]
+                self.assertEqual([row_values(body)[0] for tag, body in result if tag == b'D'], expected)
+            restored.kill()
+
+    def test_jsonb_catalog_corruption_rejected_with_valid_checksum(self):
+        base = self.copy('jsonb-corruption-base')
+        server = self.start(base)
+        self.ok(server, 'CREATE TABLE jsonb_values (document jsonb)')
+        self.ok(server, "INSERT INTO jsonb_values VALUES ('{\"a\":1}')")
+        server.kill()
+        for label, value, error in [
+            ('whitespace', ' {"a": 1}', 'noncanonical stored JSONB'),
+            ('duplicate-key', '{"a": 1, "a": 2}', 'noncanonical stored JSONB'),
+            ('key-order', '{"bb": 1, "a": 2}', 'noncanonical stored JSONB'),
+            ('syntax', '[1,]', 'invalid stored JSONB'),
+            ('unicode-zero', '"\\u0000"', 'invalid stored JSONB'),
+        ]:
+            with self.subTest(label=label):
+                root = self.path / f'jsonb-corrupt-{label}'
+                shutil.copytree(base, root)
+                wal = self.file(root, 'wal')
+                data = wal.read_bytes()
+                offset = 40
+                while offset < len(data):
+                    last = offset
+                    length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+                    offset += 56 + length
+                catalog = json.loads(data[last + 56:])
+                catalog['tables']['jsonb_values']['rows'] = [[{'Jsonb': value}]]
+                payload = json.dumps(catalog).encode()
+                fields = data[last + 8:last + 16] + struct.pack('!Q', len(payload))
+                record = b'SQREC001' + fields + hashlib.sha256(fields + payload).digest() + payload
+                wal.write_bytes(data[:last] + record)
+                self.fails_startup(root, error)
 
     def test_array_shapes_bounds_and_nulls_survive_recovery(self):
         def array(dimensions, values):

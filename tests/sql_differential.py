@@ -32,6 +32,7 @@ import unary_cases
 import date_cases
 import inet_cases
 import json_cases
+import jsonb_cases
 import array_cases
 import array_randomized_cases
 
@@ -200,11 +201,12 @@ def check():
             queries.extend(date_cases.QUERIES)
             queries.extend(inet_cases.QUERIES)
             queries.extend(json_cases.QUERIES)
+            queries.extend(jsonb_cases.QUERIES)
             queries.extend(array_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
-            focused = array_cases if '--array-only' in sys.argv else json_cases if '--json-only' in sys.argv else None
+            focused = array_cases if '--array-only' in sys.argv else json_cases if '--json-only' in sys.argv else jsonb_cases if '--jsonb-only' in sys.argv else None
             if focused is not None:
                 queries = focused.QUERIES
             for sql in queries:
@@ -242,6 +244,7 @@ def check():
             date_cases.check_protocol(reference_port, squeal_port)
             inet_cases.check_protocol(reference_port, squeal_port)
             json_cases.check_protocol(reference_port, squeal_port)
+            jsonb_cases.check_protocol(reference_port, squeal_port)
             array_cases.check_protocol(reference_port, squeal_port)
             array_randomized_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
@@ -283,7 +286,7 @@ DROP TABLE tx_compare;
             if actual != expected:
                 raise AssertionError(f'Result labels mismatch\nPostgreSQL: {expected!r}\nSqueal: {actual!r}')
             print('COALESCE result labels matched PostgreSQL exactly.')
-            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases, int2_cases, varchar_cases, timestamp_cases, float8_cases, namespace_cases, copy_cases, bytea_cases, date_cases, inet_cases, json_cases, array_cases]:
+            for cases in [nullif_cases, minmax_cases, join_cases, order_cases, distinct_cases, case_cases, left_join_cases, oid_cases, name_cases, char_cases, regproc_cases, input_function_cases, catalog_cases, int2_cases, varchar_cases, timestamp_cases, float8_cases, namespace_cases, copy_cases, bytea_cases, date_cases, inet_cases, json_cases, jsonb_cases, array_cases]:
                 for script in cases.SCRIPTS:
                     if script.startswith('\\'):
                         assert script.startswith('\\t off\n'), repr(script)

@@ -53,6 +53,7 @@ pub enum Type {
     AnyArray,
     Inet,
     Json,
+    Jsonb,
     Date,
     Bytea,
     Bool,
@@ -80,6 +81,7 @@ impl Type {
             "_varchar" => Ok(Self::Array(super::array::Element::Varchar(None))),
             "_inet" => Ok(Self::Array(super::array::Element::Inet)),
             "json" => Ok(Self::Json),
+            "jsonb" => Ok(Self::Jsonb),
             "date" => Ok(Self::Date),
             "inet" => Ok(Self::Inet),
             "bytea" => Ok(Self::Bytea),
@@ -108,6 +110,7 @@ impl Type {
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
             Self::Json => "json",
+            Self::Jsonb => "jsonb",
             Self::Date => "date",
             Self::Inet => "inet",
             Self::Bytea => "bytea",
@@ -131,6 +134,7 @@ impl Type {
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
             Self::Json => "json",
+            Self::Jsonb => "jsonb",
             Self::Date => "date",
             Self::Inet => "inet",
             Self::Bytea => "bytea",
@@ -155,6 +159,7 @@ impl Type {
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
             Self::Json => 114,
+            Self::Jsonb => 3802,
             Self::Date => 1082,
             Self::Inet => 869,
             Self::Bytea => 17,
@@ -223,6 +228,7 @@ pub enum Value {
     Date(i32),
     Inet(super::inet::Inet),
     Json(String),
+    Jsonb(Box<super::jsonb::Jsonb>),
 }
 impl Value {
     #[cfg(test)]
@@ -233,6 +239,7 @@ impl Value {
         match self {
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
+            Self::Jsonb(v) => Some(super::jsonb::output(v)),
             Self::Bytes(v) => Some(super::bytea::output(v, context.bytea_escape)),
             Self::Date(v) => Some(super::date::output(*v, context.postgres_date_style)),
             Self::Null => None,
@@ -248,6 +255,7 @@ impl Value {
     pub fn bytes(&self) -> usize {
         match self {
             Self::Array(value) => super::array::bytes(value),
+            Self::Jsonb(value) => super::jsonb::bytes(value),
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
             Self::Text(s) | Self::Json(s) => s.len() + 24,
@@ -310,6 +318,9 @@ pub fn cast_context(
         || matches!(target, Type::Array(_) | Type::AnyArray)
     {
         return super::array_cast::cast(value, source, target, explicit, context);
+    }
+    if source == Type::Jsonb || target == Type::Jsonb {
+        return super::jsonb_cast::cast(value, source, target, explicit, context);
     }
     if let Type::Varchar(length) = target {
         let value = cast_context(value, source.string_cast_type(), Type::Text, false, context)?;
@@ -402,6 +413,7 @@ pub fn cast_context(
             let mut text = match value {
                 Value::Array(value) => super::array::output(&value, context),
                 Value::Inet(value) => value.output(false),
+                Value::Jsonb(value) => super::jsonb::output(&value),
                 Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
                 Value::Text(text) | Value::Json(text) => text,

@@ -20,6 +20,7 @@ pub enum Function {
     DateIn = 1084,
     InetIn = 910,
     JsonIn = 321,
+    JsonbIn = 3806,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -48,6 +49,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("date_in", Function::DateIn),
     ("inet_in", Function::InetIn),
     ("json_in", Function::JsonIn),
+    ("jsonb_in", Function::JsonbIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
@@ -76,6 +78,7 @@ impl Function {
             Self::DateIn => Type::Date,
             Self::InetIn => Type::Inet,
             Self::JsonIn => Type::Json,
+            Self::JsonbIn => Type::Jsonb,
             _ => return None,
         })
     }

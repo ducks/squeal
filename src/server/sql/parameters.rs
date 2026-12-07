@@ -154,6 +154,11 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22P03", "invalid inet parameter"));
                 }
             }
+            (Type::Jsonb, Value::Jsonb(value)) => {
+                if !super::jsonb::valid(value) {
+                    return Err(SqlError::new("22P03", "invalid jsonb parameter"));
+                }
+            }
             (Type::Json, Value::Json(text)) => {
                 if text.len() > 1024 * 1024 {
                     return Err(SqlError::new(

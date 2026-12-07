@@ -95,6 +95,8 @@ fn prepare_bound(
                         | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
                         | (Type::Timestamp(_), Type::Timestamp(_))
                         | (Type::Array(_), Type::Array(_))
+                        | (Type::Json, Type::Jsonb)
+                        | (Type::Jsonb, Type::Json)
                         | (Type::Date, Type::Timestamp(_))
                         | (Type::Timestamp(_), Type::Date)
                         | (
@@ -133,6 +135,7 @@ fn prepare_bound(
                             | Type::Date
                             | Type::Inet
                             | Type::Json
+                            | Type::Jsonb
                             | Type::Array(_)
                     )
                 {
