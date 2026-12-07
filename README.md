@@ -54,7 +54,9 @@ across INSERT, prepared parameters, COPY and durable recovery.
 [Literal defaults](docs/COLUMN-DEFAULTS.md) fill omitted INSERT/COPY columns and
 explicit DEFAULT fields while preserving deferred conversion errors.
 [Sequence definitions](docs/SEQUENCES.md) add transactional CREATE/DROP and durable
-metadata; value allocation and its non-rollback state remain separate work.
+metadata. [Direct sequence calls](docs/SEQUENCE-VALUES.md) add nextval, setval,
+currval and lastval with durable allocations that survive rollback; sequence
+defaults and general volatile expressions remain separate work.
 Discourse boot against Squeal and model introspection are not qualified yet.
 LEFT [OUTER] JOIN is also implemented, including typed NULL rows for unmatched
 inputs. See [join behavior and limits](docs/JOINS.md).

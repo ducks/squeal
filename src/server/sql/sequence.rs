@@ -17,6 +17,14 @@
 // PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
 
 use super::types::*;
+pub mod call;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct State {
+    pub last_value: i64,
+    pub is_called: bool,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -54,6 +62,75 @@ fn bounds(ty: Type) -> Result<(i64, i64)> {
 }
 
 impl Definition {
+    pub fn initial_state(&self) -> State {
+        State {
+            last_value: self.start,
+            is_called: false,
+        }
+    }
+
+    pub fn valid_state(&self, state: &State) -> bool {
+        state.last_value >= self.min && state.last_value <= self.max
+    }
+
+    pub fn next(&self, name: &str, state: State) -> Result<State> {
+        let value = if !state.is_called {
+            state.last_value
+        } else {
+            match state
+                .last_value
+                .checked_add(self.increment)
+                .filter(|value| *value >= self.min && *value <= self.max)
+            {
+                Some(value) => value,
+                None if self.cycle => {
+                    if self.increment > 0 {
+                        self.min
+                    } else {
+                        self.max
+                    }
+                }
+                None => {
+                    return Err(SqlError::new(
+                        "2200H",
+                        format!(
+                            "nextval: reached {} value of sequence \"{name}\" ({})",
+                            if self.increment > 0 {
+                                "maximum"
+                            } else {
+                                "minimum"
+                            },
+                            if self.increment > 0 {
+                                self.max
+                            } else {
+                                self.min
+                            }
+                        ),
+                    ));
+                }
+            }
+        };
+        Ok(State {
+            last_value: value,
+            is_called: true,
+        })
+    }
+
+    pub fn set(&self, name: &str, value: i64, called: bool) -> Result<State> {
+        if value < self.min || value > self.max {
+            return Err(SqlError::new(
+                "22003",
+                format!(
+                    "setval: value {value} is out of bounds for sequence \"{name}\" ({}..{})",
+                    self.min, self.max
+                ),
+            ));
+        }
+        Ok(State {
+            last_value: value,
+            is_called: called,
+        })
+    }
     pub fn new(options: Options) -> Result<Self> {
         let ty = options.ty.unwrap_or(Type::Int8);
         let (lower, upper) = bounds(ty)?;
@@ -146,7 +223,7 @@ impl Definition {
     }
 
     pub fn bytes(&self, name: &str) -> usize {
-        std::mem::size_of::<Self>() + name.len() + 128
+        std::mem::size_of::<Self>() + std::mem::size_of::<State>() + 2 * name.len() + 256
     }
 }
 

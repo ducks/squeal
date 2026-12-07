@@ -1,0 +1,16 @@
+what = "Execute bounded sequence value calls with durable non-rollback state"
+why = "Real sequence defaults require allocation state that survives rollback without exposing uncommitted tables or confusing reused relation names."
+how = "Assign persistent internal identities, migrate legacy definitions explicitly, execute direct parsed sequence calls through the session, and publish committed-only state updates through the existing durable catalog store."
+backup = "Reject general volatile expressions, sequence defaults, parameters and regclass syntax until their semantics are supported; retain serialized locking and fail closed on storage uncertainty."
+
+[context]
+id = "011b19-sequence-values"
+status = "complete"
+evidence = ["docs/SEQUENCE-VALUES.md", "tests/sequence_value_cases.py", "tests/storage.py", "evidence/milestones/011b19-sequence-values.json"]
+branch = "feat/sequence-values"
+depends_on = ["011b18-sequence-definitions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/sequence.c", "src/backend/optimizer/plan/setrefs.c", "src/backend/utils/cache/plancache.c"]
+acceptance = ["Direct sequence calls allocate or inspect real state only at execution, with bounds/cycle/strict-NULL/session semantics.", "Existing allocations and identity reservations survive rollback; provisional new sequence state rolls back with its creation.", "Sequence publication never persists unrelated uncommitted tables; acknowledged durable state survives recovery and storage faults poison further operations.", "Legacy definition migration is explicit and durable, while malformed new metadata is rejected without resetting state."]
+validation = ["Compare supported SQL and prepared protocol against PostgreSQL; test session caches, identity/name reuse, rollback, WAL/checkpoint recovery, migration/corruption, storage fault boundaries and existing regression suites."]

@@ -15,6 +15,7 @@ pub(super) enum Plan {
         initial_types: Vec<Type>,
     },
     Insert(engine::PreparedInsert),
+    SequenceCall(super::sequence::call::Call),
     Utility(Statement),
 }
 
@@ -57,6 +58,19 @@ impl PreparedStatement {
     ) -> Result<Self, SqlError> {
         match statement {
             Statement::Select(syntax) => {
+                if let Some(call) = super::sequence::call::Call::prepare(&syntax, catalog)? {
+                    if !initial.is_empty() {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "sequence function parameters are not supported",
+                        ));
+                    }
+                    return Ok(Self {
+                        parameter_types: vec![],
+                        columns: call.columns(),
+                        plan: Plan::SequenceCall(call),
+                    });
+                }
                 let bound = engine::prepare_select_with_inferred_parameters(
                     syntax.clone(),
                     catalog,
@@ -117,6 +131,7 @@ impl PreparedStatement {
         match &self.plan {
             Plan::Select { .. } => self.rebind_select(catalog).map(|_| ()),
             Plan::Insert(plan) => plan.validate_schema(catalog),
+            Plan::SequenceCall(call) => call.validate(catalog),
             Plan::Utility(_) => Ok(()),
         }
     }

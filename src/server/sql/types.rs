@@ -98,6 +98,7 @@ impl Type {
             "char" => Err(SqlError::new("0A000", "SQL CHAR is not supported")),
             "oid" => Ok(Self::Oid),
             "regproc" => Ok(Self::Regproc),
+            "regclass" => Err(SqlError::new("0A000", "regclass is not supported")),
             "cstring" => Ok(Self::Cstring),
             _ => Err(SqlError::new(
                 "42704",

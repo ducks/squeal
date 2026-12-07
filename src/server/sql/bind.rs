@@ -535,6 +535,12 @@ fn bind_depth(
             );
         }
         ExprKind::Call(name, args) => {
+            if super::sequence::call::function(name).is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "sequence functions currently require one standalone SELECT call with literal arguments and no clauses",
+                ));
+            }
             use super::functions::{Function, named};
             if matches!(
                 named(name),
