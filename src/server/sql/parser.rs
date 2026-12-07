@@ -60,7 +60,7 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
-    Create(RelationName, Vec<(String, Type, bool, Option<Expr>)>),
+    Create(RelationName, Vec<ColumnDefinition>),
     AlterDefault(RelationName, String, Option<Expr>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
@@ -69,6 +69,9 @@ pub enum Statement {
     DropSequence(RelationName),
     CopyFrom(RelationName, Option<Vec<String>>),
 }
+
+// The outer option marks NOT NULL; its inner option holds an explicit name.
+pub type ColumnDefinition = (String, Type, Option<Option<String>>, Option<Expr>);
 #[derive(Clone, Debug)]
 enum TokenKind {
     Parameter(usize),
@@ -924,11 +927,47 @@ impl Parser {
             self.expect("(")?;
             let mut columns = Vec::new();
             loop {
+                if self.is("constraint") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "table constraints are not supported",
+                    ));
+                }
                 let column = self.identifier()?;
                 let ty = self.datatype()?;
                 let mut nullability = None;
+                let mut constraint_name: Option<String> = None;
                 let mut default = None;
                 loop {
+                    let explicit = if self.eat("constraint") {
+                        if let Some(Token {
+                            kind: TokenKind::Word(word),
+                            ..
+                        }) = self.tokens.get(self.cursor)
+                        {
+                            if super::keywords::COL_ID_FORBIDDEN.contains(&word.as_str()) {
+                                return Err(
+                                    self.fail(&format!("syntax error at or near \"{word}\""))
+                                );
+                            }
+                        }
+                        let value = self.identifier()?;
+                        if value.is_empty() || value.len() > 63 || value.contains('\0') {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "constraint names must contain 1 to 63 bytes and no zero byte",
+                            ));
+                        }
+                        if !self.is("not") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "only named NOT NULL column constraints are supported",
+                            ));
+                        }
+                        Some(value)
+                    } else {
+                        None
+                    };
                     if self.eat("default") {
                         if default.is_some() {
                             return Err(SqlError::new(
@@ -951,6 +990,7 @@ impl Parser {
                             && !self.is("not")
                             && !self.is("null")
                             && !self.is("default")
+                            && !self.is("constraint")
                         {
                             return Err(SqlError::new(
                                 "0A000",
@@ -977,8 +1017,31 @@ impl Parser {
                         ));
                     }
                     nullability = Some(not_null);
+                    if let Some(value) = explicit {
+                        if let Some(previous) = &constraint_name {
+                            if previous != &value {
+                                return Err(SqlError::new(
+                                    "XX000",
+                                    format!(
+                                        "conflicting not-null constraint names \"{previous}\" and \"{value}\""
+                                    ),
+                                ));
+                            }
+                        }
+                        constraint_name = Some(value);
+                    }
+                    if self.is("no") || self.is("deferrable") || self.is("initially")
+                        || (self.is("not") && !self.tokens.get(self.cursor + 1).is_some_and(|token| matches!(&token.kind, TokenKind::Word(word) if word == "null")))
+                    {
+                        return Err(SqlError::new("0A000", "NOT NULL constraint options are not supported"));
+                    }
                 }
-                columns.push((column, ty, nullability.unwrap_or(false), default));
+                columns.push((
+                    column,
+                    ty,
+                    nullability.unwrap_or(false).then_some(constraint_name),
+                    default,
+                ));
                 if self.eat(")") {
                     break;
                 }

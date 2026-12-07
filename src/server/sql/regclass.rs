@@ -66,7 +66,7 @@ fn quote(name: &str) -> String {
         .bytes()
         .enumerate()
         .all(|(i, c)| c == b'_' || c.is_ascii_lowercase() || (i > 0 && c.is_ascii_digit()));
-    if !name.is_empty() && simple && !super::regclass_keywords::QUOTED.contains(&name) {
+    if !name.is_empty() && simple && !super::keywords::QUOTED.contains(&name) {
         name.into()
     } else {
         format!("\"{}\"", name.replace('"', "\"\""))

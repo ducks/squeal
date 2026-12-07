@@ -21,6 +21,7 @@ mod integer;
 pub(crate) mod json;
 pub(crate) mod jsonb;
 mod jsonb_cast;
+mod keywords;
 mod minmax;
 mod nullif;
 mod oid;
@@ -35,7 +36,6 @@ mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
 pub mod regclass;
-mod regclass_keywords;
 mod regproc;
 mod relation;
 mod sequence;

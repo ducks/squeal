@@ -972,6 +972,111 @@ class StorageTest(unittest.TestCase):
                 again = self.start(root, checkpoint=checkpoint)
                 self.assertEqual(self.ok(again, select), expected)
 
+    def test_named_not_null_metadata_and_enforcement_survive_recovery(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            root = self.copy(f'named-not-null-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE nn_names (a int CONSTRAINT "Required ID" NOT NULL DEFAULT 7, b text NOT NULL DEFAULT \'ok\', optional text)')
+            self.ok(server, 'INSERT INTO nn_names DEFAULT VALUES')
+            names = {'0': 'Required ID', '1': 'nn_names_b_not_null'}
+            server.kill()
+            stored = self.latest_catalog(root, filename)['tables']['nn_names']
+            self.assertEqual(stored['not_null_names'], names)
+            self.assertEqual(stored['not_null_format'], 1)
+            server = self.start(root, checkpoint=checkpoint)
+            self.assertEqual(self.ok(server, 'SELECT a, b FROM nn_names'), '7|ok\n')
+            with server.client() as sock:
+                sock.sendall(parse('INSERT INTO nn_names (a, b) VALUES ($1, $2)', [23, 25])
+                             + bind([b'8', None]) + execute() + packet(b'S'))
+                messages = until_ready(sock)
+                self.assertTrue(any(tag == b'E' and b'C23502\0' in body for tag, body in messages), messages)
+            self.assertNotEqual(server.query("INSERT INTO nn_names VALUES (8, 'staged', NULL), (9, NULL, NULL)").returncode, 0)
+            self.assertEqual(self.ok(server, 'SELECT a, b FROM nn_names'), '7|ok\n')
+            self.ok(server, 'ALTER TABLE nn_names ALTER a SET DEFAULT 10')
+            self.ok(server, 'INSERT INTO nn_names DEFAULT VALUES')
+            client = server.client()
+            self.addCleanup(client.close)
+            for sql in ['BEGIN', 'DROP TABLE nn_names', 'CREATE TABLE nn_names (a int CONSTRAINT replacement NOT NULL)']:
+                self.sequence_query(client, sql)
+            server.kill()
+            stored = self.latest_catalog(root, filename)['tables']['nn_names']
+            self.assertEqual(stored['not_null_names'], names)
+            server = self.start(root, checkpoint=checkpoint)
+            self.assertEqual(self.ok(server, 'SELECT a, b FROM nn_names ORDER BY a'), '7|ok\n10|ok\n')
+            self.assertNotEqual(server.query('INSERT INTO nn_names VALUES (NULL, NULL, NULL)').returncode, 0)
+
+    def test_named_not_null_generated_names_persist_without_collisions(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            root = self.copy(f'named-not-null-generation-{checkpoint}')
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE nn_reserved (a int CONSTRAINT nn_global_a_not_null NOT NULL)')
+            self.ok(server, 'CREATE TABLE nn_global (a int NOT NULL)')
+            self.ok(server, 'CREATE TABLE nn_reverse (a int CONSTRAINT nn_reverse_b_not_null NOT NULL, b int NOT NULL)')
+            table, column = 'nn_' + 't' * 60, 'c' * 63
+            self.ok(server, f'CREATE TABLE {table} ({column} int NOT NULL)')
+            server.kill()
+            expected = {
+                'nn_reserved': {'0': 'nn_global_a_not_null'},
+                'nn_global': {'0': 'nn_global_a_not_null1'},
+                'nn_reverse': {'0': 'nn_reverse_b_not_null', '1': 'nn_reverse_b_not_null1'},
+                table: {'0': 'nn_' + 't' * 24 + '_' + 'c' * 26 + '_not_null'},
+            }
+            for name, names in expected.items():
+                self.assertEqual(self.latest_catalog(root, filename)['tables'][name]['not_null_names'], names)
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'DROP TABLE nn_global')
+            self.ok(server, 'CREATE TABLE nn_global (a int NOT NULL)')
+            server.kill()
+            self.assertEqual(self.latest_catalog(root, filename)['tables']['nn_global']['not_null_names'], expected['nn_global'])
+
+    def test_named_not_null_legacy_migration_and_corruption(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            base = self.copy(f'named-not-null-corrupt-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE nn_metadata (a int NOT NULL, b text CONSTRAINT original_name NOT NULL, c text)')
+            self.ok(server, "INSERT INTO nn_metadata VALUES (1, 'seed', NULL)")
+            server.kill()
+            cases = ['missing-format', 'missing-names', 'version', 'missing-index', 'nullable-index', 'out-of-range', 'duplicate', 'empty', 'nul', 'long']
+            for case in cases:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'named-not-null-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+                    def corrupt(catalog):
+                        table = catalog['tables'].get('nn_metadata')
+                        if not table:
+                            return
+                        names = table['not_null_names']
+                        if case == 'missing-format':
+                            table.pop('not_null_format')
+                        elif case == 'missing-names':
+                            table.pop('not_null_names')
+                        elif case == 'version':
+                            table['not_null_format'] = 2
+                        elif case == 'missing-index':
+                            names.pop('0')
+                        elif case in ['nullable-index', 'out-of-range']:
+                            names['2' if case == 'nullable-index' else '99'] = 'extra'
+                        elif case == 'duplicate':
+                            names['1'] = names['0']
+                        else:
+                            names['0'] = {'empty': '', 'nul': 'bad\0name', 'long': 'x' * 64}[case]
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    self.fails_startup(root, 'invalid stored NOT NULL')
+            def legacy(catalog):
+                for table in catalog['tables'].values():
+                    table.pop('not_null_format', None)
+                    table.pop('not_null_names', None)
+            self.rewrite_catalog_records(base, filename, legacy)
+            server = self.start(base, checkpoint=checkpoint)
+            self.assertNotEqual(server.query('INSERT INTO nn_metadata VALUES (2, NULL, NULL)').returncode, 0)
+            server.kill()
+            names = {'0': 'nn_metadata_a_not_null', '1': 'nn_metadata_b_not_null'}
+            stored = self.latest_catalog(base, filename)['tables']['nn_metadata']
+            self.assertEqual(stored['not_null_names'], names)
+            self.assertEqual(stored['not_null_format'], 1)
+            server = self.start(base, checkpoint=checkpoint)
+            self.assertEqual(self.ok(server, 'SELECT a, b FROM nn_metadata'), '1|seed\n')
+
     def test_not_null_constraints_and_failed_inserts_survive_recovery(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):
@@ -1041,6 +1146,8 @@ class StorageTest(unittest.TestCase):
                 def mutate(catalog):
                     for table in catalog['tables'].values():
                         table.pop('not_null', None)
+                        table.pop('not_null_format', None)
+                        table.pop('not_null_names', None)
 
                 self.rewrite_catalog_records(root, filename, mutate)
                 restored = self.start(root, checkpoint=checkpoint)

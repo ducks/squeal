@@ -1,5 +1,9 @@
 # NOT NULL constraints
 
+Subsequent [named NOT NULL support](NAMED-NOT-NULL.md) preserves explicit and
+generated names, with migration and recovery validation. The original slice
+description below records its narrower scope.
+
 Slice 011b16 adds unnamed column-level `NOT NULL` and explicit `NULL` declarations
 to CREATE TABLE. Repeated matching declarations are accepted; conflicting ones
 are rejected. Constraints are real stored schema metadata and survive WAL and

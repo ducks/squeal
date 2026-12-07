@@ -4,6 +4,7 @@ mod catalog_tests;
 mod defaults;
 #[cfg(test)]
 mod join_tests;
+mod not_null;
 mod relation_identity;
 mod sequence_catalog;
 mod sequence_ownership;
@@ -128,6 +129,10 @@ struct Table {
     #[serde(default)]
     not_null: BTreeSet<usize>,
     #[serde(default)]
+    not_null_format: Option<u8>,
+    #[serde(default)]
+    not_null_names: Option<BTreeMap<usize, String>>,
+    #[serde(default)]
     defaults: BTreeMap<usize, defaults::StoredDefault>,
 }
 
@@ -231,7 +236,8 @@ impl Catalog {
                 std::mem::size_of::<Table>()
                     + 1024
                     + name.name.len()
-                    + table.not_null.len() * (std::mem::size_of::<usize>() + 64),
+                    + table.not_null.len() * (std::mem::size_of::<usize>() + 64)
+                    + table.not_null_name_bytes(),
                 budget,
             )?;
             for column in &table.columns {
@@ -335,7 +341,8 @@ impl Catalog {
             return Err(limit("too many stored relations"));
         }
         self.validate_sequence_ownership()?;
-        let mut bytes = self.ownership_bytes() + self.relation_oid_bytes();
+        let mut bytes =
+            self.not_null_name_bytes() + self.ownership_bytes() + self.relation_oid_bytes();
         for (name, definition) in &self.sequences {
             if name.is_empty()
                 || name.contains('\0')
@@ -369,6 +376,7 @@ impl Catalog {
             {
                 return Err(limit("invalid stored table shape"));
             }
+            table.validate_not_null_names()?;
             let mut names = BTreeSet::new();
             for column in &table.columns {
                 if column.name.is_empty()
@@ -562,8 +570,12 @@ pub fn execute_with_context(
             let mut names = BTreeSet::new();
             let mut columns = Vec::new();
             let mut not_null = BTreeSet::new();
+            let mut not_null_names = BTreeMap::new();
+            let mut given_names = BTreeSet::new();
+            let mut used_names = catalog.not_null_names();
             let mut defaults = BTreeMap::new();
-            let mut bytes = catalog.ownership_bytes()
+            let mut bytes = catalog.not_null_name_bytes()
+                + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
                     .sequences
@@ -599,8 +611,21 @@ pub fn execute_with_context(
                         format!("column \"{column}\" specified more than once"),
                     ));
                 }
-                if required {
+                if let Some(explicit) = required {
+                    let constraint = not_null::choose(
+                        &name,
+                        &column,
+                        explicit,
+                        &mut given_names,
+                        &mut used_names,
+                        &not_null_names,
+                    )?;
+                    bytes = bytes
+                        .checked_add(not_null::name_bytes(&constraint))
+                        .filter(|bytes| *bytes <= MAX_BYTES)
+                        .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                     not_null.insert(columns.len());
+                    not_null_names.insert(columns.len(), constraint);
                 }
                 let column = Column {
                     qualifier: Some(name.clone()),
@@ -625,6 +650,8 @@ pub fn execute_with_context(
                     columns,
                     rows: vec![],
                     not_null,
+                    not_null_format: Some(1),
+                    not_null_names: Some(not_null_names),
                     defaults,
                 },
             );
@@ -663,7 +690,8 @@ pub fn execute_with_context(
             if catalog.tables.len() + catalog.sequences.len() >= 128 {
                 return Err(limit("catalog capacity exceeded"));
             }
-            let bytes = catalog.ownership_bytes()
+            let bytes = catalog.not_null_name_bytes()
+                + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
                     .sequences

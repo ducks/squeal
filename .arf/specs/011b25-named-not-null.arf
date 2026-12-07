@@ -1,0 +1,16 @@
+what = "Preserve named column NOT NULL constraints through schema and recovery"
+why = "The retained Discourse dump contains 42 named NOT NULL declarations across 21 tables; stripping names loses schema semantics."
+how = "Bind inline named declarations to real column constraints, preserve validated metadata and existing enforcement, and qualify declaration conflicts, preparation and durable recovery against PostgreSQL."
+backup = "Reject unsupported constraint kinds and options explicitly; do not invent pg_constraint rows or accept ignored names."
+
+[context]
+id = "011b25-named-not-null"
+status = "complete"
+evidence = ["docs/NAMED-NOT-NULL.md", "tests/named_not_null_cases.py", "tests/storage.py", "tests/activerecord_operations.rb", "evidence/milestones/011b25-named-not-null.json"]
+branch = "feat/named-not-null"
+depends_on = ["011b24-regclass-type", "011b16-not-null"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parse_utilcmd.c", "src/include/parser/kwlist.h", "src/backend/catalog/heap.c", "src/backend/catalog/pg_constraint.c", "src/backend/commands/indexcmds.c", "src/backend/executor/execMain.c"]
+acceptance = ["Inline named NOT NULL declarations preserve real names and PostgreSQL-compatible conflict semantics in supported forms.", "INSERT, COPY, prepared writes and transactions continue enforcing every required column atomically.", "WAL/checkpoint recovery preserves names, validates metadata, and explicitly handles older catalogs.", "Unsupported constraint kinds, options and catalog discovery remain explicit, with no full import/boot claim."]
+validation = ["Audit pinned PostgreSQL source and live outcomes, compare SQL/protocol cases, test recovery/corruption and unchanged ActiveRecord, and run relevant regression checks."]

@@ -3,7 +3,16 @@
 Updated 2026-12-07. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b24 catalog-aware regclass](REGCLASS.md) adds real stored relation
+Latest slice: [011b25 named NOT NULL](NAMED-NOT-NULL.md) preserves explicit and
+generated constraint names, including declaration-order collisions, schema-wide
+generation, durable migration and prepared schema validation. Qualification passed
+1,662 SQL comparisons, 174 Rust/15 Python tests, 69 storage tests, all wire and
+transaction suites, and the real ActiveRecord workflow. A shared-server wire-test
+cleanup race was fixed with isolated server fixtures. Next are transaction-time
+timestamp defaults and remaining constraints/catalog/import gates. Discourse boot
+remains unqualified; whole upstream coverage is still 2/235, not rerun.
+
+Previous slice: [011b24 catalog-aware regclass](REGCLASS.md) adds real stored relation
 references, catalog-aware casts/output, text/binary codecs and the dump's explicit
 sequence/default casts. Qualification covers 1,636 differential statements,
 172 Rust/15 Python tests, 66 storage tests and the real ActiveRecord workflow.

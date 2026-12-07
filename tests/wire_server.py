@@ -44,28 +44,28 @@ def until_ready(sock):
 
 
 class WireTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.log = open(Path(cls.tmp.name) / 'server.log', 'w')
-        cls.process = subprocess.Popen(
+    def setUp(self):
+        # Connection-limit cleanup is asynchronous. Each test gets its own
+        # listener so a saturated server cannot reject the next test's startup.
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log = open(Path(self.tmp.name) / 'server.log', 'w')
+        self.process = subprocess.Popen(
             [str(ROOT / 'target/debug/squeal'), '--listen', '127.0.0.1:0'],
-            stdout=subprocess.PIPE, stderr=cls.log, text=True,
+            stdout=subprocess.PIPE, stderr=self.log, text=True,
         )
-        line = cls.process.stdout.readline().strip()
+        line = self.process.stdout.readline().strip()
         if not line.startswith('Squeal listening on '):
             raise AssertionError(line)
-        cls.port = int(line.rsplit(':', 1)[1])
+        self.port = int(line.rsplit(':', 1)[1])
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.process.terminate()
-        cls.process.wait(timeout=10)
-        cls.process.stdout.close()
-        cls.log.close()
-        cls.tmp.cleanup()
-        if cls.process.returncode != 0:
-            raise AssertionError(f'server exit {cls.process.returncode}')
+    def tearDown(self):
+        self.process.terminate()
+        self.process.wait(timeout=10)
+        self.process.stdout.close()
+        self.log.close()
+        self.tmp.cleanup()
+        if self.process.returncode != 0:
+            raise AssertionError(f'server exit {self.process.returncode}')
 
     def connect(self):
         sock = socket.create_connection(('127.0.0.1', self.port), timeout=5)
