@@ -333,11 +333,16 @@ impl PreparedInsert {
         context: EvaluationContext,
     ) -> Result<Output> {
         let mut bytes: usize = catalog
-            .tables
-            .values()
-            .flat_map(|t| t.defaults.values())
-            .map(defaults::StoredDefault::bytes)
+            .sequences
+            .iter()
+            .map(|(name, definition)| definition.bytes(name))
             .sum::<usize>()
+            + catalog
+                .tables
+                .values()
+                .flat_map(|t| t.defaults.values())
+                .map(defaults::StoredDefault::bytes)
+                .sum::<usize>()
             + catalog
                 .tables
                 .values()
@@ -393,7 +398,11 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Create(name, _) | Statement::Drop(name) = &statement {
+    if let Statement::Create(name, _)
+    | Statement::Drop(name)
+    | Statement::CreateSequence(name, _)
+    | Statement::DropSequence(name) = &statement
+    {
         require_writable(name)?;
     }
     let columns =
@@ -411,6 +420,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     match statement {
         Statement::Create(..)
         | Statement::Drop(..)
+        | Statement::CreateSequence(..)
+        | Statement::DropSequence(..)
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback

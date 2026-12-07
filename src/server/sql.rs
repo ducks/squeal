@@ -36,6 +36,7 @@ mod prepared;
 mod prepared_statement_tests;
 mod regproc;
 mod relation;
+mod sequence;
 mod settings;
 mod settings_state;
 #[cfg(test)]

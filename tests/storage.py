@@ -131,6 +131,120 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(offset, len(data))
         path.write_bytes(rewritten)
 
+    def latest_catalog(self, root, filename):
+        data = self.file(root, filename).read_bytes()
+        offset = 40
+        catalog = None
+        while offset < len(data):
+            self.assertEqual(data[offset:offset + 8], b'SQREC001')
+            length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+            end = offset + 56 + length
+            payload = data[offset + 56:end]
+            self.assertEqual(hashlib.sha256(data[offset + 8:offset + 24] + payload).digest(), data[offset + 24:offset + 56])
+            catalog = json.loads(payload)
+            offset = end
+        self.assertEqual(offset, len(data))
+        self.assertIsNotNone(catalog)
+        return catalog
+
+    def test_sequence_definitions_and_namespace_survive_recovery(self):
+        from sequence_cases import DEFINITIONS, identifier
+
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                filename = 'checkpoint' if checkpoint == 1 else 'wal'
+                root = self.copy(f'sequence-recovery-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                expected = {name: definition for name, _, definition in DEFINITIONS}
+                for _, sql, _ in DEFINITIONS:
+                    self.ok(server, sql)
+                # Keep one connection alive so killing the server tests an actual
+                # uncommitted catalog, not psql's automatic disconnect rollback.
+                client = server.client()
+                self.addCleanup(client.close)
+                for sql in ['BEGIN', 'DROP SEQUENCE seq_desc', 'CREATE SEQUENCE sequence_uncommitted START 5']:
+                    client.sendall(packet(b'Q', sql.encode() + b'\0'))
+                    messages = until_ready(client)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                server.kill()
+                self.assertEqual(self.latest_catalog(root, filename)['sequences'], expected)
+
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE sequence_uncommitted (n int)')
+                self.ok(server, 'DROP TABLE sequence_uncommitted')
+                with server.client() as sock:
+                    for sql in ['BEGIN', 'DROP SEQUENCE seq_desc', 'ROLLBACK']:
+                        sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                        messages = until_ready(sock)
+                        self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                self.assertNotEqual(server.query('CREATE TABLE seq_desc (n int)').returncode, 0)
+                self.ok(server, 'DROP SEQUENCE seq_explicit')
+                self.ok(server, 'CREATE TABLE seq_explicit (n int)')
+                self.ok(server, 'INSERT INTO seq_explicit VALUES (42)')
+                server.kill()
+                expected.pop('seq_explicit')
+                self.assertEqual(self.latest_catalog(root, filename)['sequences'], expected)
+
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT n FROM seq_explicit'), '42\n')
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger'), '1|seed\n')
+                for name in expected:
+                    self.ok(server, f'DROP SEQUENCE public.{identifier(name)}')
+                server.kill()
+                self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
+
+    def test_sequence_catalog_corruption_rejected_with_valid_checksum(self):
+        changes = {
+            'type': ('ty', 'Text'), 'increment': ('increment', 0),
+            'bounds': ('min', 32767), 'start': ('start', 0),
+            'maximum': ('max', 32768), 'minimum': ('min', -32769),
+            'cache-zero': ('cache', 0), 'cache-unsupported': ('cache', 2),
+        }
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'sequence-corrupt-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE SEQUENCE seq_metadata AS smallint')
+            server.kill()
+            for case in [*changes, 'empty-name', 'table-collision', 'relation-limit']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'sequence-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        sequences = catalog.get('sequences', {})
+                        if 'seq_metadata' not in sequences:
+                            return
+                        definition = sequences['seq_metadata']
+                        if case in changes:
+                            key, value = changes[case]
+                            definition[key] = value
+                        elif case == 'relation-limit':
+                            catalog['sequences'] = {f'seq_{i}': dict(definition) for i in range(129)}
+                        else:
+                            sequences['' if case == 'empty-name' else 'ledger'] = sequences.pop('seq_metadata')
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    error = 'too many stored relations' if case == 'relation-limit' else 'invalid stored sequence definition'
+                    self.fails_startup(root, error)
+
+    def test_legacy_catalog_without_sequences_recovers(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'legacy-sequences-{checkpoint}')
+                filename = 'checkpoint' if checkpoint == 1 else 'wal'
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO ledger VALUES (2, NULL)')
+                server.kill()
+                self.rewrite_catalog_records(root, filename, lambda catalog: catalog.pop('sequences', None))
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger ORDER BY n'), '1|seed\n2|\n')
+                self.ok(server, 'CREATE SEQUENCE legacy_sequence AS integer START 3')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'DROP SEQUENCE legacy_sequence')
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger ORDER BY n'), '1|seed\n2|\n')
+
     def test_column_defaults_and_deferred_coercion_survive_recovery(self):
         select = 'SELECT id, label, items, document, flag, stamp, score FROM default_values ORDER BY id'
         suffix = '|{1,NULL}|{"a": 2, "bb": 1}|f|2026-12-07 12:34:56.13|-0.5\n'

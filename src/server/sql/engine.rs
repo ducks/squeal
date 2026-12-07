@@ -19,6 +19,8 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
     tables: BTreeMap<String, Table>,
+    #[serde(default)]
+    sequences: BTreeMap<String, super::sequence::Definition>,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,10 +176,24 @@ impl Catalog {
 
 impl Catalog {
     pub fn validate(&self) -> Result<()> {
-        if self.tables.len() > 128 {
-            return Err(limit("too many stored tables"));
+        if self.tables.len() + self.sequences.len() > 128 {
+            return Err(limit("too many stored relations"));
         }
         let mut bytes = 0;
+        for (name, definition) in &self.sequences {
+            if name.is_empty()
+                || name.contains('\0')
+                || system_catalogs::is_reserved(name)
+                || self.tables.contains_key(name)
+                || !definition.valid()
+            {
+                return Err(limit("invalid stored sequence definition"));
+            }
+            bytes += definition.bytes(name);
+            if bytes > MAX_BYTES {
+                return Err(limit("stored catalog exceeds memory budget"));
+            }
+        }
         for (name, table) in &self.tables {
             if name.is_empty()
                 || system_catalogs::is_reserved(name)
@@ -296,6 +312,12 @@ fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
     {
         return Ok(table);
     }
+    if name.public_visible() && catalog.sequences.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "0A000",
+            "reading or modifying sequence values is not supported",
+        ));
+    }
     name.public_visible()
         .then(|| catalog.tables.get(&name.name))
         .flatten()
@@ -354,13 +376,13 @@ pub fn execute_with_context(
                     "empty identifiers are not supported",
                 ));
             }
-            if catalog.tables.contains_key(&name) {
+            if catalog.tables.contains_key(&name) || catalog.sequences.contains_key(&name) {
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{name}\" already exists"),
                 ));
             }
-            if definitions.len() > 64 || catalog.tables.len() >= 128 {
+            if definitions.len() > 64 || catalog.tables.len() + catalog.sequences.len() >= 128 {
                 return Err(limit("catalog capacity exceeded"));
             }
             let mut names = BTreeSet::new();
@@ -368,17 +390,22 @@ pub fn execute_with_context(
             let mut not_null = BTreeSet::new();
             let mut defaults = BTreeMap::new();
             let mut bytes = catalog
-                .tables
-                .values()
-                .map(|table| {
-                    table
-                        .defaults
-                        .values()
-                        .map(defaults::StoredDefault::bytes)
-                        .sum::<usize>()
-                        + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
-                })
-                .sum::<usize>();
+                .sequences
+                .iter()
+                .map(|(name, definition)| definition.bytes(name))
+                .sum::<usize>()
+                + catalog
+                    .tables
+                    .values()
+                    .map(|table| {
+                        table
+                            .defaults
+                            .values()
+                            .map(defaults::StoredDefault::bytes)
+                            .sum::<usize>()
+                            + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                    })
+                    .sum::<usize>();
             for (column, ty, required, default) in definitions {
                 if matches!(ty, Type::Cstring | Type::AnyArray) {
                     return Err(SqlError::new(
@@ -423,9 +450,76 @@ pub fn execute_with_context(
         }
         Statement::Drop(name) => {
             require_writable(&name)?;
+            if catalog.sequences.contains_key(&name.name) {
+                return Err(
+                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
+                        .hint("Use DROP SEQUENCE to remove a sequence."),
+                );
+            }
             table(catalog, &name)?;
             catalog.tables.remove(&name.name);
             Ok(Output::command("DROP TABLE"))
+        }
+        Statement::CreateSequence(name, options) => {
+            let definition = super::sequence::Definition::new(options)?;
+            require_writable(&name)?;
+            if name.name.is_empty() {
+                return Err(SqlError::new(
+                    "42602",
+                    "empty identifiers are not supported",
+                ));
+            }
+            if catalog.tables.contains_key(&name.name) || catalog.sequences.contains_key(&name.name)
+            {
+                return Err(SqlError::new(
+                    "42P07",
+                    format!("relation \"{}\" already exists", name.name),
+                ));
+            }
+            if catalog.tables.len() + catalog.sequences.len() >= 128 {
+                return Err(limit("catalog capacity exceeded"));
+            }
+            let bytes = catalog
+                .sequences
+                .iter()
+                .map(|(name, definition)| definition.bytes(name))
+                .sum::<usize>()
+                + catalog
+                    .tables
+                    .values()
+                    .map(|table| {
+                        table
+                            .defaults
+                            .values()
+                            .map(defaults::StoredDefault::bytes)
+                            .sum::<usize>()
+                            + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                    })
+                    .sum::<usize>();
+            if bytes
+                .checked_add(definition.bytes(&name.name))
+                .is_none_or(|total| total > MAX_BYTES)
+            {
+                return Err(limit("volatile catalog memory limit exceeded"));
+            }
+            catalog.sequences.insert(name.name, definition);
+            Ok(Output::command("CREATE SEQUENCE"))
+        }
+        Statement::DropSequence(name) => {
+            require_writable(&name)?;
+            if catalog.tables.contains_key(&name.name) {
+                return Err(
+                    SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
+                        .hint("Use DROP TABLE to remove a table."),
+                );
+            }
+            if catalog.sequences.remove(&name.name).is_none() {
+                return Err(SqlError::new(
+                    "42P01",
+                    format!("sequence \"{name}\" does not exist"),
+                ));
+            }
+            Ok(Output::command("DROP SEQUENCE"))
         }
         Statement::Insert(name, columns, inputs) => {
             prepare_insert(name, columns, inputs, catalog, &[])?.execute_with_context(

@@ -61,8 +61,10 @@ pub enum Statement {
     Empty,
     Select(Select),
     Create(RelationName, Vec<(String, Type, bool, Option<Expr>)>),
+    CreateSequence(RelationName, super::sequence::Options),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
+    DropSequence(RelationName),
     CopyFrom(RelationName, Option<Vec<String>>),
 }
 #[derive(Clone, Debug)]
@@ -846,6 +848,25 @@ impl Parser {
             return Ok(Statement::Select(self.select()?));
         }
         if self.eat("create") {
+            if self.eat("sequence") {
+                if self.is("if") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "CREATE SEQUENCE IF NOT EXISTS is not supported",
+                    ));
+                }
+                let name = self.relation_name()?;
+                return Ok(Statement::CreateSequence(name, self.sequence_options()?));
+            }
+            if ["temp", "temporary", "unlogged"]
+                .iter()
+                .any(|word| self.is(word))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "temporary and unlogged relations are not supported",
+                ));
+            }
             self.expect("table")?;
             let name = self.relation_name()?;
             self.expect("(")?;
@@ -978,10 +999,104 @@ impl Parser {
             return Ok(Statement::Insert(name, columns, rows));
         }
         if self.eat("drop") {
+            if self.eat("sequence") {
+                if self.is("if") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "DROP SEQUENCE IF EXISTS is not supported",
+                    ));
+                }
+                return Ok(Statement::DropSequence(self.relation_name()?));
+            }
             self.expect("table")?;
             return Ok(Statement::Drop(self.relation_name()?));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn sequence_integer(&mut self) -> Result<i64> {
+        let negative = self.eat("-");
+        if !negative {
+            self.eat("+");
+        }
+        let Some(Token {
+            kind: TokenKind::Number(value),
+            ..
+        }) = self.tokens.get(self.cursor)
+        else {
+            return Err(self.fail("expected integer sequence option"));
+        };
+        let value = if negative {
+            format!("-{value}")
+        } else {
+            value.clone()
+        };
+        self.cursor += 1;
+        super::integer::input(&value, Type::Int8)
+    }
+
+    fn sequence_options(&mut self) -> Result<super::sequence::Options> {
+        let mut options = super::sequence::Options::default();
+        let mut seen = std::collections::BTreeSet::new();
+        while self.cursor < self.tokens.len() && !self.is(";") {
+            let position = self.tokens[self.cursor].position;
+            let no = self.eat("no");
+            let Some(Token {
+                kind: TokenKind::Word(option),
+                ..
+            }) = self.tokens.get(self.cursor)
+            else {
+                return Err(self.fail("expected sequence option"));
+            };
+            let option = option.clone();
+            self.cursor += 1;
+            if ![
+                "as",
+                "increment",
+                "minvalue",
+                "maxvalue",
+                "start",
+                "cache",
+                "cycle",
+            ]
+            .contains(&option.as_str())
+                || (no && !["minvalue", "maxvalue", "cycle"].contains(&option.as_str()))
+            {
+                return Err(SqlError::new("0A000", "sequence option is not supported").at(position));
+            }
+            if !seen.insert(option.clone()) {
+                return Err(SqlError::new("42601", "conflicting or redundant options").at(position));
+            }
+            match option.as_str() {
+                "as" => options.ty = Some(self.datatype()?),
+                "increment" => {
+                    self.eat("by");
+                    options.increment = Some(self.sequence_integer()?);
+                }
+                "start" => {
+                    self.eat("with");
+                    options.start = Some(self.sequence_integer()?);
+                }
+                "minvalue" => {
+                    options.min = Some(if no {
+                        None
+                    } else {
+                        Some(self.sequence_integer()?)
+                    })
+                }
+                "maxvalue" => {
+                    options.max = Some(if no {
+                        None
+                    } else {
+                        Some(self.sequence_integer()?)
+                    })
+                }
+                "cache" => options.cache = Some(self.sequence_integer()?),
+                "cycle" => options.cycle = Some(!no),
+                _ => unreachable!(),
+            }
+        }
+        Ok(options)
     }
 
     fn relation_name(&mut self) -> Result<RelationName> {

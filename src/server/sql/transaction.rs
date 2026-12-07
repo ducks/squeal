@@ -550,7 +550,11 @@ impl Session {
         }
         let write = matches!(
             statement,
-            Statement::Create(..) | Statement::Insert(..) | Statement::Drop(..)
+            Statement::Create(..)
+                | Statement::Insert(..)
+                | Statement::Drop(..)
+                | Statement::CreateSequence(..)
+                | Statement::DropSequence(..)
         );
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
