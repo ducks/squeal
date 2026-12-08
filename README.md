@@ -57,16 +57,21 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | --- | --- |
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
-| SQL differential comparisons | 1,662 statements matched PostgreSQL |
-| Rust / Python unit tests | 181 / 15 passed |
-| Storage and crash-recovery tests | 69 passed |
+| SQL differential comparisons | 1,725 statements matched PostgreSQL |
+| Rust / Python unit tests | 190 / 18 passed |
+| Storage and crash-recovery tests | 71 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest milestone evidence](evidence/milestones/011b23-relation-identities.json),
+[latest engine milestone evidence](evidence/milestones/011b27-timestamptz.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
+
+The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
+warm-read and durable-write measurements at 1,000 and 10,000 rows. PostgreSQL is
+faster on these workloads; Squeal uses less resident memory. Performance evidence
+is separate from compatibility coverage.
 
 ## Try it locally
 

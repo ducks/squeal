@@ -1,0 +1,292 @@
+{
+  "scope": "Supported warm single-client reads and durable transaction batches on identical seeded datasets",
+  "postgresql": "18.7",
+  "qualified": true,
+  "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+  "filesystem": "ext2/ext3",
+  "runs": [
+    {
+      "artifact": "evidence/runs/20261207-postgres-speed-1000.json",
+      "sha256": "5545dddb30234a7a50bd9f705aea8a880bb837b0b06078da45ae0522a79fbbca",
+      "parameters": {
+        "rows": 1000,
+        "rounds": 3,
+        "queries": 100,
+        "write_transactions": 20,
+        "batch_size": 10
+      },
+      "started_utc": "2026-12-08T15:07:38.308519+00:00",
+      "engine_revision": "f0071fa3134833d7962691d28a127265f3ff9569",
+      "working_tree_dirty": true,
+      "binary_sha256": {
+        "squeal": "f56eb3eae45bb68b52f8bc3bf971e9c45230d1d520bdcc161ae94a7ff387a149",
+        "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d"
+      },
+      "runner_sha256": "10c495fb1a5c0863969dc21e844ced58f5ad529f191d33adbba4e200d1ef7e8e",
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "loadavg_start": [
+        1.3330078125,
+        1.35888671875,
+        1.3603515625
+      ],
+      "loadavg_finish": [
+        1.3330078125,
+        1.35888671875,
+        1.3603515625
+      ],
+      "all_final_acknowledged_rows_survived_sigkill": true,
+      "engines": {
+        "squeal": {
+          "point_scan": {
+            "samples": 300,
+            "p50_ms": 0.265856,
+            "p95_ms": 0.497477,
+            "p99_ms": 0.629523
+          },
+          "filtered_order": {
+            "samples": 300,
+            "p50_ms": 0.377443,
+            "p95_ms": 0.599296,
+            "p99_ms": 0.868107
+          },
+          "ordered_limit": {
+            "samples": 300,
+            "p50_ms": 0.425793,
+            "p95_ms": 0.583698,
+            "p99_ms": 0.742854
+          },
+          "batch": {
+            "samples": 60,
+            "p50_ms": 1.34723,
+            "p95_ms": 2.836003,
+            "p99_ms": 3.267657
+          },
+          "commit": {
+            "samples": 60,
+            "p50_ms": 0.794991,
+            "p95_ms": 2.342173,
+            "p99_ms": 2.723053
+          },
+          "wall_write_rows_per_second": 6564.215024254118,
+          "memory_after_final_write": {
+            "rss_kib_sum": 6536,
+            "pss_kib_sum": 4312,
+            "process_count": 1,
+            "missing_processes": [],
+            "complete": true
+          }
+        },
+        "postgres": {
+          "point_scan": {
+            "samples": 300,
+            "p50_ms": 0.07521,
+            "p95_ms": 0.134039,
+            "p99_ms": 0.152033
+          },
+          "filtered_order": {
+            "samples": 300,
+            "p50_ms": 0.199441,
+            "p95_ms": 0.35959,
+            "p99_ms": 0.480626
+          },
+          "ordered_limit": {
+            "samples": 300,
+            "p50_ms": 0.280302,
+            "p95_ms": 0.502126,
+            "p99_ms": 0.570883
+          },
+          "batch": {
+            "samples": 60,
+            "p50_ms": 0.664989,
+            "p95_ms": 1.06304,
+            "p99_ms": 1.187462
+          },
+          "commit": {
+            "samples": 60,
+            "p50_ms": 0.232333,
+            "p95_ms": 0.286664,
+            "p99_ms": 0.350543
+          },
+          "wall_write_rows_per_second": 13897.629597133197,
+          "memory_after_final_write": {
+            "rss_kib_sum": 70200,
+            "pss_kib_sum": 28537,
+            "process_count": 10,
+            "missing_processes": [],
+            "complete": true
+          }
+        }
+      }
+    },
+    {
+      "artifact": "evidence/runs/20261208-postgres-speed-10000.json",
+      "sha256": "757a794c94e4cb61f57bb844dd0a08191809f74efcf6a5d95fcf7798eeb5e442",
+      "parameters": {
+        "rows": 10000,
+        "rounds": 3,
+        "queries": 100,
+        "write_transactions": 20,
+        "batch_size": 10
+      },
+      "started_utc": "2026-12-08T15:34:25.100291+00:00",
+      "engine_revision": "f0071fa3134833d7962691d28a127265f3ff9569",
+      "working_tree_dirty": true,
+      "binary_sha256": {
+        "squeal": "f56eb3eae45bb68b52f8bc3bf971e9c45230d1d520bdcc161ae94a7ff387a149",
+        "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d"
+      },
+      "runner_sha256": "10c495fb1a5c0863969dc21e844ced58f5ad529f191d33adbba4e200d1ef7e8e",
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "loadavg_start": [
+        1.69677734375,
+        1.7138671875,
+        1.8330078125
+      ],
+      "loadavg_finish": [
+        1.80126953125,
+        1.7353515625,
+        1.83935546875
+      ],
+      "all_final_acknowledged_rows_survived_sigkill": true,
+      "engines": {
+        "squeal": {
+          "point_scan": {
+            "samples": 300,
+            "p50_ms": 2.217466,
+            "p95_ms": 3.324923,
+            "p99_ms": 4.722591
+          },
+          "filtered_order": {
+            "samples": 300,
+            "p50_ms": 2.526583,
+            "p95_ms": 2.928043,
+            "p99_ms": 4.312716
+          },
+          "ordered_limit": {
+            "samples": 300,
+            "p50_ms": 3.048698,
+            "p95_ms": 3.582865,
+            "p99_ms": 4.763407
+          },
+          "batch": {
+            "samples": 60,
+            "p50_ms": 4.17598,
+            "p95_ms": 8.283484,
+            "p99_ms": 10.175934
+          },
+          "commit": {
+            "samples": 60,
+            "p50_ms": 2.805124,
+            "p95_ms": 6.874937,
+            "p99_ms": 8.614602
+          },
+          "wall_write_rows_per_second": 2172.674194099195,
+          "memory_after_final_write": {
+            "rss_kib_sum": 18112,
+            "pss_kib_sum": 15899,
+            "process_count": 1,
+            "missing_processes": [],
+            "complete": true
+          }
+        },
+        "postgres": {
+          "point_scan": {
+            "samples": 300,
+            "p50_ms": 0.324515,
+            "p95_ms": 0.545137,
+            "p99_ms": 0.683635
+          },
+          "filtered_order": {
+            "samples": 300,
+            "p50_ms": 0.480897,
+            "p95_ms": 0.693905,
+            "p99_ms": 1.064917
+          },
+          "ordered_limit": {
+            "samples": 300,
+            "p50_ms": 1.096696,
+            "p95_ms": 1.546906,
+            "p99_ms": 2.193692
+          },
+          "batch": {
+            "samples": 60,
+            "p50_ms": 0.611902,
+            "p95_ms": 1.138394,
+            "p99_ms": 2.278751
+          },
+          "commit": {
+            "samples": 60,
+            "p50_ms": 0.236221,
+            "p95_ms": 0.312192,
+            "p99_ms": 0.544135
+          },
+          "wall_write_rows_per_second": 13888.580575259915,
+          "memory_after_final_write": {
+            "rss_kib_sum": 71868,
+            "pss_kib_sum": 29903,
+            "process_count": 10,
+            "missing_processes": [],
+            "complete": true
+          }
+        }
+      }
+    }
+  ],
+  "validation": {
+    "python_tests": 18,
+    "specs_validated": 72,
+    "smoke_artifact": "evidence/runs/20261207-speed-smoke.json"
+  },
+  "commands": [
+    "nix-shell --run 'cargo build --release --bin squeal'",
+    "nix-shell --run 'make check && python3 -m unittest discover -s tests -p \"test_*.py\"'",
+    "nix-shell --run 'python3 scripts/bench-compare.py --rows 30 --rounds 1 --queries 3 --write-transactions 2 --batch-size 2 --output evidence/runs/20261207-speed-smoke.json'",
+    "nix-shell --run 'python3 scripts/bench-compare.py --output evidence/runs/20261207-postgres-speed-1000.json'",
+    "nix-shell --run 'python3 scripts/bench-compare.py --rows 10000 --output evidence/runs/20261208-postgres-speed-10000.json'"
+  ],
+  "interpretation": "PostgreSQL was faster in every measured latency workload; Squeal used less process-tree PSS. No engine optimization or general performance claim follows from these small local runs.",
+  "limitations": [
+    "Warm local unpinned host; no cold-cache, concurrency or production capacity claim.",
+    "Both engines durable; PostgreSQL fsync/synchronous_commit/full_page_writes enabled. SIGKILL recovery is not power-loss testing.",
+    "Simple Query text protocol, one persistent TCP connection per engine, sequential requests, no indexes.",
+    "Point queries are sequential scans. Latency includes client framing/network response collection; validation follows each timed read.",
+    "Squeal writes snapshot the catalog including the seeded read table; PostgreSQL uses its normal WAL machinery.",
+    "Memory samples are outside timed sections, not peaks. Summed RSS double-counts shared pages; PSS is also reported.",
+    "PostgreSQL process tree includes background workers and client backend; Squeal is one process. Autovacuum remains enabled.",
+    "Dirty status represents the uncommitted benchmark harness/docs; engine source was the merged timestamptz revision. Raw reports retain runner and binary hashes.",
+    "Read throughput includes separate wall-time accounting; latency-derived throughput is not wall throughput. Final memory samples are not peaks."
+  ],
+  "upstream_whole_files": "2/235 unchanged; no compatibility credit from benchmarks"
+}

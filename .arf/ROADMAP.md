@@ -152,3 +152,14 @@ without exposing SQL clock functions or timestamptz. The live reference audit
 separates message time, transaction time, lock waits and prepared/COPY lifecycles.
 Next is real timestamptz and timezone-sensitive conversion, then current-time
 expressions/defaults. See [the ordered plan](../docs/CURRENT-TIMESTAMP-PLAN.md).
+
+011b27 completes bounded [timestamptz](../docs/TIMESTAMPTZ.md), including actual
+UTC/Los Angeles conversion, distinct Parse/Bind/Execute settings, strict mixed
+comparisons and durable values. CURRENT_TIMESTAMP/now() expressions and defaults
+are the next engine gate. Remaining constraints/catalog behavior and faithful
+core import/replay still precede an actual Discourse boot qualification.
+
+012 records a separate [PostgreSQL speed baseline](../docs/POSTGRES-BENCHMARK.md).
+Identical supported read/write workloads show PostgreSQL ahead on latency and
+Squeal using less resident memory. This measurement changes neither compatibility
+coverage nor the correctness-first Discourse milestone.

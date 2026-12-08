@@ -60,6 +60,11 @@ bench-storage:
 	cargo build --release --bin squeal
 	python3 scripts/bench-storage.py
 
+.PHONY: bench-compare
+bench-compare:
+	cargo build --release --bin squeal
+	python3 scripts/bench-compare.py
+
 test-upstream:
 	cargo build
 	cargo run -- run --engine squeal --server target/debug/squeal --profile boolean
