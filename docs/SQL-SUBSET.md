@@ -23,7 +23,8 @@ brings current whole-test coverage to 2/235 without changing the engine.
 - [SELECT DISTINCT](DISTINCT.md) removes duplicate projected rows before
   pagination; explicit SELECT ALL retains duplicates.
 
-- In-memory tables with boolean, int2, int4, int8, oid, regproc, name, text, varchar and timestamp columns, including NULL.
+- In-memory tables with boolean, int2, int4, int8, oid, regproc, name, text, varchar,
+  timestamp and bounded [timestamptz](TIMESTAMPTZ.md) columns, including NULL.
   The [OID type](OID.md) preserves unsigned values and its own wire metadata.
   The [name type](NAME.md) provides catalog-name metadata and bounded UTF8 strings.
   The quoted [internal "char" type](INTERNAL-CHAR.md) supports single-byte catalog
@@ -81,9 +82,10 @@ and intermediate/result rows. These are execution limits, not a total process-RS
 guarantee. Frames, connection counts and expression depth are separately bounded.
 
 Startup accepts the timezone, datestyle and intervalstyle selections used by
-pg_regress and reports them back as session parameters. The current SQL types
-have no date/time/interval behavior; that behavior remains unimplemented. Other
-startup options fail explicitly. SQL SET is not accepted as a no-op.
+pg_regress and reports them back as session parameters. Other startup options
+fail explicitly. Date, timestamp and bounded timestamptz behavior are implemented
+separately; interval values and clock expressions remain unsupported. SQL SET is
+not accepted as a no-op.
 
 ## Validation and exclusions
 

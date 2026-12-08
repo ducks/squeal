@@ -16,31 +16,87 @@ pub(crate) struct PreparedInsert {
     regclass_targets: Vec<u32>,
 }
 
+#[cfg(test)]
 pub(in super::super) fn prepare_insert(
+    name: RelationName,
+    columns: Option<Vec<String>>,
+    inputs: Vec<Vec<Expr>>,
+    catalog: &Catalog,
+    parameter_types: &[Type],
+) -> Result<PreparedInsert> {
+    prepare_insert_with_context(
+        name,
+        columns,
+        inputs,
+        catalog,
+        parameter_types,
+        BindingContext::default(),
+    )
+}
+
+pub(in super::super) fn prepare_insert_with_context(
     name: RelationName,
     columns: Option<Vec<String>>,
     mut inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     parameter_types: &[Type],
+    binding: BindingContext,
 ) -> Result<PreparedInsert> {
     let targets = super::super::regclass::resolve_rows(&mut inputs, &catalog.relation_names())?;
     parameters::resolve_rows(&mut inputs, parameter_types)?;
-    prepare_bound(name, columns, inputs, catalog, parameter_types, None).map(|mut plan| {
+    prepare_bound(
+        name,
+        columns,
+        inputs,
+        catalog,
+        parameter_types,
+        None,
+        binding,
+    )
+    .map(|mut plan| {
         plan.regclass_targets = targets;
         plan
     })
 }
 
+#[cfg(test)]
 pub(in super::super) fn prepare_insert_with_inferred_parameters(
+    name: RelationName,
+    columns: Option<Vec<String>>,
+    inputs: Vec<Vec<Expr>>,
+    catalog: &Catalog,
+    initial_types: &[Type],
+) -> Result<PreparedInsert> {
+    prepare_insert_with_inferred_parameters_with_context(
+        name,
+        columns,
+        inputs,
+        catalog,
+        initial_types,
+        BindingContext::default(),
+    )
+}
+
+pub(in super::super) fn prepare_insert_with_inferred_parameters_with_context(
     name: RelationName,
     columns: Option<Vec<String>>,
     mut inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
     initial_types: &[Type],
+    binding: BindingContext,
 ) -> Result<PreparedInsert> {
     let targets = super::super::regclass::resolve_rows(&mut inputs, &catalog.relation_names())?;
     let context = inference::attach_rows(&mut inputs, initial_types)?;
-    prepare_bound(name, columns, inputs, catalog, initial_types, Some(context)).map(|mut plan| {
+    prepare_bound(
+        name,
+        columns,
+        inputs,
+        catalog,
+        initial_types,
+        Some(context),
+        binding,
+    )
+    .map(|mut plan| {
         plan.regclass_targets = targets;
         plan
     })
@@ -53,6 +109,7 @@ fn prepare_bound(
     catalog: &Catalog,
     initial_types: &[Type],
     inference: Option<std::sync::Arc<inference::Context>>,
+    binding: BindingContext,
 ) -> Result<PreparedInsert> {
     require_writable(&name)?;
     let table = table(catalog, &name)?;
@@ -119,7 +176,7 @@ fn prepare_bound(
                 if matches!(expr.kind, super::super::parser::ExprKind::Default) {
                     default_bound(table, *index, &mut default_bytes)
                 } else {
-                    bind::bind(expr, &[])
+                    bind::bind_with_context(expr, &[], binding)
                 }
             })
             .collect::<Result<Vec<_>>>()?;
@@ -127,25 +184,28 @@ fn prepare_bound(
             let target = table.columns[*index].ty;
             validate_assignment(&bound, &table.columns[*index], expr.position)?;
             let unknown = bound.ty == Type::Unknown;
-            row.push(Some(bind::coerce(bound, target).map_err(|error| {
-                if unknown
-                    && matches!(
-                        target,
-                        Type::Timestamp(_)
-                            | Type::Float8
-                            | Type::Bytea
-                            | Type::Date
-                            | Type::Inet
-                            | Type::Json
-                            | Type::Jsonb
-                            | Type::Array(_)
-                    )
-                {
-                    error.at(expr.position)
-                } else {
-                    error
-                }
-            })?));
+            row.push(Some(
+                bind::coerce_with_context(bound, target, binding).map_err(|error| {
+                    if unknown
+                        && matches!(
+                            target,
+                            Type::Timestamp(_)
+                                | Type::Timestamptz(_)
+                                | Type::Float8
+                                | Type::Bytea
+                                | Type::Date
+                                | Type::Inet
+                                | Type::Json
+                                | Type::Jsonb
+                                | Type::Array(_)
+                        )
+                    {
+                        error.at(expr.position)
+                    } else {
+                        error
+                    }
+                })?,
+            ));
         }
         // Materialize all omitted columns as expressions, preserving deferred
         // errors and session-dependent formatting until execution.
@@ -223,6 +283,11 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
             (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
                 | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
                 | (Type::Timestamp(_), Type::Timestamp(_))
+                | (
+                    Type::Timestamptz(_),
+                    Type::Timestamptz(_) | Type::Timestamp(_) | Type::Date
+                )
+                | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
                 | (Type::Array(_), Type::Array(_))
                 | (Type::Json, Type::Jsonb)
                 | (Type::Jsonb, Type::Json)
@@ -286,10 +351,20 @@ impl PreparedInsert {
         self.indexes.len()
     }
 
+    #[cfg(test)]
     pub(in super::super) fn with_copy_rows(
         self,
         rows: Vec<Vec<Option<String>>>,
         catalog: &Catalog,
+    ) -> Result<Self> {
+        self.with_copy_rows_with_context(rows, catalog, EvaluationContext::default())
+    }
+
+    pub(in super::super) fn with_copy_rows_with_context(
+        self,
+        rows: Vec<Vec<Option<String>>>,
+        catalog: &Catalog,
+        context: EvaluationContext,
     ) -> Result<Self> {
         self.validate_schema(catalog)?;
         let columns = self
@@ -311,7 +386,14 @@ impl PreparedInsert {
                     .collect()
             })
             .collect();
-        prepare_insert(self.target, Some(columns), inputs, catalog, &[])
+        prepare_insert_with_context(
+            self.target,
+            Some(columns),
+            inputs,
+            catalog,
+            &[],
+            context.into(),
+        )
     }
 
     pub fn parameter_types(&self) -> &[Type] {

@@ -1,9 +1,14 @@
 use super::bind::{self, Bound, Kind};
 use super::types::*;
 
-pub fn bind(greatest: bool, args: Vec<Bound>, positions: &[usize]) -> Result<Bound> {
+pub fn bind(
+    greatest: bool,
+    args: Vec<Bound>,
+    positions: &[usize],
+    context: BindingContext,
+) -> Result<Bound> {
     let name = if greatest { "GREATEST" } else { "LEAST" };
-    let (ty, args) = bind::common_type(args, positions, name)?;
+    let (ty, args) = bind::common_type(args, positions, name, context)?;
     super::array_cast::require_concrete(ty)?;
     if matches!(ty, Type::Cstring | Type::Json) {
         return Err(SqlError::new(

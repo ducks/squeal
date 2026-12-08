@@ -52,6 +52,57 @@ pub fn coerce(expr: Bound, target: Type) -> Result<Bound> {
 }
 
 pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
+    coerce_mode_with_context(expr, target, explicit, BindingContext::default())
+}
+
+pub fn coerce_with_context(expr: Bound, target: Type, context: BindingContext) -> Result<Bound> {
+    coerce_mode_with_context(expr, target, false, context)
+}
+
+pub fn coerce_mode_with_context(
+    expr: Bound,
+    target: Type,
+    explicit: bool,
+    context: BindingContext,
+) -> Result<Bound> {
+    if matches!(expr.ty, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
+        validate_timestamp_cast(expr.ty, target)?;
+        if expr.ty == target {
+            return Ok(expr);
+        }
+        if expr.ty == Type::Unknown {
+            if let Kind::InferredParameter(parameter) = &expr.kind {
+                parameter.coerce(target.base_type())?;
+                return coerce_mode_with_context(
+                    Bound {
+                        ty: target.base_type(),
+                        ..expr
+                    },
+                    target,
+                    explicit,
+                    context,
+                );
+            }
+            if let Kind::Literal(value) = &expr.kind {
+                return Ok(Bound {
+                    kind: Kind::Literal(cast_context(
+                        value.clone(),
+                        expr.ty,
+                        target,
+                        explicit,
+                        context.evaluation(),
+                    )?),
+                    ty: target,
+                    label: expr.label,
+                });
+            }
+        }
+        return Ok(Bound {
+            label: expr.label.clone(),
+            ty: target,
+            kind: Kind::Cast(Box::new(expr), explicit),
+        });
+    }
     if expr.ty == Type::Regclass || target == Type::Regclass {
         super::regclass::validate_cast(expr.ty.string_cast_type(), target.string_cast_type())?;
         if expr.ty == target {
@@ -108,7 +159,7 @@ pub fn coerce_mode(expr: Bound, target: Type, explicit: bool) -> Result<Bound> {
                 ty: target.base_type(),
                 ..expr
             };
-            return coerce_mode(expr, target, explicit);
+            return coerce_mode_with_context(expr, target, explicit, context);
         }
         if let Kind::Literal(value) = &expr.kind {
             return Ok(Bound {
@@ -136,6 +187,7 @@ pub fn common_type(
     args: Vec<Bound>,
     positions: &[usize],
     context: &str,
+    binding: BindingContext,
 ) -> Result<(Type, Vec<Bound>)> {
     let mut target = Type::Unknown;
     for (position, bound) in positions.iter().zip(&args) {
@@ -144,6 +196,9 @@ pub fn common_type(
             (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
             | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
+            (Type::Timestamptz(_), Type::Timestamptz(_)) => target,
+            (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
+            | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Type::Timestamptz(None),
             (Type::Array(a), Type::Array(b)) if a.base() == b.base() => target,
             (
                 Type::Array(super::array::Element::Int4),
@@ -188,7 +243,7 @@ pub fn common_type(
     }
     if matches!(
         target,
-        Type::Varchar(_) | Type::Timestamp(_) | Type::Array(_)
+        Type::Varchar(_) | Type::Timestamp(_) | Type::Timestamptz(_) | Type::Array(_)
     ) && args.iter().any(|arg| arg.ty != target)
     {
         target = target.base_type();
@@ -196,7 +251,9 @@ pub fn common_type(
     let coerced = args
         .into_iter()
         .zip(positions)
-        .map(|(bound, position)| coerce(bound, target).map_err(|error| error.at(*position)))
+        .map(|(bound, position)| {
+            coerce_with_context(bound, target, binding).map_err(|error| error.at(*position))
+        })
         .collect::<Result<_>>()?;
     Ok((target, coerced))
 }
@@ -206,8 +263,9 @@ pub fn pagination_with_aliases(
     columns: &[Column],
     clause: &str,
     aliases: &BTreeMap<String, String>,
+    context: BindingContext,
 ) -> Result<Bound> {
-    let bound = bind_with_aliases(expr, columns, aliases)?;
+    let bound = bind_with_aliases(expr, columns, aliases, context)?;
     if ![Type::Int2, Type::Int4, Type::Int8, Type::Unknown].contains(&bound.ty) {
         let name = if bound.ty == Type::Bool {
             "boolean"
@@ -262,22 +320,31 @@ fn variable_position(expr: &Expr) -> Option<usize> {
 }
 
 pub fn bind(expr: &Expr, columns: &[Column]) -> Result<Bound> {
-    bind_depth(expr, columns, 0, None, None)
+    bind_with_context(expr, columns, BindingContext::default())
+}
+pub fn bind_with_context(
+    expr: &Expr,
+    columns: &[Column],
+    context: BindingContext,
+) -> Result<Bound> {
+    bind_depth(expr, columns, 0, None, None, context)
 }
 pub fn bind_with_aliases(
     expr: &Expr,
     columns: &[Column],
     aliases: &BTreeMap<String, String>,
+    context: BindingContext,
 ) -> Result<Bound> {
-    bind_depth(expr, columns, 0, None, Some(aliases))
+    bind_depth(expr, columns, 0, None, Some(aliases), context)
 }
 pub fn join_condition(
     expr: &Expr,
     columns: &[Column],
     inaccessible: &BTreeSet<String>,
     aliases: &BTreeMap<String, String>,
+    context: BindingContext,
 ) -> Result<Bound> {
-    let bound = bind_depth(expr, columns, 0, Some(inaccessible), Some(aliases))?;
+    let bound = bind_depth(expr, columns, 0, Some(inaccessible), Some(aliases), context)?;
     if ![Type::Bool, Type::Unknown].contains(&bound.ty) {
         return Err(SqlError::new(
             "42804",
@@ -308,11 +375,15 @@ fn bind_depth(
     depth: usize,
     inaccessible: Option<&BTreeSet<String>>,
     aliases: Option<&BTreeMap<String, String>>,
+    context: BindingContext,
 ) -> Result<Bound> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
     }
-    let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases);
+    let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases, context);
+    let coerce = |expr, target| coerce_with_context(expr, target, context);
+    let coerce_mode =
+        |expr, target, explicit| coerce_mode_with_context(expr, target, explicit, context);
     let (kind, ty, label) = match &expr.kind {
         ExprKind::Default => {
             return Err(
@@ -483,6 +554,11 @@ fn bind_depth(
                         Type::Regproc,
                     ) => Type::Oid,
                     (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
+                    (Type::Timestamptz(_), Type::Timestamptz(_))
+                    | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
+                    | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => {
+                        Type::Timestamptz(None)
+                    }
                     (Type::Array(a), Type::Array(b)) if a.base() == b.base() => {
                         Type::Array(a.base())
                     }
@@ -510,8 +586,10 @@ fn bind_depth(
                         ));
                     }
                 };
-                a = coerce(a, target)?;
-                b = coerce(b, target)?;
+                if !is_timezone_comparison(a.ty, b.ty) {
+                    a = coerce(a, target)?;
+                    b = coerce(b, target)?;
+                }
             }
             (
                 Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
@@ -525,12 +603,19 @@ fn bind_depth(
                 .iter()
                 .map(|arg| Ok((child(arg)?, arg.position, variable_position(arg).is_some())))
                 .collect::<Result<Vec<_>>>()?;
-            return super::in_list::bind(left_bound, left.position, args, *negate, expr.position);
+            return super::in_list::bind(
+                left_bound,
+                left.position,
+                args,
+                *negate,
+                expr.position,
+                context,
+            );
         }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
-            let (target, coerced) = common_type(args_bound, &positions, "COALESCE")?;
+            let (target, coerced) = common_type(args_bound, &positions, "COALESCE", context)?;
             (Kind::Coalesce(coerced), target, "coalesce".into())
         }
         ExprKind::Case(branches, fallback) => {
@@ -558,6 +643,7 @@ fn bind_depth(
                 fallback_bound,
                 fallback.position,
                 label,
+                context,
             );
         }
         ExprKind::NullIf(args) => {
@@ -566,6 +652,7 @@ fn bind_depth(
                 args.iter().map(child).collect::<Result<_>>()?,
                 &positions,
                 expr.position,
+                context,
             );
         }
         ExprKind::MinMax(greatest, args) => {
@@ -574,6 +661,7 @@ fn bind_depth(
                 *greatest,
                 args.iter().map(child).collect::<Result<_>>()?,
                 &positions,
+                context,
             );
         }
         ExprKind::Call(name, args) => {
@@ -586,9 +674,15 @@ fn bind_depth(
             use super::functions::{Function, named};
             if matches!(
                 named(name),
-                Some(Function::VarcharIn | Function::TimestampIn | Function::ArrayIn)
+                Some(
+                    Function::VarcharIn
+                        | Function::TimestampIn
+                        | Function::TimestamptzIn
+                        | Function::ArrayIn
+                )
             ) {
-                let timestamp = named(name) == Some(Function::TimestampIn);
+                let timestamptz = named(name) == Some(Function::TimestamptzIn);
+                let timestamp = named(name) == Some(Function::TimestampIn) || timestamptz;
                 let array = named(name) == Some(Function::ArrayIn);
                 if args.len() != 3 {
                     return Err(SqlError::new(
@@ -623,6 +717,8 @@ fn bind_depth(
                     },
                     ty: if array {
                         Type::AnyArray
+                    } else if timestamptz {
+                        Type::Timestamptz(None)
                     } else if timestamp {
                         Type::Timestamp(None)
                     } else {
@@ -776,6 +872,7 @@ pub fn evaluate(
             )
         }
         Kind::Binary(op, a, b) => {
+            let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
                 "and" if a == Value::Bool(false) => Value::Bool(false),
@@ -793,18 +890,18 @@ pub fn evaluate(
                 }
                 _ => {
                     let b = evaluate(b, row, parameters, context)?;
-                    if a == Value::Null || b == Value::Null {
-                        Value::Null
-                    } else {
+                    if let Some(ordering) = compare_values(&a, types.0, &b, types.1, context)? {
                         Value::Bool(match op.as_str() {
-                            "=" => a == b,
-                            "<>" | "!=" => a != b,
-                            "<" => a < b,
-                            ">" => a > b,
-                            "<=" => a <= b,
-                            ">=" => a >= b,
+                            "=" => ordering.is_eq(),
+                            "<>" | "!=" => !ordering.is_eq(),
+                            "<" => ordering.is_lt(),
+                            ">" => ordering.is_gt(),
+                            "<=" => !ordering.is_gt(),
+                            ">=" => !ordering.is_lt(),
                             _ => unreachable!(),
                         })
+                    } else {
+                        Value::Null
                     }
                 }
             }
@@ -877,9 +974,18 @@ pub fn evaluate(
             } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
                 values.as_slice()
             {
-                let value = super::timestamp::input(text)?;
+                let timestamptz = matches!(expr.ty, Type::Timestamptz(_));
+                let value = if timestamptz {
+                    super::timestamptz::input(text, context.timezone)?
+                } else {
+                    super::timestamp::input(text)?
+                };
                 if value == i64::MIN || value == i64::MAX {
-                    Value::Timestamp(value)
+                    if timestamptz {
+                        Value::Timestamptz(value)
+                    } else {
+                        Value::Timestamp(value)
+                    }
                 } else {
                     if !(-1..=6).contains(typmod) {
                         return Err(SqlError::new(
@@ -887,10 +993,12 @@ pub fn evaluate(
                             format!("timestamp({typmod}) precision must be between 0 and 6"),
                         ));
                     }
-                    Value::Timestamp(super::timestamp::round(
-                        value,
-                        (*typmod >= 0).then_some(*typmod as u8),
-                    )?)
+                    let precision = (*typmod >= 0).then_some(*typmod as u8);
+                    if timestamptz {
+                        Value::Timestamptz(super::timestamptz::round(value, precision)?)
+                    } else {
+                        Value::Timestamp(super::timestamp::round(value, precision)?)
+                    }
                 }
             } else {
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));

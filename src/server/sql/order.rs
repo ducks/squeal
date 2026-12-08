@@ -13,6 +13,7 @@ pub fn bind(
     projections: &[Bound],
     columns: &[Column],
     aliases: &BTreeMap<String, String>,
+    context: BindingContext,
 ) -> Result<Key> {
     match &expr.kind {
         ExprKind::Column(None, name) => {
@@ -50,7 +51,7 @@ pub fn bind(
         }
         _ => {}
     }
-    let bound = bind::bind_with_aliases(expr, columns, aliases)?;
+    let bound = bind::bind_with_aliases(expr, columns, aliases, context)?;
     require_ordering(bound.ty, expr.position)?;
     Ok(match projections.iter().position(|p| *p == bound) {
         Some(index) => Key::Output(index),

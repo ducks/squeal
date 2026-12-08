@@ -137,7 +137,8 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
     }
     let mut bytes = 0usize;
     for (index, (ty, value)) in types.iter().zip(values).enumerate() {
-        if matches!(ty, Type::Timestamp(Some(precision)) if *precision > 6) {
+        if matches!(ty, Type::Timestamp(Some(precision)) | Type::Timestamptz(Some(precision)) if *precision > 6)
+        {
             return Err(SqlError::new(
                 "22023",
                 "invalid timestamp parameter precision",
@@ -208,6 +209,12 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     || super::timestamp::round(*value, *precision)? != *value
                 {
                     return Err(SqlError::new("22008", "invalid timestamp parameter"));
+                }
+            }
+            (Type::Timestamptz(precision), Value::Timestamptz(value)) => {
+                super::timestamptz::validate_input(*value)?;
+                if super::timestamptz::round(*value, *precision)? != *value {
+                    return Err(SqlError::new("22008", "invalid timestamptz parameter"));
                 }
             }
             (Type::Text | Type::Varchar(_) | Type::Name | Type::Cstring, Value::Text(text)) => {

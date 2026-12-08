@@ -14,6 +14,7 @@ pub(super) enum Plan {
         syntax: Select,
         initial_types: Vec<Type>,
         regclass_targets: Vec<u32>,
+        binding: super::BindingContext,
     },
     Insert(engine::PreparedInsert),
     SequenceCall(super::sequence::call::Call),
@@ -52,10 +53,25 @@ impl PreparedStatement {
         parameters::validate(&self.parameter_types, values)
     }
 
+    #[cfg(test)]
     pub(super) fn prepare(
         statement: Statement,
         catalog: &Catalog,
         initial: &[Type],
+    ) -> Result<Self, SqlError> {
+        Self::prepare_with_context(
+            statement,
+            catalog,
+            initial,
+            super::BindingContext::default(),
+        )
+    }
+
+    pub(super) fn prepare_with_context(
+        statement: Statement,
+        catalog: &Catalog,
+        initial: &[Type],
+        binding: super::BindingContext,
     ) -> Result<Self, SqlError> {
         match statement {
             Statement::Select(mut syntax) => {
@@ -74,10 +90,11 @@ impl PreparedStatement {
                         plan: Plan::SequenceCall(call),
                     });
                 }
-                let bound = engine::prepare_select_with_inferred_parameters(
+                let bound = engine::prepare_select_with_inferred_parameters_with_context(
                     syntax.clone(),
                     catalog,
                     initial,
+                    binding,
                 )?;
                 Ok(Self {
                     parameter_types: bound.parameter_types().to_vec(),
@@ -86,12 +103,13 @@ impl PreparedStatement {
                         syntax,
                         initial_types: initial.to_vec(),
                         regclass_targets,
+                        binding,
                     },
                 })
             }
             Statement::Insert(name, columns, inputs) => {
-                let plan = engine::prepare_insert_with_inferred_parameters(
-                    name, columns, inputs, catalog, initial,
+                let plan = engine::prepare_insert_with_inferred_parameters_with_context(
+                    name, columns, inputs, catalog, initial, binding,
                 )?;
                 Ok(Self {
                     parameter_types: plan.parameter_types().to_vec(),
@@ -162,6 +180,7 @@ impl PreparedStatement {
         let Plan::Select {
             syntax,
             initial_types,
+            binding,
             ..
         } = &self.plan
         else {
@@ -169,10 +188,11 @@ impl PreparedStatement {
         };
         // Replay analysis with the original declarations, preserving unknown-parameter
         // occurrence ordering. A fixed-type rebind would change that analysis.
-        let bound = engine::prepare_select_with_inferred_parameters(
+        let bound = engine::prepare_select_with_inferred_parameters_with_context(
             syntax.clone(),
             catalog,
             initial_types,
+            *binding,
         )?;
         let columns = bound.describe();
         if bound.parameter_types() != self.parameter_types

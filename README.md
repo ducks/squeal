@@ -33,6 +33,8 @@ PostgreSQL or ready for production data.
   text/binary client values and explicit sequence/default integration.
 - [Named NOT NULL constraints](docs/NAMED-NOT-NULL.md), including generated names,
   collision rules, atomic enforcement and legacy metadata migration.
+- [Timezone-aware timestamps](docs/TIMESTAMPTZ.md), including UTC/Los Angeles
+  conversion, prepared parameters, binary codecs and durable bounded instants.
 - [Sequence ownership](docs/SEQUENCE-OWNERSHIP.md), including transactional owner
   deletion, detach/retarget, surviving dependencies and recovery.
 - [Post-creation defaults](docs/ALTER-DEFAULTS.md) through ALTER TABLE, including

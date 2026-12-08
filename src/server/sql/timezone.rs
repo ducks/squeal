@@ -1,0 +1,76 @@
+use std::sync::OnceLock;
+
+use jiff::{Timestamp, civil::DateTime};
+
+use super::types::{Result, SqlError};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimeZone {
+    #[default]
+    Utc,
+    LosAngeles,
+}
+
+const UNIX_EPOCH_MICROS: i64 = 946_684_800_000_000;
+
+fn los_angeles() -> &'static jiff::tz::TimeZone {
+    static ZONE: OnceLock<jiff::tz::TimeZone> = OnceLock::new();
+    ZONE.get_or_init(|| {
+        jiff::tz::TimeZone::tzif(
+            "America/Los_Angeles",
+            include_bytes!("../../../data/timezone/Los_Angeles"),
+        )
+        .expect("checked, pinned Los Angeles TZif data")
+    })
+}
+
+fn instant(value: i64) -> Result<Timestamp> {
+    value
+        .checked_add(UNIX_EPOCH_MICROS)
+        .and_then(|value| Timestamp::from_microsecond(value).ok())
+        .ok_or_else(|| {
+            SqlError::new(
+                "0A000",
+                "timestamp exceeds supported timezone conversion range",
+            )
+        })
+}
+
+impl TimeZone {
+    pub fn from_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("UTC") {
+            Some(Self::Utc)
+        } else if name.eq_ignore_ascii_case("America/Los_Angeles") {
+            Some(Self::LosAngeles)
+        } else {
+            None
+        }
+    }
+
+    pub fn local_to_utc(self, value: i64) -> Result<i64> {
+        if self == Self::Utc {
+            return Ok(value);
+        }
+        let local: DateTime = jiff::tz::TimeZone::UTC.to_datetime(instant(value)?);
+        // PostgreSQL chooses the pre-transition offset in a gap and the
+        // post-transition offset in an overlap. Both yield the later instant.
+        let utc = los_angeles()
+            .to_ambiguous_timestamp(local)
+            .later()
+            .map_err(|_| {
+                SqlError::new(
+                    "0A000",
+                    "timestamp exceeds supported timezone conversion range",
+                )
+            })?;
+        Ok(utc.as_microsecond() - UNIX_EPOCH_MICROS)
+    }
+
+    pub fn offset(self, value: i64) -> Result<(i32, String)> {
+        if self == Self::Utc {
+            return Ok((0, "UTC".into()));
+        }
+        let info = los_angeles().to_offset_info(instant(value)?);
+        Ok((info.offset().seconds(), info.abbreviation().into()))
+    }
+}

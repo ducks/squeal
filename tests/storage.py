@@ -1270,6 +1270,69 @@ class StorageTest(unittest.TestCase):
                          '2|1999-12-31 23:59:59.999\n'
                          '3|infinity\n4|-infinity\n5|\n6|294277-01-01 00:00:00\n')
 
+    def test_timestamptz_instants_render_in_session_zone_after_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'timestamptz-values-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE zoned_instants (id int, occurred timestamptz(3))')
+                self.ok(server, """INSERT INTO zoned_instants VALUES
+                    (1,'2000-01-01 04:00:00.123456-08'),
+                    (2,'2026-03-08 02:30:00 America/Los_Angeles'),
+                    (3,'2026-11-01 01:30:00 America/Los_Angeles'),
+                    (4,'infinity'),(5,'-infinity'),(6,NULL)""")
+                server.kill()
+                restored = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(restored, 'SELECT id, occurred FROM zoned_instants ORDER BY id'),
+                                 '1|2000-01-01 12:00:00.123+00\n'
+                                 '2|2026-03-08 10:30:00+00\n'
+                                 '3|2026-11-01 09:30:00+00\n'
+                                 '4|infinity\n5|-infinity\n6|\n')
+                with restored.client() as sock:
+                    sock.sendall(packet(b'Q', b"SET TimeZone='America/Los_Angeles'\0"))
+                    messages = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                    sock.sendall(packet(b'Q', b'SELECT occurred FROM zoned_instants ORDER BY id\0'))
+                    messages = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                    self.assertEqual([row_values(body)[0] for tag, body in messages if tag == b'D'],
+                                     [b'2000-01-01 04:00:00.123-08',
+                                      b'2026-03-08 03:30:00-07',
+                                      b'2026-11-01 01:30:00-08',
+                                      b'infinity', b'-infinity', None])
+                    sock.sendall(packet(b'Q', b"SET TimeZone='UTC'\0"))
+                    messages = until_ready(sock)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                    sock.sendall(packet(b'Q', b'SELECT occurred FROM zoned_instants WHERE id=1\0'))
+                    messages = until_ready(sock)
+                    self.assertEqual([row_values(body)[0] for tag, body in messages if tag == b'D'],
+                                     [b'2000-01-01 12:00:00.123+00'])
+                restored.kill()
+
+    def test_timestamptz_corrupt_values_rejected_before_serving(self):
+        for checkpoint, filename in [(1, 'checkpoint'), (1000, 'wal')]:
+            base = self.copy(f'timestamptz-corruption-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE zoned_instants (occurred timestamptz(0))')
+            self.ok(server, "INSERT INTO zoned_instants VALUES ('2000-01-01 00:00:00Z')")
+            server.kill()
+            for label, precision, value, error in [
+                ('below-bound', 0, -63_082_281_600_000_001, 'stored value does not match column type'),
+                ('above-bound', 0, 252_424_080_000_000_000, 'stored value does not match column type'),
+                ('rounding', 0, 1, 'stored value does not match column type'),
+                ('precision', 7, None, 'invalid stored column'),
+            ]:
+                with self.subTest(checkpoint=checkpoint, label=label):
+                    root = self.path / f'timestamptz-corrupt-{checkpoint}-{label}'
+                    shutil.copytree(base, root)
+                    def corrupt(catalog):
+                        table = catalog['tables'].get('zoned_instants')
+                        if table is not None:
+                            table['columns'][0]['ty'] = {'Timestamptz': precision}
+                            table['rows'] = [] if value is None else [[{'Timestamptz': value}]]
+                    self.rewrite_catalog_records(root, filename, corrupt)
+                    self.fails_startup(root, error)
+
     def test_float8_ieee_bits_survive_wal_and_checkpoint_recovery(self):
         bits = [0, 0x8000000000000000, 1, 0x7fefffffffffffff,
                 0x7ff0000000000000, 0xfff0000000000000,

@@ -4,6 +4,7 @@ use super::types::*;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub left_type: Type,
+    pub literal_left: Option<Value>,
     pub values: Vec<Bound>,
 }
 
@@ -27,6 +28,9 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Timestamp(_), Type::Timestamp(_)) => Ok(Type::Timestamp(None)),
+        (Type::Timestamptz(_), Type::Timestamptz(_))
+        | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
+        | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Ok(Type::Timestamptz(None)),
         (Type::Array(a), Type::Array(b)) if a.base() == b.base() => Ok(Type::Array(a.base())),
         (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Ok(Type::Float8),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
@@ -52,6 +56,7 @@ pub fn bind(
     args: Vec<(Bound, usize, bool)>,
     negate: bool,
     position: usize,
+    context: BindingContext,
 ) -> Result<Bound> {
     let mut target = left.ty.base_type();
     let mut compatible = true;
@@ -114,15 +119,26 @@ pub fn bind(
         if array && !variable {
             // PostgreSQL types array elements before resolving the operator.
             // Regproc names enter as regproc, then compare through oid equality.
-            let element = bind::coerce(arg, target).map_err(|e| e.at(arg_position))?;
-            values.push(bind::coerce(element, operator_type).map_err(|e| e.at(arg_position))?);
+            let element =
+                bind::coerce_with_context(arg, target, context).map_err(|e| e.at(arg_position))?;
+            values.push(
+                bind::coerce_with_context(element, operator_type, context)
+                    .map_err(|e| e.at(arg_position))?,
+            );
         } else {
             remaining.push((arg, arg_position));
         }
     }
     let mut inferred_type = None;
     if array {
-        bind::coerce(left.clone(), operator_type).map_err(|e| e.at(left_position))?;
+        let left_type = if is_timezone_comparison(left.ty, operator_type) {
+            left.ty
+        } else {
+            operator_type
+        };
+        let coerced_left = bind::coerce_with_context(left.clone(), left_type, context)
+            .map_err(|e| e.at(left_position))?;
+        let literal_left = parsed_timezone_literal(&left, &coerced_left);
         // The scalar-array path coerces the original Param node. The fallback
         // comparisons coerce copies, so only this path affects later groups.
         if matches!(left.kind, Kind::InferredParameter(_)) && left.ty == Type::Unknown {
@@ -130,17 +146,27 @@ pub fn bind(
         }
         inferred_type = Some(operator_type);
         groups.push(Group {
-            left_type: operator_type,
+            left_type,
+            literal_left,
             values,
         });
     }
     for (arg, arg_position) in remaining {
         let target = comparison_type(left.ty, arg.ty, negate, position)?;
-        bind::coerce(left.clone(), target).map_err(|e| e.at(left_position))?;
+        let mixed = is_timezone_comparison(left.ty, arg.ty);
+        let left_type = if mixed { left.ty } else { target };
+        let right_type = if mixed { arg.ty } else { target };
+        let coerced_left = bind::coerce_with_context(left.clone(), left_type, context)
+            .map_err(|e| e.at(left_position))?;
+        let literal_left = parsed_timezone_literal(&left, &coerced_left);
         inferred_type = Some(target);
         groups.push(Group {
-            left_type: target,
-            values: vec![bind::coerce(arg, target).map_err(|e| e.at(arg_position))?],
+            left_type,
+            literal_left,
+            values: vec![
+                bind::coerce_with_context(arg, right_type, context)
+                    .map_err(|e| e.at(arg_position))?,
+            ],
         });
     }
     if matches!(left.kind, Kind::InferredParameter(_)) && left.ty == Type::Unknown {
@@ -157,6 +183,18 @@ pub fn bind(
     })
 }
 
+fn parsed_timezone_literal(original: &Bound, coerced: &Bound) -> Option<Value> {
+    if original.ty == Type::Unknown
+        && matches!(original.kind, Kind::Literal(_))
+        && matches!(coerced.ty, Type::Timestamptz(_))
+    {
+        if let Kind::Literal(value) = &coerced.kind {
+            return Some(value.clone());
+        }
+    }
+    None
+}
+
 pub fn evaluate(
     plan: &Plan,
     row: &[Value],
@@ -165,20 +203,27 @@ pub fn evaluate(
 ) -> Result<Value> {
     let mut null = false;
     for group in &plan.groups {
-        let left = cast(
-            bind::evaluate(&plan.left, row, parameters, context)?,
-            plan.left.ty,
-            group.left_type,
-        )?;
+        let left = if let Some(value) = &group.literal_left {
+            value.clone()
+        } else {
+            cast_context(
+                bind::evaluate(&plan.left, row, parameters, context)?,
+                plan.left.ty,
+                group.left_type,
+                false,
+                context,
+            )?
+        };
         // PostgreSQL evaluates every array element before testing membership.
         // Column-containing items are separate comparisons and can short-circuit.
         let mut matched = false;
         for value in &group.values {
+            let right_type = value.ty;
             let value = bind::evaluate(value, row, parameters, context)?;
-            if left == Value::Null || value == Value::Null {
-                null = true;
-            } else if left == value {
-                matched = true;
+            match compare_values(&left, group.left_type, &value, right_type, context)? {
+                None => null = true,
+                Some(ordering) if ordering.is_eq() => matched = true,
+                Some(_) => {}
             }
         }
         if matched {

@@ -1,0 +1,16 @@
+what = "Implement a distinct timezone-aware timestamp scalar with session-aware conversion"
+why = "Transaction clock expressions must return real UTC instants and respect timezone conversion instead of masquerading as timestamps without time zone."
+how = "Use PostgreSQL epoch microseconds, pinned timezone data, bounded explicit supported ranges, and distinct Parse, Bind and Execute conversion contexts."
+backup = "Reject unsupported ranges, syntax and defaults explicitly; do not substitute UTC for session timezone."
+
+[context]
+id = "011b27-timestamptz"
+status = "complete"
+evidence = ["docs/TIMESTAMPTZ.md", "evidence/milestones/011b27-timestamptz.json", "tests/timestamptz_cases.py", "src/server/sql/engine/timestamptz_tests.rs"]
+branch = "feature/timestamptz"
+depends_on = ["011b26-transaction-clock"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c", "src/backend/utils/adt/datetime.c", "src/timezone/data/tzdata.zi"]
+acceptance = ["Distinct OID 1184 values persist UTC microseconds with precision, infinities and checked ranges.", "UTC and America/Los_Angeles conversions match pinned reference observations including DST gaps and overlaps.", "Prepared literals use Parse context, text parameters use Bind context, and runtime casts use Execute context.", "Unsupported defaults, syntax, zones and ranges fail explicitly; clock SQL remains a separate slice."]
+validation = ["Run PostgreSQL differential probes plus SQL, wire, storage, settings, transaction and ActiveRecord regression suites."]

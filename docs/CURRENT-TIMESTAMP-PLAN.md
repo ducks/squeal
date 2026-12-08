@@ -7,6 +7,10 @@ execution semantics would freeze or misinterpret values.
 
 PostgreSQL 18.7 source and live reference observations establish three stages:
 
+The transaction clock gate is complete (011b26). The bounded timestamptz gate is
+implemented in 011b27; see [supported ranges and qualification](TIMESTAMPTZ.md).
+Clock SQL expressions and defaults remain the next gate.
+
 1. **Transaction clock.** Capture wall-clock microseconds after a complete
    frontend command message and before catalog lock waits. Copy the message time
    when a transaction starts, retain it through that transaction, and clear it at

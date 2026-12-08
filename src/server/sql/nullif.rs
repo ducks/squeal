@@ -3,7 +3,12 @@ use super::{
     types::*,
 };
 
-pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bound> {
+pub fn bind(
+    args: Vec<Bound>,
+    positions: &[usize],
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
     let [mut left, mut right]: [Bound; 2] = args
         .try_into()
         .map_err(|_| SqlError::new("42601", "NULLIF requires two arguments").at(position))?;
@@ -22,12 +27,17 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
             (Type::Oid, Type::Oid)
         }
         (Type::Timestamp(_), Type::Timestamp(_)) => (left.ty, right.ty),
+        (Type::Timestamptz(_), Type::Timestamptz(_)) => (left.ty, right.ty),
+        (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
+        | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => (left.ty, right.ty),
         (Type::Array(a), Type::Array(b)) if a.base() == b.base() => (left.ty, right.ty),
         (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => (Type::Float8, Type::Float8),
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),
         (Type::Unknown, Type::Timestamp(_)) => (Type::Timestamp(None), right.ty),
         (Type::Timestamp(_), Type::Unknown) => (left.ty, Type::Timestamp(None)),
+        (Type::Unknown, Type::Timestamptz(_)) => (Type::Timestamptz(None), right.ty),
+        (Type::Timestamptz(_), Type::Unknown) => (left.ty, Type::Timestamptz(None)),
         (Type::Unknown, t) | (t, Type::Unknown) => (t, t),
         // PostgreSQL has cross-width integer equality operators; the first type stays intact.
         (Type::Int2 | Type::Int4 | Type::Int8, Type::Int2 | Type::Int4 | Type::Int8) => {
@@ -51,9 +61,9 @@ pub fn bind(args: Vec<Bound>, positions: &[usize], position: usize) -> Result<Bo
             .hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
         }
     };
-    left = bind::coerce(left, left_type)
+    left = bind::coerce_with_context(left, left_type, context)
         .map_err(|error| error.at(positions.first().copied().unwrap_or(position)))?;
-    right = bind::coerce(right, right_type)
+    right = bind::coerce_with_context(right, right_type, context)
         .map_err(|error| error.at(positions.get(1).copied().unwrap_or(position)))?;
     Ok(Bound {
         ty: left.ty,
@@ -69,9 +79,12 @@ pub fn evaluate(
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Value> {
+    let types = (left.ty, right.ty);
     let left = bind::evaluate(left, row, parameters, context)?;
     let right = bind::evaluate(right, row, parameters, context)?;
-    if left != Value::Null && right != Value::Null && left == right {
+    if compare_values(&left, types.0, &right, types.1, context)?
+        .is_some_and(|ordering| ordering.is_eq())
+    {
         Ok(Value::Null)
     } else {
         Ok(left)

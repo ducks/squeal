@@ -45,6 +45,8 @@ mod settings_state;
 #[cfg(test)]
 mod tests;
 pub(crate) mod timestamp;
+pub(crate) mod timestamptz;
+pub(crate) mod timezone;
 mod transaction;
 mod types;
 mod varchar;
@@ -56,7 +58,7 @@ pub use engine::{Catalog, Output, SelectSnapshot};
 pub use prepared::PreparedStatement;
 pub use settings::Settings;
 pub use transaction::{Database, Session};
-pub use types::{EvaluationContext, SqlError, Type, Value};
+pub use types::{BindingContext, EvaluationContext, SqlError, Type, Value};
 
 pub fn decode_text_value(value: &str, ty: Type) -> Result<Value, SqlError> {
     types::cast(Value::Text(value.to_owned()), Type::Unknown, ty)

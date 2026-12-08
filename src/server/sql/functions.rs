@@ -18,6 +18,7 @@ pub enum Function {
     CstringIn = 2292,
     VarcharIn = 1046,
     TimestampIn = 1312,
+    TimestamptzIn = 1150,
     DateIn = 1084,
     InetIn = 910,
     JsonIn = 321,
@@ -48,6 +49,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("cstring_in", Function::CstringIn),
     ("varcharin", Function::VarcharIn),
     ("timestamp_in", Function::TimestampIn),
+    ("timestamptz_in", Function::TimestamptzIn),
     ("date_in", Function::DateIn),
     ("inet_in", Function::InetIn),
     ("json_in", Function::JsonIn),
@@ -78,6 +80,7 @@ impl Function {
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),
             Self::TimestampIn => Type::Timestamp(None),
+            Self::TimestamptzIn => Type::Timestamptz(None),
             Self::DateIn => Type::Date,
             Self::InetIn => Type::Inet,
             Self::JsonIn => Type::Json,
@@ -132,7 +135,10 @@ mod tests {
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
-                Function::ArrayIn | Function::VarcharIn | Function::TimestampIn => {
+                Function::ArrayIn
+                | Function::VarcharIn
+                | Function::TimestampIn
+                | Function::TimestamptzIn => {
                     format!("SELECT {name}(NULL, 0, -1)")
                 }
                 _ => format!("SELECT {name}(NULL)"),
