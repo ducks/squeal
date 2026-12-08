@@ -1,0 +1,16 @@
+what = "Measure supported read and durable write workloads against PostgreSQL"
+why = "Client compatibility establishes behavior but does not establish latency, throughput or memory cost."
+how = "Run identical deterministic SQL through a persistent single-client wire connection, alternate engine order, validate every result, retain raw samples and record builds, storage settings and host conditions."
+backup = "Treat unmatched results or failed recovery as benchmark failure; report workload-specific observations without general speed or production claims."
+
+[context]
+id = "012-postgres-speed-comparison"
+status = "complete"
+evidence = ["docs/POSTGRES-BENCHMARK.md", "scripts/bench-compare.py", "tests/test_bench_compare.py", "evidence/milestones/012-postgres-speed-comparison.json"]
+branch = "feature/postgres-speed-comparison"
+depends_on = ["011b27-timestamptz", "004-durable-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/xlog.c", "src/backend/tcop/postgres.c", "src/bin/pgbench/pgbench.c"]
+acceptance = ["Identical datasets and SQL results are verified independently of timing for both engines.", "Release builds, sequential scan workloads, warm cache state, one client and durable settings are explicit.", "Latency samples, throughput and process-tree memory have reproducible units and accounting limits.", "Acknowledged write rows survive process kill/restart on both engines; failures prevent successful reports."]
+validation = ["Run real PostgreSQL/Squeal comparisons and check calculation/validation helpers with unit tests; retain raw samples and command provenance."]

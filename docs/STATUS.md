@@ -1,9 +1,23 @@
 # Implementation status
 
-Updated 2026-12-07. Read-only Discourse is the next application milestone.
+Updated 2026-12-08. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b26 transaction clocks](TRANSACTION-CLOCK.md) adds transient
+Latest measurement: [012 PostgreSQL comparison](POSTGRES-BENCHMARK.md) qualifies
+the same warm reads and synced transaction batches at 1,000 and 10,000 rows,
+with validated results, raw samples and process-crash recovery on both engines.
+PostgreSQL is faster on the measured workloads; Squeal uses less process-tree PSS.
+No engine optimization or additional SQL compatibility credit is claimed.
+
+Latest engine slice: [011b27 timestamptz](TIMESTAMPTZ.md) adds distinct UTC instants,
+pinned UTC/Los Angeles conversion, phase-correct prepared inputs, strict mixed
+comparisons, binary codecs and durable validation. Qualified finite UTC years
+are 0001 through 9998, plus infinities. Current checks: 1,725 SQL comparisons,
+190 Rust/18 Python tests, 71 storage tests and all wire/client suites.
+CURRENT_TIMESTAMP/now() defaults remain next; full Discourse import/boot and
+remaining schema/catalog gates are still open. Whole upstream score stays 2/235.
+
+Previous slice: [011b26 transaction clocks](TRANSACTION-CLOCK.md) adds transient
 message/transaction epochs and explicit execution context, captured before lock
 waits and retained through prepared, COPY and failed-transaction lifecycles. It
 adds no SQL functions or timestamptz type. Qualification passed 181 Rust/15 Python
