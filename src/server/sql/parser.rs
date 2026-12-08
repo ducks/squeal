@@ -302,7 +302,7 @@ impl Parser {
             name
         };
         let ty = Type::named(&name)?;
-        if matches!(ty, Type::Timestamp(_)) {
+        if matches!(ty, Type::Timestamp(_) | Type::Timestamptz(_)) {
             let precision = if self.eat("(") {
                 let token = self
                     .tokens
@@ -327,16 +327,23 @@ impl Parser {
             } else {
                 None
             };
+            let mut with_timezone = matches!(ty, Type::Timestamptz(_));
             if self.eat("without") {
                 self.expect("time")?;
                 self.expect("zone")?;
+                if with_timezone {
+                    return Err(self.fail("timestamptz cannot specify WITHOUT TIME ZONE"));
+                }
             } else if self.eat("with") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "timestamp with time zone is not supported",
-                ));
+                self.expect("time")?;
+                self.expect("zone")?;
+                with_timezone = true;
             }
-            return Ok(Type::Timestamp(precision));
+            return Ok(if with_timezone {
+                Type::Timestamptz(precision)
+            } else {
+                Type::Timestamp(precision)
+            });
         }
         if matches!(ty, Type::Varchar(_)) && self.eat("(") {
             if self.is("-") {
@@ -489,7 +496,7 @@ impl Parser {
                 if (s == "double" && self.is("precision"))
                     || ((s == "character" || s == "char") && self.is("varying"))
                     || (s == "varchar" && self.is("("))
-                    || (s == "timestamp"
+                    || ((s == "timestamp" || s == "timestamptz")
                         && (self.is("(") || self.is("without") || self.is("with"))) =>
             {
                 self.cursor -= 1;

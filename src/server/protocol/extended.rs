@@ -101,6 +101,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         25 => Ok(Type::Text),
         1043 => Ok(Type::Varchar(None)),
         1114 => Ok(Type::Timestamp(None)),
+        1184 => Ok(Type::Timestamptz(None)),
         701 => Ok(Type::Float8),
         17 => Ok(Type::Bytea),
         114 => Ok(Type::Json),
@@ -132,7 +133,7 @@ fn text(bytes: &[u8]) -> Result<&str> {
 
 #[cfg(test)]
 fn decode(bytes: &[u8], ty: Type, format: i16) -> Result<Value> {
-    decode_with_relations(bytes, ty, format, None)
+    decode_with_relations(bytes, ty, format, None, sql::EvaluationContext::default())
 }
 
 fn decode_with_relations(
@@ -140,7 +141,14 @@ fn decode_with_relations(
     ty: Type,
     format: i16,
     relations: Option<&sql::regclass::RelationNames>,
+    context: sql::EvaluationContext<'_>,
 ) -> Result<Value> {
+    if matches!(ty, Type::Timestamptz(_)) && format == 0 {
+        return Ok(Value::Timestamptz(sql::timestamptz::input(
+            text(bytes)?,
+            context.timezone,
+        )?));
+    }
     if ty == Type::Regclass && format == 0 {
         return Ok(Value::Relation(sql::regclass::input(
             text(bytes)?,
@@ -210,6 +218,11 @@ fn decode_with_relations(
             }
             Ok(Value::Timestamp(value))
         }
+        (Type::Timestamptz(_), 8) => {
+            let value = i64::from_be_bytes(bytes.try_into().expect("checked width"));
+            sql::timestamptz::validate_input(value)?;
+            Ok(Value::Timestamptz(value))
+        }
         (Type::Text | Type::Varchar(_) | Type::Cstring, _) => {
             Ok(Value::Text(text(bytes)?.to_owned()))
         }
@@ -274,6 +287,12 @@ pub(super) fn encode(
         (Value::Timestamp(value), Type::Timestamp(_)) => {
             if !sql::timestamp::valid(*value) {
                 return Err(SqlError::new("XX000", "invalid timestamp result"));
+            }
+            Some(value.to_be_bytes().to_vec())
+        }
+        (Value::Timestamptz(value), Type::Timestamptz(_)) => {
+            if !sql::timestamptz::valid(*value) {
+                return Err(SqlError::new("XX000", "invalid timestamptz result"));
             }
             Some(value.to_be_bytes().to_vec())
         }
@@ -506,6 +525,7 @@ impl State {
                             *ty,
                             format,
                             Some(&relations),
+                            session.evaluation_context(),
                         )?
                     });
                 }

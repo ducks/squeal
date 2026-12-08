@@ -88,8 +88,10 @@ enum Step {
 }
 
 fn supported_type(ty: Type) -> bool {
-    !matches!(ty, Type::Unknown | Type::Cstring | Type::AnyArray)
-        && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
+    !matches!(
+        ty,
+        Type::Unknown | Type::Cstring | Type::AnyArray | Type::Timestamptz(_)
+    ) && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Array(super::super::array::Element::Varchar(Some(n))) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Timestamp(Some(n)) if n > 6)
 }
@@ -101,10 +103,12 @@ pub(super) fn stable_cast(source: Type, target: Type) -> bool {
     let stable_io = |ty| {
         matches!(
             ty,
-            Type::Date | Type::Timestamp(_) | Type::Regproc | Type::Array(_)
+            Type::Date | Type::Timestamp(_) | Type::Timestamptz(_) | Type::Regproc | Type::Array(_)
         )
     };
-    (string(source) && stable_io(target)) || (stable_io(source) && string(target))
+    (string(source) && stable_io(target))
+        || (stable_io(source) && string(target))
+        || is_timezone_comparison(source, target)
 }
 
 fn cast(bound: Bound, target: Type, explicit: bool) -> Result<Bound> {
@@ -164,6 +168,10 @@ fn normalize(expr: &Expr, depth: usize) -> Result<Bound> {
             "0A000",
             "regclass-valued defaults require relation dependency support",
         )),
+        ExprKind::Cast(_, Type::Timestamptz(_), ..) => Err(SqlError::new(
+            "0A000",
+            "timestamptz defaults are not supported",
+        )),
         ExprKind::Cast(inner, target, ..) => cast(normalize(inner, depth + 1)?, *target, true),
         ExprKind::UnaryPlus(inner) => unary(normalize(inner, depth + 1)?, false, expr.position),
         ExprKind::UnaryMinus(inner) => unary(normalize(inner, depth + 1)?, true, expr.position),
@@ -217,6 +225,12 @@ impl StoredDefault {
         column: &Column,
         catalog: &Catalog,
     ) -> Result<Self> {
+        if matches!(column.ty, Type::Timestamptz(_)) {
+            return Err(SqlError::new(
+                "0A000",
+                "timestamptz defaults are not supported",
+            ));
+        }
         if column.ty == Type::Regclass {
             return Err(SqlError::new(
                 "0A000",
@@ -320,7 +334,8 @@ impl StoredDefault {
 
     pub(super) fn bound(&self, target: Type) -> Result<Bound> {
         let invalid = || limit("invalid stored column default");
-        if self.ty == Type::Regclass
+        if matches!(target, Type::Timestamptz(_))
+            || self.ty == Type::Regclass
             || target == Type::Regclass
             || self.steps.iter().any(|step| {
                 matches!(

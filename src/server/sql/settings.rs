@@ -48,6 +48,8 @@ impl Settings {
             relations: None,
             statement_timestamp: None,
             transaction_timestamp: None,
+            timezone: super::timezone::TimeZone::from_name(&self.timezone)
+                .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self

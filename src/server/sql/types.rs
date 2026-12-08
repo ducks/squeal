@@ -10,6 +10,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub timezone: super::timezone::TimeZone,
     pub statement_timestamp: Option<i64>,
     pub transaction_timestamp: Option<i64>,
     pub relations: Option<&'a super::regclass::RelationNames>,
@@ -20,6 +21,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            timezone: super::timezone::TimeZone::default(),
             relations: None,
             statement_timestamp: None,
             transaction_timestamp: None,
@@ -35,12 +37,35 @@ impl EvaluationContext<'_> {
         relations: &super::regclass::RelationNames,
     ) -> EvaluationContext<'_> {
         EvaluationContext {
+            timezone: self.timezone,
             relations: Some(relations),
             statement_timestamp: self.statement_timestamp,
             transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BindingContext {
+    pub timezone: super::timezone::TimeZone,
+}
+
+impl BindingContext {
+    pub fn evaluation(self) -> EvaluationContext<'static> {
+        EvaluationContext {
+            timezone: self.timezone,
+            ..EvaluationContext::default()
+        }
+    }
+}
+
+impl From<EvaluationContext<'_>> for BindingContext {
+    fn from(context: EvaluationContext<'_>) -> Self {
+        Self {
+            timezone: context.timezone,
         }
     }
 }
@@ -89,6 +114,7 @@ pub enum Type {
     Text,
     Varchar(Option<u32>),
     Timestamp(Option<u8>),
+    Timestamptz(Option<u8>),
     Name,
     Char,
     Cstring,
@@ -115,6 +141,7 @@ impl Type {
             "float8" => Ok(Self::Float8),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
+            "timestamptz" => Ok(Self::Timestamptz(None)),
             "varchar" => Ok(Self::Varchar(None)),
             "name" => Ok(Self::Name),
             "\"char\"" => Ok(Self::Char),
@@ -151,6 +178,7 @@ impl Type {
             Self::Cstring => "cstring",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
+            Self::Timestamptz(_) => "timestamptz",
             Self::Text | Self::Unknown => "text",
         }
     }
@@ -174,6 +202,7 @@ impl Type {
             Self::Text => "text",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
+            Self::Timestamptz(_) => "timestamp with time zone",
             Self::Char => "\"char\"",
             Self::Name => "name",
             Self::Unknown => "unknown",
@@ -202,6 +231,7 @@ impl Type {
             Self::Cstring => 2275,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
+            Self::Timestamptz(_) => 1184,
             Self::Text | Self::Unknown => 25,
         }
     }
@@ -210,7 +240,7 @@ impl Type {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4 | Self::Oid | Self::Regproc | Self::Regclass | Self::Date => 4,
-            Self::Int8 | Self::Float8 | Self::Timestamp(_) => 8,
+            Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => 8,
             Self::Name => 64,
             Self::Cstring => -2,
             _ => -1,
@@ -220,7 +250,9 @@ impl Type {
         match self {
             Self::Array(element) => element.ty().typmod(),
             Self::Varchar(Some(length)) => length as i32 + 4,
-            Self::Timestamp(Some(precision)) => precision as i32,
+            Self::Timestamp(Some(precision)) | Self::Timestamptz(Some(precision)) => {
+                precision as i32
+            }
             _ => -1,
         }
     }
@@ -229,6 +261,7 @@ impl Type {
             Self::Array(element) => Self::Array(element.base()),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Timestamp(_) => Self::Timestamp(None),
+            Self::Timestamptz(_) => Self::Timestamptz(None),
             _ => self,
         }
     }
@@ -251,6 +284,7 @@ pub enum Value {
     Procedure(u32),
     Relation(u32),
     Timestamp(i64),
+    Timestamptz(i64),
     Float8(super::float8::Float8),
     Bytes(Vec<u8>),
     Date(i32),
@@ -279,6 +313,11 @@ impl Value {
             Self::Procedure(v) => Some(super::regproc::output(*v)),
             Self::Relation(v) => Some(super::regclass::output(*v, context.relations)),
             Self::Timestamp(v) => Some(super::timestamp::output(*v, context.postgres_date_style)),
+            Self::Timestamptz(v) => Some(super::timestamptz::output(
+                *v,
+                context.timezone,
+                context.postgres_date_style,
+            )),
         }
     }
     pub fn bytes(&self) -> usize {
@@ -343,6 +382,9 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
+        return cast_timestamptz(value, source, target, explicit, context);
+    }
     if source == Type::Regclass || target == Type::Regclass {
         return super::regclass::cast(value, source, target, explicit, context);
     }
@@ -458,6 +500,9 @@ pub fn cast_context(
                 Value::Timestamp(value) => {
                     super::timestamp::output(value, context.postgres_date_style)
                 }
+                Value::Timestamptz(value) => {
+                    super::timestamptz::output(value, context.timezone, context.postgres_date_style)
+                }
                 Value::Null => unreachable!(),
             };
             let mut end = text.len().min(63);
@@ -524,17 +569,19 @@ pub fn cast_context(
 pub fn validate_timestamp_cast(source: Type, target: Type) -> Result<()> {
     let source = source.string_cast_type();
     let target = target.string_cast_type();
-    if !matches!(source, Type::Timestamp(_)) && !matches!(target, Type::Timestamp(_)) {
+    if !matches!(source, Type::Timestamp(_) | Type::Timestamptz(_))
+        && !matches!(target, Type::Timestamp(_) | Type::Timestamptz(_))
+    {
         return Ok(());
     }
     if matches!(
         (source, target),
         (
-            Type::Timestamp(_),
-            Type::Timestamp(_) | Type::Text | Type::Name | Type::Date
+            Type::Timestamp(_) | Type::Timestamptz(_),
+            Type::Timestamp(_) | Type::Timestamptz(_) | Type::Text | Type::Name | Type::Date
         ) | (
             Type::Unknown | Type::Text | Type::Name | Type::Date,
-            Type::Timestamp(_)
+            Type::Timestamp(_) | Type::Timestamptz(_)
         )
     ) {
         return Ok(());
@@ -547,4 +594,103 @@ pub fn validate_timestamp_cast(source: Type, target: Type) -> Result<()> {
             target.display_name()
         ),
     ))
+}
+
+pub fn is_timezone_comparison(left: Type, right: Type) -> bool {
+    matches!(
+        (left, right),
+        (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
+            | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date)
+    )
+}
+
+pub fn compare_values(
+    left: &Value,
+    left_type: Type,
+    right: &Value,
+    right_type: Type,
+    context: EvaluationContext,
+) -> Result<Option<std::cmp::Ordering>> {
+    if left == &Value::Null || right == &Value::Null {
+        return Ok(None);
+    }
+    if is_timezone_comparison(left_type, right_type) {
+        let left = cast_context(
+            left.clone(),
+            left_type,
+            Type::Timestamptz(None),
+            false,
+            context,
+        )?;
+        let right = cast_context(
+            right.clone(),
+            right_type,
+            Type::Timestamptz(None),
+            false,
+            context,
+        )?;
+        Ok(Some(left.cmp(&right)))
+    } else {
+        Ok(Some(left.cmp(right)))
+    }
+}
+
+fn cast_timestamptz(
+    value: Value,
+    source: Type,
+    target: Type,
+    explicit: bool,
+    context: EvaluationContext,
+) -> Result<Value> {
+    validate_timestamp_cast(source, target)?;
+    if value == Value::Null {
+        return Ok(Value::Null);
+    }
+    match (value, target) {
+        (Value::Text(text), Type::Timestamptz(precision)) => {
+            Ok(Value::Timestamptz(super::timestamptz::round(
+                super::timestamptz::input(&text, context.timezone)?,
+                precision,
+            )?))
+        }
+        (Value::Timestamptz(value), Type::Timestamptz(precision)) => Ok(Value::Timestamptz(
+            super::timestamptz::round(value, precision)?,
+        )),
+        (Value::Timestamp(value), Type::Timestamptz(precision)) => {
+            Ok(Value::Timestamptz(super::timestamptz::round(
+                super::timestamptz::from_timestamp(value, context.timezone)?,
+                precision,
+            )?))
+        }
+        (Value::Date(value), Type::Timestamptz(precision)) => {
+            Ok(Value::Timestamptz(super::timestamptz::round(
+                super::timestamptz::from_timestamp(
+                    super::date::to_timestamp(value)?,
+                    context.timezone,
+                )?,
+                precision,
+            )?))
+        }
+        (Value::Timestamptz(value), Type::Timestamp(precision)) => {
+            Ok(Value::Timestamp(super::timestamp::round(
+                super::timestamptz::to_timestamp(value, context.timezone)?,
+                precision,
+            )?))
+        }
+        (Value::Timestamptz(value), Type::Date) => Ok(Value::Date(super::date::from_timestamp(
+            super::timestamptz::to_timestamp(value, context.timezone)?,
+        ))),
+        (Value::Timestamptz(value), Type::Text | Type::Name | Type::Varchar(_)) => cast_context(
+            Value::Text(super::timestamptz::output(
+                value,
+                context.timezone,
+                context.postgres_date_style,
+            )),
+            Type::Text,
+            target,
+            explicit,
+            context,
+        ),
+        _ => Err(SqlError::new("XX000", "invalid timestamptz cast value")),
+    }
 }

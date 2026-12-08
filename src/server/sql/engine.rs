@@ -9,14 +9,21 @@ mod relation_identity;
 mod sequence_catalog;
 mod sequence_ownership;
 mod system_catalogs;
+#[cfg(test)]
+mod timestamptz_tests;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
 use super::relation::RelationName;
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
-pub(super) use write::{PreparedInsert, prepare_insert};
-pub(super) use write::{prepare_insert_with_inferred_parameters, prepare_utility};
+pub(super) use write::PreparedInsert;
+pub(super) use write::prepare_utility;
+#[cfg(test)]
+pub(super) use write::{prepare_insert, prepare_insert_with_inferred_parameters};
+pub(super) use write::{
+    prepare_insert_with_context, prepare_insert_with_inferred_parameters_with_context,
+};
 
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -385,7 +392,7 @@ impl Catalog {
                     || matches!(column.ty, Type::Unknown | Type::Cstring | Type::AnyArray)
                     || matches!(column.ty, Type::Array(super::array::Element::Varchar(Some(n))) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || matches!(column.ty, Type::Varchar(Some(n)) if n == 0 || n > super::varchar::MAX_LENGTH)
-                    || matches!(column.ty, Type::Timestamp(Some(precision)) if precision > 6)
+                    || matches!(column.ty, Type::Timestamp(Some(precision)) | Type::Timestamptz(Some(precision)) if precision > 6)
                     || column.qualifier.as_ref() != Some(name)
                 {
                     return Err(limit("invalid stored column"));
@@ -452,6 +459,11 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
             super::timestamp::valid(*value)
                 && super::timestamp::round(*value, precision).is_ok_and(|rounded| rounded == *value)
         }
+        (Value::Timestamptz(value), Type::Timestamptz(precision)) => {
+            super::timestamptz::valid(*value)
+                && super::timestamptz::round(*value, precision)
+                    .is_ok_and(|rounded| rounded == *value)
+        }
         (Value::Text(text), Type::Text) => !text.contains('\0'),
         (Value::Text(text), Type::Varchar(length)) => super::varchar::valid(text, length),
         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
@@ -511,8 +523,8 @@ fn require_writable(name: &RelationName) -> Result<()> {
     }
     Ok(())
 }
-fn bind_text_argument(expr: &Expr) -> Result<Bound> {
-    let bound = bind::bind(expr, &[])?;
+fn bind_text_argument(expr: &Expr, context: BindingContext) -> Result<Bound> {
+    let bound = bind::bind_with_context(expr, &[], context)?;
     if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty.string_cast_type()) {
         return Err(SqlError::new("42883", "function requires text arguments"));
     }
@@ -754,14 +766,12 @@ pub fn execute_with_context(
             Ok(Output::command("DROP SEQUENCE"))
         }
         Statement::Insert(name, columns, inputs) => {
-            prepare_insert(name, columns, inputs, catalog, &[])?.execute_with_context(
-                catalog,
-                &[],
-                context,
-            )
+            prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?
+                .execute_with_context(catalog, &[], context)
         }
         Statement::Select(select) => {
-            prepare_select(select, catalog)?.execute_with_context(&[], context)
+            prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
+                .execute_with_context(&[], context)
         }
         Statement::CopyFrom(..) => Err(SqlError::new(
             "0A000",
@@ -823,6 +833,7 @@ fn bind_source<'a>(
     aliases: &mut BTreeMap<String, String>,
     originals: &mut BTreeSet<String>,
     depth: usize,
+    context: BindingContext,
 ) -> Result<SourcePlan<'a>> {
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
@@ -870,21 +881,37 @@ fn bind_source<'a>(
                     })
                     .collect(),
                 kind: SourceKind::InputErrorInfo(Box::new([
-                    bind_text_argument(&args[0])?,
-                    bind_text_argument(&args[1])?,
+                    bind_text_argument(&args[0], context)?,
+                    bind_text_argument(&args[1], context)?,
                 ])),
             })
         }
         Source::Join(left, right, on, join_type) => {
             let inaccessible = qualifiers.clone();
-            let left = bind_source(*left, catalog, qualifiers, aliases, originals, depth + 1)?;
-            let right = bind_source(*right, catalog, qualifiers, aliases, originals, depth + 1)?;
+            let left = bind_source(
+                *left,
+                catalog,
+                qualifiers,
+                aliases,
+                originals,
+                depth + 1,
+                context,
+            )?;
+            let right = bind_source(
+                *right,
+                catalog,
+                qualifiers,
+                aliases,
+                originals,
+                depth + 1,
+                context,
+            )?;
             if left.columns.len() + right.columns.len() > 128 {
                 return Err(limit("join column limit exceeded"));
             }
             let mut columns = left.columns.clone();
             columns.extend(right.columns.clone());
-            let on = bind::join_condition(&on, &columns, &inaccessible, aliases)?;
+            let on = bind::join_condition(&on, &columns, &inaccessible, aliases, context)?;
             Ok(SourcePlan {
                 columns,
                 kind: SourceKind::Join(Box::new(left), Box::new(right), on, join_type),
@@ -1004,28 +1031,59 @@ pub(super) struct PreparedSelect<'a> {
     distinct: bool,
 }
 
+#[cfg(test)]
 pub(super) fn prepare_select(select: Select, catalog: &Catalog) -> Result<PreparedSelect<'_>> {
     prepare_select_with_parameters(select, catalog, &[])
 }
 
+#[cfg(test)]
 pub(super) fn prepare_select_with_parameters<'a>(
-    mut select: Select,
+    select: Select,
     catalog: &'a Catalog,
     parameter_types: &[Type],
 ) -> Result<PreparedSelect<'a>> {
-    super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
-    super::parameters::resolve(&mut select, parameter_types)?;
-    prepare_select_bound(select, catalog, parameter_types, None)
+    prepare_select_with_parameters_with_context(
+        select,
+        catalog,
+        parameter_types,
+        BindingContext::default(),
+    )
 }
 
-pub(super) fn prepare_select_with_inferred_parameters<'a>(
+pub(super) fn prepare_select_with_parameters_with_context<'a>(
     mut select: Select,
+    catalog: &'a Catalog,
+    parameter_types: &[Type],
+    binding: BindingContext,
+) -> Result<PreparedSelect<'a>> {
+    super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
+    super::parameters::resolve(&mut select, parameter_types)?;
+    prepare_select_bound(select, catalog, parameter_types, None, binding)
+}
+
+#[cfg(test)]
+pub(super) fn prepare_select_with_inferred_parameters<'a>(
+    select: Select,
     catalog: &'a Catalog,
     initial_types: &[Type],
 ) -> Result<PreparedSelect<'a>> {
+    prepare_select_with_inferred_parameters_with_context(
+        select,
+        catalog,
+        initial_types,
+        BindingContext::default(),
+    )
+}
+
+pub(super) fn prepare_select_with_inferred_parameters_with_context<'a>(
+    mut select: Select,
+    catalog: &'a Catalog,
+    initial_types: &[Type],
+    binding: BindingContext,
+) -> Result<PreparedSelect<'a>> {
     super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
     let context = super::inference::attach(&mut select, initial_types)?;
-    prepare_select_bound(select, catalog, initial_types, Some(context))
+    prepare_select_bound(select, catalog, initial_types, Some(context), binding)
 }
 
 fn prepare_select_bound<'a>(
@@ -1033,6 +1091,7 @@ fn prepare_select_bound<'a>(
     catalog: &'a Catalog,
     parameter_types: &[Type],
     inference: Option<std::sync::Arc<super::inference::Context>>,
+    binding: BindingContext,
 ) -> Result<PreparedSelect<'a>> {
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
@@ -1047,6 +1106,7 @@ fn prepare_select_bound<'a>(
             &mut aliases,
             &mut originals,
             0,
+            binding,
         )?;
         if columns.len() + plan.columns.len() > 128 {
             return Err(limit("cross join column limit exceeded"));
@@ -1058,7 +1118,9 @@ fn prepare_select_bound<'a>(
         select
             .filter
             .as_ref()
-            .map(|e| bind::bind_with_aliases(e, &columns, &aliases).and_then(bind::boolean_expr))
+            .map(|e| {
+                bind::bind_with_aliases(e, &columns, &aliases, binding).and_then(bind::boolean_expr)
+            })
             .transpose()
     };
     let mut filter = if inference.is_none() {
@@ -1087,7 +1149,7 @@ fn prepare_select_bound<'a>(
                 }
             }
             Item::Expr(expr, alias) => {
-                let mut bound = bind::bind_with_aliases(&expr, &columns, &aliases)?;
+                let mut bound = bind::bind_with_aliases(&expr, &columns, &aliases, binding)?;
                 if let Some(alias) = alias {
                     bound.label = alias;
                 }
@@ -1105,7 +1167,7 @@ fn prepare_select_bound<'a>(
         .order
         .iter()
         .map(|(expr, desc)| {
-            let key = super::order::bind(expr, &projections, &columns, &aliases)?;
+            let key = super::order::bind(expr, &projections, &columns, &aliases, binding)?;
             if let super::order::Key::Output(index) = &key {
                 if projections[*index].ty == Type::Unknown {
                     projections[*index] = bind::coerce(projections[*index].clone(), Type::Text)?;
@@ -1153,12 +1215,12 @@ fn prepare_select_bound<'a>(
     let mut offset = select
         .offset
         .as_ref()
-        .map(|e| bind::pagination_with_aliases(e, &columns, "OFFSET", &aliases))
+        .map(|e| bind::pagination_with_aliases(e, &columns, "OFFSET", &aliases, binding))
         .transpose()?;
     let mut count = select
         .limit
         .as_ref()
-        .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases))
+        .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
     let parameter_types = if let Some(context) = inference {
         resolve_unknown_projections(&mut projections)?;

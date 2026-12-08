@@ -1,0 +1,43 @@
+{
+  "scope": "Bounded distinct timestamptz scalar, UTC/Los Angeles conversions, Parse/Bind/Execute contexts, strict comparisons and durable validation",
+  "postgresql": "18.7",
+  "timestamptz_qualified": true,
+  "finite_utc_years": [1, 9998],
+  "zone_data": "IANA 2026f from pinned PostgreSQL build",
+  "timezone_library": "jiff 0.2.46, std only, no host timezone discovery",
+  "current_timestamp_sql_qualified": false,
+  "timestamptz_defaults_qualified": false,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "full_sql_differential_statements": 1725,
+  "focused_sql_statements": 63,
+  "focused_exact_protocol_conversations": 154,
+  "focused_error_phase_sqlstate_conversations": 7,
+  "rust_engine_tests": 183,
+  "rust_runner_tests": 7,
+  "python_tests": 15,
+  "storage_tests": 71,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 71,
+  "artifacts": "evidence/runs/20261207-timestamptz",
+  "qualification_logs": ["comparison-qualification.log", "durable-client-qualification.log"],
+  "adapter_artifacts": "evidence/runs/1796694427297352297-3009307-activerecord",
+  "squeal_sha256": "1c741a1e0e4d254f448bf9f00cc08e550d074a9d1c8cb998803fd8b680748b62",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/sql_differential.py --timestamptz-only && make test-sql'",
+    "nix-shell --run 'make test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261207-timestamptz/reference-audit.py'"
+  ],
+  "review": "Independent PostgreSQL audit distinguishes Parse, Bind and Execute zones. Comparison review fixed strict NULL handling, mixed IN execution context, per-group parsed literals and stable-cast sequence-effect timing. Real WAL/checkpoint restart and valid-checksum corruption tests cover stored type/range/precision.",
+  "limitations": [
+    "Finite range is explicitly narrower than PostgreSQL. Unsupported ranges, syntax and precision receive no parity credit.",
+    "Timestamptz defaults including NULL defaults, clock SQL expressions, arbitrary zones, AT TIME ZONE, arrays and date arithmetic remain unsupported.",
+    "Error-phase comparisons count SQLSTATE separately from exact successful protocol frames.",
+    "Existing serialized transactions and resource limits remain. No production, full Discourse import or boot claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

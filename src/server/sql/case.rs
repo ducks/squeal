@@ -22,11 +22,12 @@ pub fn bind(
     fallback: Bound,
     fallback_position: usize,
     label: String,
+    context: BindingContext,
 ) -> Result<Bound> {
     // PostgreSQL transforms WHEN branches first but chooses result type ELSE-first.
     results.insert(0, fallback);
     positions.insert(0, fallback_position);
-    let (ty, results) = bind::common_type(results, &positions, "CASE")?;
+    let (ty, results) = bind::common_type(results, &positions, "CASE", context)?;
     let mut results = results.into_iter();
     let fallback = results.next().expect("CASE always has a default result");
     Ok(Bound {

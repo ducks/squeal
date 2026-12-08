@@ -341,8 +341,14 @@ impl Session {
             {
                 return super::PreparedStatement::utility(statement, initial_types);
             }
+            let binding = self.evaluation_context().into();
             self.prepare_extended(|catalog| {
-                super::PreparedStatement::prepare(statement, catalog, initial_types)
+                super::PreparedStatement::prepare_with_context(
+                    statement,
+                    catalog,
+                    initial_types,
+                    binding,
+                )
             })
             .await
         }
@@ -652,7 +658,14 @@ impl Session {
         }
         let context = self.command_context();
         self.prepare_extended(|catalog| {
-            let plan = engine::prepare_insert(name, columns, vec![], catalog, &[])?;
+            let plan = engine::prepare_insert_with_context(
+                name,
+                columns,
+                vec![],
+                catalog,
+                &[],
+                context.into(),
+            )?;
             plan.validate_copy_defaults(context)?;
             Ok(plan)
         })
@@ -664,11 +677,16 @@ impl Session {
         &mut self,
         input: super::copy_input::CopyInput,
     ) -> Result<Output, SqlError> {
+        // COPY mode does not accept settings commands between CopyInResponse
+        // and CopyDone, so these are the same settings used to start the COPY.
+        let context = self.command_context();
         let result = async {
             let (plan, rows) = input.finish()?;
             let count = rows.len();
             let plan = self
-                .prepare_extended(|catalog| plan.with_copy_rows(rows, catalog))
+                .prepare_extended(|catalog| {
+                    plan.with_copy_rows_with_context(rows, catalog, context)
+                })
                 .await?;
             self.execute_prepared_insert(plan, &[]).await?;
             self.sync().await?;
@@ -746,13 +764,16 @@ impl Session {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             let plan = match &self.ownership {
-                Ownership::Implicit(tx) | Ownership::Explicit(tx) => engine::prepare_insert(
-                    name.clone(),
-                    columns.clone(),
-                    inputs.clone(),
-                    &tx.working,
-                    &[],
-                )?,
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    engine::prepare_insert_with_context(
+                        name.clone(),
+                        columns.clone(),
+                        inputs.clone(),
+                        &tx.working,
+                        &[],
+                        self.evaluation_context().into(),
+                    )?
+                }
                 _ => unreachable!(),
             };
             let output = self.execute_prepared_insert(plan, &[]).await?;
