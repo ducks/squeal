@@ -1,15 +1,22 @@
 # Implementation status
 
-Updated 2026-12-08. Read-only Discourse is the next application milestone.
+Updated 2026-12-09. Read-only Discourse is the next application milestone.
 
 
-Latest measurement: [012 PostgreSQL comparison](POSTGRES-BENCHMARK.md) qualifies
+Latest slice: [013 read execution performance](READ-PERFORMANCE.md) replaces
+single-table source copies with borrowed scans while preserving budgets, errors,
+ordering, snapshots and joined-row release. Balanced six-round comparisons show
+median read speedups of 1.4x to 3.6x; PostgreSQL remains faster. Writes are
+unchanged. Qualification: 1,725 SQL comparisons, 195 Rust/19 Python tests,
+71 storage tests and all wire/client suites. Clock defaults remain next.
+
+Previous measurement: [012 PostgreSQL comparison](POSTGRES-BENCHMARK.md) qualifies
 the same warm reads and synced transaction batches at 1,000 and 10,000 rows,
 with validated results, raw samples and process-crash recovery on both engines.
 PostgreSQL is faster on the measured workloads; Squeal uses less process-tree PSS.
 No engine optimization or additional SQL compatibility credit is claimed.
 
-Latest engine slice: [011b27 timestamptz](TIMESTAMPTZ.md) adds distinct UTC instants,
+Previous engine slice: [011b27 timestamptz](TIMESTAMPTZ.md) adds distinct UTC instants,
 pinned UTC/Los Angeles conversion, phase-correct prepared inputs, strict mixed
 comparisons, binary codecs and durable validation. Qualified finite UTC years
 are 0001 through 9998, plus infinities. Current checks: 1,725 SQL comparisons,

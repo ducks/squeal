@@ -163,3 +163,10 @@ core import/replay still precede an actual Discourse boot qualification.
 Identical supported read/write workloads show PostgreSQL ahead on latency and
 Squeal using less resident memory. This measurement changes neither compatibility
 coverage nor the correctness-first Discourse milestone.
+
+013 completes a measured [read performance pass](../docs/READ-PERFORMANCE.md):
+single-table scans borrow source rows instead of copying them twice. Existing
+budgets, errors, snapshots and ordering remain intact. Balanced baseline/candidate
+runs improve median reads by 1.4x to 3.6x across the measured workloads. Incremental
+durable writes and further executor optimization remain separate work; the next
+functional gate is still CURRENT_TIMESTAMP/now() defaults.

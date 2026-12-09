@@ -148,8 +148,9 @@ def free_port():
 
 
 class Server:
-    def __init__(self, engine, base, env):
+    def __init__(self, engine, base, env, binary=None):
         self.engine, self.base, self.env = engine, base, env
+        self.binary = binary or (PG / 'postgres' if engine == 'postgres' else SQUEAL)
         self.data = base / engine
         self.log_path = base / f'{engine}.log'
         self.process = self.client = self.log = None
@@ -161,11 +162,11 @@ class Server:
 
     def start(self):
         if self.engine == 'postgres':
-            command = [str(PG/'postgres'), '-D', str(self.data), '-h', '127.0.0.1',
+            command = [str(self.binary), '-D', str(self.data), '-h', '127.0.0.1',
                        '-p', str(self.port), '-c', 'unix_socket_directories=',
                        '-c', 'fsync=on', '-c', 'synchronous_commit=on', '-c', 'full_page_writes=on']
         else:
-            command = [str(SQUEAL), '--listen', f'127.0.0.1:{self.port}',
+            command = [str(self.binary), '--listen', f'127.0.0.1:{self.port}',
                        '--data-dir', str(self.data), '--checkpoint-every', '16']
         self.log = self.log_path.open('a')
         self.process = subprocess.Popen(command, env=self.env, stdout=self.log,
@@ -245,13 +246,30 @@ def read_case(kind, number, count):
     return sql, [[str(i).encode(), LABEL.encode()] for i in ids]
 
 
+def engine_order(servers, round_number):
+    if len(servers) == 2:
+        return servers[:] if round_number % 2 == 0 else list(reversed(servers))
+    # Three rotations and their reversals cover all six permutations, with
+    # each engine appearing twice in each position over a six-round cycle.
+    rotation = (round_number // 2) % len(servers)
+    ordered = servers[rotation:] + servers[:rotation]
+    return ordered if round_number % 2 == 0 else list(reversed(ordered))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag, default in [('rows', 1000), ('rounds', 3), ('queries', 100),
                           ('write-transactions', 20), ('batch-size', 10)]:
         parser.add_argument('--' + flag, type=int, default=default)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--squeal-binary', type=Path, default=SQUEAL)
+    parser.add_argument('--baseline-binary', type=Path,
+                        help='also measure this Squeal binary in an isolated third server')
     args = parser.parse_args()
+    squeal_binary = args.squeal_binary.resolve()
+    binaries = {'postgres': PG / 'postgres', 'squeal': squeal_binary}
+    if args.baseline_binary is not None:
+        binaries['squeal_before'] = args.baseline_binary.resolve()
     if min(args.rows, args.rounds, args.queries, args.write_transactions, args.batch_size) < 1:
         parser.error('counts must be positive')
     if args.rows > 10000 or args.write_transactions * args.batch_size > 10000:
@@ -264,7 +282,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith(('PG', 'SQUEAL_TEST_'))}
     env.update(LC_ALL='C', TZ='UTC', PGTZ='UTC')
     report = {'kind': 'single-connection durable PostgreSQL/Squeal comparison',
-              'parameters': {k: v for k, v in vars(args).items() if k != 'output'},
+              'parameters': {k: v for k, v in vars(args).items() if k not in ('output', 'squeal_binary', 'baseline_binary')},
               'started_utc': datetime.now(timezone.utc).isoformat(), 'rounds': [], 'memory': {},
               'metadata': {'platform': platform.platform(), 'cpu': next((line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), platform.machine()),
                            'loadavg_start': os.getloadavg(), 'logical_cpus': os.cpu_count(),
@@ -272,11 +290,13 @@ def main():
                            'git_revision': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
                            'git_dirty': bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT)),
                            'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                           'binary_sha256': {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in [('squeal', SQUEAL), ('postgres', PG/'postgres')]},
+                           'squeal_binary': str(squeal_binary),
+                           'binary_paths': {name: str(path) for name, path in binaries.items()},
+                           'binary_sha256': {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in binaries.items()},
                            'postgres_version': subprocess.check_output([str(PG/'postgres'), '--version'], text=True).strip(),
                            'postgres_configure': subprocess.check_output([str(PG/'pg_config'), '--configure'], text=True).strip()},
               'limitations': ['Warm local unpinned host; no cold-cache, concurrency or production capacity claim.',
-                              'Both engines durable; PostgreSQL fsync/synchronous_commit/full_page_writes enabled. SIGKILL recovery is not power-loss testing.',
+                              'All engines durable; PostgreSQL fsync/synchronous_commit/full_page_writes enabled. SIGKILL recovery is not power-loss testing.',
                               'Simple Query text protocol, one persistent TCP connection per engine, sequential requests, no indexes.',
                               'Point queries are sequential scans. Latency includes client framing/network response collection; validation follows each timed read.',
                               'Squeal writes snapshot the catalog including the seeded read table; PostgreSQL uses its normal WAL machinery.',
@@ -285,8 +305,8 @@ def main():
     servers = []
     with tempfile.TemporaryDirectory(prefix='run-', dir=base) as temporary:
         try:
-            for engine in ['postgres', 'squeal']:
-                server = Server(engine, Path(temporary), env)
+            for engine, binary in binaries.items():
+                server = Server(engine, Path(temporary), env, binary=binary)
                 servers.append(server)
                 server.start()
                 server.client.command('CREATE TABLE bench_reads (id int, bucket int, label text)')
@@ -303,8 +323,10 @@ def main():
                 if settings[setting] != 'on':
                     raise AssertionError(f'PostgreSQL durability setting {setting} is {settings[setting]!r}')
             report['settings'] = {'postgres': settings, 'squeal': {'mode': 'durable', 'build': 'release', 'checkpoint_every': 16}}
+            if 'squeal_before' in binaries:
+                report['settings']['squeal_before'] = dict(report['settings']['squeal'])
             for round_number in range(args.rounds):
-                order = servers if round_number % 2 == 0 else list(reversed(servers))
+                order = engine_order(servers, round_number)
                 result = {'round': round_number + 1, 'engine_order': [s.engine for s in order], 'engines': {}}
                 for server in order:
                     measurements = {}

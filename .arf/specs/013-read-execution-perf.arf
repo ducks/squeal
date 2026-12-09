@@ -1,0 +1,16 @@
+what = "Remove measured read-execution allocation costs without weakening SQL behavior"
+why = "The PostgreSQL comparison showed material single-table read latency and scaling gaps; the executor copies source rows before filtering."
+how = "Retain a release baseline, profile real TCP workloads, borrow single-table rows under existing catalog ownership, and rerun unchanged differential, resource-limit, client and benchmark checks."
+backup = "Keep joins and durable write machinery unchanged unless separately qualified; retain the baseline and reject changes that alter errors, snapshots, limits or results."
+
+[context]
+id = "013-read-execution-perf"
+status = "complete"
+evidence = ["docs/READ-PERFORMANCE.md", "evidence/milestones/013-read-execution-perf.json", "src/server/sql/engine/read_perf_tests.rs", "scripts/profile-reads.py"]
+branch = "feature/read-execution-perf"
+depends_on = ["012-postgres-speed-comparison"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeSeqscan.c", "src/backend/executor/nodeSort.c", "src/backend/utils/sort/tuplesort.c"]
+acceptance = ["Profiles identify actual work in the measured supported queries.", "Borrowed scans preserve candidate/result budgets, LIMIT and error timing, prepared snapshots and stored values.", "The same SQL differential and client suites pass; benchmark results and raw profiles retain before/after provenance."]
+validation = ["Run real perf samples, focused engine regressions, full SQL differential/client suites and identical durable benchmark workloads before and after changes."]

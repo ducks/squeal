@@ -1,0 +1,583 @@
+{
+  "scope": "Profile-guided removal of single-table source copies with unchanged SQL and durability contracts",
+  "postgresql": "18.7",
+  "qualified": true,
+  "baseline_revision": "ddc1014f7035c5050e201a83eb8c7fb3d6684f8e",
+  "candidate_engine_source_sha256": "a208c0b3c188be78c0013a3e840b36498f7c13e45e024f8d6799c8d8bfd5172a",
+  "profile_observation": "Baseline vector/string clones and allocator/free helpers dominate sampled CPU work. Borrowed scans remove the source_rows/join_rows copying path for single-table queries. Remaining sampled costs include expression evaluation, byte-budget checks and result allocation; sort is a small fraction in these workloads.",
+  "profiles": {
+    "before-qualified": {
+      "metadata": {
+        "binary": "/home/ducks/dev/squeal/evidence/runs/20261208-read-perf/squeal-before",
+        "binary_sha256": "f56eb3eae45bb68b52f8bc3bf971e9c45230d1d520bdcc161ae94a7ff387a149",
+        "perf_version": "perf version 6.12.63",
+        "command": [
+          "/nix/store/z34pb6z831l1jnwgwj5ifccv5wq86x3j-perf-linux-6.12.63/bin/perf",
+          "record",
+          "-e",
+          "cycles:u",
+          "-F",
+          "199",
+          "--call-graph",
+          "dwarf,16384",
+          "-p",
+          "3941775",
+          "-o",
+          "evidence/runs/20261208-read-perf/before-qualified/perf.data"
+        ],
+        "rows": 10000,
+        "queries_per_kind": 1000,
+        "profiled_elapsed_seconds": 10.069837214890867,
+        "results_verified": true,
+        "note": "Instrumented profile duration is not an uninstrumented latency benchmark."
+      },
+      "artifacts": {
+        "perf.data": {
+          "path": "evidence/runs/20261208-read-perf/before-qualified/perf.data",
+          "sha256": "62fdd8b6b28272d453d723417bb8ccfe615d2328ee344735a11f669cb75a2868"
+        },
+        "record.log": {
+          "path": "evidence/runs/20261208-read-perf/before-qualified/record.log",
+          "sha256": "42154e59c59b5377db4ddc94e4c37ed95ef735263e41f8bdd18ceee61beb4a87"
+        },
+        "children.txt": {
+          "path": "evidence/runs/20261208-read-perf/before-qualified/children.txt",
+          "sha256": "5f6ea1484346df63b2ce0551c3f631436c3d97127e2e633d3898bd1cc7e967ff"
+        },
+        "no-children.txt": {
+          "path": "evidence/runs/20261208-read-perf/before-qualified/no-children.txt",
+          "sha256": "0daf075d68936b3e8a44d8be991d2ec48847921edc0e068fbba59bed6a7d97fe"
+        }
+      }
+    },
+    "after-qualified": {
+      "metadata": {
+        "binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_sha256": "7fb265105000287fe81c81b1a0569a50b78b58edac86c6bd74e7de6085d6cfc2",
+        "perf_version": "perf version 6.12.63",
+        "command": [
+          "/nix/store/z34pb6z831l1jnwgwj5ifccv5wq86x3j-perf-linux-6.12.63/bin/perf",
+          "record",
+          "-e",
+          "cycles:u",
+          "-F",
+          "199",
+          "--call-graph",
+          "dwarf,16384",
+          "-p",
+          "3981946",
+          "-o",
+          "evidence/runs/20261208-read-perf/after-qualified/perf.data"
+        ],
+        "rows": 10000,
+        "queries_per_kind": 1000,
+        "profiled_elapsed_seconds": 4.2216024422086775,
+        "results_verified": true,
+        "note": "Instrumented profile duration is not an uninstrumented latency benchmark."
+      },
+      "artifacts": {
+        "perf.data": {
+          "path": "evidence/runs/20261208-read-perf/after-qualified/perf.data",
+          "sha256": "6bd2b49e4d09e646d3bb006a1a3db1c3dc8aca5394455bb43772f175c73d156f"
+        },
+        "record.log": {
+          "path": "evidence/runs/20261208-read-perf/after-qualified/record.log",
+          "sha256": "6912a92f3006df69932b2a2f7b8523b48abedcc54ab95d0bde7dd1e47f5f5a2d"
+        },
+        "children.txt": {
+          "path": "evidence/runs/20261208-read-perf/after-qualified/children.txt",
+          "sha256": "9e265004b216380a12d7504fc1801630498fa7d2f39a9a257724a935d6303c4b"
+        },
+        "no-children.txt": {
+          "path": "evidence/runs/20261208-read-perf/after-qualified/no-children.txt",
+          "sha256": "799ef294b9aced6e10826a6761931ad2f50a2846b9923f2daa46de04c90cc754"
+        }
+      }
+    }
+  },
+  "paired_measurements": [
+    {
+      "artifact": "evidence/runs/20261208-read-perf/paired-1000.json",
+      "sha256": "22191330156485a69a69c20014baaeb282f8eafa254fbb9375acfddb5d3ea5e2",
+      "parameters": {
+        "rows": 1000,
+        "rounds": 6,
+        "queries": 100,
+        "write_transactions": 20,
+        "batch_size": 10
+      },
+      "started_utc": "2026-12-09T21:46:05.833438+00:00",
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+        "loadavg_start": [
+          6.86181640625,
+          3.06201171875,
+          2.076171875
+        ],
+        "logical_cpus": 16,
+        "filesystem": "ext2/ext3",
+        "git_revision": "ddc1014f7035c5050e201a83eb8c7fb3d6684f8e",
+        "git_dirty": true,
+        "runner_sha256": "1113e092a1cac4368f8af0e3c6811bf1f4c8eb2571bdbb2c3519311c01eff971",
+        "squeal_binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_paths": {
+          "postgres": "/home/ducks/dev/squeal/.cache/reference/install/bin/postgres",
+          "squeal": "/home/ducks/dev/squeal/target/release/squeal",
+          "squeal_before": "/home/ducks/dev/squeal/evidence/runs/20261208-read-perf/squeal-before"
+        },
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "7fb265105000287fe81c81b1a0569a50b78b58edac86c6bd74e7de6085d6cfc2",
+          "squeal_before": "f56eb3eae45bb68b52f8bc3bf971e9c45230d1d520bdcc161ae94a7ff387a149"
+        },
+        "postgres_version": "postgres (PostgreSQL) 18.7",
+        "postgres_configure": "'--prefix=/home/ducks/dev/squeal/.cache/reference/install' '--without-icu' '--without-readline' 'CC=gcc' 'CXX=g++' 'PKG_CONFIG=pkg-config' 'PKG_CONFIG_PATH=/nix/store/cvd68krxqrwgrsigszs0al2i8dnvlwk4-libxcrypt-4.4.38/lib/pkgconfig:/nix/store/rk197nc380d5gqrimfrfd0y90b5zgqpi-curl-8.14.1-dev/lib/pkgconfig:/nix/store/mkn94yad6n3m2lnnfxg7qmqzshvs5a1i-brotli-1.1.0-dev/lib/pkgconfig:/nix/store/w3wjya17jyps63gvp7hx03rzpdmlpjzf-krb5-1.21.3-dev/lib/pkgconfig:/nix/store/ygf2xcap3153jxw0snabhr2ddrn05w5p-nghttp2-1.65.0-dev/lib/pkgconfig:/nix/store/3sfqvqy2wq1pizdsni8jq5m0x18wwniw-libidn2-2.3.8-dev/lib/pkgconfig:/nix/store/dhrylylhir0cy7a0scg1zmq0gbq3lwpm-openssl-3.4.3-dev/lib/pkgconfig:/nix/store/jjbcg9vjh6iyqjfwph7fnw8rhz4cahhp-libpsl-0.21.5-dev/lib/pkgconfig:/nix/store/rrdc9h6anysxk2jjhgvgnpj1nrzyqpcn-libssh2-1.11.1-dev/lib/pkgconfig:/nix/store/ybhi1g8z643mcg5n4pkwhsihj4klk9y0-zlib-1.3.1-dev/lib/pkgconfig:/nix/store/bbk1fr0wgiis9gbrn6p5fw9mcsn62kzh-zstd-1.5.7-dev/lib/pkgconfig:/nix/store/h56xbvy1gdxc1bp4qwbjavg7anvn46c3-bzip2-1.0.8-dev/lib/pkgconfig:/nix/store/im2kiyd7d73g171krg6jh68qyg96qwnq-readline-8.2p13-dev/lib/pkgconfig:/nix/store/hgc91dkd1iqjdic0s55j1j2rycxd20k0-ncurses-6.5-dev/lib/pkgconfig:/nix/store/70sl6zdmxwxp0hi6q0dr3dhf3h4mf8fn-icu4c-76.1-dev/lib/pkgconfig:/nix/store/jd20rkmqmkfkcvk2wl2lmzz7acq4svlr-python3-3.12.12/lib/pkgconfig'",
+        "loadavg_finish": [
+          6.71240234375,
+          3.09423828125,
+          2.09228515625
+        ]
+      },
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        },
+        "squeal_before": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "reads": {
+        "point_scan": {
+          "squeal_before": {
+            "samples": 600,
+            "p50_ms": 0.27841,
+            "p95_ms": 0.405658,
+            "p99_ms": 0.553445
+          },
+          "squeal": {
+            "samples": 600,
+            "p50_ms": 0.107992,
+            "p95_ms": 0.196888,
+            "p99_ms": 0.238847
+          },
+          "postgres": {
+            "samples": 600,
+            "p50_ms": 0.087564,
+            "p95_ms": 0.137347,
+            "p99_ms": 0.184455
+          },
+          "pooled_median_speedup": 2.5780613378768797,
+          "per_round_median_speedup": [
+            2.4863016604305073,
+            2.3855153097193376,
+            2.411362367392518,
+            2.950112338065873,
+            2.12227474435655,
+            2.6316240627283967
+          ]
+        },
+        "filtered_order": {
+          "squeal_before": {
+            "samples": 600,
+            "p50_ms": 0.400649,
+            "p95_ms": 0.575586,
+            "p99_ms": 0.800456
+          },
+          "squeal": {
+            "samples": 600,
+            "p50_ms": 0.235269,
+            "p95_ms": 0.400709,
+            "p99_ms": 0.480177
+          },
+          "postgres": {
+            "samples": 600,
+            "p50_ms": 0.214441,
+            "p95_ms": 0.31023,
+            "p99_ms": 0.400549
+          },
+          "pooled_median_speedup": 1.702940038849147,
+          "per_round_median_speedup": [
+            1.6257996582826717,
+            1.6126860940564782,
+            1.5086613991845386,
+            1.737103029172275,
+            1.78416149741429,
+            1.9265157768721126
+          ]
+        },
+        "ordered_limit": {
+          "squeal_before": {
+            "samples": 600,
+            "p50_ms": 0.434362,
+            "p95_ms": 0.564455,
+            "p99_ms": 0.841833
+          },
+          "squeal": {
+            "samples": 600,
+            "p50_ms": 0.303227,
+            "p95_ms": 0.410227,
+            "p99_ms": 0.532425
+          },
+          "postgres": {
+            "samples": 600,
+            "p50_ms": 0.275455,
+            "p95_ms": 0.398845,
+            "p99_ms": 0.478014
+          },
+          "pooled_median_speedup": 1.4324647871066891,
+          "per_round_median_speedup": [
+            1.1572496172193265,
+            1.6088188382183959,
+            1.4045425177675066,
+            1.4538278561537723,
+            1.4258152957723862,
+            1.500055319296062
+          ]
+        }
+      },
+      "all_final_acknowledged_rows_survived_sigkill": true,
+      "final_memory": {
+        "postgres": {
+          "rss_kib_sum": 70096,
+          "pss_kib_sum": 28561,
+          "process_count": 10,
+          "missing_processes": [],
+          "complete": true
+        },
+        "squeal": {
+          "rss_kib_sum": 6636,
+          "pss_kib_sum": 4452,
+          "process_count": 1,
+          "missing_processes": [],
+          "complete": true
+        },
+        "squeal_before": {
+          "rss_kib_sum": 6692,
+          "pss_kib_sum": 4468,
+          "process_count": 1,
+          "missing_processes": [],
+          "complete": true
+        }
+      },
+      "engine_orders": [
+        [
+          "postgres",
+          "squeal",
+          "squeal_before"
+        ],
+        [
+          "squeal_before",
+          "squeal",
+          "postgres"
+        ],
+        [
+          "squeal",
+          "squeal_before",
+          "postgres"
+        ],
+        [
+          "postgres",
+          "squeal_before",
+          "squeal"
+        ],
+        [
+          "squeal_before",
+          "postgres",
+          "squeal"
+        ],
+        [
+          "squeal",
+          "postgres",
+          "squeal_before"
+        ]
+      ]
+    },
+    {
+      "artifact": "evidence/runs/20261208-read-perf/paired-10000.json",
+      "sha256": "fae6f21923cf377549b5c74df9785522d9682e9df1b287737aaa1044c709c866",
+      "parameters": {
+        "rows": 10000,
+        "rounds": 6,
+        "queries": 100,
+        "write_transactions": 20,
+        "batch_size": 10
+      },
+      "started_utc": "2026-12-09T21:45:31.310923+00:00",
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+        "loadavg_start": [
+          2.56396484375,
+          1.8701171875,
+          1.6669921875
+        ],
+        "logical_cpus": 16,
+        "filesystem": "ext2/ext3",
+        "git_revision": "ddc1014f7035c5050e201a83eb8c7fb3d6684f8e",
+        "git_dirty": true,
+        "runner_sha256": "1113e092a1cac4368f8af0e3c6811bf1f4c8eb2571bdbb2c3519311c01eff971",
+        "squeal_binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_paths": {
+          "postgres": "/home/ducks/dev/squeal/.cache/reference/install/bin/postgres",
+          "squeal": "/home/ducks/dev/squeal/target/release/squeal",
+          "squeal_before": "/home/ducks/dev/squeal/evidence/runs/20261208-read-perf/squeal-before"
+        },
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "7fb265105000287fe81c81b1a0569a50b78b58edac86c6bd74e7de6085d6cfc2",
+          "squeal_before": "f56eb3eae45bb68b52f8bc3bf971e9c45230d1d520bdcc161ae94a7ff387a149"
+        },
+        "postgres_version": "postgres (PostgreSQL) 18.7",
+        "postgres_configure": "'--prefix=/home/ducks/dev/squeal/.cache/reference/install' '--without-icu' '--without-readline' 'CC=gcc' 'CXX=g++' 'PKG_CONFIG=pkg-config' 'PKG_CONFIG_PATH=/nix/store/cvd68krxqrwgrsigszs0al2i8dnvlwk4-libxcrypt-4.4.38/lib/pkgconfig:/nix/store/rk197nc380d5gqrimfrfd0y90b5zgqpi-curl-8.14.1-dev/lib/pkgconfig:/nix/store/mkn94yad6n3m2lnnfxg7qmqzshvs5a1i-brotli-1.1.0-dev/lib/pkgconfig:/nix/store/w3wjya17jyps63gvp7hx03rzpdmlpjzf-krb5-1.21.3-dev/lib/pkgconfig:/nix/store/ygf2xcap3153jxw0snabhr2ddrn05w5p-nghttp2-1.65.0-dev/lib/pkgconfig:/nix/store/3sfqvqy2wq1pizdsni8jq5m0x18wwniw-libidn2-2.3.8-dev/lib/pkgconfig:/nix/store/dhrylylhir0cy7a0scg1zmq0gbq3lwpm-openssl-3.4.3-dev/lib/pkgconfig:/nix/store/jjbcg9vjh6iyqjfwph7fnw8rhz4cahhp-libpsl-0.21.5-dev/lib/pkgconfig:/nix/store/rrdc9h6anysxk2jjhgvgnpj1nrzyqpcn-libssh2-1.11.1-dev/lib/pkgconfig:/nix/store/ybhi1g8z643mcg5n4pkwhsihj4klk9y0-zlib-1.3.1-dev/lib/pkgconfig:/nix/store/bbk1fr0wgiis9gbrn6p5fw9mcsn62kzh-zstd-1.5.7-dev/lib/pkgconfig:/nix/store/h56xbvy1gdxc1bp4qwbjavg7anvn46c3-bzip2-1.0.8-dev/lib/pkgconfig:/nix/store/im2kiyd7d73g171krg6jh68qyg96qwnq-readline-8.2p13-dev/lib/pkgconfig:/nix/store/hgc91dkd1iqjdic0s55j1j2rycxd20k0-ncurses-6.5-dev/lib/pkgconfig:/nix/store/70sl6zdmxwxp0hi6q0dr3dhf3h4mf8fn-icu4c-76.1-dev/lib/pkgconfig:/nix/store/jd20rkmqmkfkcvk2wl2lmzz7acq4svlr-python3-3.12.12/lib/pkgconfig'",
+        "loadavg_finish": [
+          6.86181640625,
+          3.06201171875,
+          2.076171875
+        ]
+      },
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        },
+        "squeal_before": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "reads": {
+        "point_scan": {
+          "squeal_before": {
+            "samples": 600,
+            "p50_ms": 3.116335,
+            "p95_ms": 14.934558,
+            "p99_ms": 17.413671
+          },
+          "squeal": {
+            "samples": 600,
+            "p50_ms": 0.861751,
+            "p95_ms": 3.498921,
+            "p99_ms": 4.126313
+          },
+          "postgres": {
+            "samples": 600,
+            "p50_ms": 0.389067,
+            "p95_ms": 2.560215,
+            "p99_ms": 3.378936
+          },
+          "pooled_median_speedup": 3.6162824296113376,
+          "per_round_median_speedup": [
+            4.697568724998802,
+            3.9736882720982076,
+            2.482995015148491,
+            4.670406973094245,
+            3.448385103119921,
+            3.28659011467468
+          ]
+        },
+        "filtered_order": {
+          "squeal_before": {
+            "samples": 600,
+            "p50_ms": 2.910541,
+            "p95_ms": 24.341192,
+            "p99_ms": 35.131793
+          },
+          "squeal": {
+            "samples": 600,
+            "p50_ms": 1.157234,
+            "p95_ms": 4.650463,
+            "p99_ms": 5.460096
+          },
+          "postgres": {
+            "samples": 600,
+            "p50_ms": 0.583912,
+            "p95_ms": 2.34312,
+            "p99_ms": 3.020806
+          },
+          "pooled_median_speedup": 2.5150842439817698,
+          "per_round_median_speedup": [
+            2.585741665619812,
+            4.893135703593347,
+            2.223886537171691,
+            6.309415191596168,
+            3.0620647079272607,
+            3.10239817005646
+          ]
+        },
+        "ordered_limit": {
+          "squeal_before": {
+            "samples": 600,
+            "p50_ms": 3.618504,
+            "p95_ms": 25.770824,
+            "p99_ms": 31.206976
+          },
+          "squeal": {
+            "samples": 600,
+            "p50_ms": 2.167542,
+            "p95_ms": 7.105633,
+            "p99_ms": 8.64497
+          },
+          "postgres": {
+            "samples": 600,
+            "p50_ms": 1.230451,
+            "p95_ms": 5.35506,
+            "p99_ms": 7.225637
+          },
+          "pooled_median_speedup": 1.6694043298814971,
+          "per_round_median_speedup": [
+            1.7338730951165546,
+            3.22358077397861,
+            1.4463857242902134,
+            5.662227633221682,
+            1.8029639361665246,
+            1.950710928315952
+          ]
+        }
+      },
+      "all_final_acknowledged_rows_survived_sigkill": true,
+      "final_memory": {
+        "postgres": {
+          "rss_kib_sum": 76864,
+          "pss_kib_sum": 29921,
+          "process_count": 10,
+          "missing_processes": [],
+          "complete": true
+        },
+        "squeal": {
+          "rss_kib_sum": 15992,
+          "pss_kib_sum": 13707,
+          "process_count": 1,
+          "missing_processes": [],
+          "complete": true
+        },
+        "squeal_before": {
+          "rss_kib_sum": 18132,
+          "pss_kib_sum": 15908,
+          "process_count": 1,
+          "missing_processes": [],
+          "complete": true
+        }
+      },
+      "engine_orders": [
+        [
+          "postgres",
+          "squeal",
+          "squeal_before"
+        ],
+        [
+          "squeal_before",
+          "squeal",
+          "postgres"
+        ],
+        [
+          "squeal",
+          "squeal_before",
+          "postgres"
+        ],
+        [
+          "postgres",
+          "squeal_before",
+          "squeal"
+        ],
+        [
+          "squeal_before",
+          "postgres",
+          "squeal"
+        ],
+        [
+          "squeal",
+          "postgres",
+          "squeal_before"
+        ]
+      ]
+    }
+  ],
+  "excluded_from_speedup_claims": {
+    "artifacts": [
+      "evidence/runs/20261208-read-perf/baseline-1000.json",
+      "evidence/runs/20261208-read-perf/baseline-10000.json",
+      "evidence/runs/20261208-read-perf/borrowed-1000.json",
+      "evidence/runs/20261208-read-perf/borrowed-10000.json",
+      "evidence/runs/20261208-read-perf/final-after-1000.json",
+      "evidence/runs/20261208-read-perf/final-after-10000.json",
+      "evidence/runs/20261208-read-perf/final-before-1000.json",
+      "evidence/runs/20261208-read-perf/final-before-10000.json"
+    ],
+    "reason": "Separate-run PostgreSQL controls shifted substantially at 10,000 rows. Replaced acceptance measurements with baseline/candidate/PostgreSQL in the same balanced six-round runs. Raw early artifacts retained."
+  },
+  "validation": {
+    "sql_differential_statements": 1725,
+    "rust_engine_tests": 188,
+    "rust_runner_tests": 7,
+    "new_engine_regressions": 5,
+    "python_tests": 19,
+    "storage_tests": 71,
+    "simple_wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_tests": 18,
+    "transaction_tests": 7,
+    "specs_validated": 73,
+    "activerecord_qualified": true,
+    "adapter_artifacts": "evidence/runs/1796841793979226223-4167248-activerecord",
+    "debug_binary_sha256": "c297745a28c6dfacfca280a7746ba62e2c4489bb129d17cb86309f6562a5173b",
+    "logs": {
+      "unit-lint-build.log": {
+        "path": "evidence/runs/20261208-read-perf/unit-lint-build.log",
+        "sha256": "6c83f8c7ae09b63e22ff400bc0fdd3823100d3f82bc4fd79a780725fe19c5ba0"
+      },
+      "regression.log": {
+        "path": "evidence/runs/20261208-read-perf/regression.log",
+        "sha256": "fd98566d2f16a141291af386bfda8f779ba2dfc5ffec358dcf2ad4b9b9304f4d"
+      },
+      "paired.log": {
+        "path": "evidence/runs/20261208-read-perf/paired.log",
+        "sha256": "516a388a2ddce9711e532eadb24870ac6994d30198ab8add6d1c1282bf962dfd"
+      }
+    }
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --release --bin squeal'",
+    "nix-shell --run 'make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 scripts/profile-reads.py --binary evidence/runs/20261208-read-perf/squeal-before --perf /nix/store/z34pb6z831l1jnwgwj5ifccv5wq86x3j-perf-linux-6.12.63/bin/perf --output-dir evidence/runs/20261208-read-perf/before-qualified'",
+    "nix-shell --run 'python3 scripts/profile-reads.py --perf /nix/store/z34pb6z831l1jnwgwj5ifccv5wq86x3j-perf-linux-6.12.63/bin/perf --output-dir evidence/runs/20261208-read-perf/after-qualified'",
+    "nix-shell --run 'python3 scripts/bench-compare.py --rows 10000 --rounds 6 --baseline-binary evidence/runs/20261208-read-perf/squeal-before --output evidence/runs/20261208-read-perf/paired-10000.json'",
+    "nix-shell --run 'python3 scripts/bench-compare.py --rows 1000 --rounds 6 --baseline-binary evidence/runs/20261208-read-perf/squeal-before --output evidence/runs/20261208-read-perf/paired-1000.json'"
+  ],
+  "limitations": [
+    "Shared unpinned host; exact latency is not a production or concurrency claim.",
+    "Only single-table scans borrow rows; joins/table functions keep existing materialization.",
+    "Candidate budgets, sorting, DISTINCT, late expression errors and prepared snapshots are preserved.",
+    "WAL and whole-catalog writes are unchanged; write measurements are noisy and no write-speed improvement is claimed.",
+    "Memory observations are sampled process-tree PSS, not peaks or allocation totals.",
+    "Discourse import/boot remains unqualified. CURRENT_TIMESTAMP defaults remain the next functional gate."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

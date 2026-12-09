@@ -32,6 +32,10 @@ implement yet; a faster result in this subset is not broad database parity.
 
 ## Initial measured results
 
+These are the original baseline measurements. The subsequent
+[read performance pass](READ-PERFORMANCE.md) records a balanced before/after
+comparison with materially faster single-table scans.
+
 AMD Ryzen 9 7940HS, local Linux filesystem reported as `ext2/ext3`, optimized
 Squeal and PostgreSQL 18.7 builds. Three alternating-order rounds, 100 measured
 queries per read workload per round after ten warmups, and twenty transactions
