@@ -10,6 +10,18 @@ spec.loader.exec_module(bench)
 
 
 class BenchmarkHelpersTest(unittest.TestCase):
+    def test_three_engine_orders_balance_every_position(self):
+        engines = ['postgres', 'squeal', 'squeal_before']
+        orders = [bench.engine_order(engines, number) for number in range(6)]
+        self.assertEqual(len({tuple(order) for order in orders}), 6)
+        for engine in engines:
+            for position in range(3):
+                self.assertEqual(sum(order[position] == engine for order in orders), 2)
+        self.assertEqual(bench.engine_order(engines, 6), orders[0])
+        self.assertEqual(engines, ['postgres', 'squeal', 'squeal_before'])
+        self.assertEqual(bench.engine_order(engines[:2], 0), engines[:2])
+        self.assertEqual(bench.engine_order(engines[:2], 1), list(reversed(engines[:2])))
+
     def test_percentiles_and_latency_throughput_are_explicit(self):
         result = bench.summary([4.0, 1.0, 3.0, 2.0])
         self.assertEqual((result['p50_ms'], result['p95_ms'], result['p99_ms']), (2.0, 4.0, 4.0))

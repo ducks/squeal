@@ -5,6 +5,8 @@ mod defaults;
 #[cfg(test)]
 mod join_tests;
 mod not_null;
+#[cfg(test)]
+mod read_perf_tests;
 mod relation_identity;
 mod sequence_catalog;
 mod sequence_ownership;
@@ -16,6 +18,7 @@ use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
 use super::relation::RelationName;
 use super::types::*;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use write::PreparedInsert;
 pub(super) use write::prepare_utility;
@@ -1017,6 +1020,46 @@ fn source_rows(
     }
 }
 
+fn scan_rows<'a>(
+    plans: &[SourcePlan<'a>],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Cow<'a, [Vec<Value>]>> {
+    if let [
+        SourcePlan {
+            kind: SourceKind::Table(rows),
+            ..
+        },
+    ] = plans
+    {
+        // Keep the candidate budget charged before filters or early LIMIT exits,
+        // just as the generic join path does, without copying stored values.
+        if rows.len() > MAX_ROWS {
+            return Err(limit("cross join row limit exceeded"));
+        }
+        let mut bytes = 0usize;
+        for value in rows.iter().flatten() {
+            bytes = bytes
+                .checked_add(value.bytes())
+                .filter(|bytes| *bytes <= MAX_BYTES)
+                .ok_or_else(|| limit("cross join memory limit exceeded"))?;
+        }
+        return Ok(Cow::Borrowed(rows));
+    }
+    let mut rows = vec![vec![]];
+    for plan in plans {
+        rows = join_rows(
+            rows,
+            &source_rows(plan, 0, parameters, context)?,
+            None,
+            parameters,
+            None,
+            context,
+        )?;
+    }
+    Ok(Cow::Owned(rows))
+}
+
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
@@ -1335,31 +1378,19 @@ impl PreparedSelect<'_> {
         let mut results = Vec::new();
         let offset = page_count(offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
         let count = page_count(count.as_ref(), "LIMIT", parameters, context)?;
-        let mut rows = Vec::new();
-        if count != Some(0) {
-            rows.push(vec![]);
-            for plan in &plans {
-                rows = join_rows(
-                    rows,
-                    &source_rows(plan, 0, parameters, context)?,
-                    None,
-                    parameters,
-                    None,
-                    context,
-                )?;
-            }
-        }
+        let rows = if count == Some(0) {
+            Cow::Borrowed(&[][..])
+        } else {
+            scan_rows(&plans, parameters, context)?
+        };
         let mut bytes = relations.bytes();
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        for row in rows {
-            if count == Some(0) {
-                break;
-            }
+        let mut visit = |row: &[Value]| -> Result<bool> {
             if let Some(filter) = &filter {
-                if bind::evaluate(filter, &row, parameters, context)? != Value::Bool(true) {
-                    continue;
+                if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
+                    return Ok(true);
                 }
             }
             let mut retain = |values: &mut Vec<Value>, value: Value| -> Result<()> {
@@ -1374,14 +1405,14 @@ impl PreparedSelect<'_> {
             for expression in &projections {
                 retain(
                     &mut projected,
-                    bind::evaluate(expression, &row, parameters, context)?,
+                    bind::evaluate(expression, row, parameters, context)?,
                 )?;
             }
             let mut keys = Vec::with_capacity(order.len());
             for (key, _) in &order {
                 retain(
                     &mut keys,
-                    key.evaluate(&row, &projected, parameters, context)?,
+                    key.evaluate(row, &projected, parameters, context)?,
                 )?;
             }
             results.push((projected, keys));
@@ -1389,7 +1420,25 @@ impl PreparedSelect<'_> {
                 && order.is_empty()
                 && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
             {
-                break;
+                return Ok(false);
+            }
+            Ok(true)
+        };
+        match rows {
+            Cow::Borrowed(rows) => {
+                for row in rows {
+                    if !visit(row)? {
+                        break;
+                    }
+                }
+            }
+            Cow::Owned(rows) => {
+                // Joined rows still release each consumed candidate promptly.
+                for row in rows {
+                    if !visit(&row)? {
+                        break;
+                    }
+                }
             }
         }
         if distinct {
