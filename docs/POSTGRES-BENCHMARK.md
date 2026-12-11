@@ -38,6 +38,8 @@ These are the original baseline measurements. The subsequent
 comparison with materially faster single-table scans.
 The [incremental WAL pass](INCREMENTAL-WAL.md) records subsequent durable-write
 improvements with full checkpoints still enabled and six balanced rounds.
+The [commit performance pass](COMMIT-VALIDATION-PERFORMANCE.md) records later
+validation/encoded-size reuse and the remaining PostgreSQL gap.
 
 AMD Ryzen 9 7940HS, local Linux filesystem reported as `ext2/ext3`, optimized
 Squeal and PostgreSQL 18.7 builds. Three alternating-order rounds, 100 measured

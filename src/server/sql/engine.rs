@@ -16,6 +16,8 @@ mod sequence_ownership;
 mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
+#[cfg(test)]
+mod validation_perf_tests;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
@@ -418,6 +420,16 @@ impl Catalog {
                     return Err(limit("stored column default references missing sequence"));
                 }
             }
+            if table
+                .rows
+                .validation_matches(&table.columns, &table.not_null)
+            {
+                bytes = bytes
+                    .checked_add(table.rows.bytes())
+                    .filter(|bytes| *bytes <= MAX_BYTES)
+                    .ok_or_else(|| limit("stored catalog exceeds memory budget"))?;
+                continue;
+            }
             for row in &table.rows {
                 if row.len() != table.columns.len() {
                     return Err(limit("invalid stored row width"));
@@ -440,6 +452,9 @@ impl Catalog {
                     }
                 }
             }
+            table
+                .rows
+                .record_validation(&table.columns, &table.not_null);
         }
         self.validate_relation_state()?;
         if bytes > MAX_BYTES {

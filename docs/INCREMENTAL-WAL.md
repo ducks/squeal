@@ -47,6 +47,10 @@ prefix comparison and encoded-length calculation are linear, metadata is still
 logged each commit, and no new concurrency, power-loss or production-readiness
 guarantee is implied.
 
+The subsequent [commit performance pass](COMMIT-VALIDATION-PERFORMANCE.md) reuses
+validation of unchanged rows and exact encoded prefix sizes, preserving the
+invariants above while reducing repeated scans.
+
 ## Qualification and measurements
 
 Passed 1,725 SQL differential statements, 202 Rust tests, 19 Python tests,

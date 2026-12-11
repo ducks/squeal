@@ -58,14 +58,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 1,725 statements matched PostgreSQL |
-| Rust / Python unit tests | 202 / 19 passed |
+| Rust / Python unit tests | 207 / 19 passed |
 | Storage and crash-recovery tests | 78 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine milestone evidence](evidence/milestones/015-incremental-wal.json),
+[latest engine milestone evidence](evidence/milestones/016-commit-validation-perf.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
@@ -81,6 +81,10 @@ and removes repeated INSERT budget scans. Time outside COMMIT improved by
 log records with row deltas while retaining full checkpoints and validation.
 It cuts WAL bytes by 99.85% in the recorded WAL-only workload and improves
 complete durable batch latency by 1.3x to 3.0x in balanced local comparisons.
+The subsequent [commit performance pass](docs/COMMIT-VALIDATION-PERFORMANCE.md)
+reuses exact-schema row validation and encoded prefix sizes. At 10,000 background
+rows, complete batch latency fell another 38% in a fresh paired run, to 1.55x
+PostgreSQL's measured latency. Correctness and durability settings are unchanged.
 
 ## Try it locally
 
