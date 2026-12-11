@@ -1,9 +1,17 @@
 # Implementation status
 
-Updated 2026-12-10. Read-only Discourse is the next application milestone.
+Updated 2026-12-11. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [014 write execution performance](WRITE-PERFORMANCE.md) shares
+Latest slice: [015 incremental WAL](INCREMENTAL-WAL.md) writes metadata and
+keep/append/replace row operations, retaining full checkpoints, validation and
+durability ordering. Legacy snapshot records remain readable. WAL-only bytes fell
+99.85% in the recorded workload; balanced checkpoint-enabled batches improved
+1.32x and 3.02x at the two measured sizes. Host noise remains significant.
+Qualification: 1,725 SQL comparisons, 202 Rust/19 Python tests, 78 storage tests
+and all client suites. Clock defaults remain the next functional gate.
+
+Previous slice: [014 write execution performance](WRITE-PERFORMANCE.md) shares
 immutable rows and caches exact logical payload budgets. Time outside COMMIT
 improved by 1.3x to 2.1x; complete 1,000-row-catalog batches improved 1.11x.
 10,000-row COMMIT timings were too noisy to claim an overall speedup. Full-catalog
@@ -121,7 +129,7 @@ The verified whole-test score remains 2/235.
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
   under a database-wide serialization lock. Unnamed extended cycles preserve these semantics.
-- Optional --data-dir storage uses synced snapshot WAL and checkpoints, with
+- Optional --data-dir storage uses synced delta WAL and full checkpoints, with
   process-crash recovery tests. Without --data-dir, operation remains volatile.
 - SELECT LIMIT/OFFSET supports sorted/filtered pages, NULL/ALL and int8 count
   boundaries. The broader SQL/catalog epic remains in progress.

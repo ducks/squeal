@@ -14,7 +14,8 @@ scan, not an indexed lookup benchmark.
 Writes are measured separately as explicit transaction batches with durable
 storage enabled on both engines. Whole-batch and COMMIT latency are distinct.
 The seeded read table remains in the database during writes, including in
-Squeal's catalog snapshots. Acknowledged rows are verified after killing and
+Squeal's full checkpoints. WAL encoding depends on the recorded binary version;
+current Squeal uses row deltas. Acknowledged rows are verified after killing and
 restarting each engine. This checks process-crash recovery, not power-loss
 durability or device cache behavior.
 
@@ -35,6 +36,8 @@ implement yet; a faster result in this subset is not broad database parity.
 These are the original baseline measurements. The subsequent
 [read performance pass](READ-PERFORMANCE.md) records a balanced before/after
 comparison with materially faster single-table scans.
+The [incremental WAL pass](INCREMENTAL-WAL.md) records subsequent durable-write
+improvements with full checkpoints still enabled and six balanced rounds.
 
 AMD Ryzen 9 7940HS, local Linux filesystem reported as `ext2/ext3`, optimized
 Squeal and PostgreSQL 18.7 builds. Three alternating-order rounds, 100 measured

@@ -27,16 +27,17 @@ impl Database {
         }
     }
     pub fn durable(mut catalog: Catalog, store: crate::storage::Store) -> Result<Self, SqlError> {
+        let recovered = catalog.clone();
         let sequences_migrated = catalog.migrate_sequences()?;
         let relations_migrated = catalog.migrate_relations()?;
         let not_null_migrated = catalog.migrate_not_null_names()?;
         let mut database = Self {
-            catalog,
+            catalog: recovered,
             store: Some(store),
             failed: None,
         };
         if sequences_migrated || relations_migrated || not_null_migrated {
-            database.publish(database.catalog.clone())?;
+            database.publish(catalog)?;
         }
         Ok(database)
     }
@@ -58,7 +59,7 @@ impl Database {
     fn publish(&mut self, working: Catalog) -> Result<(), SqlError> {
         self.available()?;
         if let Some(store) = &mut self.store {
-            if let Err(error) = store.commit(&working) {
+            if let Err(error) = store.commit(&self.catalog, &working) {
                 let reason = format!("{error:#}");
                 self.failed = Some(reason.clone());
                 return Err(SqlError::new(

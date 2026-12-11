@@ -177,3 +177,11 @@ per-table payload counts. Time outside COMMIT improved 1.3x to 2.1x, with a
 1.11x full-batch improvement at the smaller size. Large-catalog overall timings
 were too variable to claim a speedup. Existing full-catalog WAL and recovery
 contracts remain unchanged. Incremental WAL is still a separate design task.
+
+015 completes [incremental WAL](../docs/INCREMENTAL-WAL.md): versioned delta
+records log metadata and row changes with exact predecessor checks. Full
+checkpoints, validation and sync-before-acknowledgement remain intact. Legacy
+snapshots are still readable. The measured WAL-only workload writes 99.85% fewer
+bytes; checkpoint-enabled batch medians improve 1.32x and 3.02x. Full validation,
+changed-table scans and full checkpoints remain costs. This adds no SQL coverage;
+clock defaults are still the next Discourse import/replay gate.

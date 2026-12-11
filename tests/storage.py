@@ -1,4 +1,5 @@
 """Real-process storage recovery and fault tests. No production paths are used."""
+import copy
 import hashlib
 import json
 import os
@@ -117,35 +118,222 @@ class StorageTest(unittest.TestCase):
         path = self.file(root, filename)
         data = path.read_bytes()
         rewritten = bytearray(data[:40])
-        offset = 40
-        while offset < len(data):
-            self.assertEqual(data[offset:offset + 8], b'SQREC001')
-            length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
-            end = offset + 56 + length
-            catalog = json.loads(data[offset + 56:end])
+        # Preserve legacy catalog/migration coverage by emitting snapshots after
+        # independently reconstructing the new delta stream. Delta corruption
+        # itself is exercised separately, without converting its records.
+        for _, _, sequence, catalog in self.catalog_records(root, filename):
             mutate(catalog)
-            payload = json.dumps(catalog).encode()
-            fields = data[offset + 8:offset + 16] + struct.pack('!Q', len(payload))
-            rewritten.extend(b'SQREC001' + fields + hashlib.sha256(fields + payload).digest() + payload)
-            offset = end
-        self.assertEqual(offset, len(data))
+            rewritten.extend(self.record(b'SQREC001', sequence, catalog))
         path.write_bytes(rewritten)
 
-    def latest_catalog(self, root, filename):
+    def record(self, magic, sequence, value):
+        payload = json.dumps(value).encode()
+        fields = struct.pack('!QQ', sequence, len(payload))
+        return magic + fields + hashlib.sha256(fields + payload).digest() + payload
+
+    def catalog_records(self, root, filename):
         data = self.file(root, filename).read_bytes()
+        catalog = {'tables': {}}
+        previous = 0
+        if filename == 'wal' and list(root.glob('db-*/checkpoint')):
+            checkpoint = self.catalog_records(root, 'checkpoint')[-1]
+            previous, catalog = checkpoint[2], checkpoint[3]
+        records = []
         offset = 40
-        catalog = None
         while offset < len(data):
-            self.assertEqual(data[offset:offset + 8], b'SQREC001')
+            magic = data[offset:offset + 8]
+            self.assertIn(magic, [b'SQREC001', b'SQDEL001'])
+            sequence = struct.unpack('!Q', data[offset + 8:offset + 16])[0]
             length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
             end = offset + 56 + length
             payload = data[offset + 56:end]
             self.assertEqual(hashlib.sha256(data[offset + 8:offset + 24] + payload).digest(), data[offset + 24:offset + 56])
-            catalog = json.loads(payload)
+            decoded = json.loads(payload)
+            if sequence > previous:
+                if magic == b'SQREC001':
+                    catalog = decoded
+                else:
+                    self.assertEqual(decoded['base_sequence'], previous)
+                    next_catalog = decoded['catalog']
+                    self.assertEqual(set(next_catalog['tables']), set(decoded['rows']))
+                    for name, change in decoded['rows'].items():
+                        self.assertEqual(next_catalog['tables'][name]['rows'], [])
+                        if 'Replace' in change:
+                            values = change['Replace']['values']
+                        else:
+                            kind = 'Keep' if 'Keep' in change else 'Append'
+                            old = catalog['tables'][name]['rows']
+                            self.assertEqual(len(old), change[kind]['expected_rows'])
+                            values = old + change[kind].get('values', [])
+                        next_catalog['tables'][name]['rows'] = values
+                    catalog = next_catalog
+                previous = sequence
+                records.append((offset, end, sequence, copy.deepcopy(catalog)))
             offset = end
         self.assertEqual(offset, len(data))
-        self.assertIsNotNone(catalog)
-        return catalog
+        return records
+
+    def latest_catalog(self, root, filename):
+        records = self.catalog_records(root, filename)
+        self.assertTrue(records)
+        return records[-1][3]
+
+    def last_delta(self, root):
+        data = self.file(root, 'wal').read_bytes()
+        offset = 40
+        while offset < len(data):
+            last = offset
+            length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
+            offset += 56 + length
+        self.assertEqual(offset, len(data))
+        self.assertEqual(data[last:last + 8], b'SQDEL001')
+        sequence = struct.unpack('!Q', data[last + 8:last + 16])[0]
+        return data, last, sequence, json.loads(data[last + 56:])
+
+    def test_delta_append_omits_unchanged_rows_and_survives_restart(self):
+        root = self.copy('delta-small-append')
+        server = self.start(root, checkpoint=1000)
+        self.ok(server, 'CREATE TABLE unchanged (n int, label text)')
+        label = 'unchanged-payload-' + 'x' * 500
+        with server.client() as sock:
+            sock.sendall(packet(b'Q', b'COPY unchanged FROM STDIN\0'))
+            self.assertEqual(message(sock)[0], b'G')
+            data = ''.join(f'{i}\t{label}\n' for i in range(1000)).encode()
+            for offset in range(0, len(data), 65536):
+                sock.sendall(packet(b'd', data[offset:offset + 65536]))
+            sock.sendall(packet(b'c'))
+            result = until_ready(sock)
+            self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+        before = self.file(root, 'wal').stat().st_size
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'delta')")
+        server.kill()
+        data, last, _, delta = self.last_delta(root)
+        self.assertEqual(last, before)
+        self.assertLess(len(data) - last, 8192)
+        self.assertNotIn(label.encode(), data[last:])
+        self.assertEqual(delta['rows']['unchanged'], {'Keep': {'expected_rows': 1000}})
+        self.assertEqual(delta['rows']['ledger'], {'Append': {
+            'expected_rows': 1, 'values': [[{'Integer': 2}, {'Text': 'delta'}]]}})
+        self.assertTrue(all(table['rows'] == [] for table in delta['catalog']['tables'].values()))
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|delta\n')
+        self.assertEqual(self.ok(restored, 'SELECT n FROM unchanged ORDER BY n'),
+                         ''.join(f'{i}\n' for i in range(1000)))
+
+    def test_delta_catalog_replacement_and_sequence_metadata_replay(self):
+        root = self.copy('delta-replacement')
+        server = self.start(root, checkpoint=1000)
+        with server.client() as sock:
+            for sql in ['BEGIN', 'DROP TABLE ledger', 'CREATE TABLE ledger (n int, label text)',
+                        "INSERT INTO ledger VALUES (9, 'replacement')", 'COMMIT']:
+                sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                result = until_ready(sock)
+                self.assertFalse(any(tag == b'E' for tag, _ in result), result)
+        _, _, _, delta = self.last_delta(root)
+        self.assertEqual(delta['rows']['ledger'], {'Replace': {
+            'values': [[{'Integer': 9}, {'Text': 'replacement'}]]}})
+        self.ok(server, 'CREATE SEQUENCE ids START 17')
+        self.assertEqual(self.ok(server, "SELECT nextval('ids')"), '17\n')
+        _, _, _, delta = self.last_delta(root)
+        self.assertEqual(delta['rows']['ledger'], {'Keep': {'expected_rows': 1}})
+        server.kill()
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger'), '9|replacement\n')
+        self.assertEqual(self.ok(restored, "SELECT nextval('ids')"), '18\n')
+
+    def test_delta_invalid_payloads_fail_with_valid_checksums(self):
+        base = self.copy('delta-invalid-base')
+        server = self.start(base, checkpoint=1000)
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'candidate')")
+        server.kill()
+        mutations = [
+            ('base-sequence', lambda d: d.update(base_sequence=d['base_sequence'] - 1)),
+            ('missing-row-operation', lambda d: d['rows'].pop('ledger')),
+            ('extra-row-operation', lambda d: d['rows'].update(ghost={'Replace': {'values': []}})),
+            ('nonempty-schema-rows', lambda d: d['catalog']['tables']['ledger'].update(rows=[[{'Integer': 9}, {'Text': 'hidden'}]])),
+            ('wrong-append-length', lambda d: d['rows']['ledger']['Append'].update(expected_rows=0)),
+            ('wrong-row-value', lambda d: d['rows']['ledger']['Append'].update(values=[[{'Text': 'wrong'}, {'Text': 'type'}]])),
+            ('row-width', lambda d: d['rows']['ledger']['Append'].update(values=[[{'Integer': 2}]])),
+            ('unknown-field', lambda d: d.update(ignored=True)),
+            ('unknown-operation-field', lambda d: d['rows']['ledger']['Append'].update(ignored=True)),
+            ('unknown-operation', lambda d: d['rows'].update(ledger={'Ignore': {}})),
+            ('changed-relation-identity', lambda d: d['catalog']['relation_oids'].update(ledger=d['catalog']['relation_oids']['ledger'] + 1)),
+            ('wrong-keep-length', lambda d: d['rows'].update(ledger={'Keep': {'expected_rows': 0}})),
+        ]
+        for label, mutate in mutations:
+            with self.subTest(case=label):
+                root = self.path / label
+                shutil.copytree(base, root)
+                data, last, sequence, delta = self.last_delta(root)
+                mutate(delta)
+                self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                self.fails_startup(root, '')
+
+    def test_delta_cannot_replace_a_checkpoint_snapshot(self):
+        root = self.copy('delta-checkpoint')
+        data, last, sequence, delta = self.last_delta(root)
+        checkpoint = self.file(root, 'wal').with_name('checkpoint')
+        checkpoint.write_bytes(b'SQCHK001' + data[8:40] + self.record(b'SQDEL001', sequence, delta))
+        checkpoint.chmod(0o600)
+        self.fails_startup(root, '')
+
+    def test_legacy_snapshot_wal_can_be_followed_by_delta_records(self):
+        root = self.copy('legacy-then-delta')
+        self.rewrite_catalog_records(root, 'wal', lambda catalog: None)
+        legacy_size = self.file(root, 'wal').stat().st_size
+        server = self.start(root, checkpoint=1000)
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'new-format')")
+        server.kill()
+        _, last, _, delta = self.last_delta(root)
+        self.assertEqual(last, legacy_size)
+        self.assertEqual(delta['rows']['ledger']['Append']['expected_rows'], 1)
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|new-format\n')
+
+    def test_checkpoint_seeds_delta_replay_and_stale_delta_is_validated(self):
+        root = self.copy('checkpoint-followed-by-delta')
+        server = self.start(root, checkpoint=1)
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'checkpointed')")
+        server.kill()
+        server = self.start(root, checkpoint=1000)
+        self.ok(server, "INSERT INTO ledger VALUES (3, 'after-checkpoint')")
+        server.kill()
+        catalog = self.latest_catalog(root, 'wal')
+        self.assertEqual(len(catalog['tables']['ledger']['rows']), 3)
+        data, last, sequence, delta = self.last_delta(root)
+        # Model a durable checkpoint installed before WAL truncation: its
+        # complete delta remains, but must not append a second time on restart.
+        checkpoint = self.file(root, 'checkpoint')
+        checkpoint.write_bytes(checkpoint.read_bytes()[:40] + self.record(b'SQREC001', sequence, catalog))
+        restored = self.start(root)
+        self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'),
+                         '1|seed\n2|checkpointed\n3|after-checkpoint\n')
+        restored.kill()
+        # Being covered by that checkpoint does not permit an unknown payload
+        # to bypass decoding/validation, even with a recomputed checksum.
+        delta['ignored'] = True
+        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+        self.fails_startup(root, '')
+
+    def test_delta_missing_duplicated_and_reordered_predecessors_fail(self):
+        base = self.copy('delta-chain-base')
+        server = self.start(base, checkpoint=1000)
+        self.ok(server, "INSERT INTO ledger VALUES (2, 'second')")
+        self.ok(server, "INSERT INTO ledger VALUES (3, 'third')")
+        server.kill()
+        data = self.file(base, 'wal').read_bytes()
+        records = self.catalog_records(base, 'wal')
+        penultimate, final = records[-2:]
+        prefix = data[:penultimate[0]]
+        first = data[penultimate[0]:penultimate[1]]
+        second = data[final[0]:final[1]]
+        for label, suffix in [('missing', second), ('duplicate', first + first + second),
+                              ('reordered', second + first)]:
+            with self.subTest(case=label):
+                root = self.path / f'delta-chain-{label}'
+                shutil.copytree(base, root)
+                self.file(root, 'wal').write_bytes(prefix + suffix)
+                self.fails_startup(root, '')
 
     def test_sequence_definitions_and_namespace_survive_recovery(self):
         from sequence_cases import DEFINITIONS, identifier
@@ -1449,7 +1637,7 @@ class StorageTest(unittest.TestCase):
                     last = offset
                     length = struct.unpack("!Q", data[offset + 16:offset + 24])[0]
                     offset += 56 + length
-                catalog = json.loads(data[last + 56:])
+                catalog = self.latest_catalog(root, "wal")
                 catalog["tables"]["addresses"]["rows"] = [[{"Inet": {"family": family, "bits": bits, "address": address}}]]
                 payload = json.dumps(catalog).encode()
                 fields = data[last + 8:last + 16] + struct.pack("!Q", len(payload))
@@ -1548,7 +1736,7 @@ class StorageTest(unittest.TestCase):
                     last = offset
                     length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
                     offset += 56 + length
-                catalog = json.loads(data[last + 56:])
+                catalog = self.latest_catalog(root, "wal")
                 catalog['tables']['jsonb_values']['rows'] = [[{'Jsonb': value}]]
                 payload = json.dumps(catalog).encode()
                 fields = data[last + 8:last + 16] + struct.pack('!Q', len(payload))
@@ -1606,7 +1794,7 @@ class StorageTest(unittest.TestCase):
                     last = offset
                     length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
                     offset += 56 + length
-                catalog = json.loads(data[last + 56:])
+                catalog = self.latest_catalog(root, "wal")
                 catalog['tables']['array_values']['rows'] = [[{'Array': {
                     'element': element, 'dimensions': dimensions, 'values': values}}]]
                 payload = json.dumps(catalog).encode()
@@ -1636,7 +1824,7 @@ class StorageTest(unittest.TestCase):
                     last = offset
                     length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
                     offset += 56 + length
-                catalog = json.loads(data[last + 56:])
+                catalog = self.latest_catalog(root, "wal")
                 table = catalog['tables']['instants']
                 table['columns'][0]['ty'] = {'Timestamp': precision}
                 table['rows'] = [] if value is None else [[{'Timestamp': value}]]
@@ -1848,7 +2036,7 @@ class StorageTest(unittest.TestCase):
             last = offset
             length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
             offset += 56 + length
-        catalog = json.loads(data[last + 56:])
+        catalog = self.latest_catalog(root, "wal")
         catalog['tables']['ledger']['rows'][0][0] = {'Text': 'wrong type'}
         payload = json.dumps(catalog).encode()
         fields = data[last + 8:last + 16] + struct.pack('!Q', len(payload))
