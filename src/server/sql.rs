@@ -54,6 +54,7 @@ mod varchar;
 mod write_prepare_tests;
 
 pub use bind::Column;
+pub(crate) use engine::CatalogDelta;
 pub use engine::{Catalog, Output, SelectSnapshot};
 pub use prepared::PreparedStatement;
 pub use settings::Settings;

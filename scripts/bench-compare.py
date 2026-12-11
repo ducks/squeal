@@ -299,7 +299,7 @@ def main():
                               'All engines durable; PostgreSQL fsync/synchronous_commit/full_page_writes enabled. SIGKILL recovery is not power-loss testing.',
                               'Simple Query text protocol, one persistent TCP connection per engine, sequential requests, no indexes.',
                               'Point queries are sequential scans. Latency includes client framing/network response collection; validation follows each timed read.',
-                              'Squeal writes snapshot the catalog including the seeded read table; PostgreSQL uses its normal WAL machinery.',
+                              'Squeal checkpoints contain full catalogs; WAL encoding depends on the recorded binary revision (snapshot or delta). PostgreSQL uses its normal WAL machinery.',
                               'Memory samples are outside timed sections, not peaks. Summed RSS double-counts shared pages; PSS is also reported.',
                               'PostgreSQL process tree includes background workers and client backend; Squeal is one process. Autovacuum remains enabled.']}
     servers = []

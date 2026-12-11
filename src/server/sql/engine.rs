@@ -2,6 +2,8 @@ mod alter_default;
 #[cfg(test)]
 mod catalog_tests;
 mod defaults;
+mod delta;
+pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
 mod not_null;

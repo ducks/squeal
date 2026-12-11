@@ -1,4 +1,7 @@
-use crate::{fault, sql::Catalog};
+use crate::{
+    fault,
+    sql::{Catalog, CatalogDelta},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,6 +19,7 @@ const MAX_RECORD: u64 = 128 * 1024 * 1024;
 const WAL_MAGIC: &[u8; 8] = b"SQWAL001";
 const CHECKPOINT_MAGIC: &[u8; 8] = b"SQCHK001";
 const RECORD_MAGIC: &[u8; 8] = b"SQREC001";
+const DELTA_MAGIC: &[u8; 8] = b"SQDEL001";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -279,6 +283,10 @@ fn encode(sequence: u64, catalog: &Catalog) -> Result<Vec<u8>> {
         .validate()
         .map_err(|e| anyhow::anyhow!("invalid catalog: {}", e.message))?;
     let payload = serde_json::to_vec(catalog)?;
+    encode_payload(sequence, RECORD_MAGIC, &payload)
+}
+
+fn encode_payload(sequence: u64, magic: &[u8; 8], payload: &[u8]) -> Result<Vec<u8>> {
     ensure!(
         payload.len() as u64 <= MAX_RECORD,
         "catalog exceeds storage record limit"
@@ -288,20 +296,24 @@ fn encode(sequence: u64, catalog: &Catalog) -> Result<Vec<u8>> {
     let mut hash = Sha256::new();
     hash.update(seq);
     hash.update(length);
-    hash.update(&payload);
+    hash.update(payload);
     let mut record = Vec::with_capacity(RECORD_HEADER + payload.len());
-    record.extend_from_slice(RECORD_MAGIC);
+    record.extend_from_slice(magic);
     record.extend_from_slice(&seq);
     record.extend_from_slice(&length);
     record.extend_from_slice(&hash.finalize());
-    record.extend_from_slice(&payload);
+    record.extend_from_slice(payload);
     Ok(record)
 }
 
 enum Frame {
     End,
     Torn,
-    Complete(u64, Catalog),
+    Complete(u64, Record),
+}
+enum Record {
+    Snapshot(Catalog),
+    Delta(CatalogDelta),
 }
 fn read_frame(file: &mut File) -> Result<Frame> {
     let remaining = file
@@ -317,7 +329,10 @@ fn read_frame(file: &mut File) -> Result<Frame> {
     }
     let mut header = [0; RECORD_HEADER];
     file.read_exact(&mut header)?;
-    ensure!(&header[..8] == RECORD_MAGIC, "invalid record magic");
+    ensure!(
+        &header[..8] == RECORD_MAGIC || &header[..8] == DELTA_MAGIC,
+        "invalid record magic"
+    );
     let sequence = u64::from_be_bytes(header[8..16].try_into()?);
     let length = u64::from_be_bytes(header[16..24].try_into()?);
     ensure!(
@@ -336,11 +351,24 @@ fn read_frame(file: &mut File) -> Result<Frame> {
         hash.finalize().as_slice() == &header[24..56],
         "record checksum mismatch"
     );
-    let catalog: Catalog = serde_json::from_slice(&payload).context("invalid catalog encoding")?;
-    catalog
-        .validate()
-        .map_err(|e| anyhow::anyhow!("invalid stored catalog: {}", e.message))?;
-    Ok(Frame::Complete(sequence, catalog))
+    let record = if &header[..8] == RECORD_MAGIC {
+        let catalog: Catalog =
+            serde_json::from_slice(&payload).context("invalid catalog encoding")?;
+        catalog
+            .validate()
+            .map_err(|e| anyhow::anyhow!("invalid stored catalog: {}", e.message))?;
+        Record::Snapshot(catalog)
+    } else {
+        let delta: CatalogDelta =
+            serde_json::from_slice(&payload).context("invalid delta encoding")?;
+        ensure!(
+            delta.base_sequence.checked_add(1) == Some(sequence),
+            "invalid delta predecessor sequence"
+        );
+        delta.validate_shape()?;
+        Record::Delta(delta)
+    };
+    Ok(Frame::Complete(sequence, record))
 }
 
 impl Store {
@@ -351,10 +379,11 @@ impl Store {
             let mut file = open_existing(&checkpoint)?;
             check_header(&mut file, CHECKPOINT_MAGIC, &self.identity)?;
             match read_frame(&mut file)? {
-                Frame::Complete(sequence, restored) => {
+                Frame::Complete(sequence, Record::Snapshot(restored)) => {
                     self.sequence = sequence;
                     catalog = restored;
                 }
+                Frame::Complete(_, Record::Delta(_)) => bail!("checkpoint cannot contain a delta"),
                 _ => bail!("checkpoint is empty or truncated"),
             }
             ensure!(
@@ -390,7 +419,14 @@ impl Store {
                             "WAL is missing a committed-state predecessor"
                         );
                         self.sequence = sequence;
-                        catalog = restored;
+                        catalog = match restored {
+                            Record::Snapshot(restored) => restored,
+                            Record::Delta(delta) => delta.apply(&catalog)?,
+                        };
+                        ensure!(
+                            catalog.snapshot_size()? as u64 <= MAX_RECORD,
+                            "replayed catalog exceeds storage record limit"
+                        );
                         self.since_checkpoint += 1;
                     }
                     previous = Some(sequence);
@@ -401,14 +437,14 @@ impl Store {
         Ok(catalog)
     }
 
-    pub fn commit(&mut self, catalog: &Catalog) -> Result<()> {
+    pub fn commit(&mut self, before: &Catalog, catalog: &Catalog) -> Result<()> {
         // Serialize disk commits across the directory; a failed sync forbids later checkpoints.
         let health = self.failed.clone();
         let mut failed = health
             .lock()
             .map_err(|_| anyhow::anyhow!("storage lock poisoned"))?;
         ensure!(!*failed, "data directory unavailable after storage failure");
-        let result = self.append_commit(catalog);
+        let result = self.append_commit(before, catalog);
         if result.is_err() {
             *failed = true;
         }
@@ -419,12 +455,21 @@ impl Store {
         self.failed.lock().is_ok_and(|failed| !*failed)
     }
 
-    fn append_commit(&mut self, catalog: &Catalog) -> Result<()> {
+    fn append_commit(&mut self, before: &Catalog, catalog: &Catalog) -> Result<()> {
         let next = self
             .sequence
             .checked_add(1)
             .context("WAL sequence exhausted")?;
-        let record = encode(next, catalog)?;
+        catalog
+            .validate()
+            .map_err(|e| anyhow::anyhow!("invalid catalog: {}", e.message))?;
+        let delta = catalog.delta_from(before, self.sequence);
+        ensure!(
+            delta.snapshot_size(catalog)? as u64 <= MAX_RECORD,
+            "catalog exceeds storage record limit"
+        );
+        let payload = serde_json::to_vec(&delta)?;
+        let record = encode_payload(next, DELTA_MAGIC, &payload)?;
         fault::point("before_wal_write");
         self.wal.seek(SeekFrom::End(0))?;
         if fault::selected("short_write") || fault::selected("disk_full") {
@@ -451,7 +496,7 @@ impl Store {
         self.sequence = next;
         self.since_checkpoint += 1;
         if self.since_checkpoint >= self.checkpoint_every {
-            self.checkpoint(&record)?;
+            self.checkpoint(&encode(next, catalog)?)?;
             self.since_checkpoint = 0;
         }
         Ok(())

@@ -1,16 +1,16 @@
 # Storage format v1 and acknowledgement contract
 
-Implemented contract for slice 004, designed before implementation. This is a Squeal format,
-not a PostgreSQL data directory or WAL format.
+Storage contract established in slice 004 and extended with incremental records
+in slice 015. This is a Squeal format, not PostgreSQL's data directory or WAL.
 
 ## Scope
 
 Without --data-dir, Squeal remains volatile. With --data-dir, the server locks
 one versioned directory for its lifetime and restores each configured database.
-The first implementation writes a complete database catalog as each commit's
-WAL record. It is intentionally simple and expensive; incremental WAL/pages and
-throughput optimization are separate work. Existing per-database transaction
-serialization remains in force.
+Current writes use [incremental WAL records](INCREMENTAL-WAL.md): complete
+metadata plus explicit keep/append/replace row operations. Full catalog snapshots
+remain the checkpoint format, and legacy full-snapshot WAL is still readable.
+Existing per-database transaction serialization remains in force.
 
 The root FORMAT manifest contains format_version=1 and database names. New
 stores initialize postgres plus explicit --database names. Restart loads all
@@ -28,11 +28,14 @@ concurrent filesystem modifications.
 Each database has a WAL and an optional checkpoint. A file header identifies its
 kind/version and database name hash. A record has an eight-byte magic, big-endian
 u64 sequence, big-endian u64 payload length, and a SHA-256 over sequence, length
-and JSON catalog payload. Payloads have a fixed maximum size. Recovery validates
+and JSON payload. Payloads have a fixed maximum size. Recovery validates
 checksums, sequence continuity, decoded catalog shape and execution limits.
+`SQREC001` identifies full catalogs; `SQDEL001` identifies deltas with an exact
+predecessor sequence. Checkpoints accept only full catalogs. Old binaries reject
+pending delta records; downgrade is not an online-supported operation.
 
 1. Evaluate writes into a private catalog. No uncommitted record is written.
-2. Append a complete next-sequence WAL record and sync the WAL file.
+2. Append a complete next-sequence delta WAL record and sync the WAL file.
 3. Optionally checkpoint that same catalog: write and sync a temporary checkpoint,
    rename it over the checkpoint, sync the directory, then truncate and sync WAL
    to its persistent header. The checkpoint is durable before WAL is discarded.
@@ -86,13 +89,16 @@ bugs or hardware failure. No claim is made beyond the tested acknowledgement and
 filesystem-sync assumptions. Backups, replication, online upgrades and production
 readiness remain out of scope.
 
-`make test-storage` passes 14 integration tests, including nine crash boundaries,
+The original storage slice passed 14 integration tests, including nine crash boundaries,
 three injected I/O failures, recovery after acknowledged writes, multi-database
 failure containment, ownership/permissions, dangling symlinks and relative paths.
 The normal binary ignores fault-injection environment variables; fault behavior
 requires a separate Cargo feature and binary in target/faults.
+The incremental-WAL slice expands the current storage suite to 78 tests,
+including delta replay, valid-checksum malformed deltas, mixed legacy records,
+covered checkpoint records and missing/duplicated/reordered predecessors.
 
-`make bench-storage` records a release-build, 128-insert measurement in
+The original storage slice recorded a release-build, 128-insert measurement in
 evidence/milestones/004-storage-smoke.json. It counts snapshot WAL/checkpoint bytes
 against inserted value text bytes, not physical device writes. It also kills and
 restarts the server to verify every acknowledged row. This tiny single-client
@@ -101,3 +107,10 @@ The initial measurement wrote 566,817 format bytes for 4,370 bytes of inserted
 value text, about 130x amplification. Median commit roundtrip was 1.53 ms and p95
 4.27 ms on this unpinned local host. Snapshot cost grows with the entire catalog;
 these timings do not predict larger databases or concurrent-client performance.
+
+`make bench-storage` now measures exact WAL growth with checkpoints disabled for
+its short workload, verifies recovered values, and writes a unique raw report
+under `evidence/runs`. It does not infer delta size from checkpoint size or
+overwrite the historical snapshot baseline. `--binary` and `--seed-rows` allow
+the same workload to compare retained binaries and an unchanged background table.
+It measures WAL bytes only, not amortized checkpoint or physical device writes.

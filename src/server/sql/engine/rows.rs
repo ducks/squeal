@@ -1,6 +1,6 @@
 use super::Value;
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 // Only append can mutate stored rows. Catalog clones and portals share immutable
 // data until that append, and the logical budget never discounts shared storage.
@@ -11,11 +11,40 @@ pub(super) struct Rows(Arc<Data>);
 struct Data {
     values: Vec<Vec<Value>>,
     bytes: usize,
+    encoded_bytes: OnceLock<usize>,
 }
 
 impl Rows {
+    pub(super) fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(super) fn bytes(&self) -> usize {
         self.0.bytes
+    }
+
+    pub(super) fn encoded_len(&self) -> serde_json::Result<usize> {
+        if let Some(bytes) = self.0.encoded_bytes.get() {
+            return Ok(*bytes);
+        }
+        struct Counter(usize);
+        impl std::io::Write for Counter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_add(bytes.len())
+                    .ok_or_else(|| std::io::Error::other("encoded size overflow"))?;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut count = Counter(0);
+        serde_json::to_writer(&mut count, self)?;
+        // Concurrent readers can only compute the same immutable length.
+        let _ = self.0.encoded_bytes.set(count.0);
+        Ok(count.0)
     }
 
     pub(super) fn extend(&mut self, values: Vec<Vec<Value>>) {
@@ -24,6 +53,7 @@ impl Rows {
         }
         let additional = payload_bytes(&values);
         let data = Arc::make_mut(&mut self.0);
+        data.encoded_bytes.take();
         data.bytes = data.bytes.saturating_add(additional);
         data.values.extend(values);
     }
@@ -39,7 +69,11 @@ fn payload_bytes(values: &[Vec<Value>]) -> usize {
 impl From<Vec<Vec<Value>>> for Rows {
     fn from(values: Vec<Vec<Value>>) -> Self {
         let bytes = payload_bytes(&values);
-        Self(Arc::new(Data { values, bytes }))
+        Self(Arc::new(Data {
+            values,
+            bytes,
+            encoded_bytes: OnceLock::new(),
+        }))
     }
 }
 

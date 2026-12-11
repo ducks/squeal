@@ -1,0 +1,16 @@
+what = "Write transactional row deltas instead of complete catalogs to WAL"
+why = "Full-catalog WAL makes small writes serialize and sync unrelated rows on every commit."
+how = "Add a versioned checksummed delta record with predecessor sequence, complete schema/sequence metadata, and explicit keep/append/replace row operations. Retain full checkpoints, strict replay validation and existing sync/publication ordering."
+backup = "Reject malformed or inapplicable deltas rather than guessing. Keep reading legacy snapshot records; old binaries reject pending delta records. Preserve raw fault and benchmark evidence."
+
+[context]
+id = "015-incremental-wal"
+status = "complete"
+evidence = ["docs/INCREMENTAL-WAL.md", "evidence/milestones/015-incremental-wal.json", "tests/storage.py", "src/server/sql/engine/delta.rs"]
+branch = "feature/incremental-wal"
+depends_on = ["014-write-execution-perf"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/xlog.c", "src/backend/access/transam/xlogrecovery.c", "src/test/recovery/"]
+acceptance = ["Small appends do not log unchanged table rows or old rows of the target table.", "Legacy snapshots and new deltas recover correctly across WAL/checkpoint crash boundaries.", "Checksum, predecessor, operation shape, identity, row count, type and budget corruption fails closed.", "SQL, client and recovery suites pass; paired benchmark and WAL byte evidence retain provenance."]
+validation = ["Run full lint/unit/SQL/storage/wire/transaction/ActiveRecord qualification, new delta corruption/crash tests, and balanced before/after/PostgreSQL benchmarks."]
