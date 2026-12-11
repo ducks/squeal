@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sample a real Squeal read workload using Linux perf, retaining raw evidence."""
+"""Sample real Squeal reads or durable writes with perf, retaining raw evidence."""
 import argparse
 import hashlib
 import importlib.util
@@ -24,9 +24,12 @@ def main():
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--queries', type=int, default=1000)
     parser.add_argument('--rows', type=int, default=10000)
+    parser.add_argument('--workload', choices=['reads', 'writes'], default='reads')
     args = parser.parse_args()
     if not 1 <= args.rows <= 10000 or args.queries < 1:
         parser.error('rows must be 1..10000 and queries must be positive')
+    if args.workload == 'writes' and args.queries > 1000:
+        parser.error('write transactions must be <= 1000 (ten rows per transaction)')
     args.output_dir.mkdir(parents=True, exist_ok=False)
     bench.SQUEAL = args.binary.resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith(('PG', 'SQUEAL_TEST_'))}
@@ -43,6 +46,8 @@ def main():
             for kind in ['point_scan', 'filtered_order', 'ordered_limit']:
                 for i in range(10):
                     bench.verify(server.client, *bench.read_case(kind, i, args.rows))
+            if args.workload == 'writes':
+                server.client.command('CREATE TABLE bench_writes (id int, label text)')
             data = args.output_dir / 'perf.data'
             command = [args.perf, 'record', '-e', 'cycles:u', '-F', '199', '--call-graph', 'dwarf,16384',
                        '-p', str(server.process.pid), '-o', str(data)]
@@ -52,15 +57,29 @@ def main():
                 if profiler.poll() is not None:
                     raise RuntimeError((args.output_dir / 'record.log').read_text())
                 start = time.monotonic()
-                for kind in ['point_scan', 'filtered_order', 'ordered_limit']:
-                    for i in range(args.queries):
-                        bench.verify(server.client, *bench.read_case(kind, i, args.rows))
+                if args.workload == 'reads':
+                    for kind in ['point_scan', 'filtered_order', 'ordered_limit']:
+                        for i in range(args.queries):
+                            bench.verify(server.client, *bench.read_case(kind, i, args.rows))
+                else:
+                    for transaction in range(args.queries):
+                        server.client.command('BEGIN')
+                        for item in range(10):
+                            number = transaction * 10 + item
+                            server.client.command(f"INSERT INTO bench_writes VALUES ({number}, '{bench.LABEL}')")
+                        server.client.command('COMMIT')
                 elapsed = time.monotonic() - start
                 profiler.send_signal(signal.SIGINT)
                 # perf may propagate the deliberate SIGINT used to finish its
                 # attached recording, after flushing a successful capture.
                 if profiler.wait(timeout=30) not in (0, -signal.SIGINT, 128 + signal.SIGINT):
                     raise RuntimeError((args.output_dir / 'record.log').read_text())
+            if args.workload == 'writes':
+                expected = [[str(i).encode(), bench.LABEL.encode()] for i in range(args.queries * 10)]
+                bench.verify(server.client, 'SELECT id, label FROM bench_writes ORDER BY id', expected)
+                server.kill()
+                server.start()
+                bench.verify(server.client, 'SELECT id, label FROM bench_writes ORDER BY id', expected)
             for mode in ['children', 'no-children']:
                 with (args.output_dir / f'{mode}.txt').open('w') as out:
                     subprocess.run([args.perf, 'report', '-i', str(data), '--stdio', '--' + mode,
@@ -69,6 +88,7 @@ def main():
                 'binary': str(bench.SQUEAL), 'binary_sha256': hashlib.sha256(bench.SQUEAL.read_bytes()).hexdigest(),
                 'perf_version': subprocess.check_output([args.perf, '--version'], text=True).strip(),
                 'command': command, 'rows': args.rows, 'queries_per_kind': args.queries,
+                'workload': args.workload, 'write_recovery_verified': args.workload == 'writes',
                 'profiled_elapsed_seconds': elapsed, 'results_verified': True,
                 'note': 'Instrumented profile duration is not an uninstrumented latency benchmark.'
             }, indent=2) + '\n')

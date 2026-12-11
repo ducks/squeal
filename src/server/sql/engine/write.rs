@@ -495,9 +495,7 @@ impl PreparedInsert {
             + catalog
                 .tables
                 .values()
-                .flat_map(|t| &t.rows)
-                .flatten()
-                .map(Value::bytes)
+                .map(|t| t.rows.bytes())
                 .sum::<usize>();
         let mut staged = Vec::with_capacity(self.rows.len());
         for input in self.rows {

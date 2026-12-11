@@ -48,10 +48,12 @@ that registration. COMMIT/ROLLBACK or disconnect releases the remaining state.
 - 4 MiB total retained SQL source/declaration payload, counting each shared plan
   once and including plans pinned by portals after their statement is closed.
 - 8 MiB aggregate retained parameter payload across portals.
-- 64 MiB aggregate SELECT snapshot payload, checked before copying table data
+- 64 MiB aggregate SELECT snapshot payload, checked before retaining table data
   and including conservative table/schema/row overhead.
 
-Portals share their plan and column metadata. Limits return 54000; entries are
+Portals share their plan and column metadata. Immutable rows can also be shared
+with the catalog, with copy-on-write preserving snapshot values; each snapshot
+still pays its full logical payload charge. Limits return 54000; entries are
 not silently evicted. These budgets and count limits bound retained structures,
 not exact process RSS. Frame, SQL nesting, row and catalog limits still apply.
 

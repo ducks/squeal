@@ -51,7 +51,7 @@ pub(super) fn execute(
                     .values()
                     .map(defaults::StoredDefault::bytes)
                     .sum::<usize>()
-                    + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                    + table.rows.bytes()
             })
             .sum::<usize>();
     let previous = target

@@ -132,7 +132,7 @@ fn candidate_row_limit_applies_before_filters_and_nonzero_limits() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE candidates (id int)", &mut catalog).unwrap();
     catalog.tables.get_mut("candidates").unwrap().rows =
-        integers(&(0..MAX_ROWS as i64).collect::<Vec<_>>());
+        integers(&(0..MAX_ROWS as i64).collect::<Vec<_>>()).into();
     assert_eq!(
         run("SELECT id FROM candidates LIMIT 1", &mut catalog)
             .unwrap()
@@ -146,7 +146,7 @@ fn candidate_row_limit_applies_before_filters_and_nonzero_limits() {
         .get_mut("candidates")
         .unwrap()
         .rows
-        .push(vec![Value::Integer(MAX_ROWS as i64)]);
+        .extend(vec![vec![Value::Integer(MAX_ROWS as i64)]]);
     for sql in [
         "SELECT id FROM candidates LIMIT 1",
         "SELECT id FROM candidates WHERE false LIMIT 1",
@@ -170,18 +170,15 @@ fn candidate_byte_budget_charges_unprojected_values_before_filtering() {
     // physical test allocation smaller while exercising the exact byte bound.
     let payload = vec![0; (MAX_BYTES - 24) / 4];
     assert_eq!(Value::Bytes(payload.clone()).bytes(), MAX_BYTES);
-    catalog.tables.get_mut("candidates").unwrap().rows = vec![vec![Value::Bytes(payload)]];
+    catalog.tables.get_mut("candidates").unwrap().rows = vec![vec![Value::Bytes(payload)]].into();
     assert_eq!(
         run("SELECT 1 FROM candidates LIMIT 1", &mut catalog)
             .unwrap()
             .rows,
         integers(&[1])
     );
-    let Value::Bytes(payload) = &mut catalog.tables.get_mut("candidates").unwrap().rows[0][0]
-    else {
-        panic!()
-    };
-    payload.push(0);
+    catalog.tables.get_mut("candidates").unwrap().rows =
+        vec![vec![Value::Bytes(vec![0; (MAX_BYTES - 24) / 4 + 1])]].into();
     for sql in [
         "SELECT 1 FROM candidates LIMIT 1",
         "SELECT 1 FROM candidates WHERE false LIMIT 1",

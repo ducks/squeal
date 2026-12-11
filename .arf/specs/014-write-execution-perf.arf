@@ -1,0 +1,16 @@
+what = "Reduce measured durable-write CPU costs while preserving storage and transaction contracts"
+why = "Write profiles show repeated whole-catalog row cloning and INSERT byte-budget scans alongside full-record serialization."
+how = "Share immutable row collections between catalog snapshots, copy on mutation, and keep an encapsulated logical byte count. Retain full validation, existing WAL bytes, sync and checkpoint ordering."
+backup = "Reject the optimization if rollback, snapshots, budgets, legacy storage or fault recovery change; leave incremental WAL for a separate storage design."
+
+[context]
+id = "014-write-execution-perf"
+status = "complete"
+evidence = ["docs/WRITE-PERFORMANCE.md", "evidence/milestones/014-write-execution-perf.json", "src/server/sql/engine/rows.rs"]
+branch = "feature/write-execution-perf"
+depends_on = ["013-read-execution-perf", "004-durable-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/", "src/backend/executor/nodeModifyTable.c", "src/test/recovery/"]
+acceptance = ["Profiles identify costs in real durable transactions.", "Row sharing preserves rollback, retained snapshots, COPY, logical budgets and storage encoding.", "Full validation and durability fault checks pass; balanced paired benchmarks retain control and raw samples."]
+validation = ["Run lint, unit, SQL differential, storage/fault, wire, transaction and ActiveRecord checks plus before/after profiles and balanced PostgreSQL benchmarks."]

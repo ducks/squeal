@@ -36,8 +36,10 @@ PostgreSQL MVCC or table/row-level locking. SQL isolation-level declarations,
 read-only/deferrable modes, savepoints, transaction chaining and multi-statement
 query messages are explicitly unsupported.
 
-Catalog cloning adds one working copy while an explicit transaction is active.
-This favors simple, inspectable semantics over throughput. With --data-dir, writes
+Catalog cloning copies metadata and shares immutable row collections. Appending
+to a shared table copies that table's rows first; rollback and retained portals
+keep their original values. Logical memory budgets still charge all retained
+values, regardless of sharing. With --data-dir, writes
 are synced to WAL before publication or acknowledgement; disk commits serialize
 across the directory. An I/O failure blocks further queries in every database in
 that directory until restart. The failed commit's outcome may be uncertain.
