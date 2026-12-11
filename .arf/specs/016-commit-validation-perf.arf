@@ -1,0 +1,16 @@
+what = "Reuse successful row validation and exact encoded prefix sizes"
+why = "Post-delta-WAL profiles show repeated unchanged-row type and NOT NULL checks consuming substantial commit CPU."
+how = "Cache successful row-validation proofs beside immutable rows keyed by column types and NOT NULL indices. Invalidate on append, never deserialize proofs, and continue all catalog/metadata/budget validation. Reuse exact encoded prefix lengths so append-only size accounting serializes only new rows."
+backup = "Retain full validation for unproven or schema-mismatched rows and reject any change that weakens corruption, rollback, recovery or logical limits."
+
+[context]
+id = "016-commit-validation-perf"
+status = "complete"
+evidence = ["docs/COMMIT-VALIDATION-PERFORMANCE.md", "evidence/milestones/016-commit-validation-perf.json", "src/server/sql/engine/validation_perf_tests.rs", "src/server/sql/engine/rows.rs"]
+branch = "feature/commit-validation-perf"
+depends_on = ["015-incremental-wal"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/execMain.c", "src/backend/access/transam/xlog.c", "src/test/recovery/"]
+acceptance = ["Real durable-write profiles identify validation and encoded-size costs.", "Exact type/typmod, NOT NULL and row changes cannot reuse an invalid proof; metadata, defaults, identities and memory limits remain checked.", "Incremental encoded sizes match full serialization through append, snapshot and deserialization paths, preserving the checkpoint-size bound.", "Deserialized data is fully validated and all storage/corruption/client checks pass.", "Balanced baseline/candidate/PostgreSQL runs retain raw samples, profile hashes and durability settings."]
+validation = ["Run focused proof invalidation tests, full unit/SQL/storage/wire/ActiveRecord qualification and paired durable benchmarks."]

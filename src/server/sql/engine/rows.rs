@@ -1,4 +1,5 @@
-use super::Value;
+use super::{Column, Type, Value};
+use std::collections::BTreeSet;
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
@@ -12,6 +13,14 @@ struct Data {
     values: Vec<Vec<Value>>,
     bytes: usize,
     encoded_bytes: OnceLock<usize>,
+    encoded_prefix: Option<(usize, usize)>,
+    validated: OnceLock<RowSchema>,
+}
+
+#[derive(Clone)]
+struct RowSchema {
+    types: Vec<Type>,
+    not_null: BTreeSet<usize>,
 }
 
 impl Rows {
@@ -23,28 +32,52 @@ impl Rows {
         self.0.bytes
     }
 
+    pub(super) fn validation_matches(
+        &self,
+        columns: &[Column],
+        not_null: &BTreeSet<usize>,
+    ) -> bool {
+        self.0.validated.get().is_some_and(|schema| {
+            schema
+                .types
+                .iter()
+                .copied()
+                .eq(columns.iter().map(|column| column.ty))
+                && &schema.not_null == not_null
+        })
+    }
+
+    pub(super) fn record_validation(&self, columns: &[Column], not_null: &BTreeSet<usize>) {
+        // Retain at most one exact schema proof. A different schema takes the
+        // full validation path; it cannot overwrite another reader's proof.
+        let _ = self.0.validated.set(RowSchema {
+            types: columns.iter().map(|column| column.ty).collect(),
+            not_null: not_null.clone(),
+        });
+    }
+
     pub(super) fn encoded_len(&self) -> serde_json::Result<usize> {
         if let Some(bytes) = self.0.encoded_bytes.get() {
             return Ok(*bytes);
         }
-        struct Counter(usize);
-        impl std::io::Write for Counter {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0 = self
-                    .0
-                    .checked_add(bytes.len())
-                    .ok_or_else(|| std::io::Error::other("encoded size overflow"))?;
-                Ok(bytes.len())
+        let bytes = match self.0.encoded_prefix {
+            Some((rows, prefix_bytes)) => {
+                let suffix_bytes = encoded_len(&self.0.values[rows..])?;
+                // Join two encoded arrays, removing one pair of brackets and
+                // inserting a comma only when both sides contain rows.
+                prefix_bytes
+                    .checked_add(suffix_bytes)
+                    .and_then(|n| n.checked_sub(2))
+                    .and_then(|n| n.checked_add(usize::from(rows > 0 && rows < self.len())))
+                    .ok_or_else(|| {
+                        serde_json::Error::io(std::io::Error::other("encoded size overflow"))
+                    })?
             }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let mut count = Counter(0);
-        serde_json::to_writer(&mut count, self)?;
+            None => encoded_len(&self.0.values)?,
+        };
         // Concurrent readers can only compute the same immutable length.
-        let _ = self.0.encoded_bytes.set(count.0);
-        Ok(count.0)
+        let _ = self.0.encoded_bytes.set(bytes);
+        Ok(bytes)
     }
 
     pub(super) fn extend(&mut self, values: Vec<Vec<Value>>) {
@@ -53,10 +86,35 @@ impl Rows {
         }
         let additional = payload_bytes(&values);
         let data = Arc::make_mut(&mut self.0);
-        data.encoded_bytes.take();
+        // Append is the only mutation, so an already measured prefix remains
+        // byte-for-byte identical. If no new measurement exists, keep the older
+        // prefix until encoded_len measures all rows appended since it.
+        if let Some(bytes) = data.encoded_bytes.take() {
+            data.encoded_prefix = Some((data.values.len(), bytes));
+        }
+        data.validated.take();
         data.bytes = data.bytes.saturating_add(additional);
         data.values.extend(values);
     }
+}
+
+fn encoded_len(values: &[Vec<Value>]) -> serde_json::Result<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("encoded size overflow"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Counter(0);
+    serde_json::to_writer(&mut count, values)?;
+    Ok(count.0)
 }
 
 fn payload_bytes(values: &[Vec<Value>]) -> usize {
@@ -73,6 +131,8 @@ impl From<Vec<Vec<Value>>> for Rows {
             values,
             bytes,
             encoded_bytes: OnceLock::new(),
+            encoded_prefix: None,
+            validated: OnceLock::new(),
         }))
     }
 }
@@ -112,6 +172,55 @@ impl<'de> serde::Deserialize<'de> for Rows {
 mod tests {
     use super::*;
     use crate::sql::{Catalog, run};
+
+    #[test]
+    fn incremental_encoded_lengths_match_full_serialization_across_appends_and_forks() {
+        let typed = run(
+            "SELECT '1.00'::jsonb, '{1,NULL,2}'::int[], '-0'::float8",
+            &mut Catalog::default(),
+        )
+        .unwrap()
+        .rows;
+        let batches = [
+            vec![vec![Value::Text("é\n\u{1}\\\"".into())]],
+            vec![vec![Value::Bytes(vec![0, 128, 255]), Value::Null]],
+            typed,
+            vec![],
+            vec![vec![], vec![Value::Integer(i64::MIN)]],
+        ];
+        for warm_empty in [false, true] {
+            let mut rows = Rows::default();
+            if warm_empty {
+                assert_eq!(rows.encoded_len().unwrap(), 2);
+            }
+            for (index, batch) in batches.iter().enumerate() {
+                rows.extend(batch.clone());
+                // Consecutive appends before a measurement must retain the
+                // older exact prefix, including an initially empty prefix.
+                if index % 2 == 0 {
+                    assert_eq!(
+                        rows.encoded_len().unwrap(),
+                        serde_json::to_vec(&rows).unwrap().len()
+                    );
+                }
+            }
+            let snapshot = rows.clone();
+            let original = serde_json::to_vec(&snapshot).unwrap();
+            rows.extend(vec![vec![Value::Text("writer".into())]]);
+            assert_eq!(
+                rows.encoded_len().unwrap(),
+                serde_json::to_vec(&rows).unwrap().len()
+            );
+            assert_eq!(snapshot.encoded_len().unwrap(), original.len());
+            assert_eq!(serde_json::to_vec(&snapshot).unwrap(), original);
+            let mut restored: Rows = serde_json::from_slice(&original).unwrap();
+            restored.extend(vec![vec![Value::Text("restored".into())]]);
+            assert_eq!(
+                restored.encoded_len().unwrap(),
+                serde_json::to_vec(&restored).unwrap().len()
+            );
+        }
+    }
 
     #[test]
     fn append_preserves_shared_snapshot_and_its_budget() {

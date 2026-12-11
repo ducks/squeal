@@ -3,7 +3,15 @@
 Updated 2026-12-11. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [015 incremental WAL](INCREMENTAL-WAL.md) writes metadata and
+Latest slice: [016 commit performance](COMMIT-VALIDATION-PERFORMANCE.md) reuses
+successful row validation under exact types/NOT NULL rules and incrementally
+accounts for encoded append sizes. Deserialized and changed rows still validate;
+catalog metadata, memory limits and checkpoint bounds remain enforced. At 10k
+background rows, paired batch latency falls 38%, to 1.55x PostgreSQL, while COMMIT
+alone remains 2.26x. Qualification: 1,725 SQL comparisons, 207 Rust/19 Python tests,
+78 storage tests and all client suites. This adds no SQL coverage.
+
+Previous slice: [015 incremental WAL](INCREMENTAL-WAL.md) writes metadata and
 keep/append/replace row operations, retaining full checkpoints, validation and
 durability ordering. Legacy snapshot records remain readable. WAL-only bytes fell
 99.85% in the recorded workload; balanced checkpoint-enabled batches improved

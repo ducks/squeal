@@ -185,3 +185,11 @@ snapshots are still readable. The measured WAL-only workload writes 99.85% fewer
 bytes; checkpoint-enabled batch medians improve 1.32x and 3.02x. Full validation,
 changed-table scans and full checkpoints remain costs. This adds no SQL coverage;
 clock defaults are still the next Discourse import/replay gate.
+
+016 completes [commit validation and size reuse](../docs/COMMIT-VALIDATION-PERFORMANCE.md).
+Immutable row proofs require exact schema matches; appends invalidate them and
+deserialization never restores them. Encoded size reuses only an unchanged
+prefix, preserving full-checkpoint limits. At 10k background rows the paired
+batch median falls 38%, to 1.55x PostgreSQL, with unchanged sync/checkpoints.
+Changed-table copying/scans and full checkpoints remain costs. Clock defaults
+remain the next functional Discourse gate.
