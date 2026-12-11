@@ -174,7 +174,7 @@ fn insertion_copy_recovery_and_default_bounds_preserve_timestamptz_identity() {
     plan.execute_with_context(&mut catalog, &[], context(TimeZone::Utc))
         .unwrap();
     assert_eq!(
-        catalog.tables["instants"].rows,
+        catalog.tables["instants"].rows.to_vec(),
         vec![vec![Value::Timestamptz(28_800_000_000)]]
     );
     let plan = prepare_insert_with_context(

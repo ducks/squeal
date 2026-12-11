@@ -58,14 +58,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 1,725 statements matched PostgreSQL |
-| Rust / Python unit tests | 195 / 19 passed |
+| Rust / Python unit tests | 199 / 19 passed |
 | Storage and crash-recovery tests | 71 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine milestone evidence](evidence/milestones/013-read-execution-perf.json),
+[latest engine milestone evidence](evidence/milestones/014-write-execution-perf.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
@@ -75,6 +75,9 @@ is separate from compatibility coverage.
 The [read performance pass](docs/READ-PERFORMANCE.md) removes source-row copies
 and records median read speedups of 1.4x to 3.6x across these workloads in a
 fresh balanced before/after comparison.
+The [write performance pass](docs/WRITE-PERFORMANCE.md) shares unchanged rows
+and removes repeated INSERT budget scans. Time outside COMMIT improved by
+1.3x to 2.1x; full-catalog durable commits remain the main write limitation.
 
 ## Try it locally
 

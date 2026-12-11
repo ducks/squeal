@@ -19,7 +19,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 "pg_range",
                 &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
             ),
-            rows: Vec::new(),
+            rows: Default::default(),
         })),
         _ => None,
     }
@@ -101,7 +101,8 @@ fn type_catalog() -> Table {
                     Value::Integer(0),
                 ]
             })
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
     }
 }
 

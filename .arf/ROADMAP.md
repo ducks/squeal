@@ -170,3 +170,10 @@ budgets, errors, snapshots and ordering remain intact. Balanced baseline/candida
 runs improve median reads by 1.4x to 3.6x across the measured workloads. Incremental
 durable writes and further executor optimization remain separate work; the next
 functional gate is still CURRENT_TIMESTAMP/now() defaults.
+
+014 completes a measured [write execution pass](../docs/WRITE-PERFORMANCE.md):
+catalog snapshots share immutable rows, and INSERT budget checks use exact
+per-table payload counts. Time outside COMMIT improved 1.3x to 2.1x, with a
+1.11x full-batch improvement at the smaller size. Large-catalog overall timings
+were too variable to claim a speedup. Existing full-catalog WAL and recovery
+contracts remain unchanged. Incremental WAL is still a separate design task.

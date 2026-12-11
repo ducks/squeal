@@ -475,7 +475,7 @@ mod tests {
                     .code,
                 code
             );
-            assert_eq!(catalog.tables[name].rows, vec![vec![Value::Null]]);
+            assert_eq!(&*catalog.tables[name].rows, &[vec![Value::Null]]);
         }
         run(
             "CREATE TABLE truncated (v varchar(2) DEFAULT 'long'::varchar(2))",
@@ -484,7 +484,7 @@ mod tests {
         .unwrap();
         run("INSERT INTO truncated DEFAULT VALUES", &mut catalog).unwrap();
         assert_eq!(
-            catalog.tables["truncated"].rows,
+            catalog.tables["truncated"].rows.to_vec(),
             vec![vec![Value::Text("lo".into())]]
         );
     }

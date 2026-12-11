@@ -8,6 +8,7 @@ mod not_null;
 #[cfg(test)]
 mod read_perf_tests;
 mod relation_identity;
+mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
 mod system_catalogs;
@@ -135,7 +136,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[serde(deny_unknown_fields)]
 struct Table {
     columns: Vec<Column>,
-    rows: Vec<Vec<Value>>,
+    rows: rows::Rows,
     #[serde(default)]
     not_null: BTreeSet<usize>,
     #[serde(default)]
@@ -231,7 +232,8 @@ impl Catalog {
             budget,
         )?;
         // Account retained values, vectors, identifiers, and conservative map-node
-        // overhead before cloning any table. Multiple aliases share one copy.
+        // overhead before retaining any table. Shared rows still pay the full
+        // logical charge. Multiple aliases share one snapshot table.
         for name in &names {
             let table = table(self, name)?;
             if self.relation_format.is_some() {
@@ -606,7 +608,7 @@ pub fn execute_with_context(
                             .values()
                             .map(defaults::StoredDefault::bytes)
                             .sum::<usize>()
-                            + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                            + table.rows.bytes()
                     })
                     .sum::<usize>();
             bytes = bytes
@@ -663,7 +665,7 @@ pub fn execute_with_context(
                 name,
                 Table {
                     columns,
-                    rows: vec![],
+                    rows: rows::Rows::default(),
                     not_null,
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
@@ -722,7 +724,7 @@ pub fn execute_with_context(
                             .values()
                             .map(defaults::StoredDefault::bytes)
                             .sum::<usize>()
-                            + table.rows.iter().flatten().map(Value::bytes).sum::<usize>()
+                            + table.rows.bytes()
                     })
                     .sum::<usize>();
             if bytes

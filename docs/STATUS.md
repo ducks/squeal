@@ -1,9 +1,17 @@
 # Implementation status
 
-Updated 2026-12-09. Read-only Discourse is the next application milestone.
+Updated 2026-12-10. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [013 read execution performance](READ-PERFORMANCE.md) replaces
+Latest slice: [014 write execution performance](WRITE-PERFORMANCE.md) shares
+immutable rows and caches exact logical payload budgets. Time outside COMMIT
+improved by 1.3x to 2.1x; complete 1,000-row-catalog batches improved 1.11x.
+10,000-row COMMIT timings were too noisy to claim an overall speedup. Full-catalog
+validation, WAL records and durability remain intact. Qualification: 1,725 SQL
+comparisons, 199 Rust/19 Python tests, 71 storage tests and all client suites.
+Clock defaults remain the next functional gate.
+
+Previous slice: [013 read execution performance](READ-PERFORMANCE.md) replaces
 single-table source copies with borrowed scans while preserving budgets, errors,
 ordering, snapshots and joined-row release. Balanced six-round comparisons show
 median read speedups of 1.4x to 3.6x; PostgreSQL remains faster. Writes are
