@@ -1,7 +1,7 @@
-# Storage format v1 and acknowledgement contract
+# Storage formats and acknowledgement contract
 
 Storage contract established in slice 004 and extended with incremental records
-in slice 015. This is a Squeal format, not PostgreSQL's data directory or WAL.
+in slices 015 and 019. This is a Squeal format, not PostgreSQL's data directory or WAL.
 
 ## Scope
 
@@ -11,6 +11,8 @@ Current writes use [incremental WAL records](INCREMENTAL-WAL.md): complete
 metadata plus explicit keep/append/replace row operations. Full catalog snapshots
 remain the checkpoint format, and legacy full-snapshot WAL is still readable.
 Existing per-database transaction serialization remains in force.
+New stores use [preallocated WAL v2](PREALLOCATED-WAL.md); existing v1 WAL
+retains its append/truncate behavior. The manifest and checkpoints remain v1.
 
 The root FORMAT manifest contains format_version=1 and database names. New
 stores initialize postgres plus explicit --database names. Restart loads all
@@ -37,8 +39,9 @@ pending delta records; downgrade is not an online-supported operation.
 1. Evaluate writes into a private catalog. No uncommitted record is written.
 2. Append a complete next-sequence delta WAL record and sync the WAL file.
 3. Optionally checkpoint that same catalog: write and sync a temporary checkpoint,
-   rename it over the checkpoint, sync the directory, then truncate and sync WAL
-   to its persistent header. The checkpoint is durable before WAL is discarded.
+   rename it over the checkpoint, sync the directory, then reset and sync WAL
+   to its persistent header. V2 retains initialized capacity and resets its
+   checked logical end; v1 truncates. The checkpoint is durable before WAL reset.
 4. Publish the catalog in memory, then send successful SQL command completion.
 
 Autocommit writes and explicit transaction commits follow the same ordering.
@@ -60,12 +63,15 @@ made to roll back a possibly durable commit by silently truncating its record.
 
 Start from a validated checkpoint and replay later valid WAL records. Older WAL
 records may remain after a crash during checkpointing; validate and skip them.
-An incomplete final WAL header or payload is reported as a torn, unacknowledged
+In v1, an incomplete final WAL header or payload is reported as a torn, unacknowledged
 suffix, truncated back to the last complete boundary and synced before service.
 Complete records with bad checksums, invalid sequence/length, invalid catalog
 contents, or damaged checkpoints cause startup to fail. Do not guess past damage.
 This tail policy assumes the sync contract; arbitrary external truncation of an
 acknowledged log is not equivalent to a process crash and cannot always be detected.
+V2 instead requires complete validated records through its checksummed logical
+end. Damaged boundary metadata or torn records within that interval fail closed;
+bytes outside it are unused capacity, not inferred records.
 
 Stale checkpoint temporary files are ignored; the installed checkpoint is the
 only recovery source. Interrupted first-time initialization is rejected if its
@@ -94,9 +100,11 @@ three injected I/O failures, recovery after acknowledged writes, multi-database
 failure containment, ownership/permissions, dangling symlinks and relative paths.
 The normal binary ignores fault-injection environment variables; fault behavior
 requires a separate Cargo feature and binary in target/faults.
-The incremental-WAL slice expands the current storage suite to 78 tests,
+The incremental-WAL slice expanded the legacy storage suite to 78 tests,
 including delta replay, valid-checksum malformed deltas, mixed legacy records,
 covered checkpoint records and missing/duplicated/reordered predecessors.
+The preallocated-WAL slice adds 16 real-process tests for the new format and
+repeats the legacy suite, for 94 storage tests total. See its qualification report.
 
 The original storage slice recorded a release-build, 128-insert measurement in
 evidence/milestones/004-storage-smoke.json. It counts snapshot WAL/checkpoint bytes
@@ -108,9 +116,10 @@ value text, about 130x amplification. Median commit roundtrip was 1.53 ms and p9
 4.27 ms on this unpinned local host. Snapshot cost grows with the entire catalog;
 these timings do not predict larger databases or concurrent-client performance.
 
-`make bench-storage` now measures exact WAL growth with checkpoints disabled for
+`make bench-storage` measures logical record growth with checkpoints disabled for
 its short workload, verifies recovered values, and writes a unique raw report
 under `evidence/runs`. It does not infer delta size from checkpoint size or
 overwrite the historical snapshot baseline. `--binary` and `--seed-rows` allow
 the same workload to compare retained binaries and an unchanged background table.
-It measures WAL bytes only, not amortized checkpoint or physical device writes.
+It separately reports physical file capacity. Record-byte totals exclude v2
+boundary updates, initialization, checkpoint and physical device writes.

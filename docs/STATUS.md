@@ -3,7 +3,17 @@
 Updated 2026-12-12. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [018 WAL sync investigation](WAL-SYNC-INVESTIGATION.md) rejects a
+Latest slice: [019 preallocated WAL](PREALLOCATED-WAL.md) initializes capacity
+ahead of writes and validates a checksummed logical end/base/last sequence.
+Checkpoints reset that boundary without shrinking the file. Existing stores
+retain their legacy format; damaged boundaries fail closed. Paired 10k COMMIT
+median falls 48%, full-batch median 28%, to 1.25x/1.17x PostgreSQL. The measured
+fresh initialization/growth/checkpoint lifecycle improves 14%; capacity remains
+at its high-water size. Smaller-workload means are noisy and do not improve.
+Qualification: 207 Rust/22 Python, 94 storage, 1,725 SQL and all wire/transaction/
+ActiveRecord checks. No new SQL coverage; clock defaults remain next for Discourse.
+
+Previous slice: [018 WAL sync investigation](WAL-SYNC-INVESTIGATION.md) rejects a
 sync_data-only candidate after paired engine runs show no consistent improvement.
 Filesystem probes show initialized-space writes about 2.4x to 2.5x faster than
 growing/fsync writes, excluding setup cost. This is a target for a separate

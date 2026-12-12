@@ -55,6 +55,7 @@ test-storage:
 	cargo build --bin squeal
 	cargo build --bin squeal --features fault-injection --target-dir target/faults
 	python3 tests/storage.py
+	python3 tests/preallocated_storage.py
 
 bench-storage:
 	cargo build --release --bin squeal

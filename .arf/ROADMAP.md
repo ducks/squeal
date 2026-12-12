@@ -209,3 +209,12 @@ Initialized WAL space is substantially faster in filesystem probes; adopting it
 requires a versioned logical-end/generation design, recovery/corruption handling,
 rollover and allocation-failure tests. No storage behavior changes in this slice.
 Clock defaults remain the next functional Discourse gate.
+
+019 completes [preallocated WAL](../docs/PREALLOCATED-WAL.md). New stores track
+a checked logical end and sequence bounds inside initialized capacity. Legacy
+stores remain readable without conversion; checkpoint reset preserves capacity.
+Paired 10k COMMIT/full-batch medians fall 48%/28%; a complete measured allocation
+lifecycle improves 14%. Capacity high-water retention and fail-closed damaged
+boundary recovery are explicit limits. Automatic migration, torn-boundary repair
+and background checkpointing remain separate work. Clock defaults still precede
+faithful Discourse import/replay.

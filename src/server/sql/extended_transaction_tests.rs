@@ -284,7 +284,8 @@ impl Drop for DataDirectory {
 }
 
 fn durable(path: &std::path::Path, checkpoint_every: u64) -> (Session, Session, std::fs::File) {
-    let mut opened = crate::storage::open(path, &["postgres".into()], checkpoint_every).unwrap();
+    let mut opened =
+        crate::storage::open(path, &["postgres".into()], checkpoint_every, true).unwrap();
     let recovered = opened.databases.pop().unwrap();
     let database = Arc::new(Mutex::new(
         Database::durable(recovered.catalog, recovered.store).unwrap(),

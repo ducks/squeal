@@ -23,6 +23,16 @@ INSERTS = 128
 LABEL = 'payload-' + 'x' * 24
 
 
+def wal_end(path):
+    with path.open('rb') as file:
+        header = file.read(64)
+    if header[:8] == b'SQWAL002':
+        return int.from_bytes(header[56:64], 'big')
+    if header[:8] != b'SQWAL001':
+        raise AssertionError('unknown WAL format')
+    return path.stat().st_size
+
+
 def checked(messages):
     if any(tag == b'E' for tag, _ in messages):
         raise AssertionError(messages)
@@ -67,25 +77,25 @@ def main():
             checkpoint = wal.parent / 'checkpoint'
             if checkpoint.exists():
                 raise AssertionError('unexpected checkpoint during WAL-only setup')
-            starting_wal_size = wal.stat().st_size
+            starting_wal_size = wal_end(wal)
             latencies, record_sizes = [], []
             logical_bytes = 0
             started = time.perf_counter()
             with server.client() as sock:
                 for number in range(INSERTS):
-                    before = wal.stat().st_size
+                    before = wal_end(wal)
                     sql = f"INSERT INTO measurements VALUES ({number}, '{LABEL}')"
                     begin = time.perf_counter()
                     sock.sendall(packet(b'Q', sql.encode() + b'\0'))
                     checked(until_ready(sock))
                     latencies.append((time.perf_counter() - begin) * 1000)
-                    after = wal.stat().st_size
+                    after = wal_end(wal)
                     if checkpoint.exists() or after <= before:
                         raise AssertionError('WAL-only commit did not strictly grow WAL without checkpointing')
                     record_sizes.append(after - before)
                     logical_bytes += len(str(number)) + len(LABEL)
             elapsed = time.perf_counter() - started
-            ending_wal_size = wal.stat().st_size
+            ending_wal_size = wal_end(wal)
             if sum(record_sizes) != ending_wal_size - starting_wal_size:
                 raise AssertionError('per-commit WAL growth does not match total growth')
             server.kill()
@@ -116,6 +126,7 @@ def main():
                 'insert_value_text_bytes': logical_bytes,
                 'wal_start_bytes': starting_wal_size,
                 'wal_end_bytes': ending_wal_size,
+                'wal_allocated_file_bytes': wal.stat().st_size,
                 'wal_record_bytes_written': sum(record_sizes),
                 'wal_record_sizes': record_sizes,
                 'checkpoint_bytes_written': 0,
@@ -125,7 +136,7 @@ def main():
                 'artifact': str(output.relative_to(ROOT)),
                 'limits': [
                     'Local unpinned host, one client, tiny growing table. Not a general throughput or power-loss claim.',
-                    'Counts exact WAL file growth, not physical filesystem/device writes. Schema and seed initialization excluded.',
+                    'Counts logical record growth, not reserved capacity or physical device writes. Boundary updates and schema/seed initialization excluded.',
                     'Checkpoints intentionally disabled for this short workload; does not measure amortized checkpoint write cost.',
                     'The default binary is target/release/squeal; callers supplying --binary are responsible for build selection.',
                     'Source checkout metadata describes this runner workspace, not necessarily the supplied retained binary revision.',

@@ -1,0 +1,1455 @@
+{
+  "scope": "Preallocated WAL v2 with checked logical end, legacy recovery and bounded initialization/growth",
+  "baseline_revision": "d0300eb",
+  "postgresql": "18.7",
+  "qualified": true,
+  "sources": [
+    {
+      "path": "src/server/storage.rs",
+      "sha256": "41f6960d0148c753d3a0dda96f0d5265c1704830b8641f3930afd7d22ebecc73"
+    },
+    {
+      "path": "src/server/storage/preallocated.rs",
+      "sha256": "ff1a601c582da93b1254355bae521d1341a6c93b44bf328194698e31406a879c"
+    },
+    {
+      "path": "src/server/main.rs",
+      "sha256": "942a22714fdceaf0ca06c26330365a0545468bf2ca5e2d8307c68d21b946c64d"
+    },
+    {
+      "path": "tests/storage.py",
+      "sha256": "7f6d554f18d1c1dc4d9e69e3a511635c27e54ed55074b93f2a047b3a8f62047e"
+    },
+    {
+      "path": "tests/preallocated_storage.py",
+      "sha256": "a1ceef890e8870c6a9b632443735a10e8bf5cc67a99320898fef8340c07c2bf6"
+    },
+    {
+      "path": "scripts/bench-compare.py",
+      "sha256": "2a46a889e1c9711957f1aeb1bad461121956b92994faedaa36b2954d0f37c71b"
+    },
+    {
+      "path": "scripts/bench-wal-lifecycle.py",
+      "sha256": "b90ebb538e808e34a0605400b358a04308ad935792f58733449ad29fde79d9c6"
+    },
+    {
+      "path": "scripts/bench-storage.py",
+      "sha256": "ff139d606e450d1fe6364d400234a29486efde92d95f6c87f7e85baf5fb3d7ce"
+    },
+    {
+      "path": "scripts/profile-commit-phases.py",
+      "sha256": "271502dfa7bcd410f915a1d147958c22e1a268c8ac3ec50e058d39a632c0eec4"
+    }
+  ],
+  "qualification": {
+    "rust_tests": 207,
+    "python_tests": 22,
+    "legacy_storage_tests": 78,
+    "preallocated_storage_tests": 16,
+    "sql_differential_statements": 1725,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "arf_specs": 79,
+    "activerecord": {
+      "path": "evidence/runs/1797107429674077039-2040267-activerecord/report.json",
+      "sha256": "b975a829970a1ab2130e3396da4104401d7ade4061edd15096b6caeb5c0785a3"
+    },
+    "logs": [
+      {
+        "path": "evidence/runs/20261212-preallocated-wal/qualification.log",
+        "sha256": "94bf79cd2cd8931c68f3ecd793b579bc0b6de0d9621672e7c3f02319d0e69621"
+      },
+      {
+        "path": "evidence/runs/20261212-preallocated-wal/final-checks.log",
+        "sha256": "9c9adc06ac1d7558d51b6b90475ea9c10f5f8fbf45b2c8a499107159f49ee813"
+      },
+      {
+        "path": "evidence/runs/20261212-preallocated-wal/measurements.log",
+        "sha256": "7c610745b77c75d3a580a3bdd0ac19ea189bc91b6611f96af0a87c3cf51f7cdd"
+      },
+      {
+        "path": "evidence/runs/20261212-preallocated-wal/tooling-checks.log",
+        "sha256": "2cb9b3c6df47bc5a50fcbfdafc1844e3e66c07b571909bd96d2cf8466afdb74a"
+      }
+    ],
+    "initial_environment_failure": "Plain nix-shell lacked ruby; rerun through documented discourse-env wrapper passed.",
+    "upstream": "Whole schedule not rerun; existing 2/235 score unchanged"
+  },
+  "commands": [
+    "nix-shell --run \"cargo fmt && make lint test && cargo clippy --all-targets --features fault-injection,commit-profile -- -D warnings\"",
+    "make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions",
+    "nix-shell --run \"/home/ducks/discourse/bin/discourse-env make test-activerecord && make test-storage && cargo build --release --bin squeal && cargo build --release --features commit-profile --bin squeal --target-dir target/commit-profile\"",
+    "python3 scripts/bench-compare.py --rows 10000 --rounds 6 --queries 20 --write-transactions 100 --baseline-binary evidence/runs/20261212-preallocated-wal/squeal-before --output evidence/runs/20261212-preallocated-wal/compare-10000.json",
+    "python3 scripts/bench-compare.py --rows 1000 --rounds 6 --queries 20 --write-transactions 100 --baseline-binary evidence/runs/20261212-preallocated-wal/squeal-before --output evidence/runs/20261212-preallocated-wal/compare-1000.json",
+    "python3 scripts/bench-wal-lifecycle.py --baseline-binary evidence/runs/20261212-preallocated-wal/squeal-before --output evidence/runs/20261212-preallocated-wal/lifecycle.json",
+    "python3 scripts/profile-commit-phases.py --rows 10000 --output-dir evidence/runs/20261212-preallocated-wal/phases",
+    "nix-shell --run \"make lint && python3 -m unittest discover -s tests -p test_*.py && python3 scripts/bench-storage.py --seed-rows 10000\""
+  ],
+  "comparisons": {
+    "1000": {
+      "artifact": {
+        "path": "evidence/runs/20261212-preallocated-wal/compare-1000.json",
+        "sha256": "35e88f110c58239e55cd4a567ec844fe8dcbb1ac1c26c370c895b430c160a76c"
+      },
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+        "loadavg_start": [
+          11.40087890625,
+          8.50341796875,
+          5.21826171875
+        ],
+        "logical_cpus": 16,
+        "filesystem": "ext2/ext3",
+        "git_revision": "d0300ebcde69cf3bafb6014b0084dbb1ffa342d6",
+        "git_dirty": true,
+        "runner_sha256": "2a46a889e1c9711957f1aeb1bad461121956b92994faedaa36b2954d0f37c71b",
+        "squeal_binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_paths": {
+          "postgres": "/home/ducks/dev/squeal/.cache/reference/install/bin/postgres",
+          "squeal": "/home/ducks/dev/squeal/target/release/squeal",
+          "squeal_before": "/home/ducks/dev/squeal/evidence/runs/20261212-preallocated-wal/squeal-before"
+        },
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "f105ef6ebea31a99fc66f1948cc4ee5dd202461a988199c302ddb03097cbcde5",
+          "squeal_before": "888fa6763e4fcd240e6dfb6127d15e7d8b85aef5fd96669b4e380da9d23de470"
+        },
+        "postgres_version": "postgres (PostgreSQL) 18.7",
+        "postgres_configure": "'--prefix=/home/ducks/dev/squeal/.cache/reference/install' '--without-icu' '--without-readline' 'CC=gcc' 'CXX=g++' 'PKG_CONFIG=pkg-config' 'PKG_CONFIG_PATH=/nix/store/cvd68krxqrwgrsigszs0al2i8dnvlwk4-libxcrypt-4.4.38/lib/pkgconfig:/nix/store/rk197nc380d5gqrimfrfd0y90b5zgqpi-curl-8.14.1-dev/lib/pkgconfig:/nix/store/mkn94yad6n3m2lnnfxg7qmqzshvs5a1i-brotli-1.1.0-dev/lib/pkgconfig:/nix/store/w3wjya17jyps63gvp7hx03rzpdmlpjzf-krb5-1.21.3-dev/lib/pkgconfig:/nix/store/ygf2xcap3153jxw0snabhr2ddrn05w5p-nghttp2-1.65.0-dev/lib/pkgconfig:/nix/store/3sfqvqy2wq1pizdsni8jq5m0x18wwniw-libidn2-2.3.8-dev/lib/pkgconfig:/nix/store/dhrylylhir0cy7a0scg1zmq0gbq3lwpm-openssl-3.4.3-dev/lib/pkgconfig:/nix/store/jjbcg9vjh6iyqjfwph7fnw8rhz4cahhp-libpsl-0.21.5-dev/lib/pkgconfig:/nix/store/rrdc9h6anysxk2jjhgvgnpj1nrzyqpcn-libssh2-1.11.1-dev/lib/pkgconfig:/nix/store/ybhi1g8z643mcg5n4pkwhsihj4klk9y0-zlib-1.3.1-dev/lib/pkgconfig:/nix/store/bbk1fr0wgiis9gbrn6p5fw9mcsn62kzh-zstd-1.5.7-dev/lib/pkgconfig:/nix/store/h56xbvy1gdxc1bp4qwbjavg7anvn46c3-bzip2-1.0.8-dev/lib/pkgconfig:/nix/store/im2kiyd7d73g171krg6jh68qyg96qwnq-readline-8.2p13-dev/lib/pkgconfig:/nix/store/hgc91dkd1iqjdic0s55j1j2rycxd20k0-ncurses-6.5-dev/lib/pkgconfig:/nix/store/70sl6zdmxwxp0hi6q0dr3dhf3h4mf8fn-icu4c-76.1-dev/lib/pkgconfig:/nix/store/jd20rkmqmkfkcvk2wl2lmzz7acq4svlr-python3-3.12.12/lib/pkgconfig'",
+        "loadavg_finish": [
+          11.080078125,
+          8.53466796875,
+          5.26416015625
+        ]
+      },
+      "parameters": {
+        "rows": 1000,
+        "rounds": 6,
+        "queries": 20,
+        "write_transactions": 100,
+        "batch_size": 10
+      },
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        },
+        "squeal_before": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "engines": {
+        "squeal_before": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.603436,
+            "mean_ms": 0.9234985683333333,
+            "round_medians_ms": [
+              1.237549,
+              0.972194,
+              0.558492,
+              0.554745,
+              0.506335,
+              0.547762
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 1.1810640000000001,
+            "mean_ms": 1.91731949,
+            "round_medians_ms": [
+              3.53748,
+              2.52411,
+              1.038678,
+              1.071629,
+              0.928713,
+              1.041734
+            ]
+          }
+        },
+        "squeal": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.34049549999999995,
+            "mean_ms": 0.6563970233333334,
+            "round_medians_ms": [
+              1.272755,
+              0.402862,
+              0.301363,
+              0.326289,
+              0.291755,
+              0.297375
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 0.9469920000000001,
+            "mean_ms": 1.9202502716666667,
+            "round_medians_ms": [
+              5.572417,
+              1.319853,
+              0.844135,
+              0.865615,
+              0.765829,
+              0.796747
+            ]
+          }
+        },
+        "postgres": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.252506,
+            "mean_ms": 0.37724977,
+            "round_medians_ms": [
+              0.901703,
+              0.265846,
+              0.237402,
+              0.226582,
+              0.252882,
+              0.24134
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 0.7398309999999999,
+            "mean_ms": 1.582102625,
+            "round_medians_ms": [
+              5.571877,
+              0.85212,
+              0.610439,
+              0.608045,
+              0.728219,
+              0.649912
+            ]
+          }
+        }
+      },
+      "recovery": true
+    },
+    "10000": {
+      "artifact": {
+        "path": "evidence/runs/20261212-preallocated-wal/compare-10000.json",
+        "sha256": "94c3ad3e826ef5d74ac1fed764b2d849031eea894a09b78bacd7cb630d501b72"
+      },
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+        "loadavg_start": [
+          12.4716796875,
+          8.546875,
+          5.177734375
+        ],
+        "logical_cpus": 16,
+        "filesystem": "ext2/ext3",
+        "git_revision": "d0300ebcde69cf3bafb6014b0084dbb1ffa342d6",
+        "git_dirty": true,
+        "runner_sha256": "2a46a889e1c9711957f1aeb1bad461121956b92994faedaa36b2954d0f37c71b",
+        "squeal_binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_paths": {
+          "postgres": "/home/ducks/dev/squeal/.cache/reference/install/bin/postgres",
+          "squeal": "/home/ducks/dev/squeal/target/release/squeal",
+          "squeal_before": "/home/ducks/dev/squeal/evidence/runs/20261212-preallocated-wal/squeal-before"
+        },
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "f105ef6ebea31a99fc66f1948cc4ee5dd202461a988199c302ddb03097cbcde5",
+          "squeal_before": "888fa6763e4fcd240e6dfb6127d15e7d8b85aef5fd96669b4e380da9d23de470"
+        },
+        "postgres_version": "postgres (PostgreSQL) 18.7",
+        "postgres_configure": "'--prefix=/home/ducks/dev/squeal/.cache/reference/install' '--without-icu' '--without-readline' 'CC=gcc' 'CXX=g++' 'PKG_CONFIG=pkg-config' 'PKG_CONFIG_PATH=/nix/store/cvd68krxqrwgrsigszs0al2i8dnvlwk4-libxcrypt-4.4.38/lib/pkgconfig:/nix/store/rk197nc380d5gqrimfrfd0y90b5zgqpi-curl-8.14.1-dev/lib/pkgconfig:/nix/store/mkn94yad6n3m2lnnfxg7qmqzshvs5a1i-brotli-1.1.0-dev/lib/pkgconfig:/nix/store/w3wjya17jyps63gvp7hx03rzpdmlpjzf-krb5-1.21.3-dev/lib/pkgconfig:/nix/store/ygf2xcap3153jxw0snabhr2ddrn05w5p-nghttp2-1.65.0-dev/lib/pkgconfig:/nix/store/3sfqvqy2wq1pizdsni8jq5m0x18wwniw-libidn2-2.3.8-dev/lib/pkgconfig:/nix/store/dhrylylhir0cy7a0scg1zmq0gbq3lwpm-openssl-3.4.3-dev/lib/pkgconfig:/nix/store/jjbcg9vjh6iyqjfwph7fnw8rhz4cahhp-libpsl-0.21.5-dev/lib/pkgconfig:/nix/store/rrdc9h6anysxk2jjhgvgnpj1nrzyqpcn-libssh2-1.11.1-dev/lib/pkgconfig:/nix/store/ybhi1g8z643mcg5n4pkwhsihj4klk9y0-zlib-1.3.1-dev/lib/pkgconfig:/nix/store/bbk1fr0wgiis9gbrn6p5fw9mcsn62kzh-zstd-1.5.7-dev/lib/pkgconfig:/nix/store/h56xbvy1gdxc1bp4qwbjavg7anvn46c3-bzip2-1.0.8-dev/lib/pkgconfig:/nix/store/im2kiyd7d73g171krg6jh68qyg96qwnq-readline-8.2p13-dev/lib/pkgconfig:/nix/store/hgc91dkd1iqjdic0s55j1j2rycxd20k0-ncurses-6.5-dev/lib/pkgconfig:/nix/store/70sl6zdmxwxp0hi6q0dr3dhf3h4mf8fn-icu4c-76.1-dev/lib/pkgconfig:/nix/store/jd20rkmqmkfkcvk2wl2lmzz7acq4svlr-python3-3.12.12/lib/pkgconfig'",
+        "loadavg_finish": [
+          11.40087890625,
+          8.50341796875,
+          5.21826171875
+        ]
+      },
+      "parameters": {
+        "rows": 10000,
+        "rounds": 6,
+        "queries": 20,
+        "write_transactions": 100,
+        "batch_size": 10
+      },
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        },
+        "squeal_before": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "engines": {
+        "squeal_before": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.633502,
+            "mean_ms": 0.95088253,
+            "round_medians_ms": [
+              0.685318,
+              0.651866,
+              0.602885,
+              0.626369,
+              0.651426,
+              0.608846
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 1.2817370000000001,
+            "mean_ms": 1.6203165216666666,
+            "round_medians_ms": [
+              1.385796,
+              1.311326,
+              1.187646,
+              1.339108,
+              1.288415,
+              1.231708
+            ]
+          }
+        },
+        "squeal": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.327942,
+            "mean_ms": 0.6113056383333333,
+            "round_medians_ms": [
+              0.319937,
+              0.329254,
+              0.322762,
+              0.304428,
+              0.347929,
+              0.340926
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 0.9201925,
+            "mean_ms": 1.2279337333333333,
+            "round_medians_ms": [
+              0.943732,
+              0.897505,
+              0.949602,
+              0.828245,
+              0.980149,
+              0.928202
+            ]
+          }
+        },
+        "postgres": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.262795,
+            "mean_ms": 0.2840038166666667,
+            "round_medians_ms": [
+              0.259263,
+              0.265406,
+              0.257651,
+              0.274101,
+              0.272379,
+              0.246159
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 0.784058,
+            "mean_ms": 0.8232870466666666,
+            "round_medians_ms": [
+              0.788061,
+              0.815251,
+              0.716066,
+              0.856227,
+              0.775016,
+              0.722518
+            ]
+          }
+        }
+      },
+      "recovery": true
+    }
+  },
+  "limitations": [
+    "Shared unpinned host, no concurrency/cold-cache or production throughput claim.",
+    "Boundary is checksummed and updated in place. Torn/invalid boundary fails closed; automatic repair and power-loss availability are not qualified.",
+    "New stores default to v2, existing v1 stores retain their format; no in-place migration or downgrade tool.",
+    "Capacity grows in 1 MiB chunks and stays at its high-water size. No background segments or recycling.",
+    "Ordinary workloads exclude initialization from per-transaction timings. Separate lifecycle totals include initialization and capacity growth.",
+    "Profiling changes timings; phase percentages describe only the instrumented binary.",
+    "No new SQL coverage or Discourse boot qualification."
+  ],
+  "lifecycle": {
+    "artifact": {
+      "path": "evidence/runs/20261212-preallocated-wal/lifecycle.json",
+      "sha256": "629de1d85278ee9d8cfb9d530746071d5aeaec6eca462138c3c58da7ae3a42b8"
+    },
+    "binary_sha256": {
+      "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+      "squeal_before": "888fa6763e4fcd240e6dfb6127d15e7d8b85aef5fd96669b4e380da9d23de470",
+      "squeal": "f105ef6ebea31a99fc66f1948cc4ee5dd202461a988199c302ddb03097cbcde5"
+    },
+    "parameters": {
+      "growth_rows": 2048,
+      "label_bytes": 1024,
+      "post_growth_commits": 64,
+      "checkpoint_every": 16
+    },
+    "engines": {
+      "squeal_before": {
+        "initialization_ms": {
+          "samples": 6,
+          "median_ms": 51.836828999999994,
+          "mean_ms": 60.17837866666667
+        },
+        "schema_seed_ms": {
+          "samples": 6,
+          "median_ms": 2.7967485,
+          "mean_ms": 2.778177
+        },
+        "growth_copy_ms": {
+          "samples": 6,
+          "median_ms": 19.038583,
+          "mean_ms": 18.892451833333332
+        },
+        "post_growth_wall_ms": {
+          "samples": 6,
+          "median_ms": 63.333275,
+          "mean_ms": 64.10422533333333
+        },
+        "lifecycle_ms": {
+          "samples": 6,
+          "median_ms": 138.974811,
+          "mean_ms": 146.13786916666666
+        },
+        "capacity_bytes": [
+          {
+            "wal_capacity_before": 2640,
+            "wal_capacity_after_growth": 2162934,
+            "wal_capacity_final": 4756
+          },
+          {
+            "wal_capacity_before": 2640,
+            "wal_capacity_after_growth": 2162934,
+            "wal_capacity_final": 4756
+          },
+          {
+            "wal_capacity_before": 2640,
+            "wal_capacity_after_growth": 2162934,
+            "wal_capacity_final": 4756
+          },
+          {
+            "wal_capacity_before": 2640,
+            "wal_capacity_after_growth": 2162934,
+            "wal_capacity_final": 4756
+          },
+          {
+            "wal_capacity_before": 2640,
+            "wal_capacity_after_growth": 2162934,
+            "wal_capacity_final": 4756
+          },
+          {
+            "wal_capacity_before": 2640,
+            "wal_capacity_after_growth": 2162934,
+            "wal_capacity_final": 4756
+          }
+        ]
+      },
+      "squeal": {
+        "initialization_ms": {
+          "samples": 6,
+          "median_ms": 51.828489,
+          "mean_ms": 60.051485166666666
+        },
+        "schema_seed_ms": {
+          "samples": 6,
+          "median_ms": 1.7922195,
+          "mean_ms": 1.7148165
+        },
+        "growth_copy_ms": {
+          "samples": 6,
+          "median_ms": 19.589616,
+          "mean_ms": 19.682691333333334
+        },
+        "post_growth_wall_ms": {
+          "samples": 6,
+          "median_ms": 43.9906295,
+          "mean_ms": 44.50250666666666
+        },
+        "lifecycle_ms": {
+          "samples": 6,
+          "median_ms": 119.23082149999999,
+          "mean_ms": 126.08810783333334
+        },
+        "capacity_bytes": [
+          {
+            "wal_capacity_before": 1048576,
+            "wal_capacity_after_growth": 3145728,
+            "wal_capacity_final": 3145728
+          },
+          {
+            "wal_capacity_before": 1048576,
+            "wal_capacity_after_growth": 3145728,
+            "wal_capacity_final": 3145728
+          },
+          {
+            "wal_capacity_before": 1048576,
+            "wal_capacity_after_growth": 3145728,
+            "wal_capacity_final": 3145728
+          },
+          {
+            "wal_capacity_before": 1048576,
+            "wal_capacity_after_growth": 3145728,
+            "wal_capacity_final": 3145728
+          },
+          {
+            "wal_capacity_before": 1048576,
+            "wal_capacity_after_growth": 3145728,
+            "wal_capacity_final": 3145728
+          },
+          {
+            "wal_capacity_before": 1048576,
+            "wal_capacity_after_growth": 3145728,
+            "wal_capacity_final": 3145728
+          }
+        ]
+      },
+      "postgres": {
+        "initialization_ms": {
+          "samples": 6,
+          "median_ms": 497.550037,
+          "mean_ms": 521.976336
+        },
+        "schema_seed_ms": {
+          "samples": 6,
+          "median_ms": 3.1427094999999996,
+          "mean_ms": 4.367634499999999
+        },
+        "growth_copy_ms": {
+          "samples": 6,
+          "median_ms": 8.3735885,
+          "mean_ms": 8.571030333333333
+        },
+        "post_growth_wall_ms": {
+          "samples": 6,
+          "median_ms": 16.6516945,
+          "mean_ms": 16.697161333333334
+        },
+        "lifecycle_ms": {
+          "samples": 6,
+          "median_ms": 525.445105,
+          "mean_ms": 551.6157103333334
+        },
+        "capacity_bytes": [
+          {
+            "wal_capacity_before": null,
+            "wal_capacity_after_growth": null,
+            "wal_capacity_final": null
+          },
+          {
+            "wal_capacity_before": null,
+            "wal_capacity_after_growth": null,
+            "wal_capacity_final": null
+          },
+          {
+            "wal_capacity_before": null,
+            "wal_capacity_after_growth": null,
+            "wal_capacity_final": null
+          },
+          {
+            "wal_capacity_before": null,
+            "wal_capacity_after_growth": null,
+            "wal_capacity_final": null
+          },
+          {
+            "wal_capacity_before": null,
+            "wal_capacity_after_growth": null,
+            "wal_capacity_final": null
+          },
+          {
+            "wal_capacity_before": null,
+            "wal_capacity_after_growth": null,
+            "wal_capacity_final": null
+          }
+        ]
+      }
+    }
+  },
+  "phase_profile": {
+    "artifact": {
+      "path": "evidence/runs/20261212-preallocated-wal/phases/report.json",
+      "sha256": "c385ffbdf76050eb4d7cf35983053c118a32ae923bda723073c9b41d89e42cc0"
+    },
+    "metadata": {
+      "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+      "loadavg_start": [
+        10.00390625,
+        8.38525390625,
+        5.2509765625
+      ],
+      "revision": "d0300ebcde69cf3bafb6014b0084dbb1ffa342d6",
+      "dirty": true,
+      "binary_sha256": {
+        "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+        "squeal": "f105ef6ebea31a99fc66f1948cc4ee5dd202461a988199c302ddb03097cbcde5",
+        "squeal_profile": "f7f563d3e7c67193caea99cb0fd600fa4d3173e117af1a7416a2a347516ed196"
+      },
+      "runner_sha256": "271502dfa7bcd410f915a1d147958c22e1a268c8ac3ec50e058d39a632c0eec4",
+      "loadavg_end": [
+        10.00390625,
+        8.38525390625,
+        5.2509765625
+      ]
+    },
+    "parameters": {
+      "rows": 10000,
+      "rounds": 6,
+      "transactions": 100,
+      "batch_rows": 10
+    },
+    "settings": {
+      "fsync": "on",
+      "synchronous_commit": "on",
+      "full_page_writes": "on",
+      "wal_sync_method": "fdatasync",
+      "checkpoint_timeout": "5min",
+      "squeal_checkpoint_every": 16
+    },
+    "summaries": {
+      "postgres": {
+        "all": {
+          "begin_ms": {
+            "samples": 600,
+            "p50_ms": 0.030998,
+            "p95_ms": 0.058009,
+            "p99_ms": 0.080891,
+            "latency_sum_seconds": 0.021612259,
+            "latency_derived_operations_per_second": 27762.02154527206,
+            "mean_ms": 0.03602043166666667
+          },
+          "inserts_ms": {
+            "samples": 600,
+            "p50_ms": 0.37578199999999995,
+            "p95_ms": 0.6176050000000001,
+            "p99_ms": 0.845196,
+            "latency_sum_seconds": 0.245609942,
+            "latency_derived_operations_per_second": 2442.8978530518934,
+            "mean_ms": 0.4093499033333333
+          },
+          "commit_ms": {
+            "samples": 600,
+            "p50_ms": 0.240689,
+            "p95_ms": 0.306182,
+            "p99_ms": 0.334374,
+            "latency_sum_seconds": 0.149815391,
+            "latency_derived_operations_per_second": 4004.9289728850354,
+            "mean_ms": 0.24969231833333333
+          },
+          "batch_ms": {
+            "samples": 600,
+            "p50_ms": 0.674448,
+            "p95_ms": 0.971022,
+            "p99_ms": 1.287923,
+            "latency_sum_seconds": 0.42735738900000003,
+            "latency_derived_operations_per_second": 1403.977128847537,
+            "mean_ms": 0.712262315
+          }
+        }
+      },
+      "squeal": {
+        "all": {
+          "begin_ms": {
+            "samples": 600,
+            "p50_ms": 0.049282,
+            "p95_ms": 0.089637,
+            "p99_ms": 0.12324,
+            "latency_sum_seconds": 0.033298213,
+            "latency_derived_operations_per_second": 18018.984982767695,
+            "mean_ms": 0.05549702166666666
+          },
+          "inserts_ms": {
+            "samples": 600,
+            "p50_ms": 0.414064,
+            "p95_ms": 0.6603840000000001,
+            "p99_ms": 0.795296,
+            "latency_sum_seconds": 0.269805964,
+            "latency_derived_operations_per_second": 2223.820374852796,
+            "mean_ms": 0.4496766066666667
+          },
+          "commit_ms": {
+            "samples": 600,
+            "p50_ms": 0.293918,
+            "p95_ms": 3.89052,
+            "p99_ms": 4.869786,
+            "latency_sum_seconds": 0.335004234,
+            "latency_derived_operations_per_second": 1791.0221397380906,
+            "mean_ms": 0.55834039
+          },
+          "batch_ms": {
+            "samples": 600,
+            "p50_ms": 0.784504,
+            "p95_ms": 4.431729,
+            "p99_ms": 5.37002,
+            "latency_sum_seconds": 0.648757385,
+            "latency_derived_operations_per_second": 924.8449634218807,
+            "mean_ms": 1.0812623083333333
+          }
+        },
+        "ordinary": {
+          "begin_ms": {
+            "samples": 563,
+            "p50_ms": 0.049282,
+            "p95_ms": 0.092743,
+            "p99_ms": 0.133429,
+            "latency_sum_seconds": 0.031444874,
+            "latency_derived_operations_per_second": 17904.349052249345,
+            "mean_ms": 0.05585235168738899
+          },
+          "inserts_ms": {
+            "samples": 563,
+            "p50_ms": 0.415766,
+            "p95_ms": 0.663097,
+            "p99_ms": 0.8067040000000001,
+            "latency_sum_seconds": 0.25374185,
+            "latency_derived_operations_per_second": 2218.79047543793,
+            "mean_ms": 0.45069600355239786
+          },
+          "commit_ms": {
+            "samples": 563,
+            "p50_ms": 0.291343,
+            "p95_ms": 0.385349,
+            "p99_ms": 0.452935,
+            "latency_sum_seconds": 0.170052188,
+            "latency_derived_operations_per_second": 3310.7483450903906,
+            "mean_ms": 0.3020465150976909
+          },
+          "batch_ms": {
+            "samples": 563,
+            "p50_ms": 0.775547,
+            "p95_ms": 1.141169,
+            "p99_ms": 1.261884,
+            "latency_sum_seconds": 0.46517280499999997,
+            "latency_derived_operations_per_second": 1210.3029109795016,
+            "mean_ms": 0.8262394404973357
+          }
+        },
+        "checkpoint": {
+          "begin_ms": {
+            "samples": 37,
+            "p50_ms": 0.050694,
+            "p95_ms": 0.074279,
+            "p99_ms": 0.074298,
+            "latency_sum_seconds": 0.001853339,
+            "latency_derived_operations_per_second": 19963.96773606987,
+            "mean_ms": 0.050090243243243245
+          },
+          "inserts_ms": {
+            "samples": 37,
+            "p50_ms": 0.409046,
+            "p95_ms": 0.5923560000000001,
+            "p99_ms": 0.707131,
+            "latency_sum_seconds": 0.016064114,
+            "latency_derived_operations_per_second": 2303.2705071689606,
+            "mean_ms": 0.43416524324324324
+          },
+          "commit_ms": {
+            "samples": 37,
+            "p50_ms": 4.221016,
+            "p95_ms": 6.262635,
+            "p99_ms": 7.102793,
+            "latency_sum_seconds": 0.164952046,
+            "latency_derived_operations_per_second": 224.30761483249503,
+            "mean_ms": 4.458163405405405
+          },
+          "batch_ms": {
+            "samples": 37,
+            "p50_ms": 4.784798,
+            "p95_ms": 6.720579,
+            "p99_ms": 7.568642,
+            "latency_sum_seconds": 0.18358458,
+            "latency_derived_operations_per_second": 201.54198135812933,
+            "mean_ms": 4.961745405405405
+          }
+        }
+      },
+      "squeal_profile": {
+        "all": {
+          "begin_ms": {
+            "samples": 600,
+            "p50_ms": 0.049923,
+            "p95_ms": 0.092923,
+            "p99_ms": 0.117579,
+            "latency_sum_seconds": 0.03280871,
+            "latency_derived_operations_per_second": 18287.826616773415,
+            "mean_ms": 0.05468118333333333
+          },
+          "inserts_ms": {
+            "samples": 600,
+            "p50_ms": 0.421218,
+            "p95_ms": 0.652898,
+            "p99_ms": 0.788884,
+            "latency_sum_seconds": 0.271447627,
+            "latency_derived_operations_per_second": 2210.3711372654584,
+            "mean_ms": 0.4524127116666667
+          },
+          "commit_ms": {
+            "samples": 600,
+            "p50_ms": 0.394616,
+            "p95_ms": 4.08929,
+            "p99_ms": 6.136821,
+            "latency_sum_seconds": 0.417905301,
+            "latency_derived_operations_per_second": 1435.7319674200544,
+            "mean_ms": 0.696508835
+          },
+          "batch_ms": {
+            "samples": 600,
+            "p50_ms": 0.895912,
+            "p95_ms": 4.601285,
+            "p99_ms": 6.534232,
+            "latency_sum_seconds": 0.7330888959999999,
+            "latency_derived_operations_per_second": 818.4546284547735,
+            "mean_ms": 1.2218148266666666
+          },
+          "publish_window_ms": {
+            "samples": 600,
+            "p50_ms": 0.253603,
+            "p95_ms": 3.865773,
+            "p99_ms": 5.941927,
+            "latency_sum_seconds": 0.322858446,
+            "latency_derived_operations_per_second": 1858.3995786190458,
+            "mean_ms": 0.53809741
+          },
+          "phases": {
+            "availability": {
+              "samples": 600,
+              "p50_ms": 4e-05,
+              "p95_ms": 0.00011,
+              "p99_ms": 0.000171,
+              "latency_sum_seconds": 3.1383e-05,
+              "latency_derived_operations_per_second": 19118631.10601281,
+              "mean_ms": 5.2305e-05,
+              "share_of_traced_wall_percent": 0.00972035899596692
+            },
+            "build_delta": {
+              "samples": 600,
+              "p50_ms": 0.006562,
+              "p95_ms": 0.013625,
+              "p99_ms": 0.020188,
+              "latency_sum_seconds": 0.004238857,
+              "latency_derived_operations_per_second": 141547.5917210701,
+              "mean_ms": 0.007064761666666667,
+              "share_of_traced_wall_percent": 1.3129150104377323
+            },
+            "checkpoint_directory_sync": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 0.392773,
+              "p99_ms": 0.448356,
+              "latency_sum_seconds": 0.015720949,
+              "latency_derived_operations_per_second": 38165.634911734654,
+              "mean_ms": 0.026201581666666668,
+              "share_of_traced_wall_percent": 4.869300832848586
+            },
+            "checkpoint_encode": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 1.339039,
+              "p99_ms": 3.566124,
+              "latency_sum_seconds": 0.07998730000000001,
+              "latency_derived_operations_per_second": 7501.190814041729,
+              "mean_ms": 0.13331216666666668,
+              "share_of_traced_wall_percent": 24.774727435812537
+            },
+            "checkpoint_rename": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 0.152946,
+              "p99_ms": 0.195745,
+              "latency_sum_seconds": 0.006446182,
+              "latency_derived_operations_per_second": 93078.35242628893,
+              "mean_ms": 0.010743636666666667,
+              "share_of_traced_wall_percent": 1.9965969854169465
+            },
+            "checkpoint_sync": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 0.979257,
+              "p99_ms": 1.111233,
+              "latency_sum_seconds": 0.041552512,
+              "latency_derived_operations_per_second": 14439.560236454538,
+              "mean_ms": 0.06925418666666666,
+              "share_of_traced_wall_percent": 12.870195131893809
+            },
+            "checkpoint_write": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 0.405767,
+              "p99_ms": 0.486568,
+              "latency_sum_seconds": 0.016549897,
+              "latency_derived_operations_per_second": 36254.00206418203,
+              "mean_ms": 0.027583161666666668,
+              "share_of_traced_wall_percent": 5.126053601831435
+            },
+            "frame_and_checksum": {
+              "samples": 600,
+              "p50_ms": 0.001052,
+              "p95_ms": 0.001923,
+              "p99_ms": 0.002234,
+              "latency_sum_seconds": 0.000700082,
+              "latency_derived_operations_per_second": 857042.4607403133,
+              "mean_ms": 0.0011668033333333333,
+              "share_of_traced_wall_percent": 0.2168386822997965
+            },
+            "publish_and_drop_previous": {
+              "samples": 600,
+              "p50_ms": 0.011582,
+              "p95_ms": 0.035907,
+              "p99_ms": 0.069119,
+              "latency_sum_seconds": 0.009245432,
+              "latency_derived_operations_per_second": 64896.91341626871,
+              "mean_ms": 0.015409053333333332,
+              "share_of_traced_wall_percent": 2.863617822158507
+            },
+            "serialize_delta": {
+              "samples": 600,
+              "p50_ms": 0.001974,
+              "p95_ms": 0.004208,
+              "p99_ms": 0.00515,
+              "latency_sum_seconds": 0.00134556,
+              "latency_derived_operations_per_second": 445910.9961651654,
+              "mean_ms": 0.0022426,
+              "share_of_traced_wall_percent": 0.41676468950110723
+            },
+            "snapshot_size": {
+              "samples": 600,
+              "p50_ms": 0.003095,
+              "p95_ms": 0.006502,
+              "p99_ms": 0.007534,
+              "latency_sum_seconds": 0.0020825239999999997,
+              "latency_derived_operations_per_second": 288111.9257209041,
+              "mean_ms": 0.003470873333333333,
+              "share_of_traced_wall_percent": 0.645026954010675
+            },
+            "storage_lock": {
+              "samples": 600,
+              "p50_ms": 7e-05,
+              "p95_ms": 0.000181,
+              "p99_ms": 0.00031,
+              "latency_sum_seconds": 5.2369e-05,
+              "latency_derived_operations_per_second": 11457159.770092994,
+              "mean_ms": 8.728166666666666e-05,
+              "share_of_traced_wall_percent": 0.016220421255450135
+            },
+            "store_return": {
+              "samples": 600,
+              "p50_ms": 0.001583,
+              "p95_ms": 0.006572,
+              "p99_ms": 0.012803,
+              "latency_sum_seconds": 0.001338785,
+              "latency_derived_operations_per_second": 448167.5549098623,
+              "mean_ms": 0.0022313083333333336,
+              "share_of_traced_wall_percent": 0.41466624664358326
+            },
+            "validate": {
+              "samples": 600,
+              "p50_ms": 0.011321,
+              "p95_ms": 0.022542,
+              "p99_ms": 0.032781,
+              "latency_sum_seconds": 0.0070751220000000005,
+              "latency_derived_operations_per_second": 84804.19136235389,
+              "mean_ms": 0.011791870000000001,
+              "share_of_traced_wall_percent": 2.191400623913057
+            },
+            "wal_capacity": {
+              "samples": 600,
+              "p50_ms": 0.001774,
+              "p95_ms": 0.003657,
+              "p99_ms": 0.004208,
+              "latency_sum_seconds": 0.001201377,
+              "latency_derived_operations_per_second": 499426.9076235021,
+              "mean_ms": 0.002002295,
+              "share_of_traced_wall_percent": 0.37210641842710224
+            },
+            "wal_sync": {
+              "samples": 600,
+              "p50_ms": 0.197258,
+              "p95_ms": 0.247703,
+              "p99_ms": 0.296694,
+              "latency_sum_seconds": 0.12335166099999999,
+              "latency_derived_operations_per_second": 4864.14204021136,
+              "mean_ms": 0.20558610166666666,
+              "share_of_traced_wall_percent": 38.206112470726566
+            },
+            "wal_truncate": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 0.00539,
+              "p99_ms": 0.01031,
+              "latency_sum_seconds": 0.000287677,
+              "latency_derived_operations_per_second": 2085672.47294709,
+              "mean_ms": 0.0004794616666666667,
+              "share_of_traced_wall_percent": 0.08910313592973187
+            },
+            "wal_truncate_sync": {
+              "samples": 600,
+              "p50_ms": 0.0,
+              "p95_ms": 0.175748,
+              "p99_ms": 0.217316,
+              "latency_sum_seconds": 0.007135875000000001,
+              "latency_derived_operations_per_second": 84082.19034105838,
+              "mean_ms": 0.011893125000000001,
+              "share_of_traced_wall_percent": 2.210217848846364
+            },
+            "wal_write": {
+              "samples": 600,
+              "p50_ms": 0.006823,
+              "p95_ms": 0.014026,
+              "p99_ms": 0.017222,
+              "latency_sum_seconds": 0.004481889,
+              "latency_derived_operations_per_second": 133872.12400842592,
+              "mean_ms": 0.0074698149999999994,
+              "share_of_traced_wall_percent": 1.3881901048362228
+            }
+          }
+        },
+        "ordinary": {
+          "begin_ms": {
+            "samples": 563,
+            "p50_ms": 0.050023,
+            "p95_ms": 0.092923,
+            "p99_ms": 0.117579,
+            "latency_sum_seconds": 0.030891064,
+            "latency_derived_operations_per_second": 18225.33532674692,
+            "mean_ms": 0.054868674955595026
+          },
+          "inserts_ms": {
+            "samples": 563,
+            "p50_ms": 0.422296,
+            "p95_ms": 0.6528090000000001,
+            "p99_ms": 0.758453,
+            "latency_sum_seconds": 0.255029253,
+            "latency_derived_operations_per_second": 2207.5898877373097,
+            "mean_ms": 0.45298268738898756
+          },
+          "commit_ms": {
+            "samples": 563,
+            "p50_ms": 0.391841,
+            "p95_ms": 0.560135,
+            "p99_ms": 0.663118,
+            "latency_sum_seconds": 0.23069293,
+            "latency_derived_operations_per_second": 2440.47357671516,
+            "mean_ms": 0.40975653641207815
+          },
+          "batch_ms": {
+            "samples": 563,
+            "p50_ms": 0.886133,
+            "p95_ms": 1.244251,
+            "p99_ms": 1.432193,
+            "latency_sum_seconds": 0.526761842,
+            "latency_derived_operations_per_second": 1068.7941971316898,
+            "mean_ms": 0.9356338223801066
+          },
+          "publish_window_ms": {
+            "samples": 563,
+            "p50_ms": 0.250668,
+            "p95_ms": 0.333392,
+            "p99_ms": 0.403673,
+            "latency_sum_seconds": 0.145189928,
+            "latency_derived_operations_per_second": 3877.679448949103,
+            "mean_ms": 0.2578861953818828
+          },
+          "phases": {
+            "availability": {
+              "samples": 563,
+              "p50_ms": 4e-05,
+              "p95_ms": 0.00011,
+              "p99_ms": 0.00023,
+              "latency_sum_seconds": 2.9832e-05,
+              "latency_derived_operations_per_second": 18872351.836953606,
+              "mean_ms": 5.298756660746004e-05,
+              "share_of_traced_wall_percent": 0.020546879808356955
+            },
+            "build_delta": {
+              "samples": 563,
+              "p50_ms": 0.006562,
+              "p95_ms": 0.013796,
+              "p99_ms": 0.020819,
+              "latency_sum_seconds": 0.003993987,
+              "latency_derived_operations_per_second": 140961.90097764463,
+              "mean_ms": 0.007094115452930728,
+              "share_of_traced_wall_percent": 2.7508705700301745
+            },
+            "frame_and_checksum": {
+              "samples": 563,
+              "p50_ms": 0.001052,
+              "p95_ms": 0.001924,
+              "p99_ms": 0.002234,
+              "latency_sum_seconds": 0.0006588270000000001,
+              "latency_derived_operations_per_second": 854549.0697861501,
+              "mean_ms": 0.001170207815275311,
+              "share_of_traced_wall_percent": 0.45376907962927016
+            },
+            "publish_and_drop_previous": {
+              "samples": 563,
+              "p50_ms": 0.011361,
+              "p95_ms": 0.034194,
+              "p99_ms": 0.069119,
+              "latency_sum_seconds": 0.008241453999999999,
+              "latency_derived_operations_per_second": 68313.18842524634,
+              "mean_ms": 0.014638461811722911,
+              "share_of_traced_wall_percent": 5.67632625315442
+            },
+            "serialize_delta": {
+              "samples": 563,
+              "p50_ms": 0.001974,
+              "p95_ms": 0.004268,
+              "p99_ms": 0.00526,
+              "latency_sum_seconds": 0.001269337,
+              "latency_derived_operations_per_second": 443538.63473608665,
+              "mean_ms": 0.0022545950266429837,
+              "share_of_traced_wall_percent": 0.8742596800516356
+            },
+            "snapshot_size": {
+              "samples": 563,
+              "p50_ms": 0.003095,
+              "p95_ms": 0.006572,
+              "p99_ms": 0.008356,
+              "latency_sum_seconds": 0.001966596,
+              "latency_derived_operations_per_second": 286281.47316479846,
+              "mean_ms": 0.0034930657193605686,
+              "share_of_traced_wall_percent": 1.3544989153793092
+            },
+            "storage_lock": {
+              "samples": 563,
+              "p50_ms": 7e-05,
+              "p95_ms": 0.000181,
+              "p99_ms": 0.000351,
+              "latency_sum_seconds": 4.9656e-05,
+              "latency_derived_operations_per_second": 11338005.477686483,
+              "mean_ms": 8.819893428063942e-05,
+              "share_of_traced_wall_percent": 0.03420071948792481
+            },
+            "store_return": {
+              "samples": 563,
+              "p50_ms": 0.001553,
+              "p95_ms": 0.003256,
+              "p99_ms": 0.004348,
+              "latency_sum_seconds": 0.000988786,
+              "latency_derived_operations_per_second": 569385.084335741,
+              "mean_ms": 0.0017562806394316164,
+              "share_of_traced_wall_percent": 0.6810293342111169
+            },
+            "validate": {
+              "samples": 563,
+              "p50_ms": 0.011321,
+              "p95_ms": 0.022872,
+              "p99_ms": 0.032811,
+              "latency_sum_seconds": 0.0066596979999999995,
+              "latency_derived_operations_per_second": 84538.36795602443,
+              "mean_ms": 0.011828948490230905,
+              "share_of_traced_wall_percent": 4.586887046324591
+            },
+            "wal_capacity": {
+              "samples": 563,
+              "p50_ms": 0.001793,
+              "p95_ms": 0.003747,
+              "p99_ms": 0.004438,
+              "latency_sum_seconds": 0.001134762,
+              "latency_derived_operations_per_second": 496139.2785447521,
+              "mean_ms": 0.0020155630550621672,
+              "share_of_traced_wall_percent": 0.7815707436675635
+            },
+            "wal_sync": {
+              "samples": 563,
+              "p50_ms": 0.197789,
+              "p95_ms": 0.247953,
+              "p99_ms": 0.298868,
+              "latency_sum_seconds": 0.115946327,
+              "latency_derived_operations_per_second": 4855.694997565554,
+              "mean_ms": 0.20594374245115452,
+              "share_of_traced_wall_percent": 79.8583817742509
+            },
+            "wal_write": {
+              "samples": 563,
+              "p50_ms": 0.006782,
+              "p95_ms": 0.014447,
+              "p99_ms": 0.017472,
+              "latency_sum_seconds": 0.0042204059999999995,
+              "latency_derived_operations_per_second": 133399.4881061206,
+              "mean_ms": 0.007496280639431615,
+              "share_of_traced_wall_percent": 2.9068173379079023
+            }
+          }
+        },
+        "checkpoint": {
+          "begin_ms": {
+            "samples": 37,
+            "p50_ms": 0.049212,
+            "p95_ms": 0.114354,
+            "p99_ms": 0.130243,
+            "latency_sum_seconds": 0.001917646,
+            "latency_derived_operations_per_second": 19294.489181006298,
+            "mean_ms": 0.05182827027027027
+          },
+          "inserts_ms": {
+            "samples": 37,
+            "p50_ms": 0.39403299999999997,
+            "p95_ms": 0.795758,
+            "p99_ms": 1.0629739999999999,
+            "latency_sum_seconds": 0.016418374,
+            "latency_derived_operations_per_second": 2253.572735034541,
+            "mean_ms": 0.4437398378378378
+          },
+          "commit_ms": {
+            "samples": 37,
+            "p50_ms": 4.348053,
+            "p95_ms": 7.711419,
+            "p99_ms": 10.206424,
+            "latency_sum_seconds": 0.187212371,
+            "latency_derived_operations_per_second": 197.63651195892393,
+            "mean_ms": 5.0597938108108105
+          },
+          "batch_ms": {
+            "samples": 37,
+            "p50_ms": 5.020948,
+            "p95_ms": 8.137463,
+            "p99_ms": 10.661362,
+            "latency_sum_seconds": 0.206327054,
+            "latency_derived_operations_per_second": 179.3269437172306,
+            "mean_ms": 5.576406864864865
+          },
+          "publish_window_ms": {
+            "samples": 37,
+            "p50_ms": 4.075324,
+            "p95_ms": 7.469286,
+            "p99_ms": 9.927814,
+            "latency_sum_seconds": 0.177668518,
+            "latency_derived_operations_per_second": 208.25298942382128,
+            "mean_ms": 4.801851837837838
+          },
+          "phases": {
+            "availability": {
+              "samples": 37,
+              "p50_ms": 4e-05,
+              "p95_ms": 6e-05,
+              "p99_ms": 7e-05,
+              "latency_sum_seconds": 1.551e-06,
+              "latency_derived_operations_per_second": 23855577.04706641,
+              "mean_ms": 4.191891891891892e-05,
+              "share_of_traced_wall_percent": 0.0008729740178279644
+            },
+            "build_delta": {
+              "samples": 37,
+              "p50_ms": 0.006613,
+              "p95_ms": 0.010399,
+              "p99_ms": 0.011822,
+              "latency_sum_seconds": 0.00024487,
+              "latency_derived_operations_per_second": 151100.5839833381,
+              "mean_ms": 0.0066181081081081086,
+              "share_of_traced_wall_percent": 0.13782407978435438
+            },
+            "checkpoint_directory_sync": {
+              "samples": 37,
+              "p50_ms": 0.424672,
+              "p95_ms": 0.475316,
+              "p99_ms": 0.560085,
+              "latency_sum_seconds": 0.015720949,
+              "latency_derived_operations_per_second": 2353.547486223637,
+              "mean_ms": 0.42489051351351353,
+              "share_of_traced_wall_percent": 8.848471961701172
+            },
+            "checkpoint_encode": {
+              "samples": 37,
+              "p50_ms": 1.413488,
+              "p95_ms": 4.894252,
+              "p99_ms": 5.424922,
+              "latency_sum_seconds": 0.07998730000000001,
+              "latency_derived_operations_per_second": 462.5734335325733,
+              "mean_ms": 2.161818918918919,
+              "share_of_traced_wall_percent": 45.02052524578384
+            },
+            "checkpoint_rename": {
+              "samples": 37,
+              "p50_ms": 0.162473,
+              "p95_ms": 0.279601,
+              "p99_ms": 0.332591,
+              "latency_sum_seconds": 0.006446182,
+              "latency_derived_operations_per_second": 5739.831732954483,
+              "mean_ms": 0.17422113513513515,
+              "share_of_traced_wall_percent": 3.6282072212703436
+            },
+            "checkpoint_sync": {
+              "samples": 37,
+              "p50_ms": 1.035082,
+              "p95_ms": 2.554386,
+              "p99_ms": 2.756734,
+              "latency_sum_seconds": 0.041552512,
+              "latency_derived_operations_per_second": 890.4395479146965,
+              "mean_ms": 1.1230408648648649,
+              "share_of_traced_wall_percent": 23.38766173532218
+            },
+            "checkpoint_write": {
+              "samples": 37,
+              "p50_ms": 0.440502,
+              "p95_ms": 0.555907,
+              "p99_ms": 0.571787,
+              "latency_sum_seconds": 0.016549897,
+              "latency_derived_operations_per_second": 2235.6634606245584,
+              "mean_ms": 0.44729451351351357,
+              "share_of_traced_wall_percent": 9.315041959206301
+            },
+            "frame_and_checksum": {
+              "samples": 37,
+              "p50_ms": 0.001032,
+              "p95_ms": 0.001533,
+              "p99_ms": 0.002364,
+              "latency_sum_seconds": 4.1255e-05,
+              "latency_derived_operations_per_second": 896860.9865470852,
+              "mean_ms": 0.001115,
+              "share_of_traced_wall_percent": 0.023220208320756074
+            },
+            "publish_and_drop_previous": {
+              "samples": 37,
+              "p50_ms": 0.026489,
+              "p95_ms": 0.060002,
+              "p99_ms": 0.07523,
+              "latency_sum_seconds": 0.001003978,
+              "latency_derived_operations_per_second": 36853.397185994116,
+              "mean_ms": 0.02713454054054054,
+              "share_of_traced_wall_percent": 0.5650849184209439
+            },
+            "serialize_delta": {
+              "samples": 37,
+              "p50_ms": 0.001953,
+              "p95_ms": 0.003416,
+              "p99_ms": 0.003787,
+              "latency_sum_seconds": 7.6223e-05,
+              "latency_derived_operations_per_second": 485417.78728205396,
+              "mean_ms": 0.002060081081081081,
+              "share_of_traced_wall_percent": 0.04290180435905927
+            },
+            "snapshot_size": {
+              "samples": 37,
+              "p50_ms": 0.003066,
+              "p95_ms": 0.004979,
+              "p99_ms": 0.005,
+              "latency_sum_seconds": 0.000115928,
+              "latency_derived_operations_per_second": 319163.61879787454,
+              "mean_ms": 0.0031331891891891893,
+              "share_of_traced_wall_percent": 0.06524960150790474
+            },
+            "storage_lock": {
+              "samples": 37,
+              "p50_ms": 7e-05,
+              "p95_ms": 0.00016,
+              "p99_ms": 0.00023,
+              "latency_sum_seconds": 2.713e-06,
+              "latency_derived_operations_per_second": 13638039.07113896,
+              "mean_ms": 7.332432432432433e-05,
+              "share_of_traced_wall_percent": 0.0015270009738022354
+            },
+            "store_return": {
+              "samples": 37,
+              "p50_ms": 0.009037,
+              "p95_ms": 0.015259,
+              "p99_ms": 0.020118,
+              "latency_sum_seconds": 0.000349999,
+              "latency_derived_operations_per_second": 105714.58775596501,
+              "mean_ms": 0.009459432432432432,
+              "share_of_traced_wall_percent": 0.19699550823067033
+            },
+            "validate": {
+              "samples": 37,
+              "p50_ms": 0.011652,
+              "p95_ms": 0.020699,
+              "p99_ms": 0.022843,
+              "latency_sum_seconds": 0.000415424,
+              "latency_derived_operations_per_second": 89065.6293329225,
+              "mean_ms": 0.011227675675675676,
+              "share_of_traced_wall_percent": 0.2338197023740582
+            },
+            "wal_capacity": {
+              "samples": 37,
+              "p50_ms": 0.001733,
+              "p95_ms": 0.002685,
+              "p99_ms": 0.002826,
+              "latency_sum_seconds": 6.6615e-05,
+              "latency_derived_operations_per_second": 555430.4586054193,
+              "mean_ms": 0.0018004054054054051,
+              "share_of_traced_wall_percent": 0.03749398078504825
+            },
+            "wal_sync": {
+              "samples": 37,
+              "p50_ms": 0.190015,
+              "p95_ms": 0.242793,
+              "p99_ms": 0.25175,
+              "latency_sum_seconds": 0.0074053339999999995,
+              "latency_derived_operations_per_second": 4996.398541915868,
+              "mean_ms": 0.20014416216216216,
+              "share_of_traced_wall_percent": 4.168062008599633
+            },
+            "wal_truncate": {
+              "samples": 37,
+              "p50_ms": 0.006903,
+              "p95_ms": 0.013405,
+              "p99_ms": 0.017112,
+              "latency_sum_seconds": 0.000287677,
+              "latency_derived_operations_per_second": 128616.46916507054,
+              "mean_ms": 0.007775054054054055,
+              "share_of_traced_wall_percent": 0.16191782496885576
+            },
+            "wal_truncate_sync": {
+              "samples": 37,
+              "p50_ms": 0.184554,
+              "p95_ms": 0.228627,
+              "p99_ms": 0.244546,
+              "latency_sum_seconds": 0.007135875000000001,
+              "latency_derived_operations_per_second": 5185.068404365266,
+              "mean_ms": 0.1928614864864865,
+              "share_of_traced_wall_percent": 4.016398110553272
+            },
+            "wal_write": {
+              "samples": 37,
+              "p50_ms": 0.007133,
+              "p95_ms": 0.009137,
+              "p99_ms": 0.009498,
+              "latency_sum_seconds": 0.000261483,
+              "latency_derived_operations_per_second": 141500.5946849317,
+              "mean_ms": 0.007067108108108108,
+              "share_of_traced_wall_percent": 0.14717463900948394
+            }
+          }
+        }
+      }
+    },
+    "recovery": true
+  }
+}

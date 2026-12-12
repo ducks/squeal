@@ -21,9 +21,17 @@ async fn main() -> Result<()> {
     let mut names = BTreeSet::from(["postgres".to_string()]);
     let mut data_dir = None;
     let mut checkpoint_every = 16;
+    let mut preallocate = true;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--listen" => address = args.next().context("missing listen address")?.parse()?,
+            "--wal-layout" => {
+                preallocate = match args.next().context("missing WAL layout")?.as_str() {
+                    "preallocated" => true,
+                    "append" => false,
+                    _ => anyhow::bail!("WAL layout must be preallocated or append"),
+                };
+            }
             "--database" => {
                 let name = args.next().context("missing database name")?;
                 ensure!(
@@ -48,7 +56,7 @@ async fn main() -> Result<()> {
                 ))
             }
             _ => anyhow::bail!(
-                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--database NAME] [--checkpoint-every N]"
+                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--database NAME] [--checkpoint-every N] [--wal-layout preallocated|append]"
             ),
         }
     }
@@ -61,6 +69,7 @@ async fn main() -> Result<()> {
             &path,
             &names.into_iter().collect::<Vec<_>>(),
             checkpoint_every,
+            preallocate,
         )?;
         (
             Some(opened.lock),
