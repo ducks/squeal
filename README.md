@@ -65,7 +65,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest measurement evidence](evidence/milestones/017-commit-phase-profile.json),
+[latest measurement evidence](evidence/milestones/018-wal-sync-investigation.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
@@ -88,6 +88,9 @@ PostgreSQL's measured latency. Correctness and durability settings are unchanged
 The subsequent [COMMIT phase profile](docs/COMMIT-PHASE-PROFILE.md) separates
 ordinary commits from checkpoints. WAL sync accounts for about 89% of the
 instrumented ordinary publication window; this measurement changes no sync policy.
+The [WAL sync investigation](docs/WAL-SYNC-INVESTIGATION.md) finds no consistent
+benefit from changing the sync call alone. Initialized WAL space is the next
+storage design experiment; the filesystem result is not an engine speedup.
 
 ## Try it locally
 

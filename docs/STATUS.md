@@ -1,9 +1,17 @@
 # Implementation status
 
-Updated 2026-12-11. Read-only Discourse is the next application milestone.
+Updated 2026-12-12. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [017 COMMIT phase profile](COMMIT-PHASE-PROFILE.md) adds optional
+Latest slice: [018 WAL sync investigation](WAL-SYNC-INVESTIGATION.md) rejects a
+sync_data-only candidate after paired engine runs show no consistent improvement.
+Filesystem probes show initialized-space writes about 2.4x to 2.5x faster than
+growing/fsync writes, excluding setup cost. This is a target for a separate
+versioned WAL/recovery design, not an implemented engine speedup. Engine source
+is unchanged; 207 Rust/22 Python tests and lint pass, with acknowledged values
+recovered in all three measured engines at both sizes. No new SQL coverage.
+
+Previous slice: [017 COMMIT phase profile](COMMIT-PHASE-PROFILE.md) adds optional
 build-time instrumentation and balanced normal/profile/PostgreSQL controls.
 WAL sync accounts for about 89% of instrumented ordinary publication time at both
 catalog sizes. Normal 10k COMMIT medians are 0.547 ms ordinary and 4.717 ms

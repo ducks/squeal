@@ -202,3 +202,10 @@ Next performance work should measure WAL sync strategy and file growth under
 unchanged acknowledgement guarantees, with checkpoint policy treated separately.
 No optimization or SQL coverage is claimed; clock defaults remain next for
 faithful Discourse import/replay.
+
+018 completes the [WAL sync investigation](../docs/WAL-SYNC-INVESTIGATION.md).
+The sync_data-only candidate has no consistent engine benefit and is removed.
+Initialized WAL space is substantially faster in filesystem probes; adopting it
+requires a versioned logical-end/generation design, recovery/corruption handling,
+rollover and allocation-failure tests. No storage behavior changes in this slice.
+Clock defaults remain the next functional Discourse gate.
