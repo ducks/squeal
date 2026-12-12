@@ -193,3 +193,12 @@ prefix, preserving full-checkpoint limits. At 10k background rows the paired
 batch median falls 38%, to 1.55x PostgreSQL, with unchanged sync/checkpoints.
 Changed-table copying/scans and full checkpoints remain costs. Clock defaults
 remain the next functional Discourse gate.
+
+017 completes [COMMIT phase measurement](../docs/COMMIT-PHASE-PROFILE.md).
+Normal and instrumented builds separate ordinary commits from full checkpoints,
+with PostgreSQL controls and recovered data. WAL sync accounts for about 89%
+of the instrumented ordinary window; validation averages about 12 microseconds.
+Next performance work should measure WAL sync strategy and file growth under
+unchanged acknowledgement guarantees, with checkpoint policy treated separately.
+No optimization or SQL coverage is claimed; clock defaults remain next for
+faithful Discourse import/replay.

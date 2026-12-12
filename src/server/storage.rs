@@ -437,14 +437,20 @@ impl Store {
         Ok(catalog)
     }
 
-    pub fn commit(&mut self, before: &Catalog, catalog: &Catalog) -> Result<()> {
+    pub fn commit(
+        &mut self,
+        before: &Catalog,
+        catalog: &Catalog,
+        trace: &mut crate::commit_profile::Trace,
+    ) -> Result<()> {
         // Serialize disk commits across the directory; a failed sync forbids later checkpoints.
         let health = self.failed.clone();
         let mut failed = health
             .lock()
             .map_err(|_| anyhow::anyhow!("storage lock poisoned"))?;
         ensure!(!*failed, "data directory unavailable after storage failure");
-        let result = self.append_commit(before, catalog);
+        trace.mark("storage_lock");
+        let result = self.append_commit(before, catalog, trace);
         if result.is_err() {
             *failed = true;
         }
@@ -455,21 +461,32 @@ impl Store {
         self.failed.lock().is_ok_and(|failed| !*failed)
     }
 
-    fn append_commit(&mut self, before: &Catalog, catalog: &Catalog) -> Result<()> {
+    fn append_commit(
+        &mut self,
+        before: &Catalog,
+        catalog: &Catalog,
+        trace: &mut crate::commit_profile::Trace,
+    ) -> Result<()> {
         let next = self
             .sequence
             .checked_add(1)
             .context("WAL sequence exhausted")?;
+        trace.sequence(next);
         catalog
             .validate()
             .map_err(|e| anyhow::anyhow!("invalid catalog: {}", e.message))?;
+        trace.mark("validate");
         let delta = catalog.delta_from(before, self.sequence);
+        trace.mark("build_delta");
         ensure!(
             delta.snapshot_size(catalog)? as u64 <= MAX_RECORD,
             "catalog exceeds storage record limit"
         );
+        trace.mark("snapshot_size");
         let payload = serde_json::to_vec(&delta)?;
+        trace.mark("serialize_delta");
         let record = encode_payload(next, DELTA_MAGIC, &payload)?;
+        trace.mark("frame_and_checksum");
         fault::point("before_wal_write");
         self.wal.seek(SeekFrom::End(0))?;
         if fault::selected("short_write") || fault::selected("disk_full") {
@@ -488,34 +505,49 @@ impl Store {
         fault::point("after_wal_header");
         self.wal.write_all(&record[RECORD_HEADER..])?;
         fault::point("after_wal_write");
+        trace.mark("wal_write");
         if fault::selected("sync_failure") {
             return Err(std::io::Error::from_raw_os_error(libc::EIO).into());
         }
         self.wal.sync_all()?;
+        trace.mark("wal_sync");
         fault::point("after_wal_sync");
         self.sequence = next;
         self.since_checkpoint += 1;
         if self.since_checkpoint >= self.checkpoint_every {
-            self.checkpoint(&encode(next, catalog)?)?;
+            trace.checkpoint();
+            let checkpoint = encode(next, catalog)?;
+            trace.mark("checkpoint_encode");
+            self.checkpoint(&checkpoint, trace)?;
             self.since_checkpoint = 0;
         }
         Ok(())
     }
 
-    fn checkpoint(&mut self, record: &[u8]) -> Result<()> {
+    fn checkpoint(
+        &mut self,
+        record: &[u8],
+        trace: &mut crate::commit_profile::Trace,
+    ) -> Result<()> {
         let temporary = self.directory.join("checkpoint.tmp");
         let mut file = temporary_file(&temporary)?;
         file.write_all(&header(CHECKPOINT_MAGIC, &self.identity))?;
         file.write_all(record)?;
+        trace.mark("checkpoint_write");
         file.sync_all()?;
+        trace.mark("checkpoint_sync");
         fault::point("after_checkpoint_sync");
         fs::rename(&temporary, self.directory.join("checkpoint"))?;
+        trace.mark("checkpoint_rename");
         fault::point("after_checkpoint_rename");
         sync_directory(&self.directory)?;
+        trace.mark("checkpoint_directory_sync");
         fault::point("after_checkpoint_directory_sync");
         self.wal.set_len(FILE_HEADER)?;
+        trace.mark("wal_truncate");
         fault::point("after_wal_truncate");
         self.wal.sync_all()?;
+        trace.mark("wal_truncate_sync");
         self.wal.seek(SeekFrom::End(0))?;
         Ok(())
     }

@@ -1,0 +1,995 @@
+{
+  "scope": "Compile-time opt-in durable publication wall-time profiling with ordinary/checkpoint classes and normal/PostgreSQL controls",
+  "qualified": true,
+  "postgresql": "18.7",
+  "baseline_revision": "78bc07ef0eb7270c6e4bc456dd0c485d83d5ded7",
+  "sources": [
+    {
+      "path": "Cargo.toml",
+      "sha256": "4ddb00ce48d4bd6d744f9340af1f126440a6c13f5077b4338fe70be75d39e29e"
+    },
+    {
+      "path": "src/server/commit_profile.rs",
+      "sha256": "b3238cfe4a3249a3eaeb0b08991d6b4292d50f924c37f9ed3e6098c493da944b"
+    },
+    {
+      "path": "src/server/main.rs",
+      "sha256": "f88868f52f53cd633e09a303a4712960cead12c6f8e79688f16961023cc71e98"
+    },
+    {
+      "path": "src/server/storage.rs",
+      "sha256": "f14edb365f46d1a5a137e359710b1507c1564a632f20ba75d5d1dd51dab43d4b"
+    },
+    {
+      "path": "src/server/sql/transaction.rs",
+      "sha256": "128ce038679e8d882a3278dc4c3cc2e4ffbd083e57866760a5a4a9ceabfcedad"
+    },
+    {
+      "path": "scripts/profile-commit-phases.py",
+      "sha256": "630e50d2f14717e1708a4486ba142b52078bd8014ad21eb8277a492d9bc7bfe3"
+    },
+    {
+      "path": "tests/test_commit_phases.py",
+      "sha256": "ff81e5da007fa5f2f6d1e535839739b39a5e3796c0a130e4047a2944a91704b2"
+    }
+  ],
+  "measurements": {
+    "1000": {
+      "artifacts": [
+        {
+          "path": "evidence/runs/20261211-commit-phases-1000/report.json",
+          "sha256": "23ea431e77d458b283b637f6f44e0e7a5389c748e6d6aae27ef51007baaf6764"
+        },
+        {
+          "path": "evidence/runs/20261211-commit-phases-1000/squeal.log",
+          "sha256": "6e8d90210951a87034ee734adf6e68d6f2014b42a4bdb579bcfba47e61810593"
+        },
+        {
+          "path": "evidence/runs/20261211-commit-phases-1000/squeal_profile.log",
+          "sha256": "41afe87d8358da5c1ea6d2f7aa30c937d2b16f4e97bd5c962b1a71da33c64d09"
+        },
+        {
+          "path": "evidence/runs/20261211-commit-phases-1000/postgres.log",
+          "sha256": "4a035696749191a4a048660180733ca70faa2c006f2b1ae6ac835fe1df187ad8"
+        }
+      ],
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "loadavg_start": [
+          7.2158203125,
+          10.09423828125,
+          7.44091796875
+        ],
+        "revision": "78bc07ef0eb7270c6e4bc456dd0c485d83d5ded7",
+        "dirty": true,
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "1ddaa87b5f59202867287fae0a01db95171acd88ded767b56275f7e911aab7cb",
+          "squeal_profile": "ce06e38d224688d4f0ffdd6baa12a0ec95c5b6b1a569a8357588b344d1356ee9"
+        },
+        "runner_sha256": "630e50d2f14717e1708a4486ba142b52078bd8014ad21eb8277a492d9bc7bfe3",
+        "loadavg_end": [
+          6.8779296875,
+          9.97607421875,
+          7.4169921875
+        ]
+      },
+      "parameters": {
+        "rows": 1000,
+        "rounds": 6,
+        "transactions": 100,
+        "batch_rows": 10
+      },
+      "settings": {
+        "fsync": "on",
+        "synchronous_commit": "on",
+        "full_page_writes": "on",
+        "wal_sync_method": "fdatasync",
+        "checkpoint_timeout": "5min",
+        "squeal_checkpoint_every": 16
+      },
+      "summaries": {
+        "postgres": {
+          "all": {
+            "begin_ms": {
+              "samples": 600,
+              "p50_ms": 0.030447,
+              "mean_ms": 0.03462194666666667,
+              "p95_ms": 0.055313
+            },
+            "inserts_ms": {
+              "samples": 600,
+              "p50_ms": 0.38394500000000004,
+              "mean_ms": 0.40520256,
+              "p95_ms": 0.5820930000000001
+            },
+            "commit_ms": {
+              "samples": 600,
+              "p50_ms": 0.239076,
+              "mean_ms": 0.24984478166666665,
+              "p95_ms": 0.31089
+            },
+            "batch_ms": {
+              "samples": 600,
+              "p50_ms": 0.677152,
+              "mean_ms": 0.7070149233333334,
+              "p95_ms": 0.947686
+            }
+          }
+        },
+        "squeal": {
+          "all": {
+            "begin_ms": {
+              "samples": 600,
+              "p50_ms": 0.046357,
+              "mean_ms": 0.05121946833333334,
+              "p95_ms": 0.084197
+            },
+            "inserts_ms": {
+              "samples": 600,
+              "p50_ms": 0.399767,
+              "mean_ms": 0.43454813000000003,
+              "p95_ms": 0.64327
+            },
+            "commit_ms": {
+              "samples": 600,
+              "p50_ms": 0.548563,
+              "mean_ms": 0.67974959,
+              "p95_ms": 2.354749
+            },
+            "batch_ms": {
+              "samples": 600,
+              "p50_ms": 1.017025,
+              "mean_ms": 1.1829775066666668,
+              "p95_ms": 2.788176
+            }
+          },
+          "ordinary": {
+            "begin_ms": {
+              "samples": 563,
+              "p50_ms": 0.046377,
+              "mean_ms": 0.05130214031971581,
+              "p95_ms": 0.084197
+            },
+            "inserts_ms": {
+              "samples": 563,
+              "p50_ms": 0.4018,
+              "mean_ms": 0.43552357193605684,
+              "p95_ms": 0.6482089999999999
+            },
+            "commit_ms": {
+              "samples": 563,
+              "p50_ms": 0.543453,
+              "mean_ms": 0.5543656785079929,
+              "p95_ms": 0.658838
+            },
+            "batch_ms": {
+              "samples": 563,
+              "p50_ms": 1.00901,
+              "mean_ms": 1.0585912309058614,
+              "p95_ms": 1.35188
+            }
+          },
+          "checkpoint": {
+            "begin_ms": {
+              "samples": 37,
+              "p50_ms": 0.046026,
+              "mean_ms": 0.049961513513513515,
+              "p95_ms": 0.08577
+            },
+            "inserts_ms": {
+              "samples": 37,
+              "p50_ms": 0.38045899999999994,
+              "mean_ms": 0.4197055945945946,
+              "p95_ms": 0.62911
+            },
+            "commit_ms": {
+              "samples": 37,
+              "p50_ms": 2.519316,
+              "mean_ms": 2.5876182972972974,
+              "p95_ms": 3.026791
+            },
+            "batch_ms": {
+              "samples": 37,
+              "p50_ms": 2.986737,
+              "mean_ms": 3.075665972972973,
+              "p95_ms": 3.634795
+            }
+          }
+        },
+        "squeal_profile": {
+          "all": {
+            "begin_ms": {
+              "samples": 600,
+              "p50_ms": 0.049292,
+              "mean_ms": 0.05417077333333334,
+              "p95_ms": 0.085991
+            },
+            "inserts_ms": {
+              "samples": 600,
+              "p50_ms": 0.41888,
+              "mean_ms": 0.45276600833333336,
+              "p95_ms": 0.650955
+            },
+            "commit_ms": {
+              "samples": 600,
+              "p50_ms": 0.661553,
+              "mean_ms": 0.8043980016666666,
+              "p95_ms": 2.546566
+            },
+            "batch_ms": {
+              "samples": 600,
+              "p50_ms": 1.154201,
+              "mean_ms": 1.3302032516666666,
+              "p95_ms": 2.996053
+            },
+            "publish_window_ms": {
+              "samples": 600,
+              "p50_ms": 0.51527,
+              "mean_ms": 0.6463034566666667,
+              "p95_ms": 2.330404
+            },
+            "phases": {
+              "availability": {
+                "mean_us": 0.05198833333333334,
+                "share_of_traced_wall_percent": 0.008043950995011697
+              },
+              "build_delta": {
+                "mean_us": 7.313221666666667,
+                "share_of_traced_wall_percent": 1.1315461168016756
+              },
+              "checkpoint_directory_sync": {
+                "mean_us": 26.668256666666668,
+                "share_of_traced_wall_percent": 4.126274800417928
+              },
+              "checkpoint_encode": {
+                "mean_us": 14.934921666666666,
+                "share_of_traced_wall_percent": 2.3108218767224398
+              },
+              "checkpoint_rename": {
+                "mean_us": 3.723551666666667,
+                "share_of_traced_wall_percent": 0.5761305510991722
+              },
+              "checkpoint_sync": {
+                "mean_us": 41.094611666666665,
+                "share_of_traced_wall_percent": 6.358408150656288
+              },
+              "checkpoint_write": {
+                "mean_us": 6.41367,
+                "share_of_traced_wall_percent": 0.9923620141347741
+              },
+              "frame_and_checksum": {
+                "mean_us": 1.1576983333333333,
+                "share_of_traced_wall_percent": 0.17912612432930564
+              },
+              "publish_and_drop_previous": {
+                "mean_us": 14.857765,
+                "share_of_traced_wall_percent": 2.298883728183887
+              },
+              "serialize_delta": {
+                "mean_us": 2.3424533333333337,
+                "share_of_traced_wall_percent": 0.36243862061555737
+              },
+              "snapshot_size": {
+                "mean_us": 3.7400316666666673,
+                "share_of_traced_wall_percent": 0.5786804368888904
+              },
+              "storage_lock": {
+                "mean_us": 0.10556,
+                "share_of_traced_wall_percent": 0.01633288494918927
+              },
+              "store_return": {
+                "mean_us": 2.382046666666666,
+                "share_of_traced_wall_percent": 0.368564741855499
+              },
+              "validate": {
+                "mean_us": 11.513753333333334,
+                "share_of_traced_wall_percent": 1.781477913287967
+              },
+              "wal_sync": {
+                "mean_us": 469.2461333333334,
+                "share_of_traced_wall_percent": 72.60461451861748
+              },
+              "wal_truncate": {
+                "mean_us": 2.0424366666666667,
+                "share_of_traced_wall_percent": 0.3160182180056111
+              },
+              "wal_truncate_sync": {
+                "mean_us": 28.028324999999995,
+                "share_of_traced_wall_percent": 4.336712841450221
+              },
+              "wal_write": {
+                "mean_us": 10.631645,
+                "share_of_traced_wall_percent": 1.644992749200676
+              }
+            }
+          },
+          "ordinary": {
+            "begin_ms": {
+              "samples": 563,
+              "p50_ms": 0.049402,
+              "mean_ms": 0.05433595026642984,
+              "p95_ms": 0.085991
+            },
+            "inserts_ms": {
+              "samples": 563,
+              "p50_ms": 0.418432,
+              "mean_ms": 0.4527908259325044,
+              "p95_ms": 0.650162
+            },
+            "commit_ms": {
+              "samples": 563,
+              "p50_ms": 0.656564,
+              "mean_ms": 0.674349836589698,
+              "p95_ms": 0.834115
+            },
+            "batch_ms": {
+              "samples": 563,
+              "p50_ms": 1.14299,
+              "mean_ms": 1.2001766696269982,
+              "p95_ms": 1.53421
+            },
+            "publish_window_ms": {
+              "samples": 563,
+              "p50_ms": 0.511072,
+              "mean_ms": 0.5210006127886324,
+              "p95_ms": 0.602774
+            },
+            "phases": {
+              "availability": {
+                "mean_us": 0.05207815275310835,
+                "share_of_traced_wall_percent": 0.009995794913630212
+              },
+              "build_delta": {
+                "mean_us": 7.328785079928952,
+                "share_of_traced_wall_percent": 1.4066749443348943
+              },
+              "frame_and_checksum": {
+                "mean_us": 1.159575488454707,
+                "share_of_traced_wall_percent": 0.22256701047780564
+              },
+              "publish_and_drop_previous": {
+                "mean_us": 14.545461811722914,
+                "share_of_traced_wall_percent": 2.7918319968702114
+              },
+              "serialize_delta": {
+                "mean_us": 2.35798756660746,
+                "share_of_traced_wall_percent": 0.45258825205337816
+              },
+              "snapshot_size": {
+                "mean_us": 3.758740674955595,
+                "share_of_traced_wall_percent": 0.7214464978912606
+              },
+              "storage_lock": {
+                "mean_us": 0.10589520426287743,
+                "share_of_traced_wall_percent": 0.020325351192214177
+              },
+              "store_return": {
+                "mean_us": 2.007554174067496,
+                "share_of_traced_wall_percent": 0.38532664353735635
+              },
+              "validate": {
+                "mean_us": 11.537840142095913,
+                "share_of_traced_wall_percent": 2.2145540444453884
+              },
+              "wal_sync": {
+                "mean_us": 467.5646838365897,
+                "share_of_traced_wall_percent": 89.74359575778055
+              },
+              "wal_write": {
+                "mean_us": 10.526880994671403,
+                "share_of_traced_wall_percent": 2.0205122098276904
+              }
+            }
+          },
+          "checkpoint": {
+            "begin_ms": {
+              "samples": 37,
+              "p50_ms": 0.04857,
+              "mean_ms": 0.05165740540540541,
+              "p95_ms": 0.099235
+            },
+            "inserts_ms": {
+              "samples": 37,
+              "p50_ms": 0.432807,
+              "mean_ms": 0.45238837837837836,
+              "p95_ms": 0.676503
+            },
+            "commit_ms": {
+              "samples": 37,
+              "p50_ms": 2.76862,
+              "mean_ms": 2.783239,
+              "p95_ms": 3.522566
+            },
+            "batch_ms": {
+              "samples": 37,
+              "p50_ms": 3.268212,
+              "mean_ms": 3.308715837837838,
+              "p95_ms": 4.008912
+            },
+            "publish_window_ms": {
+              "samples": 37,
+              "p50_ms": 2.557807,
+              "mean_ms": 2.552938621621622,
+              "p95_ms": 3.184455
+            },
+            "phases": {
+              "availability": {
+                "mean_us": 0.05062162162162162,
+                "share_of_traced_wall_percent": 0.0019828765640071233
+              },
+              "build_delta": {
+                "mean_us": 7.076405405405405,
+                "share_of_traced_wall_percent": 0.27718666424148053
+              },
+              "checkpoint_directory_sync": {
+                "mean_us": 432.4582162162162,
+                "share_of_traced_wall_percent": 16.939624499923134
+              },
+              "checkpoint_encode": {
+                "mean_us": 242.1879189189189,
+                "share_of_traced_wall_percent": 9.486633045845874
+              },
+              "checkpoint_rename": {
+                "mean_us": 60.38191891891892,
+                "share_of_traced_wall_percent": 2.3651927393602765
+              },
+              "checkpoint_sync": {
+                "mean_us": 666.3991081081081,
+                "share_of_traced_wall_percent": 26.10321699331779
+              },
+              "checkpoint_write": {
+                "mean_us": 104.00545945945946,
+                "share_of_traced_wall_percent": 4.073950645683577
+              },
+              "frame_and_checksum": {
+                "mean_us": 1.129135135135135,
+                "share_of_traced_wall_percent": 0.04422883987778409
+              },
+              "publish_and_drop_previous": {
+                "mean_us": 19.609837837837837,
+                "share_of_traced_wall_percent": 0.768128057280974
+              },
+              "serialize_delta": {
+                "mean_us": 2.1060810810810806,
+                "share_of_traced_wall_percent": 0.08249634610264553
+              },
+              "snapshot_size": {
+                "mean_us": 3.455351351351351,
+                "share_of_traced_wall_percent": 0.13534799944216908
+              },
+              "storage_lock": {
+                "mean_us": 0.10045945945945946,
+                "share_of_traced_wall_percent": 0.003935051889169502
+              },
+              "store_return": {
+                "mean_us": 8.080405405405406,
+                "share_of_traced_wall_percent": 0.3165138925381899
+              },
+              "validate": {
+                "mean_us": 11.147243243243242,
+                "share_of_traced_wall_percent": 0.43664360548404163
+              },
+              "wal_sync": {
+                "mean_us": 494.8314324324324,
+                "share_of_traced_wall_percent": 19.382817441890417
+              },
+              "wal_truncate": {
+                "mean_us": 33.1205945945946,
+                "share_of_traced_wall_percent": 1.297351777833047
+              },
+              "wal_truncate_sync": {
+                "mean_us": 454.5133783783784,
+                "share_of_traced_wall_percent": 17.803537246409487
+              },
+              "wal_write": {
+                "mean_us": 12.225756756756757,
+                "share_of_traced_wall_percent": 0.4788895687978186
+              }
+            }
+          }
+        }
+      },
+      "acknowledged_rows_recovered": true,
+      "limitations": [
+        "Instrumented publication window includes storage and catalog replacement; excludes transaction state merge before publish, protocol handling and response.",
+        "JSON/log output follows the traced window but is included in client latency. Normal binary is a separate balanced overhead control.",
+        "Phase durations are wall time, including scheduling delays, not pure CPU or device service time. Shares use summed durations, not summed medians.",
+        "PostgreSQL COMMIT is a client-latency control; its internal phases and checkpoint events are not instrumented.",
+        "One warm client on a shared unpinned host; SIGKILL recovery is not power-loss qualification. No optimization is implemented by this measurement."
+      ]
+    },
+    "10000": {
+      "artifacts": [
+        {
+          "path": "evidence/runs/20261211-commit-phases-10000/report.json",
+          "sha256": "b4bef5177d4cbc37a6670002ffe961ff80305c6cf2acfb9f848333af5cf4df81"
+        },
+        {
+          "path": "evidence/runs/20261211-commit-phases-10000/squeal.log",
+          "sha256": "ca7d7c6624271d6ed3a4a0b3264d018942a8b0ebcc20bdf009a48b9702f6e62c"
+        },
+        {
+          "path": "evidence/runs/20261211-commit-phases-10000/squeal_profile.log",
+          "sha256": "363adc21dc25bda4da81afc619680b5a3486b917b0072f5627a5e85ce60fc14b"
+        },
+        {
+          "path": "evidence/runs/20261211-commit-phases-10000/postgres.log",
+          "sha256": "7acded35d1322b4a90f522a71e8c7ed43b98bc728f401c16eefb33b398604f5b"
+        }
+      ],
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "loadavg_start": [
+          14.56982421875,
+          11.69677734375,
+          7.7265625
+        ],
+        "revision": "78bc07ef0eb7270c6e4bc456dd0c485d83d5ded7",
+        "dirty": true,
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "1ddaa87b5f59202867287fae0a01db95171acd88ded767b56275f7e911aab7cb",
+          "squeal_profile": "ce06e38d224688d4f0ffdd6baa12a0ec95c5b6b1a569a8357588b344d1356ee9"
+        },
+        "runner_sha256": "630e50d2f14717e1708a4486ba142b52078bd8014ad21eb8277a492d9bc7bfe3",
+        "loadavg_end": [
+          13.96337890625,
+          11.61865234375,
+          7.72265625
+        ]
+      },
+      "parameters": {
+        "rows": 10000,
+        "rounds": 6,
+        "transactions": 100,
+        "batch_rows": 10
+      },
+      "settings": {
+        "fsync": "on",
+        "synchronous_commit": "on",
+        "full_page_writes": "on",
+        "wal_sync_method": "fdatasync",
+        "checkpoint_timeout": "5min",
+        "squeal_checkpoint_every": 16
+      },
+      "summaries": {
+        "postgres": {
+          "all": {
+            "begin_ms": {
+              "samples": 600,
+              "p50_ms": 0.030857,
+              "mean_ms": 0.035298376666666666,
+              "p95_ms": 0.050935
+            },
+            "inserts_ms": {
+              "samples": 600,
+              "p50_ms": 0.382562,
+              "mean_ms": 0.396440625,
+              "p95_ms": 0.550044
+            },
+            "commit_ms": {
+              "samples": 600,
+              "p50_ms": 0.236331,
+              "mean_ms": 0.24388268666666665,
+              "p95_ms": 0.294299
+            },
+            "batch_ms": {
+              "samples": 600,
+              "p50_ms": 0.67046,
+              "mean_ms": 0.69299086,
+              "p95_ms": 0.907301
+            }
+          }
+        },
+        "squeal": {
+          "all": {
+            "begin_ms": {
+              "samples": 600,
+              "p50_ms": 0.047649,
+              "mean_ms": 0.054311195,
+              "p95_ms": 0.089066
+            },
+            "inserts_ms": {
+              "samples": 600,
+              "p50_ms": 0.419052,
+              "mean_ms": 0.45179991,
+              "p95_ms": 0.6641400000000001
+            },
+            "commit_ms": {
+              "samples": 600,
+              "p50_ms": 0.550155,
+              "mean_ms": 0.8386324033333333,
+              "p95_ms": 4.370115
+            },
+            "batch_ms": {
+              "samples": 600,
+              "p50_ms": 1.05677,
+              "mean_ms": 1.3640099866666666,
+              "p95_ms": 4.898589
+            }
+          },
+          "ordinary": {
+            "begin_ms": {
+              "samples": 563,
+              "p50_ms": 0.0479,
+              "mean_ms": 0.05367852220248668,
+              "p95_ms": 0.089066
+            },
+            "inserts_ms": {
+              "samples": 563,
+              "p50_ms": 0.417788,
+              "mean_ms": 0.4499665293072824,
+              "p95_ms": 0.6570980000000001
+            },
+            "commit_ms": {
+              "samples": 563,
+              "p50_ms": 0.546469,
+              "mean_ms": 0.5758173694493783,
+              "p95_ms": 0.714131
+            },
+            "batch_ms": {
+              "samples": 563,
+              "p50_ms": 1.042272,
+              "mean_ms": 1.0984379253996448,
+              "p95_ms": 1.468387
+            }
+          },
+          "checkpoint": {
+            "begin_ms": {
+              "samples": 37,
+              "p50_ms": 0.045535,
+              "mean_ms": 0.06393808108108108,
+              "p95_ms": 0.090568
+            },
+            "inserts_ms": {
+              "samples": 37,
+              "p50_ms": 0.432526,
+              "mean_ms": 0.479697027027027,
+              "p95_ms": 0.803058
+            },
+            "commit_ms": {
+              "samples": 37,
+              "p50_ms": 4.716801,
+              "mean_ms": 4.837682783783784,
+              "p95_ms": 5.381429
+            },
+            "batch_ms": {
+              "samples": 37,
+              "p50_ms": 5.185543,
+              "mean_ms": 5.405011891891892,
+              "p95_ms": 7.266562
+            }
+          }
+        },
+        "squeal_profile": {
+          "all": {
+            "begin_ms": {
+              "samples": 600,
+              "p50_ms": 0.048771,
+              "mean_ms": 0.052813785,
+              "p95_ms": 0.079127
+            },
+            "inserts_ms": {
+              "samples": 600,
+              "p50_ms": 0.428288,
+              "mean_ms": 0.45374426333333334,
+              "p95_ms": 0.6466129999999999
+            },
+            "commit_ms": {
+              "samples": 600,
+              "p50_ms": 0.648939,
+              "mean_ms": 0.9228732433333332,
+              "p95_ms": 4.477334
+            },
+            "batch_ms": {
+              "samples": 600,
+              "p50_ms": 1.167837,
+              "mean_ms": 1.4496330066666667,
+              "p95_ms": 4.889833
+            },
+            "publish_window_ms": {
+              "samples": 600,
+              "p50_ms": 0.503629,
+              "mean_ms": 0.7653268449999999,
+              "p95_ms": 4.232568
+            },
+            "phases": {
+              "availability": {
+                "mean_us": 0.050366666666666664,
+                "share_of_traced_wall_percent": 0.006581066245842542
+              },
+              "build_delta": {
+                "mean_us": 7.585513333333332,
+                "share_of_traced_wall_percent": 0.9911469044749546
+              },
+              "checkpoint_directory_sync": {
+                "mean_us": 26.041896666666666,
+                "share_of_traced_wall_percent": 3.4027156941903254
+              },
+              "checkpoint_encode": {
+                "mean_us": 92.56228,
+                "share_of_traced_wall_percent": 12.094477098866172
+              },
+              "checkpoint_rename": {
+                "mean_us": 10.866473333333333,
+                "share_of_traced_wall_percent": 1.4198474030181618
+              },
+              "checkpoint_sync": {
+                "mean_us": 62.91932166666667,
+                "share_of_traced_wall_percent": 8.221235420883044
+              },
+              "checkpoint_write": {
+                "mean_us": 28.397225000000002,
+                "share_of_traced_wall_percent": 3.710470263198464
+              },
+              "frame_and_checksum": {
+                "mean_us": 1.1744516666666667,
+                "share_of_traced_wall_percent": 0.15345752920331268
+              },
+              "publish_and_drop_previous": {
+                "mean_us": 15.742189999999999,
+                "share_of_traced_wall_percent": 2.0569237970477827
+              },
+              "serialize_delta": {
+                "mean_us": 2.3386866666666664,
+                "share_of_traced_wall_percent": 0.30558011677568514
+              },
+              "snapshot_size": {
+                "mean_us": 3.9944300000000004,
+                "share_of_traced_wall_percent": 0.5219247209340997
+              },
+              "storage_lock": {
+                "mean_us": 0.11872833333333332,
+                "share_of_traced_wall_percent": 0.015513415491564696
+              },
+              "store_return": {
+                "mean_us": 2.6346200000000004,
+                "share_of_traced_wall_percent": 0.3442476919779287
+              },
+              "validate": {
+                "mean_us": 12.241493333333334,
+                "share_of_traced_wall_percent": 1.5995118181609498
+              },
+              "wal_sync": {
+                "mean_us": 458.604785,
+                "share_of_traced_wall_percent": 59.92273601744625
+              },
+              "wal_truncate": {
+                "mean_us": 2.208361666666667,
+                "share_of_traced_wall_percent": 0.28855144453565673
+              },
+              "wal_truncate_sync": {
+                "mean_us": 26.929855000000003,
+                "share_of_traced_wall_percent": 3.5187391081257577
+              },
+              "wal_write": {
+                "mean_us": 10.858506666666667,
+                "share_of_traced_wall_percent": 1.418806453426662
+              }
+            }
+          },
+          "ordinary": {
+            "begin_ms": {
+              "samples": 563,
+              "p50_ms": 0.048962,
+              "mean_ms": 0.05296007637655417,
+              "p95_ms": 0.079127
+            },
+            "inserts_ms": {
+              "samples": 563,
+              "p50_ms": 0.42869,
+              "mean_ms": 0.45454536944937834,
+              "p95_ms": 0.6468449999999999
+            },
+            "commit_ms": {
+              "samples": 563,
+              "p50_ms": 0.644642,
+              "mean_ms": 0.6642430746003551,
+              "p95_ms": 0.784943
+            },
+            "batch_ms": {
+              "samples": 563,
+              "p50_ms": 1.15367,
+              "mean_ms": 1.19172830017762,
+              "p95_ms": 1.493223
+            },
+            "publish_window_ms": {
+              "samples": 563,
+              "p50_ms": 0.500042,
+              "mean_ms": 0.5131366181172291,
+              "p95_ms": 0.593616
+            },
+            "phases": {
+              "availability": {
+                "mean_us": 0.05062699822380107,
+                "share_of_traced_wall_percent": 0.0098661830858142
+              },
+              "build_delta": {
+                "mean_us": 7.568214920071048,
+                "share_of_traced_wall_percent": 1.474892777646604
+              },
+              "frame_and_checksum": {
+                "mean_us": 1.1684582593250445,
+                "share_of_traced_wall_percent": 0.22770899952770535
+              },
+              "publish_and_drop_previous": {
+                "mean_us": 15.013886323268208,
+                "share_of_traced_wall_percent": 2.925904290041954
+              },
+              "serialize_delta": {
+                "mean_us": 2.343953818827709,
+                "share_of_traced_wall_percent": 0.45678942723440924
+              },
+              "snapshot_size": {
+                "mean_us": 3.9876376554174064,
+                "share_of_traced_wall_percent": 0.7771103278593942
+              },
+              "storage_lock": {
+                "mean_us": 0.11889875666074601,
+                "share_of_traced_wall_percent": 0.023170974836487477
+              },
+              "store_return": {
+                "mean_us": 2.041747779751332,
+                "share_of_traced_wall_percent": 0.39789555211296235
+              },
+              "validate": {
+                "mean_us": 12.207896980461811,
+                "share_of_traced_wall_percent": 2.3790734376459652
+              },
+              "wal_sync": {
+                "mean_us": 457.8689555950266,
+                "share_of_traced_wall_percent": 89.22944483576569
+              },
+              "wal_write": {
+                "mean_us": 10.709397868561279,
+                "share_of_traced_wall_percent": 2.0870461180212736
+              }
+            }
+          },
+          "checkpoint": {
+            "begin_ms": {
+              "samples": 37,
+              "p50_ms": 0.045324,
+              "mean_ms": 0.050587783783783785,
+              "p95_ms": 0.097272
+            },
+            "inserts_ms": {
+              "samples": 37,
+              "p50_ms": 0.40912299999999996,
+              "mean_ms": 0.4415544594594595,
+              "p95_ms": 0.587907
+            },
+            "commit_ms": {
+              "samples": 37,
+              "p50_ms": 4.761644,
+              "mean_ms": 4.8582458108108115,
+              "p95_ms": 5.5485
+            },
+            "batch_ms": {
+              "samples": 37,
+              "p50_ms": 5.33344,
+              "mean_ms": 5.373966783783784,
+              "p95_ms": 6.067778
+            },
+            "publish_window_ms": {
+              "samples": 37,
+              "p50_ms": 4.509354,
+              "mean_ms": 4.602707864864866,
+              "p95_ms": 5.285099
+            },
+            "phases": {
+              "availability": {
+                "mean_us": 0.04640540540540541,
+                "share_of_traced_wall_percent": 0.0010082196560777786
+              },
+              "build_delta": {
+                "mean_us": 7.8487297297297305,
+                "share_of_traced_wall_percent": 0.17052417750958365
+              },
+              "checkpoint_directory_sync": {
+                "mean_us": 422.30102702702703,
+                "share_of_traced_wall_percent": 9.17505606320782
+              },
+              "checkpoint_encode": {
+                "mean_us": 1501.0099459459461,
+                "share_of_traced_wall_percent": 32.61145373583286
+              },
+              "checkpoint_rename": {
+                "mean_us": 176.21308108108107,
+                "share_of_traced_wall_percent": 3.8284654654321555
+              },
+              "checkpoint_sync": {
+                "mean_us": 1020.3133243243243,
+                "share_of_traced_wall_percent": 22.167675079119554
+              },
+              "checkpoint_write": {
+                "mean_us": 460.49554054054056,
+                "share_of_traced_wall_percent": 10.004883083190435
+              },
+              "frame_and_checksum": {
+                "mean_us": 1.2656486486486487,
+                "share_of_traced_wall_percent": 0.027497913962997257
+              },
+              "publish_and_drop_previous": {
+                "mean_us": 26.824216216216218,
+                "share_of_traced_wall_percent": 0.5827920651010896
+              },
+              "serialize_delta": {
+                "mean_us": 2.2585405405405408,
+                "share_of_traced_wall_percent": 0.04906982165392874
+              },
+              "snapshot_size": {
+                "mean_us": 4.097783783783784,
+                "share_of_traced_wall_percent": 0.08902984730064102
+              },
+              "storage_lock": {
+                "mean_us": 0.11613513513513513,
+                "share_of_traced_wall_percent": 0.002523191533003037
+              },
+              "store_return": {
+                "mean_us": 11.655891891891892,
+                "share_of_traced_wall_percent": 0.253239880394497
+              },
+              "validate": {
+                "mean_us": 12.752702702702702,
+                "share_of_traced_wall_percent": 0.27706956594076865
+              },
+              "wal_sync": {
+                "mean_us": 469.80132432432436,
+                "share_of_traced_wall_percent": 10.207063713745336
+              },
+              "wal_truncate": {
+                "mean_us": 35.81127027027027,
+                "share_of_traced_wall_percent": 0.7780478649022772
+              },
+              "wal_truncate_sync": {
+                "mean_us": 436.7003513513514,
+                "share_of_traced_wall_percent": 9.487900691784896
+              },
+              "wal_write": {
+                "mean_us": 13.12737837837838,
+                "share_of_traced_wall_percent": 0.2852098973864334
+              }
+            }
+          }
+        }
+      },
+      "acknowledged_rows_recovered": true,
+      "limitations": [
+        "Instrumented publication window includes storage and catalog replacement; excludes transaction state merge before publish, protocol handling and response.",
+        "JSON/log output follows the traced window but is included in client latency. Normal binary is a separate balanced overhead control.",
+        "Phase durations are wall time, including scheduling delays, not pure CPU or device service time. Shares use summed durations, not summed medians.",
+        "PostgreSQL COMMIT is a client-latency control; its internal phases and checkpoint events are not instrumented.",
+        "One warm client on a shared unpinned host; SIGKILL recovery is not power-loss qualification. No optimization is implemented by this measurement."
+      ]
+    }
+  },
+  "qualification": {
+    "rust_tests_normal": 207,
+    "rust_tests_profile": 207,
+    "python_tests": 22,
+    "storage_tests_normal": 78,
+    "transaction_tests_normal": 7,
+    "measured_transactions_per_engine_per_size": 600,
+    "arf_specs": 77,
+    "logs": [
+      {
+        "path": "evidence/runs/20261211-commit-phases-qualification/qualification.log",
+        "sha256": "1c34a06eee8ce77cd2f9158b64f8286d9add678d4abfe1bcb46f4e12da9a5d00"
+      },
+      {
+        "path": "evidence/runs/20261211-commit-phases-qualification/final-checks.log",
+        "sha256": "c312bc13bb9d8e3972a4ada8492532ee8668c510147ab0846b0358d1a4b0a4f6"
+      }
+    ]
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo clippy --all-targets --features commit-profile -- -D warnings && cargo test --features commit-profile && cargo build --release --bin squeal && cargo build --release --features commit-profile --bin squeal --target-dir target/commit-profile && make test-storage test-transactions'",
+    "nix-shell --run 'make lint && python3 -m unittest discover -s tests -p \"test_*.py\"'",
+    "python3 scripts/profile-commit-phases.py --rows 10000 --output-dir evidence/runs/20261211-commit-phases-10000",
+    "python3 scripts/profile-commit-phases.py --rows 1000 --output-dir evidence/runs/20261211-commit-phases-1000"
+  ],
+  "interpretation": "WAL sync dominates instrumented ordinary publication; synchronous full checkpoints explain tail spikes. Instrumentation overhead is observable, so phase shares are not claimed as exact normal-build shares. No optimization or durability change in this slice.",
+  "remaining": "Measure sync strategy and WAL growth/preallocation under unchanged acknowledgement guarantees; investigate checkpoint policy separately. No SQL feature, full upstream rerun, power-loss or Discourse qualification."
+}

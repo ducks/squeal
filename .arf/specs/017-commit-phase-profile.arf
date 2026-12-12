@@ -1,0 +1,16 @@
+what = "Measure durable publication wall time by phase and checkpoint class"
+why = "CPU profiles cannot distinguish sync waits from validation, encoding, publication and checkpoint costs in the remaining PostgreSQL latency gap."
+how = "Add an opt-in compile-time profiling build with monotonic phase timings. Run it alongside a normal optimized build and PostgreSQL, classify checkpoint commits independently, retain samples and validate recovery."
+backup = "Keep clocks and logs out of normal builds; make no optimization claim from instrumented timing and retain controls and raw records."
+
+[context]
+id = "017-commit-phase-profile"
+status = "complete"
+evidence = ["docs/COMMIT-PHASE-PROFILE.md", "evidence/milestones/017-commit-phase-profile.json", "scripts/profile-commit-phases.py", "tests/test_commit_phases.py"]
+branch = "feature/commit-phase-profile"
+depends_on = ["016-commit-validation-perf"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/xlog.c", "src/backend/access/transam/xact.c", "src/test/recovery/"]
+acceptance = ["Normal binaries emit no phase logs; profiling changes neither WAL content nor ordering.", "One trace matches each successful measured durable transaction, and checkpoint flags match observed WAL truncation.", "Report ordinary/checkpoint distributions and aggregate phase shares without adding medians.", "Normal, instrumented and PostgreSQL processes recover acknowledged rows; raw evidence identifies instrumentation overhead and scope limits."]
+validation = ["Run normal and profiling builds/tests, real storage/fault checks and six balanced measurement rounds with validated results and SIGKILL recovery."]

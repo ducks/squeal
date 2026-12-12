@@ -1,3 +1,4 @@
+mod commit_profile;
 mod fault;
 mod protocol;
 mod sql;

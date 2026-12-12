@@ -58,14 +58,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 1,725 statements matched PostgreSQL |
-| Rust / Python unit tests | 207 / 19 passed |
+| Rust / Python unit tests | 207 / 22 passed |
 | Storage and crash-recovery tests | 78 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine milestone evidence](evidence/milestones/016-commit-validation-perf.json),
+[latest measurement evidence](evidence/milestones/017-commit-phase-profile.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
@@ -85,6 +85,9 @@ The subsequent [commit performance pass](docs/COMMIT-VALIDATION-PERFORMANCE.md)
 reuses exact-schema row validation and encoded prefix sizes. At 10,000 background
 rows, complete batch latency fell another 38% in a fresh paired run, to 1.55x
 PostgreSQL's measured latency. Correctness and durability settings are unchanged.
+The subsequent [COMMIT phase profile](docs/COMMIT-PHASE-PROFILE.md) separates
+ordinary commits from checkpoints. WAL sync accounts for about 89% of the
+instrumented ordinary publication window; this measurement changes no sync policy.
 
 ## Try it locally
 
