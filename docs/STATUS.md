@@ -3,7 +3,18 @@
 Updated 2026-12-11. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [016 commit performance](COMMIT-VALIDATION-PERFORMANCE.md) reuses
+Latest slice: [017 COMMIT phase profile](COMMIT-PHASE-PROFILE.md) adds optional
+build-time instrumentation and balanced normal/profile/PostgreSQL controls.
+WAL sync accounts for about 89% of instrumented ordinary publication time at both
+catalog sizes. Normal 10k COMMIT medians are 0.547 ms ordinary and 4.717 ms
+checkpoint, versus PostgreSQL's 0.236 ms overall. Profiling overhead is recorded;
+no storage policy changes. Qualification: 207 Rust tests in each build, 22 Python,
+78 storage and seven transaction tests, plus recovery in all measured engines.
+Prior SQL/ActiveRecord coverage remains unchanged and was not rerun this slice.
+Next performance investigation is WAL sync/growth; clock defaults remain next
+for the Discourse milestone.
+
+Previous slice: [016 commit performance](COMMIT-VALIDATION-PERFORMANCE.md) reuses
 successful row validation under exact types/NOT NULL rules and incrementally
 accounts for encoded append sizes. Deserialized and changed rows still validate;
 catalog metadata, memory limits and checkpoint bounds remain enforced. At 10k

@@ -57,9 +57,11 @@ impl Database {
         Ok(())
     }
     fn publish(&mut self, working: Catalog) -> Result<(), SqlError> {
+        let mut trace = crate::commit_profile::Trace::new();
         self.available()?;
+        trace.mark("availability");
         if let Some(store) = &mut self.store {
-            if let Err(error) = store.commit(&self.catalog, &working) {
+            if let Err(error) = store.commit(&self.catalog, &working, &mut trace) {
                 let reason = format!("{error:#}");
                 self.failed = Some(reason.clone());
                 return Err(SqlError::new(
@@ -70,8 +72,11 @@ impl Database {
                 ));
             }
         }
+        trace.mark("store_return");
         self.catalog = working;
+        trace.mark("publish_and_drop_previous");
         crate::fault::point("after_publish");
+        trace.finish();
         Ok(())
     }
 
