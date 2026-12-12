@@ -21,7 +21,7 @@ PSQL = ROOT / '.cache/reference/install/bin/psql'
 
 
 class Server:
-    def __init__(self, root, log_root, binary=NORMAL, fault=None, checkpoint=16, extra=(), cwd=None):
+    def __init__(self, root, log_root, binary=NORMAL, fault=None, checkpoint=16, extra=(), cwd=None, layout=None):
         self.root = Path(root)
         self.event = Path(log_root) / f'event-{time.time_ns()}'
         self.log_path = Path(log_root) / f'log-{time.time_ns()}'
@@ -32,7 +32,7 @@ class Server:
             env.update(SQUEAL_TEST_FAULT=fault, SQUEAL_TEST_EVENT=str(self.event))
         self.process = subprocess.Popen(
             [str(binary), '--listen', '127.0.0.1:0', '--data-dir', str(root),
-             '--checkpoint-every', str(checkpoint), *extra],
+             '--checkpoint-every', str(checkpoint), *(['--wal-layout', layout] if layout else []), *extra],
             env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=self.log, text=True,
         )
         line = self.process.stdout.readline().strip()
@@ -88,6 +88,7 @@ class StorageTest(unittest.TestCase):
         server.kill()
 
     def start(self, path, **kwargs):
+        kwargs.setdefault('layout', 'append')
         server = Server(path, self.path, **kwargs)
         self.addCleanup(server.kill)
         return server

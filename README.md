@@ -59,13 +59,13 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 1,725 statements matched PostgreSQL |
 | Rust / Python unit tests | 207 / 22 passed |
-| Storage and crash-recovery tests | 78 passed |
+| Storage and crash-recovery tests | 94 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest measurement evidence](evidence/milestones/018-wal-sync-investigation.json),
+[latest engine evidence](evidence/milestones/019-preallocated-wal.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
@@ -89,8 +89,10 @@ The subsequent [COMMIT phase profile](docs/COMMIT-PHASE-PROFILE.md) separates
 ordinary commits from checkpoints. WAL sync accounts for about 89% of the
 instrumented ordinary publication window; this measurement changes no sync policy.
 The [WAL sync investigation](docs/WAL-SYNC-INVESTIGATION.md) finds no consistent
-benefit from changing the sync call alone. Initialized WAL space is the next
-storage design experiment; the filesystem result is not an engine speedup.
+benefit from changing the sync call alone. The subsequent
+[preallocated WAL](docs/PREALLOCATED-WAL.md) implementation cuts 10k COMMIT median
+48% and full-batch median 28%, to 1.25x and 1.17x PostgreSQL in the paired run.
+New stores retain initialized capacity; existing stores keep their legacy format.
 
 ## Try it locally
 

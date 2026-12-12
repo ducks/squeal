@@ -18,6 +18,16 @@ spec.loader.exec_module(bench)
 PREFIX = 'SQUEAL_COMMIT_PROFILE '
 
 
+def checkpoint_reset(wal):
+    with wal.open('rb') as file:
+        header = file.read(64)
+    if header[:8] == b'SQWAL002':
+        return int.from_bytes(header[56:64], 'big') == 96
+    if header[:8] != b'SQWAL001':
+        raise AssertionError('unknown WAL format')
+    return wal.stat().st_size == 40
+
+
 def summarize(samples):
     if not samples:
         return {'samples': 0}
@@ -103,7 +113,7 @@ def main():
                         commit = server.client.command('COMMIT')
                         batch = (time.perf_counter_ns()-start)/1e6
                         samples.append({'begin_ms':begin,'inserts_ms':inserts,'commit_ms':commit,'batch_ms':batch,
-                                        'checkpoint':wal.stat().st_size == 40 if wal else None})
+                                        'checkpoint':checkpoint_reset(wal) if wal else None})
                     with server.log_path.open() as log:
                         log.seek(offset)
                         emitted = log.read()

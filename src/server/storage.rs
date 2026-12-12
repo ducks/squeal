@@ -13,6 +13,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+mod preallocated;
+
 const FILE_HEADER: u64 = 40;
 const RECORD_HEADER: usize = 56;
 const MAX_RECORD: u64 = 128 * 1024 * 1024;
@@ -42,6 +44,7 @@ pub struct Store {
     directory: PathBuf,
     identity: [u8; 32],
     wal: File,
+    boundary: Option<preallocated::Boundary>,
     sequence: u64,
     checkpoint_every: u64,
     since_checkpoint: u64,
@@ -135,7 +138,12 @@ fn check_header(file: &mut File, magic: &[u8; 8], identity: &[u8; 32]) -> Result
     Ok(())
 }
 
-pub fn open(path: &Path, requested: &[String], checkpoint_every: u64) -> Result<Opened> {
+pub fn open(
+    path: &Path,
+    requested: &[String],
+    checkpoint_every: u64,
+    preallocate: bool,
+) -> Result<Opened> {
     ensure!(checkpoint_every > 0, "checkpoint interval must be positive");
     if !path.try_exists()? {
         create_directory(path)?;
@@ -235,7 +243,11 @@ pub fn open(path: &Path, requested: &[String], checkpoint_every: u64) -> Result<
         if initialize {
             create_directory(&directory)?;
             let mut wal = create_file(&directory.join("wal"))?;
-            wal.write_all(&header(WAL_MAGIC, &identity))?;
+            if preallocate {
+                preallocated::initialize(&mut wal, &identity)?;
+            } else {
+                wal.write_all(&header(WAL_MAGIC, &identity))?;
+            }
             wal.sync_all()?;
             sync_directory(&directory)?;
         }
@@ -253,6 +265,7 @@ pub fn open(path: &Path, requested: &[String], checkpoint_every: u64) -> Result<
         let mut store = Store {
             failed: failed.clone(),
             wal: open_existing(&directory.join("wal"))?,
+            boundary: None,
             directory,
             identity,
             sequence: 0,
@@ -316,9 +329,10 @@ enum Record {
     Delta(CatalogDelta),
 }
 fn read_frame(file: &mut File) -> Result<Frame> {
-    let remaining = file
-        .metadata()?
-        .len()
+    read_frame_until(file, file.metadata()?.len())
+}
+fn read_frame_until(file: &mut File, end: u64) -> Result<Frame> {
+    let remaining = end
         .checked_sub(file.stream_position()?)
         .context("invalid storage cursor")?;
     if remaining == 0 {
@@ -391,13 +405,32 @@ impl Store {
                 "checkpoint has trailing data"
             );
         }
-        check_header(&mut self.wal, WAL_MAGIC, &self.identity)?;
+        let mut magic = [0; 8];
+        self.wal.seek(SeekFrom::Start(0))?;
+        self.wal.read_exact(&mut magic)?;
         let mut previous: Option<u64> = None;
+        let end = if &magic == preallocated::MAGIC {
+            let boundary = preallocated::Boundary::read(&mut self.wal, &self.identity)?;
+            ensure!(
+                boundary.base <= self.sequence && self.sequence <= boundary.sequence,
+                "WAL boundary does not cover checkpoint sequence"
+            );
+            previous = Some(boundary.base);
+            self.boundary = Some(boundary);
+            boundary.end
+        } else {
+            check_header(&mut self.wal, WAL_MAGIC, &self.identity)?;
+            self.wal.metadata()?.len()
+        };
         loop {
             let start = self.wal.stream_position()?;
-            match read_frame(&mut self.wal)? {
+            match read_frame_until(&mut self.wal, end)? {
                 Frame::End => break,
                 Frame::Torn => {
+                    ensure!(
+                        self.boundary.is_none(),
+                        "torn record inside WAL logical end"
+                    );
                     eprintln!(
                         "recovery: discarding torn WAL suffix at byte {start} in {}",
                         self.directory.display()
@@ -433,7 +466,17 @@ impl Store {
                 }
             }
         }
-        self.wal.seek(SeekFrom::End(0))?;
+        if let Some(boundary) = self.boundary {
+            ensure!(
+                previous == Some(boundary.sequence) && self.sequence == boundary.sequence,
+                "WAL boundary sequence mismatch"
+            );
+            // Complete any interrupted capacity initialization before reusing it.
+            self.wal.sync_all()?;
+            self.wal.seek(SeekFrom::Start(boundary.end))?;
+        } else {
+            self.wal.seek(SeekFrom::End(0))?;
+        }
         Ok(catalog)
     }
 
@@ -487,8 +530,21 @@ impl Store {
         trace.mark("serialize_delta");
         let record = encode_payload(next, DELTA_MAGIC, &payload)?;
         trace.mark("frame_and_checksum");
+        let new_boundary = if let Some(mut boundary) = self.boundary {
+            boundary.end = boundary
+                .end
+                .checked_add(record.len() as u64)
+                .context("WAL offset overflow")?;
+            boundary.sequence = next;
+            preallocated::grow(&mut self.wal, boundary.end)?;
+            self.wal.seek(SeekFrom::Start(self.boundary.unwrap().end))?;
+            Some(boundary)
+        } else {
+            self.wal.seek(SeekFrom::End(0))?;
+            None
+        };
+        trace.mark("wal_capacity");
         fault::point("before_wal_write");
-        self.wal.seek(SeekFrom::End(0))?;
         if fault::selected("short_write") || fault::selected("disk_full") {
             self.wal.write_all(&record[..record.len() / 2])?;
             let error = if fault::selected("disk_full") {
@@ -505,11 +561,20 @@ impl Store {
         fault::point("after_wal_header");
         self.wal.write_all(&record[RECORD_HEADER..])?;
         fault::point("after_wal_write");
+        if let Some(boundary) = new_boundary {
+            boundary.write(&mut self.wal, &self.identity)?;
+            fault::point("after_wal_boundary_write");
+        }
         trace.mark("wal_write");
         if fault::selected("sync_failure") {
             return Err(std::io::Error::from_raw_os_error(libc::EIO).into());
         }
-        self.wal.sync_all()?;
+        if new_boundary.is_some() {
+            self.wal.sync_data()?;
+        } else {
+            self.wal.sync_all()?;
+        }
+        self.boundary = new_boundary;
         trace.mark("wal_sync");
         fault::point("after_wal_sync");
         self.sequence = next;
@@ -543,10 +608,20 @@ impl Store {
         sync_directory(&self.directory)?;
         trace.mark("checkpoint_directory_sync");
         fault::point("after_checkpoint_directory_sync");
-        self.wal.set_len(FILE_HEADER)?;
+        if self.boundary.is_some() {
+            let boundary = preallocated::Boundary::empty(self.sequence);
+            boundary.write(&mut self.wal, &self.identity)?;
+            self.boundary = Some(boundary);
+        } else {
+            self.wal.set_len(FILE_HEADER)?;
+        }
         trace.mark("wal_truncate");
         fault::point("after_wal_truncate");
-        self.wal.sync_all()?;
+        if self.boundary.is_some() {
+            self.wal.sync_data()?;
+        } else {
+            self.wal.sync_all()?;
+        }
         trace.mark("wal_truncate_sync");
         self.wal.seek(SeekFrom::End(0))?;
         Ok(())

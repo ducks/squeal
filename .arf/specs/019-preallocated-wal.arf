@@ -1,0 +1,16 @@
+what = "Initialize WAL capacity ahead of writes and track a checked logical end"
+why = "Repeated EOF growth dominates the measured WAL sync path; initialized space avoids that per-commit allocation cost."
+how = "Use a new WAL version with checksummed base/last sequence and logical end, initialized capacity, bounded replay and checkpoint reset without truncation. Keep legacy stores readable and explicitly selectable for new-store compatibility checks."
+backup = "Fail closed on boundary or record corruption, retain sync-before-acknowledgement and checkpoint-before-reset ordering, and retain the legacy implementation if measured full-path results do not justify the change."
+
+[context]
+id = "019-preallocated-wal"
+status = "complete"
+evidence = ["docs/PREALLOCATED-WAL.md", "evidence/milestones/019-preallocated-wal.json", "tests/preallocated_storage.py", "scripts/bench-wal-lifecycle.py"]
+branch = "feature/preallocated-wal"
+depends_on = ["018-wal-sync-investigation"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/xlog.c", "src/test/recovery/"]
+acceptance = ["New stores use versioned initialized WAL; legacy data remains readable with unchanged validation.", "Logical end and generation bounds prevent unused or stale capacity from becoming replayable records.", "Acknowledged transactions survive tested process crashes; corrupt boundary metadata fails closed.", "Capacity growth, allocation failure, checkpoint reset and startup/recovery are tested with real files and processes.", "Balanced engine measurements include checkpoints and growth; setup costs are separately recorded and included in lifecycle totals."]
+validation = ["Run unit, SQL differential, storage/fault, transaction and wire checks plus paired baseline/candidate/PostgreSQL measurements."]
