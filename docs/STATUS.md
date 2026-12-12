@@ -3,7 +3,16 @@
 Updated 2026-12-12. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [019 preallocated WAL](PREALLOCATED-WAL.md) initializes capacity
+Latest slice: [011b28 transaction timestamps](CURRENT-TIMESTAMP.md) exposes
+CURRENT_TIMESTAMP/now() and durable execution-time defaults. Literal timestamptz
+defaults retain their definition-time timezone. Qualification: 211 Rust/22 Python,
+1,730 SQL statements, 96 storage tests and all wire/transaction/ActiveRecord checks.
+Independent probes accept 365/401 original captured CREATE TABLE declarations,
+including all 14 clock defaults across 13 tables. This is not a full import.
+Decimal defaults block core posts/topics next; types, constraints, catalog limits
+and actual application replay remain open. Whole upstream score stays 2/235.
+
+Previous slice: [019 preallocated WAL](PREALLOCATED-WAL.md) initializes capacity
 ahead of writes and validates a checksummed logical end/base/last sequence.
 Checkpoints reset that boundary without shrinking the file. Existing stores
 retain their legacy format; damaged boundaries fail closed. Paired 10k COMMIT

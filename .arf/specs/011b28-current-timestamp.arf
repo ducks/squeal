@@ -1,0 +1,16 @@
+what = "Expose transaction timestamps and persist execution-time clock defaults"
+why = "The captured Discourse schema contains CURRENT_TIMESTAMP defaults which must not freeze at schema creation or preparation time."
+how = "Bind CURRENT_TIMESTAMP and now() to the existing transaction epoch, round supported precision, and retain a validated clock source in stored defaults. Use definition-time context for literals and execution-time timezone for stable conversions."
+backup = "Reject unsupported clock forms and precision explicitly; never use evaluation-time wall clocks or substitute UTC for session conversion."
+
+[context]
+id = "011b28-current-timestamp"
+status = "complete"
+evidence = ["evidence/milestones/011b28-current-timestamp.json", "docs/CURRENT-TIMESTAMP.md"]
+branch = "feature/current-timestamp-defaults"
+depends_on = ["011b26-transaction-clock", "011b27-timestamptz", "011b21-alter-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parse_expr.c", "src/backend/utils/adt/timestamp.c", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Clock expressions return timestamptz and retain a stable transaction epoch across simple and extended execution.", "Prepared reuse, defaults and COPY do not capture a schema/prepare-time value.", "Literal and clock timestamptz defaults retain correct timezone and precision conversion timing through recovery.", "Stored clock metadata is validated and corrupt payloads cannot bypass source/type/precision constraints.", "Resume the retained Discourse import audit and record remaining concrete blockers without claiming an application boot."]
+validation = ["Run live PostgreSQL comparisons of relational clock invariants, wire metadata, prepared phase behavior, defaults, recovery and regression suites."]

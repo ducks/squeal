@@ -1,6 +1,8 @@
 mod alter_default;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod current_timestamp_tests;
 mod defaults;
 mod delta;
 pub(crate) use delta::CatalogDelta;
@@ -580,7 +582,7 @@ pub fn execute_with_context(
         ),
         Statement::Empty => Ok(Output::command("")),
         Statement::AlterDefault(name, column, default) => {
-            alter_default::execute(catalog, name, column, default)
+            alter_default::execute(catalog, name, column, default, context.into())
         }
         Statement::AlterSequenceOwner(name, owner) => catalog.alter_sequence_owner(name, owner),
         Statement::Create(name, definitions) => {
@@ -667,7 +669,12 @@ pub fn execute_with_context(
                     ty,
                 };
                 if let Some(expr) = default {
-                    let value = defaults::StoredDefault::new_with_catalog(&expr, &column, catalog)?;
+                    let value = defaults::StoredDefault::new_with_catalog(
+                        &expr,
+                        &column,
+                        catalog,
+                        context.into(),
+                    )?;
                     bytes = bytes
                         .checked_add(value.bytes())
                         .filter(|n| *n <= MAX_BYTES)

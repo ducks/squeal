@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Function {
+    Now = 1299,
     ArrayIn = 750,
     AnyArrayIn = 2296,
     BoolIn = 1242,
@@ -32,6 +33,7 @@ pub enum Function {
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
+    ("now", Function::Now),
     ("array_in", Function::ArrayIn),
     ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
@@ -131,6 +133,13 @@ mod tests {
             assert!(FUNCTIONS[..index].iter().all(|(prior_name, prior)| {
                 name != prior_name && *function as u32 != *prior as u32
             }));
+            if *function == Function::Now {
+                assert_eq!(
+                    run("SELECT now()", &mut catalog).err().unwrap().code,
+                    "XX000"
+                );
+                continue;
+            }
             let sql = match function {
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),

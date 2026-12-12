@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    TransactionTimestamp(Option<u8>),
     Nextval(u64),
     InferredParameter(super::inference::Parameter),
     Parameter(usize),
@@ -307,6 +308,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
         ExprKind::Default
+        | ExprKind::CurrentTimestamp(_)
         | ExprKind::Literal(..)
         | ExprKind::Parameter(..)
         | ExprKind::InferredParameter(..) => None,
@@ -359,7 +361,8 @@ pub fn join_condition(
 }
 fn preserves_label(expr: &Expr) -> bool {
     match &expr.kind {
-        ExprKind::Column(..)
+        ExprKind::CurrentTimestamp(_)
+        | ExprKind::Column(..)
         | ExprKind::Call(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
@@ -400,6 +403,11 @@ fn bind_depth(
             (Kind::Parameter(index - 1), ty, "?column?".into())
         }
         ExprKind::Literal(value, ty) => (Kind::Literal(value.clone()), *ty, "?column?".into()),
+        ExprKind::CurrentTimestamp(precision) => (
+            Kind::TransactionTimestamp(*precision),
+            Type::Timestamptz(*precision),
+            "current_timestamp".into(),
+        ),
         ExprKind::UnaryPlus(inner) | ExprKind::UnaryMinus(inner) => {
             let negative = matches!(expr.kind, ExprKind::UnaryMinus(_));
             let mut bound = child(inner)?;
@@ -665,6 +673,18 @@ fn bind_depth(
             );
         }
         ExprKind::Call(name, args) => {
+            if super::functions::named(name) == Some(super::functions::Function::Now) {
+                if !args.is_empty() {
+                    return Err(
+                        SqlError::new("42883", "now requires no arguments").at(expr.position)
+                    );
+                }
+                return Ok(Bound {
+                    kind: Kind::TransactionTimestamp(None),
+                    ty: Type::Timestamptz(None),
+                    label: "now".into(),
+                });
+            }
             if super::sequence::call::function(name).is_some() {
                 return Err(SqlError::new(
                     "0A000",
@@ -802,6 +822,15 @@ pub fn evaluate(
     context: EvaluationContext,
 ) -> Result<Value> {
     let result = match &expr.kind {
+        Kind::TransactionTimestamp(precision) => {
+            let value = context.transaction_timestamp.ok_or_else(|| {
+                SqlError::new(
+                    "XX000",
+                    "transaction timestamp missing from execution context",
+                )
+            })?;
+            Value::Timestamptz(super::timestamptz::round(value, *precision)?)
+        }
         Kind::Nextval(_) => {
             return Err(SqlError::new(
                 "0A000",

@@ -8,6 +8,7 @@ pub struct Expr {
 }
 #[derive(Clone, Debug)]
 pub enum ExprKind {
+    CurrentTimestamp(Option<u8>),
     Default,
     InferredParameter(usize, std::sync::Arc<super::inference::Context>),
     Parameter(usize, Option<Type>),
@@ -446,6 +447,35 @@ impl Parser {
             }
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
             TokenKind::Word(s) if s == "default" => ExprKind::Default,
+            TokenKind::Word(s) if s == "current_timestamp" => {
+                let precision = if self.eat("(") {
+                    let Some(Token {
+                        kind: TokenKind::Number(number),
+                        ..
+                    }) = self.tokens.get(self.cursor)
+                    else {
+                        return Err(self.fail("expected integer timestamp precision"));
+                    };
+                    let precision =
+                        number
+                            .parse::<u8>()
+                            .ok()
+                            .filter(|n| *n <= 6)
+                            .ok_or_else(|| {
+                                SqlError::new(
+                                    "0A000",
+                                    "CURRENT_TIMESTAMP precision supports 0 through 6",
+                                )
+                                .at(position)
+                            })?;
+                    self.cursor += 1;
+                    self.expect(")")?;
+                    Some(precision)
+                } else {
+                    None
+                };
+                ExprKind::CurrentTimestamp(precision)
+            }
             TokenKind::Word(s) if s == "case" => {
                 if !self.is("when") {
                     return Err(SqlError::new("0A000", "simple CASE is not supported").at(position));

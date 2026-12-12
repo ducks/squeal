@@ -207,15 +207,19 @@ fn insertion_copy_recovery_and_default_bounds_preserve_timestamptz_identity() {
             .validate()
             .is_err()
     );
-    let before = serde_json::to_value(&catalog).unwrap();
-    for sql in [
-        "CREATE TABLE rejected (at timestamptz DEFAULT NULL)",
-        "CREATE TABLE rejected (at text DEFAULT '2000-01-01'::timestamptz::text)",
+    for (sql, expected) in [
+        (
+            "CREATE TABLE supported (at timestamptz DEFAULT NULL)",
+            Value::Null,
+        ),
+        (
+            "CREATE TABLE supported (at text DEFAULT '2000-01-01'::timestamptz::text)",
+            Value::Text("2000-01-01 00:00:00+00".into()),
+        ),
     ] {
-        assert_eq!(
-            crate::sql::run(sql, &mut catalog).err().unwrap().code,
-            "0A000"
-        );
-        assert_eq!(serde_json::to_value(&catalog).unwrap(), before);
+        crate::sql::run(sql, &mut catalog).unwrap();
+        crate::sql::run("INSERT INTO supported DEFAULT VALUES", &mut catalog).unwrap();
+        assert_eq!(catalog.tables["supported"].rows[0], vec![expected]);
+        crate::sql::run("DROP TABLE supported", &mut catalog).unwrap();
     }
 }

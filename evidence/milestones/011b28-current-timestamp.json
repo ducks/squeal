@@ -1,0 +1,49 @@
+{
+  "scope": "Transaction clock SQL, durable clock/literal timestamptz defaults and retained Discourse CREATE audit",
+  "postgresql": "18.7",
+  "clock_defaults_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_tests": 211,
+  "python_tests": 22,
+  "sql_differential_statements": 1730,
+  "clock_exact_protocol_conversations": 41,
+  "timestamptz_exact_protocol_conversations": 177,
+  "timestamptz_error_phase_checks": 7,
+  "storage_tests": 96,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 80,
+  "adapter_artifacts": "evidence/runs/1797112001273988725-2566710-activerecord",
+  "artifacts": "evidence/runs/20261212-current-timestamp",
+  "squeal_sha256": "93275bbb4b8c84f9b809ee6d54a21c3db1e9ecb5cccede6c43daf081f5b230d3",
+  "artifact_sha256": {
+    "schema-create-probe.json": "7a6d835dbbe41b96b9b07a593e6e3fa50c0df9324ae2bb4b1cf33d71bb0dd8f0",
+    "qualification.log": "60769c52ecc8032bd1689ecdf68235280141f09628a7fb25df7f6d7113342606",
+    "qualification-followup.log": "d544620dec56ed181ce20f3418c62d93fe5646da94547b609d7ad38eaec9dca9"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 tests/current_timestamp_storage.py && make test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 /tmp/squeal-schema-create-probe.py'"
+  ],
+  "qualification_note": "Initial command passed lint, unit, differential and prior 94 storage tests, then stopped on the new recovery harness. Corrected it to preserve a connection across session settings and BEGIN, and use explicit AS aliases. Followup passes both new storage tests and every remaining suite. No engine change was needed for those harness failures.",
+  "schema_audit": {
+    "accepted_create_declarations": 365,
+    "total_create_declarations": 401,
+    "accepted_clock_defaults": 14,
+    "clock_default_tables": 13,
+    "scope": "Unchanged CREATE TABLE declarations tested independently, dropping each accepted table. Not full import; no separate defaults, sequences, indexes, constraints, extensions, COPY or query replay.",
+    "remaining": "Decimal defaults including posts/topics; numeric, uuid, tsvector, int4range and extension types; table constraints; user_options column limit. The capture includes plugins and independent probes do not exercise the catalog table limit."
+  },
+  "limitations": [
+    "Precision above six rejects with 0A000 instead of PostgreSQL warning and clamping.",
+    "Only CURRENT_TIMESTAMP and now() clock expressions, existing bounded timestamptz range and UTC/Los Angeles zones.",
+    "Absolute timestamps are checked against clock bounds and transaction invariants, not equality across independent servers.",
+    "No full Discourse import, application boot, production or power-loss availability claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

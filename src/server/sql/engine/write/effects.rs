@@ -14,7 +14,10 @@ pub(super) fn has_effect(expr: &Bound) -> bool {
 
 fn supported(expr: &Bound) -> bool {
     match &expr.kind {
-        Kind::Nextval(_) | Kind::Literal(_) | Kind::Parameter(_) => true,
+        Kind::Nextval(_)
+        | Kind::TransactionTimestamp(_)
+        | Kind::Literal(_)
+        | Kind::Parameter(_) => true,
         Kind::Cast(inner, _) | Kind::UnaryPlus(inner) | Kind::UnaryMinus(inner) => {
             !parameter(inner) && supported(inner)
         }

@@ -84,7 +84,9 @@ guarantee. Frames, connection counts and expression depth are separately bounded
 Startup accepts the timezone, datestyle and intervalstyle selections used by
 pg_regress and reports them back as session parameters. Other startup options
 fail explicitly. Date, timestamp and bounded timestamptz behavior are implemented
-separately; interval values and clock expressions remain unsupported. SQL SET is
+separately. CURRENT_TIMESTAMP with precision 0..6 and now() read the transaction
+epoch, including stored defaults; see [clock qualification](CURRENT-TIMESTAMP.md).
+Interval values and other clock expressions remain unsupported. SQL SET is
 not accepted as a no-op.
 
 ## Validation and exclusions
