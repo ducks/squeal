@@ -1,0 +1,16 @@
+what = "Measure WAL sync strategy and file growth without weakening acknowledgement guarantees"
+why = "WAL sync dominates ordinary commit wall time; another CPU optimization will not address the measured bottleneck."
+how = "Compare fsync and fdatasync with growing, allocated and initialized files, then qualify a narrow engine candidate against the existing binary and PostgreSQL. Retain only supported measured improvements."
+backup = "Keep existing storage behavior if measurements do not justify a change; never skip sync or weaken recovery validation."
+
+[context]
+id = "018-wal-sync-investigation"
+status = "complete"
+evidence = ["docs/WAL-SYNC-INVESTIGATION.md", "evidence/milestones/018-wal-sync-investigation.json", "scripts/bench-wal-sync.py"]
+branch = "feature/wal-sync-investigation"
+depends_on = ["017-commit-phase-profile"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/xlog.c", "src/test/recovery/"]
+acceptance = ["Record sync and growth measurements with balanced order and file-content checks.", "Any retained engine change preserves required content/size sync, creation/directory sync and error handling.", "Qualify retained changes with storage faults, transactions and paired engine measurements; otherwise record the negative result."]
+validation = ["Run real filesystem probes, balanced engine controls, unit/lint and storage recovery checks for any retained engine change."]

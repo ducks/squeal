@@ -1,0 +1,560 @@
+{
+  "scope": "WAL sync strategy and file-growth diagnostic; no engine change retained",
+  "baseline_revision": "f71e377",
+  "postgresql": "18.7",
+  "qualified": true,
+  "filesystem": "ext4",
+  "files": {
+    "1024": {
+      "artifact": {
+        "path": "evidence/runs/20261212-wal-sync/files-1024.json",
+        "sha256": "1cb54f0cc6364b9409ff82ed6f0fdd301a4912091bf265bd62183e6feaa9a250"
+      },
+      "summary": {
+        "append/fsync": {
+          "median_ms": 0.4317475,
+          "mean_ms": 0.44646339583333333,
+          "samples": 1200
+        },
+        "append/fdatasync": {
+          "median_ms": 0.434587,
+          "mean_ms": 0.44696668333333334,
+          "samples": 1200
+        },
+        "allocated/fsync": {
+          "median_ms": 0.422079,
+          "mean_ms": 0.43043056583333333,
+          "samples": 1200
+        },
+        "allocated/fdatasync": {
+          "median_ms": 0.424338,
+          "mean_ms": 0.4321829291666667,
+          "samples": 1200
+        },
+        "initialized/fsync": {
+          "median_ms": 0.193291,
+          "mean_ms": 0.2545229883333333,
+          "samples": 1200
+        },
+        "initialized/fdatasync": {
+          "median_ms": 0.1785335,
+          "mean_ms": 0.18792066083333334,
+          "samples": 1200
+        }
+      },
+      "limits": [
+        "Shared host; setup cost excluded from per-write samples but recorded.",
+        "Initialized files overwrite durable zero-filled space; not compatible with current Squeal EOF/replay format without redesign.",
+        "KEEP_SIZE allocation does not avoid logical file growth. Content checks are not crash or power-loss tests."
+      ],
+      "setup_ms_by_case": {
+        "append/fsync": [
+          0.995731,
+          0.479376,
+          0.468927,
+          0.455221,
+          0.505295,
+          0.46027
+        ],
+        "append/fdatasync": [
+          0.4337,
+          0.485708,
+          0.446235,
+          0.372446,
+          0.435374,
+          0.373158
+        ],
+        "allocated/fsync": [
+          0.459639,
+          0.404075,
+          0.482122,
+          0.408884,
+          0.404316,
+          0.468366
+        ],
+        "allocated/fdatasync": [
+          0.415276,
+          0.481279,
+          0.487842,
+          0.479687,
+          0.377655,
+          0.430054
+        ],
+        "initialized/fsync": [
+          0.938084,
+          0.849328,
+          0.945387,
+          0.745975,
+          0.899531,
+          1.103553
+        ],
+        "initialized/fdatasync": [
+          1.030657,
+          0.778125,
+          0.670062,
+          1.42785,
+          0.810415,
+          0.734423
+        ]
+      }
+    },
+    "8192": {
+      "artifact": {
+        "path": "evidence/runs/20261212-wal-sync/files-8192.json",
+        "sha256": "fe00c5e77025cdc58267ec7b93af1c9cbdbf4a8899fd9864c3213621e9450146"
+      },
+      "summary": {
+        "append/fsync": {
+          "median_ms": 0.479807,
+          "mean_ms": 0.49289610916666665,
+          "samples": 1200
+        },
+        "append/fdatasync": {
+          "median_ms": 0.472784,
+          "mean_ms": 0.4839463683333333,
+          "samples": 1200
+        },
+        "allocated/fsync": {
+          "median_ms": 0.43872,
+          "mean_ms": 0.45192038166666665,
+          "samples": 1200
+        },
+        "allocated/fdatasync": {
+          "median_ms": 0.44038299999999997,
+          "mean_ms": 0.45620572666666664,
+          "samples": 1200
+        },
+        "initialized/fsync": {
+          "median_ms": 0.2034155,
+          "mean_ms": 0.27065837083333333,
+          "samples": 1200
+        },
+        "initialized/fdatasync": {
+          "median_ms": 0.1889285,
+          "mean_ms": 0.19648341,
+          "samples": 1200
+        }
+      },
+      "limits": [
+        "Shared host; setup cost excluded from per-write samples but recorded.",
+        "Initialized files overwrite durable zero-filled space; not compatible with current Squeal EOF/replay format without redesign.",
+        "KEEP_SIZE allocation does not avoid logical file growth. Content checks are not crash or power-loss tests."
+      ],
+      "setup_ms_by_case": {
+        "append/fsync": [
+          0.899231,
+          0.398174,
+          0.509502,
+          0.485869,
+          0.449289,
+          0.549166
+        ],
+        "append/fdatasync": [
+          0.397223,
+          0.583942,
+          0.405307,
+          0.385491,
+          0.39069,
+          0.410607
+        ],
+        "allocated/fsync": [
+          0.537335,
+          0.413122,
+          0.579122,
+          0.424805,
+          0.458407,
+          0.463706
+        ],
+        "allocated/fdatasync": [
+          0.439391,
+          0.408594,
+          0.434762,
+          0.480809,
+          0.427971,
+          0.471181
+        ],
+        "initialized/fsync": [
+          2.595051,
+          2.131154,
+          4.098182,
+          2.634354,
+          2.055372,
+          2.183332
+        ],
+        "initialized/fdatasync": [
+          2.113671,
+          3.031347,
+          2.16605,
+          2.939396,
+          3.579641,
+          2.408172
+        ]
+      }
+    }
+  },
+  "engines": {
+    "1000": {
+      "artifact": {
+        "path": "evidence/runs/20261212-wal-sync/compare-1000.json",
+        "sha256": "967c2b57e8ea014b3f7d03c92d51e6d68a2a9730a688130516c06f0f686d8fdb"
+      },
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+        "loadavg_start": [
+          9.09912109375,
+          4.5498046875,
+          2.91552734375
+        ],
+        "logical_cpus": 16,
+        "filesystem": "ext2/ext3",
+        "git_revision": "f71e3771f938a18788cd9394ff3bca166caf3d9d",
+        "git_dirty": true,
+        "runner_sha256": "2a46a889e1c9711957f1aeb1bad461121956b92994faedaa36b2954d0f37c71b",
+        "squeal_binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_paths": {
+          "postgres": "/home/ducks/dev/squeal/.cache/reference/install/bin/postgres",
+          "squeal": "/home/ducks/dev/squeal/target/release/squeal",
+          "squeal_before": "/home/ducks/dev/squeal/evidence/runs/20261212-wal-sync/squeal-before"
+        },
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "f0cb0cc6615d25336c49d2a3abd7a5fb056149d23874cdb9b4ccdd455222d67b",
+          "squeal_before": "1ddaa87b5f59202867287fae0a01db95171acd88ded767b56275f7e911aab7cb"
+        },
+        "postgres_version": "postgres (PostgreSQL) 18.7",
+        "postgres_configure": "'--prefix=/home/ducks/dev/squeal/.cache/reference/install' '--without-icu' '--without-readline' 'CC=gcc' 'CXX=g++' 'PKG_CONFIG=pkg-config' 'PKG_CONFIG_PATH=/nix/store/cvd68krxqrwgrsigszs0al2i8dnvlwk4-libxcrypt-4.4.38/lib/pkgconfig:/nix/store/rk197nc380d5gqrimfrfd0y90b5zgqpi-curl-8.14.1-dev/lib/pkgconfig:/nix/store/mkn94yad6n3m2lnnfxg7qmqzshvs5a1i-brotli-1.1.0-dev/lib/pkgconfig:/nix/store/w3wjya17jyps63gvp7hx03rzpdmlpjzf-krb5-1.21.3-dev/lib/pkgconfig:/nix/store/ygf2xcap3153jxw0snabhr2ddrn05w5p-nghttp2-1.65.0-dev/lib/pkgconfig:/nix/store/3sfqvqy2wq1pizdsni8jq5m0x18wwniw-libidn2-2.3.8-dev/lib/pkgconfig:/nix/store/dhrylylhir0cy7a0scg1zmq0gbq3lwpm-openssl-3.4.3-dev/lib/pkgconfig:/nix/store/jjbcg9vjh6iyqjfwph7fnw8rhz4cahhp-libpsl-0.21.5-dev/lib/pkgconfig:/nix/store/rrdc9h6anysxk2jjhgvgnpj1nrzyqpcn-libssh2-1.11.1-dev/lib/pkgconfig:/nix/store/ybhi1g8z643mcg5n4pkwhsihj4klk9y0-zlib-1.3.1-dev/lib/pkgconfig:/nix/store/bbk1fr0wgiis9gbrn6p5fw9mcsn62kzh-zstd-1.5.7-dev/lib/pkgconfig:/nix/store/h56xbvy1gdxc1bp4qwbjavg7anvn46c3-bzip2-1.0.8-dev/lib/pkgconfig:/nix/store/im2kiyd7d73g171krg6jh68qyg96qwnq-readline-8.2p13-dev/lib/pkgconfig:/nix/store/hgc91dkd1iqjdic0s55j1j2rycxd20k0-ncurses-6.5-dev/lib/pkgconfig:/nix/store/70sl6zdmxwxp0hi6q0dr3dhf3h4mf8fn-icu4c-76.1-dev/lib/pkgconfig:/nix/store/jd20rkmqmkfkcvk2wl2lmzz7acq4svlr-python3-3.12.12/lib/pkgconfig'",
+        "loadavg_finish": [
+          8.6220703125,
+          4.59814453125,
+          2.94873046875
+        ]
+      },
+      "parameters": {
+        "rows": 1000,
+        "rounds": 6,
+        "queries": 10,
+        "write_transactions": 100,
+        "batch_size": 10
+      },
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        },
+        "squeal_before": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "summary": {
+        "squeal_before": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.562989,
+            "mean_ms": 1.24477622,
+            "round_medians_ms": [
+              0.560454,
+              0.559342,
+              0.578277,
+              0.56913,
+              0.591312,
+              0.525739
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 1.0630655,
+            "mean_ms": 1.7880926216666666,
+            "round_medians_ms": [
+              1.028116,
+              1.003619,
+              1.130386,
+              1.216456,
+              1.32625,
+              0.95017
+            ]
+          }
+        },
+        "squeal": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.5634295,
+            "mean_ms": 1.39085094,
+            "round_medians_ms": [
+              0.564041,
+              0.571325,
+              0.535607,
+              0.609556,
+              0.620826,
+              0.540086
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 1.0859385000000001,
+            "mean_ms": 1.9538892066666667,
+            "round_medians_ms": [
+              1.107703,
+              1.083719,
+              0.994162,
+              1.22419,
+              1.467093,
+              0.989554
+            ]
+          }
+        },
+        "postgres": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.23920049999999998,
+            "mean_ms": 0.45387218166666665,
+            "round_medians_ms": [
+              0.24152,
+              0.243113,
+              0.234798,
+              0.238745,
+              0.232944,
+              0.240368
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 0.6608565,
+            "mean_ms": 0.90741752,
+            "round_medians_ms": [
+              0.682441,
+              0.665771,
+              0.642997,
+              0.660611,
+              0.617601,
+              0.658947
+            ]
+          }
+        }
+      },
+      "acknowledged_rows_recovered": true
+    },
+    "10000": {
+      "artifact": {
+        "path": "evidence/runs/20261212-wal-sync/compare-10000.json",
+        "sha256": "db03f9226a0f5fc7082de34600a2d6c509fcc39b2f88b7e2ab364cd1c540f547"
+      },
+      "metadata": {
+        "platform": "Linux-6.12.63-x86_64-with-glibc2.40",
+        "cpu": "AMD Ryzen 9 7940HS w/ Radeon 780M Graphics",
+        "loadavg_start": [
+          10.2080078125,
+          4.60302734375,
+          2.91455078125
+        ],
+        "logical_cpus": 16,
+        "filesystem": "ext2/ext3",
+        "git_revision": "f71e3771f938a18788cd9394ff3bca166caf3d9d",
+        "git_dirty": true,
+        "runner_sha256": "2a46a889e1c9711957f1aeb1bad461121956b92994faedaa36b2954d0f37c71b",
+        "squeal_binary": "/home/ducks/dev/squeal/target/release/squeal",
+        "binary_paths": {
+          "postgres": "/home/ducks/dev/squeal/.cache/reference/install/bin/postgres",
+          "squeal": "/home/ducks/dev/squeal/target/release/squeal",
+          "squeal_before": "/home/ducks/dev/squeal/evidence/runs/20261212-wal-sync/squeal-before"
+        },
+        "binary_sha256": {
+          "postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+          "squeal": "f0cb0cc6615d25336c49d2a3abd7a5fb056149d23874cdb9b4ccdd455222d67b",
+          "squeal_before": "1ddaa87b5f59202867287fae0a01db95171acd88ded767b56275f7e911aab7cb"
+        },
+        "postgres_version": "postgres (PostgreSQL) 18.7",
+        "postgres_configure": "'--prefix=/home/ducks/dev/squeal/.cache/reference/install' '--without-icu' '--without-readline' 'CC=gcc' 'CXX=g++' 'PKG_CONFIG=pkg-config' 'PKG_CONFIG_PATH=/nix/store/cvd68krxqrwgrsigszs0al2i8dnvlwk4-libxcrypt-4.4.38/lib/pkgconfig:/nix/store/rk197nc380d5gqrimfrfd0y90b5zgqpi-curl-8.14.1-dev/lib/pkgconfig:/nix/store/mkn94yad6n3m2lnnfxg7qmqzshvs5a1i-brotli-1.1.0-dev/lib/pkgconfig:/nix/store/w3wjya17jyps63gvp7hx03rzpdmlpjzf-krb5-1.21.3-dev/lib/pkgconfig:/nix/store/ygf2xcap3153jxw0snabhr2ddrn05w5p-nghttp2-1.65.0-dev/lib/pkgconfig:/nix/store/3sfqvqy2wq1pizdsni8jq5m0x18wwniw-libidn2-2.3.8-dev/lib/pkgconfig:/nix/store/dhrylylhir0cy7a0scg1zmq0gbq3lwpm-openssl-3.4.3-dev/lib/pkgconfig:/nix/store/jjbcg9vjh6iyqjfwph7fnw8rhz4cahhp-libpsl-0.21.5-dev/lib/pkgconfig:/nix/store/rrdc9h6anysxk2jjhgvgnpj1nrzyqpcn-libssh2-1.11.1-dev/lib/pkgconfig:/nix/store/ybhi1g8z643mcg5n4pkwhsihj4klk9y0-zlib-1.3.1-dev/lib/pkgconfig:/nix/store/bbk1fr0wgiis9gbrn6p5fw9mcsn62kzh-zstd-1.5.7-dev/lib/pkgconfig:/nix/store/h56xbvy1gdxc1bp4qwbjavg7anvn46c3-bzip2-1.0.8-dev/lib/pkgconfig:/nix/store/im2kiyd7d73g171krg6jh68qyg96qwnq-readline-8.2p13-dev/lib/pkgconfig:/nix/store/hgc91dkd1iqjdic0s55j1j2rycxd20k0-ncurses-6.5-dev/lib/pkgconfig:/nix/store/70sl6zdmxwxp0hi6q0dr3dhf3h4mf8fn-icu4c-76.1-dev/lib/pkgconfig:/nix/store/jd20rkmqmkfkcvk2wl2lmzz7acq4svlr-python3-3.12.12/lib/pkgconfig'",
+        "loadavg_finish": [
+          9.09912109375,
+          4.5498046875,
+          2.91552734375
+        ]
+      },
+      "parameters": {
+        "rows": 10000,
+        "rounds": 6,
+        "queries": 10,
+        "write_transactions": 100,
+        "batch_size": 10
+      },
+      "settings": {
+        "postgres": {
+          "fsync": "on",
+          "synchronous_commit": "on",
+          "full_page_writes": "on",
+          "shared_buffers": "128MB",
+          "autovacuum": "on",
+          "checkpoint_timeout": "5min",
+          "max_wal_size": "1GB",
+          "jit": "on"
+        },
+        "squeal": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        },
+        "squeal_before": {
+          "mode": "durable",
+          "build": "release",
+          "checkpoint_every": 16
+        }
+      },
+      "summary": {
+        "squeal_before": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.5455015,
+            "mean_ms": 0.8418717166666667,
+            "round_medians_ms": [
+              0.548772,
+              0.533935,
+              0.550095,
+              0.544355,
+              0.55294,
+              0.534175
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 1.0150405,
+            "mean_ms": 1.362708315,
+            "round_medians_ms": [
+              0.985616,
+              1.009039,
+              1.069602,
+              1.045667,
+              1.037573,
+              1.031241
+            ]
+          }
+        },
+        "squeal": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.5354920000000001,
+            "mean_ms": 0.8705380366666666,
+            "round_medians_ms": [
+              0.521431,
+              0.551878,
+              0.517153,
+              0.53102,
+              0.546859,
+              0.551066
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 1.016373,
+            "mean_ms": 1.3862294333333334,
+            "round_medians_ms": [
+              1.000574,
+              1.078829,
+              0.959728,
+              1.007547,
+              1.034166,
+              1.055356
+            ]
+          }
+        },
+        "postgres": {
+          "commit": {
+            "samples": 600,
+            "median_ms": 0.231265,
+            "mean_ms": 0.24016933166666668,
+            "round_medians_ms": [
+              0.239526,
+              0.230489,
+              0.233936,
+              0.235479,
+              0.226021,
+              0.228356
+            ]
+          },
+          "batch": {
+            "samples": 600,
+            "median_ms": 0.619534,
+            "mean_ms": 0.6726896666666666,
+            "round_medians_ms": [
+              0.655972,
+              0.684255,
+              0.63875,
+              0.607973,
+              0.58519,
+              0.592504
+            ]
+          }
+        }
+      },
+      "acknowledged_rows_recovered": true
+    }
+  },
+  "sources": [
+    {
+      "path": "scripts/bench-wal-sync.py",
+      "sha256": "9a718ddf852b26f19d0e2202da861afc3470941a9e6487c8bc690b145df721c0"
+    },
+    {
+      "path": "scripts/bench-compare.py",
+      "sha256": "2a46a889e1c9711957f1aeb1bad461121956b92994faedaa36b2954d0f37c71b"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "evidence/runs/20261212-wal-sync/squeal-before",
+      "sha256": "1ddaa87b5f59202867287fae0a01db95171acd88ded767b56275f7e911aab7cb"
+    },
+    {
+      "path": "evidence/runs/20261212-wal-sync/squeal-sync-data",
+      "sha256": "f0cb0cc6615d25336c49d2a3abd7a5fb056149d23874cdb9b4ccdd455222d67b"
+    },
+    {
+      "path": "evidence/runs/20261212-wal-sync/candidate.patch",
+      "sha256": "4d5e27d3e0970df520bfdd6403040da9d47e0bfe83bd7d4677c88d46c11e4735"
+    },
+    {
+      "path": "evidence/runs/20261212-wal-sync/build.log",
+      "sha256": "53440a25af449fc5c44b484ac520351314beb25620f5c06d8f615f699c92a9f3"
+    },
+    {
+      "path": "evidence/runs/20261212-wal-sync/qualification.log",
+      "sha256": "fef17ee6fad14df5c2b77a5ce870b0ca06a5808aa67159a6b8e9b6fbb26b091c"
+    }
+  ],
+  "qualification": {
+    "rust_tests": 207,
+    "python_tests": 22,
+    "arf_specs": 78,
+    "final_engine_changed": false,
+    "engine_sigkill_recovery": "all three engines at both sizes",
+    "storage_fault_suite": "not rerun; candidate rejected and storage source restored",
+    "sql_activerecord_upstream": "not rerun; no SQL or compatibility change"
+  },
+  "commands": [
+    "nix-shell --run 'cargo build --release --bin squeal'",
+    "python3 scripts/bench-compare.py --rows 10000 --rounds 6 --queries 10 --write-transactions 100 --baseline-binary evidence/runs/20261212-wal-sync/squeal-before --output evidence/runs/20261212-wal-sync/compare-10000.json",
+    "python3 scripts/bench-compare.py --rows 1000 --rounds 6 --queries 10 --write-transactions 100 --baseline-binary evidence/runs/20261212-wal-sync/squeal-before --output evidence/runs/20261212-wal-sync/compare-1000.json",
+    "nix-shell --run 'make lint test && cargo build --release --bin squeal'",
+    "python3 scripts/bench-wal-sync.py --bytes 1024 --output evidence/runs/20261212-wal-sync/files-1024.json",
+    "python3 scripts/bench-wal-sync.py --bytes 8192 --output evidence/runs/20261212-wal-sync/files-8192.json"
+  ],
+  "excluded_exploratory_run": {
+    "path": "evidence/runs/20261212-wal-sync-files-8192.json",
+    "reason": "overlapped candidate compilation; rerun sequentially"
+  },
+  "interpretation": "Sync-data alone is not a consistent engine improvement. Initialized space avoids repeated logical EOF growth and is the next format/recovery experiment, not an implemented engine speedup.",
+  "remaining": "Versioned preallocated WAL with logical-end recovery, stale-record protection, allocation/rollover errors and complete crash-boundary qualification. Initialization costs must be included in engine benchmarks."
+}
