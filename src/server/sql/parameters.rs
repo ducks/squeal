@@ -83,7 +83,10 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
             // Leave missing declarations to normal binding order and diagnostics.
             *ty = index.checked_sub(1).and_then(|n| types.get(n)).copied();
         }
-        ExprKind::Default | ExprKind::Literal(..) | ExprKind::Column(..) => {}
+        ExprKind::Default
+        | ExprKind::CurrentTimestamp(_)
+        | ExprKind::Literal(..)
+        | ExprKind::Column(..) => {}
         ExprKind::InferredParameter(..) => {
             return Err(SqlError::new(
                 "XX000",

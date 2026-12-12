@@ -35,6 +35,8 @@ PostgreSQL or ready for production data.
   collision rules, atomic enforcement and legacy metadata migration.
 - [Timezone-aware timestamps](docs/TIMESTAMPTZ.md), including UTC/Los Angeles
   conversion, prepared parameters, binary codecs and durable bounded instants.
+- [Transaction timestamps](docs/CURRENT-TIMESTAMP.md): CURRENT_TIMESTAMP and now(),
+  including durable defaults evaluated in the inserting transaction.
 - [Sequence ownership](docs/SEQUENCE-OWNERSHIP.md), including transactional owner
   deletion, detach/retarget, surviving dependencies and recovery.
 - [Post-creation defaults](docs/ALTER-DEFAULTS.md) through ALTER TABLE, including

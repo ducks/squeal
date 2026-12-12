@@ -226,16 +226,18 @@ def check_protocol(reference_port, squeal_port):
                 f'ALTER TABLE tz_bounded ALTER value SET DEFAULT {expression}',
                 f'CREATE TABLE tz_default_rejected (value timestamptz DEFAULT {expression})',
             ]:
-                events = copy_cases.query(clients[1], sql)
-                assert copy_cases.error_code(events) == '0A000', (sql, events)
-            query('CREATE TABLE tz_default_rejected (value timestamptz)')
+                query(sql)
+            query('INSERT INTO tz_default_rejected DEFAULT VALUES')
+            query('SELECT COALESCE(value,NULL) FROM tz_default_rejected')
             query('DROP TABLE tz_default_rejected')
         for sql in [
             "CREATE TABLE tz_default_rejected (value text DEFAULT '2000-01-01 00:00:00Z'::timestamptz::text)",
             "CREATE TABLE tz_default_rejected (value timestamp DEFAULT '2000-01-01 00:00:00Z'::timestamptz::timestamp)",
         ]:
-            events = copy_cases.query(clients[1], sql)
-            assert copy_cases.error_code(events) == '0A000', (sql, events)
+            query(sql)
+            query('INSERT INTO tz_default_rejected DEFAULT VALUES')
+            query('SELECT COALESCE(value,NULL) FROM tz_default_rejected')
+            query('DROP TABLE tz_default_rejected')
         query('INSERT INTO tz_bounded(id) VALUES(2)')
         query('SELECT COALESCE(id,NULL), COALESCE(value,NULL) FROM tz_bounded ORDER BY id')
         query('DROP TABLE tz_bounded')

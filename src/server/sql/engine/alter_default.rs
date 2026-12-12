@@ -5,6 +5,7 @@ pub(super) fn execute(
     name: RelationName,
     column: String,
     expr: Option<Expr>,
+    context: BindingContext,
 ) -> Result<Output> {
     require_writable(&name)?;
     if catalog.sequences.contains_key(&name.name) {
@@ -31,7 +32,12 @@ pub(super) fn execute(
     let replacement = expr
         .as_ref()
         .map(|expr| {
-            defaults::StoredDefault::new_with_catalog(expr, &target.columns[index], catalog)
+            defaults::StoredDefault::new_with_catalog(
+                expr,
+                &target.columns[index],
+                catalog,
+                context,
+            )
         })
         .transpose()?;
     let bytes = catalog.not_null_name_bytes()

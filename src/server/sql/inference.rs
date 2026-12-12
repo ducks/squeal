@@ -169,6 +169,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             expr.kind = ExprKind::InferredParameter(*index, context.clone())
         }
         ExprKind::Default
+        | ExprKind::CurrentTimestamp(_)
         | ExprKind::InferredParameter(..)
         | ExprKind::Literal(..)
         | ExprKind::Column(..) => {}
@@ -222,7 +223,11 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             }
             bound.kind = Kind::Parameter(parameter.index);
         }
-        Kind::Nextval(_) | Kind::Parameter(_) | Kind::Literal(_) | Kind::Column(_) => {}
+        Kind::Nextval(_)
+        | Kind::TransactionTimestamp(_)
+        | Kind::Parameter(_)
+        | Kind::Literal(_)
+        | Kind::Column(_) => {}
         Kind::In(plan) => {
             finish(&mut plan.left)?;
             for group in &mut plan.groups {

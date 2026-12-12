@@ -45,6 +45,7 @@ import sequence_ownership_cases
 import regclass_cases
 import named_not_null_cases
 import timestamptz_cases
+import current_timestamp_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -93,6 +94,10 @@ def check():
                     time.sleep(0.05)
             if '--copy-only' in sys.argv:
                 copy_cases.check_protocol(reference_port, squeal_port)
+                return
+            if '--current-timestamp-only' in sys.argv:
+                current_timestamp_cases.check_protocol(reference_port,squeal_port)
+                timestamptz_cases.check_protocol(reference_port,squeal_port)
                 return
             queries = [
                 'CREATE TABLE sensors (name text, enabled bool, seq int)',
@@ -223,6 +228,7 @@ def check():
             queries.extend(regclass_cases.QUERIES)
             queries.extend(named_not_null_cases.QUERIES)
             queries.extend(timestamptz_cases.QUERIES)
+            queries.extend(current_timestamp_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
@@ -281,6 +287,7 @@ def check():
             regclass_cases.check_protocol(reference_port, squeal_port)
             named_not_null_cases.check_protocol(reference_port, squeal_port)
             timestamptz_cases.check_protocol(reference_port, squeal_port)
+            current_timestamp_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);

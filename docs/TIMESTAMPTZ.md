@@ -63,8 +63,8 @@ invalid stored ranges or precision bypass validation.
 Run `nix-shell --run 'cargo build --bin squeal && python3 tests/sql_differential.py --timestamptz-only'`.
 Full results are recorded in [milestone evidence](../evidence/milestones/011b27-timestamptz.json).
 
-Timestamptz defaults, including literal and NULL defaults, remain explicitly
-unsupported. CURRENT_TIMESTAMP/now(), other clock expressions, arbitrary zones,
+Literal, NULL and CURRENT_TIMESTAMP/now() defaults are supported by the subsequent
+[clock-default slice](CURRENT-TIMESTAMP.md). Other clock expressions, arbitrary zones,
 AT TIME ZONE, timestamptz arrays, date arithmetic, relative input words, and the
 full PostgreSQL date range are separate work. This supplies the actual type and
 conversion semantics required by clock expressions; it does not qualify a

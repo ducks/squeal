@@ -19,6 +19,7 @@ pub(super) struct StoredDefault {
 #[serde(rename_all = "snake_case")]
 enum Source {
     Nextval,
+    TransactionTimestamp,
 }
 
 impl<'de> serde::Deserialize<'de> for Source {
@@ -26,10 +27,10 @@ impl<'de> serde::Deserialize<'de> for Source {
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         let source = String::deserialize(deserializer)?;
-        if source == "nextval" {
-            Ok(Self::Nextval)
-        } else {
-            Err(serde::de::Error::custom("invalid stored sequence default"))
+        match source.as_str() {
+            "nextval" => Ok(Self::Nextval),
+            "transaction_timestamp" => Ok(Self::TransactionTimestamp),
+            _ => Err(serde::de::Error::custom("invalid stored default source")),
         }
     }
 }
@@ -48,7 +49,7 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
             sequence_id: Option<u64>,
         }
         let stored = Stored::deserialize(deserializer)?;
-        if stored.source.is_some() != stored.sequence_id.is_some() {
+        if matches!(stored.source, Some(Source::Nextval)) != stored.sequence_id.is_some() {
             return Err(serde::de::Error::custom("invalid stored sequence default"));
         }
         Ok(Self {
@@ -88,12 +89,10 @@ enum Step {
 }
 
 fn supported_type(ty: Type) -> bool {
-    !matches!(
-        ty,
-        Type::Unknown | Type::Cstring | Type::AnyArray | Type::Timestamptz(_)
-    ) && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
+    !matches!(ty, Type::Unknown | Type::Cstring | Type::AnyArray)
+        && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Array(super::super::array::Element::Varchar(Some(n))) if n == 0 || n > super::super::varchar::MAX_LENGTH)
-        && !matches!(ty, Type::Timestamp(Some(n)) if n > 6)
+        && !matches!(ty, Type::Timestamp(Some(n)) | Type::Timestamptz(Some(n)) if n > 6)
 }
 
 pub(super) fn stable_cast(source: Type, target: Type) -> bool {
@@ -112,17 +111,26 @@ pub(super) fn stable_cast(source: Type, target: Type) -> bool {
 }
 
 fn cast(bound: Bound, target: Type, explicit: bool) -> Result<Bound> {
+    cast_with_context(bound, target, explicit, BindingContext::default())
+}
+
+fn cast_with_context(
+    bound: Bound,
+    target: Type,
+    explicit: bool,
+    context: BindingContext,
+) -> Result<Bound> {
     if !supported_type(target) {
         return Err(SqlError::new("0A000", "default cast type is not supported"));
     }
     // Unknown constants undergo input conversion during CREATE, but typmod
     // coercion is an expression evaluated only when the default is used.
     let bound = if bound.ty == Type::Unknown {
-        bind::coerce_mode(bound, target.base_type(), explicit)?
+        bind::coerce_mode_with_context(bound, target.base_type(), explicit, context)?
     } else {
         bound
     };
-    bind::coerce_mode(bound, target, explicit)
+    bind::coerce_mode_with_context(bound, target, explicit, context)
 }
 
 fn unary(bound: Bound, negative: bool, position: usize) -> Result<Bound> {
@@ -155,7 +163,7 @@ fn unary(bound: Bound, negative: bool, position: usize) -> Result<Bound> {
     })
 }
 
-fn normalize(expr: &Expr, depth: usize) -> Result<Bound> {
+fn normalize(expr: &Expr, depth: usize, context: BindingContext) -> Result<Bound> {
     if depth > MAX_STEPS {
         return Err(limit("column default expression limit exceeded"));
     }
@@ -163,21 +171,34 @@ fn normalize(expr: &Expr, depth: usize) -> Result<Bound> {
         ExprKind::Default => {
             Err(SqlError::new("42601", "DEFAULT is not allowed in this context").at(expr.position))
         }
-        ExprKind::Literal(..) => bind::bind(expr, &[]),
+        ExprKind::Literal(..) | ExprKind::CurrentTimestamp(_) => {
+            bind::bind_with_context(expr, &[], context)
+        }
+        ExprKind::Call(name, _)
+            if super::super::functions::named(name)
+                == Some(super::super::functions::Function::Now) =>
+        {
+            bind::bind_with_context(expr, &[], context)
+        }
         ExprKind::Cast(_, Type::Regclass, ..) => Err(SqlError::new(
             "0A000",
             "regclass-valued defaults require relation dependency support",
         )),
-        ExprKind::Cast(_, Type::Timestamptz(_), ..) => Err(SqlError::new(
-            "0A000",
-            "timestamptz defaults are not supported",
-        )),
-        ExprKind::Cast(inner, target, ..) => cast(normalize(inner, depth + 1)?, *target, true),
-        ExprKind::UnaryPlus(inner) => unary(normalize(inner, depth + 1)?, false, expr.position),
-        ExprKind::UnaryMinus(inner) => unary(normalize(inner, depth + 1)?, true, expr.position),
+        ExprKind::Cast(inner, target, ..) => cast_with_context(
+            normalize(inner, depth + 1, context)?,
+            *target,
+            true,
+            context,
+        ),
+        ExprKind::UnaryPlus(inner) => {
+            unary(normalize(inner, depth + 1, context)?, false, expr.position)
+        }
+        ExprKind::UnaryMinus(inner) => {
+            unary(normalize(inner, depth + 1, context)?, true, expr.position)
+        }
         _ => Err(SqlError::new(
             "0A000",
-            "only literal column defaults with casts and unary signs are supported",
+            "only literal and transaction-clock defaults with casts and unary signs are supported",
         )
         .at(expr.position)),
     }
@@ -190,6 +211,9 @@ impl StoredDefault {
                 "0A000",
                 "COPY omitting sequence-backed defaults is not supported",
             ));
+        }
+        if self.source == Some(Source::TransactionTimestamp) {
+            return Ok(());
         }
         let mut value = self.value.clone();
         let mut ty = self.ty;
@@ -215,22 +239,19 @@ impl StoredDefault {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn new(expr: &Expr, column: &Column) -> Result<Self> {
-        let bound = normalize(expr, 0)?;
-        Self::from_bound(bound, column, expr.position)
+        let context = BindingContext::default();
+        let bound = normalize(expr, 0, context)?;
+        Self::from_bound(bound, column, expr.position, context)
     }
 
     pub(super) fn new_with_catalog(
         expr: &Expr,
         column: &Column,
         catalog: &Catalog,
+        context: BindingContext,
     ) -> Result<Self> {
-        if matches!(column.ty, Type::Timestamptz(_)) {
-            return Err(SqlError::new(
-                "0A000",
-                "timestamptz defaults are not supported",
-            ));
-        }
         if column.ty == Type::Regclass {
             return Err(SqlError::new(
                 "0A000",
@@ -267,13 +288,19 @@ impl StoredDefault {
                     },
                     column,
                     expr.position,
+                    context,
                 );
             }
         }
-        Self::new(expr, column)
+        Self::from_bound(normalize(expr, 0, context)?, column, expr.position, context)
     }
 
-    fn from_bound(bound: Bound, column: &Column, position: usize) -> Result<Self> {
+    fn from_bound(
+        bound: Bound,
+        column: &Column,
+        position: usize,
+        context: BindingContext,
+    ) -> Result<Self> {
         write::validate_assignment(&bound, column, position).map_err(|mut error| {
             if error.code == "42804" {
                 error.message = format!(
@@ -285,7 +312,7 @@ impl StoredDefault {
             }
             error
         })?;
-        let mut bound = cast(bound, column.ty, false)?;
+        let mut bound = cast_with_context(bound, column.ty, false, context)?;
         let mut steps = Vec::new();
         loop {
             if steps.len() > MAX_STEPS {
@@ -312,6 +339,16 @@ impl StoredDefault {
                         sequence_id: Some(id),
                     });
                 }
+                Kind::TransactionTimestamp(precision) => {
+                    steps.reverse();
+                    return Ok(Self {
+                        value: Value::Null,
+                        ty: Type::Timestamptz(precision),
+                        steps,
+                        source: Some(Source::TransactionTimestamp),
+                        sequence_id: None,
+                    });
+                }
                 Kind::Cast(inner, explicit) => {
                     steps.push(Step::Cast {
                         target: bound.ty,
@@ -334,8 +371,7 @@ impl StoredDefault {
 
     pub(super) fn bound(&self, target: Type) -> Result<Bound> {
         let invalid = || limit("invalid stored column default");
-        if matches!(target, Type::Timestamptz(_))
-            || self.ty == Type::Regclass
+        if self.ty == Type::Regclass
             || target == Type::Regclass
             || self.steps.iter().any(|step| {
                 matches!(
@@ -352,6 +388,21 @@ impl StoredDefault {
         {
             return Err(invalid());
         }
+        let kind = match (&self.source, self.sequence_id) {
+            (None, None) => Kind::Literal(self.value.clone()),
+            (Some(Source::Nextval), Some(id))
+                if id > 0 && self.ty == Type::Int8 && self.value == Value::Null =>
+            {
+                Kind::Nextval(id)
+            }
+            (Some(Source::TransactionTimestamp), None) if self.value == Value::Null => {
+                let Type::Timestamptz(precision) = self.ty else {
+                    return Err(invalid());
+                };
+                Kind::TransactionTimestamp(precision)
+            }
+            _ => return Err(invalid()),
+        };
         if self
             .sequence_id
             .is_some_and(|id| id == 0 || self.ty != Type::Int8 || self.value != Value::Null)
@@ -359,9 +410,7 @@ impl StoredDefault {
             return Err(limit("invalid stored sequence default"));
         }
         let mut bound = Bound {
-            kind: self
-                .sequence_id
-                .map_or_else(|| Kind::Literal(self.value.clone()), Kind::Nextval),
+            kind,
             ty: self.ty,
             label: "?column?".into(),
         };
