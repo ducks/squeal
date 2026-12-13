@@ -32,7 +32,8 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
         | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Ok(Type::Timestamptz(None)),
         (Type::Array(a), Type::Array(b)) if a.base() == b.base() => Ok(Type::Array(a.base())),
-        (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Ok(Type::Float8),
+        (Type::Float8, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8) | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Ok(Type::Float8),
+        (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Ok(Type::Numeric),
         (Type::Unknown, Type::Unknown) => Ok(Type::Text),
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Ok(Type::Text),
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => Ok(Type::Text),

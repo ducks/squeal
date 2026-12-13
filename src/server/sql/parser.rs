@@ -80,6 +80,7 @@ enum TokenKind {
     Quoted(String),
     String(String),
     Number(String),
+    Decimal(String),
     Symbol(String),
 }
 #[derive(Clone, Debug)]
@@ -167,12 +168,46 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 return Err(SqlError::new("54000", "parameter index limit exceeded").at(position));
             }
             TokenKind::Parameter(index)
-        } else if chars[i].is_ascii_digit() {
+        } else if chars[i].is_ascii_digit()
+            || chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)
+        {
             let start = i;
-            while i < chars.len() && chars[i].is_ascii_digit() {
+            while chars.get(i).is_some_and(char::is_ascii_digit) {
                 i += 1;
             }
-            TokenKind::Number(chars[start..i].iter().collect())
+            let mut decimal = false;
+            if chars.get(i) == Some(&'.') && chars.get(i + 1) != Some(&'.') {
+                decimal = true;
+                i += 1;
+                while chars.get(i).is_some_and(char::is_ascii_digit) {
+                    i += 1;
+                }
+            }
+            if matches!(chars.get(i), Some('e' | 'E')) {
+                decimal = true;
+                i += 1;
+                if matches!(chars.get(i), Some('+' | '-')) {
+                    i += 1;
+                }
+                let exponent = i;
+                while chars.get(i).is_some_and(char::is_ascii_digit) {
+                    i += 1;
+                }
+                if exponent == i {
+                    return Err(SqlError::new("42601", "invalid numeric exponent").at(position));
+                }
+            }
+            if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
+                return Err(
+                    SqlError::new("42601", "trailing junk after numeric literal").at(position),
+                );
+            }
+            let value = chars[start..i].iter().collect();
+            if decimal {
+                TokenKind::Decimal(value)
+            } else {
+                TokenKind::Number(value)
+            }
         } else if chars[i].is_alphabetic() || chars[i] == '_' {
             let start = i;
             while i < chars.len() && (chars[i].is_alphanumeric() || ['_', '$'].contains(&chars[i]))
@@ -303,6 +338,12 @@ impl Parser {
             name
         };
         let ty = Type::named(&name)?;
+        if ty == Type::Numeric && self.is("(") {
+            return Err(SqlError::new(
+                "0A000",
+                "numeric type modifiers are not supported",
+            ));
+        }
         if matches!(ty, Type::Timestamp(_) | Type::Timestamptz(_)) {
             let precision = if self.eat("(") {
                 let token = self
@@ -408,6 +449,9 @@ impl Parser {
             }
             TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
             TokenKind::Number(s) => Self::integer(&s)?,
+            TokenKind::Decimal(s) => {
+                ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
+            }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
             TokenKind::Symbol(s) if s == "-" || s == "+" => {
                 // Bare negative constants must include the int8 minimum. A

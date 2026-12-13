@@ -1,0 +1,16 @@
+what = "Implement exact finite numeric literals and durable decimal defaults"
+why = "Original Discourse posts and topics declarations use decimal defaults that PostgreSQL types as numeric before assignment to double precision."
+how = "Share the existing exact decimal representation with JSONB, implement bounded numeric scalar values, literal scanning, casts and persistence, and qualify against PostgreSQL before repeating unchanged CREATE probes."
+backup = "Reject unsupported numeric typmods, nonfinite values and binary parameters explicitly; never substitute float literals or rewrite captured SQL."
+
+[context]
+id = "011b29-decimal-defaults"
+status = "complete"
+evidence = ["evidence/milestones/011b29-decimal-defaults.json", "docs/NUMERIC.md"]
+branch = "feature/decimal-defaults"
+depends_on = ["011b28-current-timestamp"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/scan.l", "src/backend/parser/parse_node.c", "src/backend/utils/adt/numeric.c", "src/include/catalog/pg_cast.dat"]
+acceptance = ["Decimal values retain exact digits and scale; conversion to integer uses numeric rounding and conversion to float occurs only when requested.", "The original posts CREATE declaration succeeds; record the measured next topics blocker without stripping its constraints.", "Defaults survive WAL/checkpoint recovery and stored numeric corruption is rejected.", "SQL, binary results, default failure timing and client regressions are qualified against PostgreSQL; unsupported forms remain explicit."]
+validation = ["Live PostgreSQL differential and protocol probes, engine and crash recovery tests, retained schema audit."]

@@ -108,6 +108,7 @@ pub enum Type {
     Int4,
     Int8,
     Float8,
+    Numeric,
     Oid,
     Regproc,
     Regclass,
@@ -139,6 +140,7 @@ impl Type {
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
             "float8" => Ok(Self::Float8),
+            "numeric" | "decimal" => Ok(Self::Numeric),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
             "timestamptz" => Ok(Self::Timestamptz(None)),
@@ -170,6 +172,7 @@ impl Type {
             Self::Int4 => "int4",
             Self::Int8 => "int8",
             Self::Float8 => "float8",
+            Self::Numeric => "numeric",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
@@ -196,6 +199,7 @@ impl Type {
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
             Self::Float8 => "double precision",
+            Self::Numeric => "numeric",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
@@ -223,6 +227,7 @@ impl Type {
             Self::Int4 => 23,
             Self::Int8 => 20,
             Self::Float8 => 701,
+            Self::Numeric => 1700,
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
@@ -286,6 +291,7 @@ pub enum Value {
     Timestamp(i64),
     Timestamptz(i64),
     Float8(super::float8::Float8),
+    Numeric(super::numeric::Numeric),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -307,6 +313,7 @@ impl Value {
             Self::Null => None,
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
+            Self::Numeric(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
@@ -328,6 +335,7 @@ impl Value {
             Self::Bytes(v) => v.len() * 4 + 24,
             Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
+            Self::Numeric(v) => v.bytes(),
             _ => 24,
         }
     }
@@ -384,6 +392,9 @@ pub fn cast_context(
 ) -> Result<Value> {
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
+    }
+    if source == Type::Numeric || target == Type::Numeric {
+        return super::numeric::cast(value, source, target, explicit, context);
     }
     if source == Type::Regclass || target == Type::Regclass {
         return super::regclass::cast(value, source, target, explicit, context);
@@ -494,6 +505,7 @@ pub fn cast_context(
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
                 Value::Float8(value) => super::float8::render(value, context.extra_float_digits),
+                Value::Numeric(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
                 Value::Relation(value) => super::regclass::output(value, context.relations),

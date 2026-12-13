@@ -31,8 +31,12 @@ pub fn bind(
         (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
         | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => (left.ty, right.ty),
         (Type::Array(a), Type::Array(b)) if a.base() == b.base() => (left.ty, right.ty),
-        (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
-        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => (Type::Float8, Type::Float8),
+        (Type::Float8, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => {
+            (Type::Float8, Type::Float8)
+        }
+        (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => (Type::Numeric, Type::Numeric),
         (Type::Unknown, Type::Unknown) => (Type::Text, Type::Text),
         (Type::Unknown, Type::Timestamp(_)) => (Type::Timestamp(None), right.ty),
         (Type::Timestamp(_), Type::Unknown) => (left.ty, Type::Timestamp(None)),

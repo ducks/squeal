@@ -188,9 +188,21 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
         (source, target),
         (
             Type::Float8,
-            Type::Float8 | Type::Text | Type::Name | Type::Int2 | Type::Int4 | Type::Int8
+            Type::Float8
+                | Type::Numeric
+                | Type::Text
+                | Type::Name
+                | Type::Int2
+                | Type::Int4
+                | Type::Int8
         ) | (
-            Type::Unknown | Type::Text | Type::Name | Type::Int2 | Type::Int4 | Type::Int8,
+            Type::Unknown
+                | Type::Numeric
+                | Type::Text
+                | Type::Name
+                | Type::Int2
+                | Type::Int4
+                | Type::Int8,
             Type::Float8
         )
     ) {

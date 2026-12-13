@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     Now = 1299,
+    NumericIn = 1701,
     ArrayIn = 750,
     AnyArrayIn = 2296,
     BoolIn = 1242,
@@ -34,6 +35,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
+    ("numeric_in", Function::NumericIn),
     ("array_in", Function::ArrayIn),
     ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
@@ -78,6 +80,7 @@ impl Function {
             Self::TextIn => Type::Text,
             Self::Int8In => Type::Int8,
             Self::Float8In => Type::Float8,
+            Self::NumericIn => Type::Numeric,
             Self::OidIn => Type::Oid,
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),
@@ -144,7 +147,8 @@ mod tests {
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
-                Function::ArrayIn
+                Function::NumericIn
+                | Function::ArrayIn
                 | Function::VarcharIn
                 | Function::TimestampIn
                 | Function::TimestamptzIn => {

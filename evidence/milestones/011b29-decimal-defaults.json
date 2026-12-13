@@ -1,0 +1,54 @@
+{
+  "scope": "Exact finite numeric literals, casts, binary output, stored decimal defaults and resumed original CREATE probes",
+  "postgresql": "18.7",
+  "decimal_defaults_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 207,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 1794,
+  "focused_numeric_statements": 64,
+  "numeric_exact_protocol_conversations": 65,
+  "numeric_error_sqlstate_checks": 10,
+  "storage_tests": 98,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 81,
+  "adapter_artifacts": "evidence/runs/1797132537932667697-597904-activerecord",
+  "artifacts": "evidence/runs/20261212-decimal-defaults",
+  "squeal_sha256": "85d50aee7f2997cfd48195ce8433fd68dedd14efaca49945d98674f5134f572b",
+  "artifact_sha256": {
+    "schema-create-probe.json": "835ba3bd4dd2df615b959e9c52cf8ba07be91265d238c47d4d426a948e8d089a",
+    "schema-create-probe.py": "2e1f5c4f61a3293b32287c5363e9f5c71789bb162e6e8068db17f3ea0a369560",
+    "qualification.log": "cdfbf0d06916621747d7762df5cb2808da3a20a1a454b34941e586128a40c836",
+    "qualification-followup.log": "f54b14f0b28fa45816b81470089455a8402db54ea592323003bedda13fce607c",
+    "regression.log": "ba9c9b5f5f56879a53d1f3c43782937414e22d7e8c12da94623e6dae70693c3c"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/sql_differential.py --numeric-only && python3 tests/numeric_storage.py && python3 evidence/runs/20261212-decimal-defaults/schema-create-probe.py'",
+    "nix-shell --run 'python3 tests/sql_differential.py --numeric-only && python3 tests/numeric_storage.py && python3 evidence/runs/20261212-decimal-defaults/schema-create-probe.py && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_note": "Initial probes exposed existing unsupported origin metadata and INSERT RETURNING. Expression projections preserve exact-frame comparison; prepared inserts use separate SELECT. Numeric catalog inventory expectations were updated from 26 to 27 types. Final regression.log passes the complete SQL/protocol/storage/client chain; qualification.log contains passing lint/unit results before the obsolete RETURNING probe stopped it.",
+  "reference_audit": "PostgreSQL parse_node.c assigns decimal literals numeric. numeric_float8 renders numeric_out and calls float8in. numeric_int8/numericvar_to_int64 use exact numeric rounding. Decimal storage/comparison shares the existing JSONB representation rather than converting through floats.",
+  "schema_audit": {
+    "previous_accepted": 365,
+    "accepted_create_declarations": 373,
+    "total_create_declarations": 401,
+    "newly_accepted": ["posts", "post_action_types", "reviewable_scores", "reviewables", "top_topics", "topic_hot_scores", "ask_ai_logs", "llm_models"],
+    "remaining_topics_blocker": "Named CHECK constraints has_category_id and pm_has_no_category",
+    "scope": "Unchanged CREATE declarations tested independently. No full catalog, separate defaults/sequences/indexes/constraints/extensions, COPY or query replay. Retained fixture includes optional plugins.",
+    "acceptance_refinement": "Initial expectation of complete topics CREATE success was too broad: the audit exposed CHECK constraints after decimal syntax. Record that gate without deleting constraints or claiming topics imported."
+  },
+  "limits": [
+    "Numeric input and expanded decimal output each bounded to 4096 bytes.",
+    "No precision/scale modifiers, nonfinite numeric values, binary input parameters, numeric arrays, arithmetic or float8-to-numeric conversion.",
+    "Numeric text grammar excludes radix prefixes and digit separators; bare integer literals outside int8 retain the existing parser limit.",
+    "No full Discourse import, application boot or production claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

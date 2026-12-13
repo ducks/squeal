@@ -8,6 +8,7 @@ pub(crate) mod clock;
 pub(crate) mod copy_input;
 mod cstring;
 pub(crate) mod date;
+mod decimal;
 mod engine;
 #[cfg(test)]
 mod extended_transaction_tests;
@@ -25,6 +26,7 @@ mod jsonb_cast;
 mod keywords;
 mod minmax;
 mod nullif;
+pub(crate) mod numeric;
 mod oid;
 mod order;
 #[cfg(test)]

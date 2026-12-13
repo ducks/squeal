@@ -476,6 +476,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Integer(_), Type::Int8)
         | (Value::Float8(_), Type::Float8)
         | (Value::Bytes(_), Type::Bytea) => true,
+        (Value::Numeric(v), Type::Numeric) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),

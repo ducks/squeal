@@ -37,6 +37,8 @@ PostgreSQL or ready for production data.
   conversion, prepared parameters, binary codecs and durable bounded instants.
 - [Transaction timestamps](docs/CURRENT-TIMESTAMP.md): CURRENT_TIMESTAMP and now(),
   including durable defaults evaluated in the inserting transaction.
+- [Exact finite numerics](docs/NUMERIC.md), including decimal defaults, preserved
+  scale, numeric rounding and conversion to double precision.
 - [Sequence ownership](docs/SEQUENCE-OWNERSHIP.md), including transactional owner
   deletion, detach/retarget, surviving dependencies and recovery.
 - [Post-creation defaults](docs/ALTER-DEFAULTS.md) through ALTER TABLE, including
