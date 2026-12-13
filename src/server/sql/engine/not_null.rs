@@ -70,10 +70,12 @@ pub(super) fn choose(
 }
 
 impl Table {
-    pub(super) fn not_null_name_bytes(&self) -> usize {
-        self.not_null_names
-            .as_ref()
-            .map_or(0, |names| names.values().map(|name| name_bytes(name)).sum())
+    pub(super) fn constraint_bytes(&self) -> usize {
+        checks::bytes(&self.checks)
+            + self
+                .not_null_names
+                .as_ref()
+                .map_or(0, |names| names.values().map(|name| name_bytes(name)).sum())
     }
 
     pub(super) fn validate_not_null_names(&self) -> Result<()> {
@@ -102,21 +104,26 @@ impl Table {
 }
 
 impl Catalog {
-    pub(super) fn not_null_names(&self) -> BTreeSet<String> {
+    pub(super) fn constraint_names(&self) -> BTreeSet<String> {
         self.tables
             .values()
             .filter_map(|table| table.not_null_names.as_ref())
             .flat_map(|names| names.values().cloned())
+            .chain(
+                self.tables
+                    .values()
+                    .flat_map(|table| table.checks.keys().cloned()),
+            )
             .collect()
     }
 
-    pub(super) fn not_null_name_bytes(&self) -> usize {
-        self.tables.values().map(Table::not_null_name_bytes).sum()
+    pub(super) fn constraint_bytes(&self) -> usize {
+        self.tables.values().map(Table::constraint_bytes).sum()
     }
 
     pub(in super::super) fn migrate_not_null_names(&mut self) -> Result<bool> {
         self.validate()?;
-        let mut used = self.not_null_names();
+        let mut used = self.constraint_names();
         let mut migrated = false;
         for (name, table) in &mut self.tables {
             if table.not_null_format.is_some() {

@@ -15,11 +15,14 @@ See [current evidence](../docs/STATUS.md).
 
 011b28 completes CURRENT_TIMESTAMP/now() and stored clock defaults. 011b29 adds
 exact finite numeric values and clears decimal defaults. The retained schema audit
-accepts 373/401 CREATE declarations independently, including posts and every clock
-default. Topics now reaches its named CHECK constraints (has_category_id and
-pm_has_no_category). Check constraints are the next core-table gate; types,
-numeric modifiers and resource limits remain. See docs/NUMERIC.md. Full import and
-application boot are not qualified.
+accepts 378/401 CREATE declarations independently after 011b30 implements named
+table CHECK enforcement, including topics. Remaining declarations require uuid,
+tsvector, numeric modifiers, extension/range types and a larger user_options
+column bound. Full import also needs catalog capacity, separate DDL and data
+qualification. See docs/CHECK-CONSTRAINTS.md. Application boot is not qualified.
+The next capacity gate is user_options (85 columns); qualify schema/row budgets,
+wire metadata and recovery before changing the bound. Blocked search tables have
+real rows and require tsvector semantics, not omitted data or text substitution.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge
 for each completed slice. Future slices are gates, not promises that all their

@@ -1,5 +1,5 @@
 use super::{Column, Type, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
@@ -19,6 +19,8 @@ struct Data {
 
 #[derive(Clone)]
 struct RowSchema {
+    names: Vec<(Option<String>, String)>,
+    checks: BTreeMap<String, String>,
     types: Vec<Type>,
     not_null: BTreeSet<usize>,
 }
@@ -36,6 +38,7 @@ impl Rows {
         &self,
         columns: &[Column],
         not_null: &BTreeSet<usize>,
+        checks: &BTreeMap<String, String>,
     ) -> bool {
         self.0.validated.get().is_some_and(|schema| {
             schema
@@ -44,13 +47,29 @@ impl Rows {
                 .copied()
                 .eq(columns.iter().map(|column| column.ty))
                 && &schema.not_null == not_null
+                && &schema.checks == checks
+                && schema
+                    .names
+                    .iter()
+                    .zip(columns)
+                    .all(|((q, n), c)| q == &c.qualifier && n == &c.name)
         })
     }
 
-    pub(super) fn record_validation(&self, columns: &[Column], not_null: &BTreeSet<usize>) {
+    pub(super) fn record_validation(
+        &self,
+        columns: &[Column],
+        not_null: &BTreeSet<usize>,
+        checks: &BTreeMap<String, String>,
+    ) {
         // Retain at most one exact schema proof. A different schema takes the
         // full validation path; it cannot overwrite another reader's proof.
         let _ = self.0.validated.set(RowSchema {
+            names: columns
+                .iter()
+                .map(|c| (c.qualifier.clone(), c.name.clone()))
+                .collect(),
+            checks: checks.clone(),
             types: columns.iter().map(|column| column.ty).collect(),
             not_null: not_null.clone(),
         });

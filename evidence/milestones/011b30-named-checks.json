@@ -1,0 +1,57 @@
+{
+  "scope": "Named table CHECK constraints, staged INSERT/COPY enforcement, recovery and schema identity",
+  "postgresql": "18.7",
+  "named_checks_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 211,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 1810,
+  "focused_check_statements": 16,
+  "check_exact_protocol_conversations": 45,
+  "check_error_sqlstate_comparisons": 12,
+  "check_error_primary_message_comparisons": 11,
+  "storage_tests": 100,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 82,
+  "adapter_artifacts": "evidence/runs/1797189014194683919-2225995-activerecord",
+  "artifacts": "evidence/runs/20261213-named-checks",
+  "squeal_sha256": "9dbfb13141bff9c1ab0744d6e704cc679c056277c04111607f0001eefae83882",
+  "artifact_sha256": {
+    "final-qualification.log": "ac5e38d2deaabd7017f5fdc03e5b216edcc712dbebd15cc234c024d94a04594b",
+    "schema-create-probe-final.json": "ecd212e9d737bc2e911bad81bb60a343cf5b5bc4b2d6b3de40128dc3a9f8b501"
+  },
+  "commands": [
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; cargo fmt && make lint test && cargo build --bin squeal && python3 tests/sql_differential.py --checks-only && python3 evidence/runs/20261213-named-checks/name-probe.py && python3 evidence/runs/20261213-named-checks/schema-create-probe.py && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_note": "Final command passed end to end. Earlier tests exposed a cache-key assumption about column names and the CHECK-specific duplicate-name diagnostic. Additional reference probes established explicit CHECK-name reservation before NOT NULL generation and the catalog error for actual collisions. Initial auxiliary name-probe Squeal output used the older release binary and is not qualification; final-qualification.log uses the explicitly selected debug binary whose hash is recorded above.",
+  "semantics": [
+    "Only false violates CHECK; true and NULL pass. NOT NULL precedes checks; check names determine order.",
+    "Failed INSERT batches and COPY publish no rows; sequence values consumed before CHECK rejection remain consumed.",
+    "Prepared schema validation includes checks; cached row proofs include checks and column names/qualifiers.",
+    "Stored SQL is bounded, reparsed and rebound through the same immutable subset. Corrupt definitions and violating restored rows fail before serving.",
+    "Both WAL formats and checkpoint thresholds 1/1000 preserve checks and discard uncommitted rows. Legacy tables lacking the field have no checks."
+  ],
+  "schema_audit": {
+    "previous_accepted": 373,
+    "accepted_create_declarations": 378,
+    "total_create_declarations": 401,
+    "newly_accepted": ["topics", "javascript_caches", "live_co_presences", "post_revisions", "post_voting_comments"],
+    "accepted_clock_defaults": 14,
+    "scope": "Independent unchanged CREATE declarations, dropping each accepted table. Not full import, catalog capacity, separate DDL, COPY or application replay. Retained fixture includes optional plugins.",
+    "remaining_with_rows": {"post_search_data": 16, "topic_search_data": 12, "user_search_data": 3, "user_options": 3},
+    "next_capacity_gate": "user_options has 85 columns against the current 64-column bound"
+  },
+  "limits": [
+    "32 named checks/table, 8192 expression bytes/check, 1 MiB compiled checks/table, existing depth/token bounds and 63-byte names.",
+    "No unnamed/inline CHECK, ALTER constraint operations, functions, subqueries, IN, CASE, arrays, session-sensitive types/casts or constraint options.",
+    "Error comparisons do not claim PostgreSQL's additional object fields or failing-row DETAIL. Protocol projections avoid unsupported origin metadata.",
+    "No full import, Discourse boot, storage authentication or production claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; full schedule not rerun"
+}

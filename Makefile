@@ -58,6 +58,7 @@ test-storage:
 	python3 tests/preallocated_storage.py
 	python3 tests/current_timestamp_storage.py
 	python3 tests/numeric_storage.py
+	python3 tests/check_storage.py
 
 bench-storage:
 	cargo build --release --bin squeal

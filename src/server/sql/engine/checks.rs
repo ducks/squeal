@@ -1,0 +1,297 @@
+use super::super::parser::{self, ExprKind};
+use super::*;
+
+const MAX_CHECKS: usize = 32;
+const MAX_EXPRESSION_BYTES: usize = 8192;
+
+pub(super) fn bytes(checks: &BTreeMap<String, String>) -> usize {
+    checks
+        .iter()
+        .map(|(name, sql)| name.len() + sql.len() + 128)
+        .sum()
+}
+
+fn scalar(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Unknown
+            | Type::Bool
+            | Type::Int2
+            | Type::Int4
+            | Type::Int8
+            | Type::Float8
+            | Type::Numeric
+            | Type::Text
+            | Type::Varchar(_)
+            | Type::Name
+            | Type::Char
+            | Type::Oid
+    )
+}
+
+fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
+    if depth > 64 {
+        return Err(limit("CHECK expression depth limit exceeded"));
+    }
+    let child = |e: &Expr| supported(e, columns, depth + 1);
+    let unsupported = || {
+        SqlError::new(
+            "0A000",
+            "CHECK expression is outside the supported immutable subset",
+        )
+    };
+    match &expr.kind {
+        ExprKind::Literal(_, ty) if scalar(*ty) => Ok(()),
+        ExprKind::Column(_, _) => {
+            let bound = bind::bind(expr, columns)?;
+            if scalar(bound.ty) {
+                Ok(())
+            } else {
+                Err(unsupported())
+            }
+        }
+        ExprKind::Cast(inner, target, ..) if scalar(*target) => {
+            child(inner)?;
+            let source = bind::bind(inner, columns)?.ty;
+            // Float text output depends on extra_float_digits; checks must be
+            // reproducible during recovery without session settings.
+            if source == Type::Float8
+                && matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
+            {
+                return Err(unsupported());
+            }
+            Ok(())
+        }
+        ExprKind::Not(inner)
+        | ExprKind::UnaryPlus(inner)
+        | ExprKind::UnaryMinus(inner)
+        | ExprKind::Is(inner, ..) => child(inner),
+        ExprKind::Binary(op, left, right)
+            if matches!(
+                op.as_str(),
+                "and" | "or" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+            ) =>
+        {
+            child(left)?;
+            child(right)
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn bound_bytes(bound: &Bound) -> usize {
+    128 + match &bound.kind {
+        Kind::Literal(value) => value.bytes(),
+        Kind::Cast(inner, _)
+        | Kind::UnaryPlus(inner)
+        | Kind::UnaryMinus(inner)
+        | Kind::Not(inner)
+        | Kind::Is(inner, ..) => bound_bytes(inner),
+        Kind::Binary(_, left, right) => bound_bytes(left) + bound_bytes(right),
+        _ => 0,
+    }
+}
+
+pub(super) fn plan_bytes(plan: &[(String, Bound)]) -> usize {
+    plan.iter()
+        .map(|(name, bound)| name.len() + bound_bytes(bound))
+        .sum()
+}
+
+pub(super) fn compile(
+    checks: &BTreeMap<String, String>,
+    columns: &[Column],
+) -> Result<Vec<(String, Bound)>> {
+    if checks.len() > MAX_CHECKS {
+        return Err(limit("CHECK constraint count limit exceeded"));
+    }
+    let mut retained = 0;
+    checks
+        .iter()
+        .map(|(name, sql)| {
+            if name.is_empty()
+                || name.len() > 63
+                || name.contains('\0')
+                || sql.is_empty()
+                || sql.len() > MAX_EXPRESSION_BYTES
+                || sql.contains('\0')
+            {
+                return Err(limit("invalid or oversized CHECK definition"));
+            }
+            let expr = parser::check_expression(sql)?;
+            supported(&expr, columns, 0)?;
+            let bound = bind::bind(&expr, columns)?;
+            let ty = bound.ty;
+            let bound = bind::boolean_expr(bound).map_err(|mut error| {
+                if error.code == "42804" {
+                    error.message = format!(
+                        "argument of CHECK must be type boolean, not type {}",
+                        ty.display_name()
+                    );
+                }
+                error
+            })?;
+            retained += name.len() + bound_bytes(&bound);
+            if retained > 1024 * 1024 {
+                return Err(limit("compiled CHECK memory limit exceeded"));
+            }
+            Ok((name.clone(), bound))
+        })
+        .collect()
+}
+
+pub(super) fn enforce(checks: &[(String, Bound)], row: &[Value], table: &str) -> Result<()> {
+    // PostgreSQL evaluates named CHECKs alphabetically, after NOT NULL.
+    for (name, expr) in checks {
+        match bind::evaluate(expr, row, &[], EvaluationContext::default())? {
+            Value::Bool(true) | Value::Null => {}
+            Value::Bool(false) => {
+                return Err(SqlError::new(
+                    "23514",
+                    format!(
+                        "new row for relation \"{table}\" violates check constraint \"{name}\""
+                    ),
+                ));
+            }
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "CHECK expression did not return boolean",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::run;
+
+    #[test]
+    fn false_rejects_atomically_and_null_passes() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE checked (n int, CONSTRAINT positive CHECK (n>0))",
+            &mut catalog,
+        )
+        .unwrap();
+        run("INSERT INTO checked VALUES (NULL),(1)", &mut catalog).unwrap();
+        assert_eq!(
+            run("INSERT INTO checked VALUES (2),(-1)", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "23514"
+        );
+        assert_eq!(
+            run("SELECT n FROM checked", &mut catalog)
+                .unwrap()
+                .rows
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn recovery_proofs_and_prepared_schema_include_checks_and_column_names() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE checked (n int, m int, CONSTRAINT positive CHECK (n>0))",
+            &mut catalog,
+        )
+        .unwrap();
+        run("INSERT INTO checked VALUES (1,-1)", &mut catalog).unwrap();
+        catalog.validate().unwrap();
+        let plan = prepare_insert(
+            RelationName::new(None, "checked".into()),
+            None,
+            vec![vec![
+                Expr {
+                    position: 1,
+                    kind: ExprKind::Literal(Value::Integer(2), Type::Int4),
+                },
+                Expr {
+                    position: 1,
+                    kind: ExprKind::Literal(Value::Integer(3), Type::Int4),
+                },
+            ]],
+            &catalog,
+            &[],
+        )
+        .unwrap();
+        let mut changed = catalog.clone();
+        changed
+            .tables
+            .get_mut("checked")
+            .unwrap()
+            .checks
+            .insert("positive".into(), "n<0".into());
+        assert_eq!(changed.validate().err().unwrap().code, "23514");
+        assert_eq!(plan.validate_schema(&changed).err().unwrap().code, "0A000");
+        let mut renamed = catalog.clone();
+        let columns = &mut renamed.tables.get_mut("checked").unwrap().columns;
+        columns[0].name = "m".into();
+        columns[1].name = "n".into();
+        assert_eq!(renamed.validate().err().unwrap().code, "23514");
+        let restored: Catalog =
+            serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        restored.validate().unwrap();
+    }
+
+    #[test]
+    fn compiled_expansion_is_bounded_and_legacy_tables_have_no_checks() {
+        let expr = vec!["1e4000>0"; 16].join(" AND ");
+        let checks = (0..32).map(|i| (format!("c{i}"), expr.clone())).collect();
+        assert_eq!(compile(&checks, &[]).err().unwrap().code, "54000");
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE legacy (n int)", &mut catalog).unwrap();
+        run("INSERT INTO legacy VALUES (-1)", &mut catalog).unwrap();
+        let mut encoded = serde_json::to_value(&catalog).unwrap();
+        encoded["tables"]["legacy"]
+            .as_object_mut()
+            .unwrap()
+            .remove("checks");
+        let restored: Catalog = serde_json::from_value(encoded).unwrap();
+        restored.validate().unwrap();
+        assert!(restored.tables["legacy"].checks.is_empty());
+    }
+
+    #[test]
+    fn unsupported_context_and_expression_injection_are_rejected() {
+        for sql in [
+            "CREATE TABLE c (n int, CONSTRAINT x CHECK (now() IS NOT NULL))",
+            "CREATE TABLE c (n int, CONSTRAINT x CHECK ($1>0))",
+            "CREATE TABLE c (n int, CHECK (n>0))",
+            "CREATE TABLE c (n int, CONSTRAINT x CHECK (n>0) NOT VALID)",
+        ] {
+            assert_eq!(
+                run(sql, &mut Catalog::default()).err().unwrap().code,
+                "0A000",
+                "{sql}"
+            );
+        }
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE c (n int, CONSTRAINT x CHECK (n>0))",
+            &mut catalog,
+        )
+        .unwrap();
+        for sql in [
+            "true; DROP TABLE c",
+            "n>0 FROM c",
+            "absent>0",
+            "1",
+            "now() IS NOT NULL",
+        ] {
+            catalog
+                .tables
+                .get_mut("c")
+                .unwrap()
+                .checks
+                .insert("x".into(), sql.into());
+            assert!(catalog.validate().is_err(), "{sql}");
+        }
+    }
+}

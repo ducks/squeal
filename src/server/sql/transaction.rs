@@ -93,7 +93,7 @@ impl Database {
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
         let new_relation = match &statement {
-            Statement::Create(name, _) => Some((name.name.clone(), false)),
+            Statement::Create(name, _, _) => Some((name.name.clone(), false)),
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
             _ => None,
         };

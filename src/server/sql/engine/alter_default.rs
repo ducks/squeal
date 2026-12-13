@@ -40,7 +40,7 @@ pub(super) fn execute(
             )
         })
         .transpose()?;
-    let bytes = catalog.not_null_name_bytes()
+    let bytes = catalog.constraint_bytes()
         + catalog.ownership_bytes()
         + catalog.relation_oid_bytes()
         + catalog

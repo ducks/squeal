@@ -90,7 +90,7 @@ impl Catalog {
             })
             .transpose()?;
         let current = self.sequence_owners.get(&id).map_or(0, Owner::bytes);
-        let payload = self.not_null_name_bytes()
+        let payload = self.constraint_bytes()
             + self.ownership_bytes()
             + self.relation_oid_bytes()
             + self

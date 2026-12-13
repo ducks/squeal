@@ -7,6 +7,8 @@ pub(crate) struct PreparedInsert {
     target: RelationName,
     schema: Vec<(String, Type)>,
     not_null: BTreeSet<usize>,
+    checks: BTreeMap<String, String>,
+    check_plan: Vec<(String, Bound)>,
     not_null_names: Option<BTreeMap<usize, String>>,
     defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
@@ -134,7 +136,9 @@ fn prepare_bound(
         indexes.push(index);
     }
     let mut rows = Vec::with_capacity(inputs.len());
-    let mut default_bytes = table.not_null_name_bytes()
+    let check_plan = checks::compile(&table.checks, &table.columns)?;
+    let mut default_bytes = checks::plan_bytes(&check_plan)
+        + table.constraint_bytes()
         + table
             .defaults
             .values()
@@ -239,6 +243,8 @@ fn prepare_bound(
         regclass_targets: Vec::new(),
         target: name,
         not_null: table.not_null.clone(),
+        checks: table.checks.clone(),
+        check_plan,
         not_null_names: table.not_null_names.clone(),
         defaults: table.defaults.clone(),
         schema: table
@@ -455,7 +461,8 @@ impl PreparedInsert {
         )?;
         require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
-        if target.not_null_names != self.not_null_names
+        if target.checks != self.checks
+            || target.not_null_names != self.not_null_names
             || target.not_null != self.not_null
             || target.defaults != self.defaults
             || target.columns.len() != self.schema.len()
@@ -482,7 +489,7 @@ impl PreparedInsert {
     ) -> Result<Output> {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
-        let mut bytes: usize = catalog.not_null_name_bytes()
+        let mut bytes: usize = catalog.constraint_bytes()
             + catalog.ownership_bytes()
             + catalog.relation_oid_bytes()
             + catalog
@@ -523,6 +530,7 @@ impl PreparedInsert {
                     ));
                 }
             }
+            checks::enforce(&self.check_plan, &row, &self.target.name)?;
             staged.push(row);
         }
         let count = staged.len();
@@ -550,7 +558,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Create(name, _)
+    if let Statement::Create(name, _, _)
     | Statement::AlterDefault(name, _, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::Drop(name)
