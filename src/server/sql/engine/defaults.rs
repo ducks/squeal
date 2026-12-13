@@ -561,7 +561,7 @@ mod tests {
             .execute_with_parameters(&mut catalog, &[])
             .unwrap();
         assert_eq!(catalog.tables["values_test"].rows[2][0], Value::Integer(-7));
-        let Statement::Create(_, definitions) =
+        let Statement::Create(_, definitions, _) =
             parser::parse("CREATE TABLE replacement (id int DEFAULT -8)").unwrap()
         else {
             panic!()

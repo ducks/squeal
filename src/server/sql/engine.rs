@@ -1,6 +1,7 @@
 mod alter_default;
 #[cfg(test)]
 mod catalog_tests;
+mod checks;
 #[cfg(test)]
 mod current_timestamp_tests;
 mod defaults;
@@ -141,6 +142,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default)]
+    checks: BTreeMap<String, String>,
     columns: Vec<Column>,
     rows: rows::Rows,
     #[serde(default)]
@@ -255,7 +258,7 @@ impl Catalog {
                     + 1024
                     + name.name.len()
                     + table.not_null.len() * (std::mem::size_of::<usize>() + 64)
-                    + table.not_null_name_bytes(),
+                    + table.constraint_bytes(),
                 budget,
             )?;
             for column in &table.columns {
@@ -360,7 +363,7 @@ impl Catalog {
         }
         self.validate_sequence_ownership()?;
         let mut bytes =
-            self.not_null_name_bytes() + self.ownership_bytes() + self.relation_oid_bytes();
+            self.constraint_bytes() + self.ownership_bytes() + self.relation_oid_bytes();
         for (name, definition) in &self.sequences {
             if name.is_empty()
                 || name.contains('\0')
@@ -395,6 +398,14 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             table.validate_not_null_names()?;
+            let check_plan = checks::compile(&table.checks, &table.columns)?;
+            if table
+                .not_null_names
+                .as_ref()
+                .is_some_and(|names| names.values().any(|n| table.checks.contains_key(n)))
+            {
+                return Err(limit("duplicate stored constraint name"));
+            }
             let mut names = BTreeSet::new();
             for column in &table.columns {
                 if column.name.is_empty()
@@ -424,7 +435,7 @@ impl Catalog {
             }
             if table
                 .rows
-                .validation_matches(&table.columns, &table.not_null)
+                .validation_matches(&table.columns, &table.not_null, &table.checks)
             {
                 bytes = bytes
                     .checked_add(table.rows.bytes())
@@ -453,10 +464,11 @@ impl Catalog {
                         return Err(limit("stored catalog exceeds memory budget"));
                     }
                 }
+                checks::enforce(&check_plan, row, name)?;
             }
             table
                 .rows
-                .record_validation(&table.columns, &table.not_null);
+                .record_validation(&table.columns, &table.not_null, &table.checks);
         }
         self.validate_relation_state()?;
         if bytes > MAX_BYTES {
@@ -586,7 +598,7 @@ pub fn execute_with_context(
             alter_default::execute(catalog, name, column, default, context.into())
         }
         Statement::AlterSequenceOwner(name, owner) => catalog.alter_sequence_owner(name, owner),
-        Statement::Create(name, definitions) => {
+        Statement::Create(name, definitions, check_definitions) => {
             require_writable(&name)?;
             let name = name.name;
             if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {
@@ -601,6 +613,12 @@ pub fn execute_with_context(
                     format!("relation \"{name}\" already exists"),
                 ));
             }
+            if definitions.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "zero-column tables are not supported",
+                ));
+            }
             if definitions.len() > 64 || catalog.tables.len() + catalog.sequences.len() >= 128 {
                 return Err(limit("catalog capacity exceeded"));
             }
@@ -609,9 +627,10 @@ pub fn execute_with_context(
             let mut not_null = BTreeSet::new();
             let mut not_null_names = BTreeMap::new();
             let mut given_names = BTreeSet::new();
-            let mut used_names = catalog.not_null_names();
+            let mut used_names = catalog.constraint_names();
+            used_names.extend(check_definitions.iter().map(|(name, _)| name.clone()));
             let mut defaults = BTreeMap::new();
-            let mut bytes = catalog.not_null_name_bytes()
+            let mut bytes = catalog.constraint_bytes()
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
@@ -684,11 +703,43 @@ pub fn execute_with_context(
                 }
                 columns.push(column);
             }
+            let mut checks = BTreeMap::new();
+            for (constraint, sql) in check_definitions {
+                if not_null_names.values().any(|name| name == &constraint) {
+                    return Err(SqlError::new(
+                        "23505",
+                        "duplicate key value violates unique constraint \"pg_constraint_conrelid_contypid_conname_index\"",
+                    ));
+                }
+                if checks.contains_key(&constraint) {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("check constraint \"{constraint}\" already exists"),
+                    ));
+                }
+                let constraint = not_null::choose(
+                    &name,
+                    "",
+                    Some(constraint),
+                    &mut given_names,
+                    &mut used_names,
+                    &not_null_names,
+                )?;
+                checks.insert(constraint, sql);
+            }
+            checks::compile(&checks, &columns)?;
+            if bytes
+                .checked_add(checks::bytes(&checks))
+                .is_none_or(|bytes| bytes > MAX_BYTES)
+            {
+                return Err(limit("volatile catalog memory limit exceeded"));
+            }
             let oid = catalog.reserve_relation_oid()?;
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
                 name,
                 Table {
+                    checks,
                     columns,
                     rows: rows::Rows::default(),
                     not_null,
@@ -732,7 +783,7 @@ pub fn execute_with_context(
             if catalog.tables.len() + catalog.sequences.len() >= 128 {
                 return Err(limit("catalog capacity exceeded"));
             }
-            let bytes = catalog.not_null_name_bytes()
+            let bytes = catalog.constraint_bytes()
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog

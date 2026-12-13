@@ -1,9 +1,19 @@
 # Implementation status
 
-Updated 2026-12-12. Read-only Discourse is the next application milestone.
+Updated 2026-12-13. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b29 exact numerics](NUMERIC.md) clears decimal defaults without
+Latest slice: [011b30 named CHECK constraints](CHECK-CONSTRAINTS.md) enforces
+false-only rejection on INSERT/COPY, after NOT NULL and in name order. Definitions
+participate in prepared-schema identity and cached row validation, and recovery
+rejects invalid expressions or violating rows. Independent original CREATE
+probes improve from 373 to 378/401, including topics with both category/archetype
+checks. UUID/search types, numeric modifiers, extension types and catalog limits
+remain. Qualification passes 218 Rust/22 Python tests, 1,810 SQL comparisons,
+100 storage tests and all wire, transaction and ActiveRecord suites. Full import
+and actual application boot are still unqualified.
+
+Previous slice: [011b29 exact numerics](NUMERIC.md) clears decimal defaults without
 substituting floating-point literals. Exact digits/scale, integer rounding,
 numeric-to-float8 casts, binary results and durable defaults are qualified.
 214 Rust/22 Python tests, 1,794 SQL statements, 98 storage tests and all wire,

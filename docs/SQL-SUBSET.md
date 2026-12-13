@@ -12,7 +12,8 @@ brings current whole-test coverage to 2/235 without changing the engine.
   Numeric precision/scale modifiers, arithmetic and binary input remain unsupported.
 
 - Inline [named NOT NULL constraints](NAMED-NOT-NULL.md) with stored explicit and
-  generated names. Broader constraint kinds and pg_constraint remain unsupported.
+  generated names, and [named table CHECK constraints](CHECK-CONSTRAINTS.md).
+  Other constraint kinds, ALTER CHECK and pg_constraint remain unsupported.
 
 - [Regclass](REGCLASS.md) explicit casts, stored relation identities, text/binary
   parameters/results and literal sequence/default integration. General regclass

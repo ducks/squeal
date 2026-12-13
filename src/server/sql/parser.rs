@@ -61,7 +61,7 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
-    Create(RelationName, Vec<ColumnDefinition>),
+    Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
     AlterDefault(RelationName, String, Option<Expr>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
@@ -236,6 +236,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
 }
 
 struct Parser {
+    source: Vec<char>,
     tokens: Vec<Token>,
     cursor: usize,
     depth: usize,
@@ -1007,11 +1008,53 @@ impl Parser {
             let name = self.relation_name()?;
             self.expect("(")?;
             let mut columns = Vec::new();
+            let mut checks = Vec::new();
             loop {
-                if self.is("constraint") {
+                if self.eat("constraint") {
+                    let check_name = self.identifier()?;
+                    if !self.eat("check") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only named table CHECK constraints are supported",
+                        ));
+                    }
+                    self.expect("(")?;
+                    let start = self
+                        .tokens
+                        .get(self.cursor)
+                        .ok_or_else(|| self.fail("expected check expression"))?
+                        .position
+                        - 1;
+                    self.expr(0)?;
+                    let end = self
+                        .tokens
+                        .get(self.cursor)
+                        .ok_or_else(|| self.fail("expected closing check parenthesis"))?
+                        .position
+                        - 1;
+                    self.expect(")")?;
+                    checks.push((check_name, self.source[start..end].iter().collect()));
+                    if checks.len() > 32 {
+                        return Err(SqlError::new(
+                            "54000",
+                            "CHECK constraint count limit exceeded",
+                        ));
+                    }
+                    if self.eat(")") {
+                        break;
+                    }
+                    if !self.eat(",") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "CHECK constraint options are not supported",
+                        ));
+                    }
+                    continue;
+                }
+                if self.is("check") {
                     return Err(SqlError::new(
                         "0A000",
-                        "table constraints are not supported",
+                        "unnamed CHECK constraints are not supported",
                     ));
                 }
                 let column = self.identifier()?;
@@ -1117,6 +1160,12 @@ impl Parser {
                         return Err(SqlError::new("0A000", "NOT NULL constraint options are not supported"));
                     }
                 }
+                if self.is("check") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "inline CHECK constraints are not supported",
+                    ));
+                }
                 columns.push((
                     column,
                     ty,
@@ -1128,7 +1177,7 @@ impl Parser {
                 }
                 self.expect(",")?;
             }
-            return Ok(Statement::Create(name, columns));
+            return Ok(Statement::Create(name, columns, checks));
         }
         if self.eat("copy") {
             let name = self.relation_name()?;
@@ -1348,6 +1397,7 @@ impl Parser {
 
 pub fn parse_type_name(name: &str) -> Result<Type> {
     let mut parser = Parser {
+        source: name.chars().collect(),
         tokens: tokenize(name)?,
         cursor: 0,
         depth: 0,
@@ -1433,6 +1483,7 @@ pub fn parse_relation_name(name: &str) -> Result<RelationName> {
 
 pub fn parse(sql: &str) -> Result<Statement> {
     let mut parser = Parser {
+        source: sql.chars().collect(),
         tokens: tokenize(sql)?,
         cursor: 0,
         depth: 0,
@@ -1447,4 +1498,21 @@ pub fn parse(sql: &str) -> Result<Statement> {
         .at(parser.tokens[parser.cursor].position));
     }
     Ok(result)
+}
+
+pub(super) fn check_expression(sql: &str) -> Result<Expr> {
+    let mut parser = Parser {
+        source: sql.chars().collect(),
+        tokens: tokenize(sql)?,
+        cursor: 0,
+        depth: 0,
+    };
+    let expr = parser.expr(0)?;
+    if parser.cursor != parser.tokens.len() {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported CHECK expression syntax",
+        ));
+    }
+    Ok(expr)
 }

@@ -1,0 +1,16 @@
+what = "Enforce named table CHECK constraints"
+why = "The unchanged Discourse topics declaration now reaches named checks on category and archetype; accepting those declarations requires real enforcement."
+how = "Store bounded check expressions, rebind a supported immutable expression subset against real columns, enforce SQL false-only rejection on staged INSERT/COPY rows, and include checks in recovery validation and prepared-schema proofs."
+backup = "Reject unnamed/inline checks, ALTER CHECK, functions and context-sensitive expressions explicitly. Never discard constraints to import a table."
+
+[context]
+id = "011b30-named-checks"
+status = "complete"
+evidence = ["evidence/milestones/011b30-named-checks.json", "docs/CHECK-CONSTRAINTS.md"]
+branch = "feature/named-check-constraints"
+depends_on = ["011b29-decimal-defaults", "011b25-named-not-null"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c", "src/backend/catalog/heap.c", "src/backend/executor/execMain.c"]
+acceptance = ["Named checks reject false rows and allow true/NULL, with atomic multirow and COPY writes.", "Transactions, prepared reuse, sequence allocation and constraint ordering retain measured PostgreSQL behavior.", "Checks and their row invariants survive WAL/checkpoint recovery; corrupt expressions and violating rows fail closed.", "Unchanged topics CREATE and retained independent schema probes record actual progress, not a full import claim."]
+validation = ["PostgreSQL differential/protocol comparisons, unit and storage corruption checks, complete client regression suites and original schema audit."]

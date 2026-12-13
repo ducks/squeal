@@ -17,7 +17,7 @@ fn proven(catalog: &Catalog) -> bool {
     let table = &catalog.tables["items"];
     table
         .rows
-        .validation_matches(&table.columns, &table.not_null)
+        .validation_matches(&table.columns, &table.not_null, &table.checks)
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn proofs_do_not_bypass_metadata_or_aggregate_budget_checks() {
     catalog.tables.get_mut("items").unwrap().columns[0]
         .name
         .clear();
-    assert!(proven(&catalog));
+    assert!(!proven(&catalog));
     assert_eq!(
         catalog.validate().unwrap_err().message,
         "invalid stored column"
