@@ -75,6 +75,7 @@ impl PartialEq for StoredDefault {
                     super::super::jsonb::output(left) == super::super::jsonb::output(right)
                 }
                 (Value::Float8(left), Value::Float8(right)) => left.bits() == right.bits(),
+                (Value::Numeric(left), Value::Numeric(right)) => left.output() == right.output(),
                 _ => self.value == other.value,
             }
     }
@@ -598,7 +599,6 @@ mod tests {
         assert!(catalog.validate().is_err());
         for sql in [
             "CREATE TABLE unsupported (v int DEFAULT (1 + 2))",
-            "CREATE TABLE unsupported (v float8 DEFAULT 0.0)",
             "CREATE TABLE unsupported (v int DEFAULT currval('seq'))",
         ] {
             assert_eq!(

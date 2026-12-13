@@ -7,6 +7,10 @@ brings current whole-test coverage to 2/235 without changing the engine.
 
 ## Implemented
 
+- Bounded [finite numeric values](NUMERIC.md), decimal/exponent literals,
+  exact comparisons, numeric-to-integer/float8 casts and durable defaults.
+  Numeric precision/scale modifiers, arithmetic and binary input remain unsupported.
+
 - Inline [named NOT NULL constraints](NAMED-NOT-NULL.md) with stored explicit and
   generated names. Broader constraint kinds and pg_constraint remain unsupported.
 

@@ -33,6 +33,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     VarcharInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
+    NumericInput(Vec<Bound>),
     ArrayInput(Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
@@ -137,6 +138,9 @@ pub fn coerce_mode_with_context(
             kind: Kind::Cast(Box::new(expr), explicit),
         });
     }
+    if expr.ty == Type::Numeric || target == Type::Numeric {
+        super::numeric::validate_cast(expr.ty, target)?;
+    }
     super::array_cast::validate(expr.ty, target)?;
     super::jsonb_cast::validate(expr.ty, target)?;
     validate_timestamp_cast(expr.ty, target)?;
@@ -193,9 +197,11 @@ pub fn common_type(
     let mut target = Type::Unknown;
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target, bound.ty) {
+            (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
             (Type::Unknown, t) => t,
-            (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
-            | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
+            (Type::Float8, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
             (Type::Timestamptz(_), Type::Timestamptz(_)) => target,
             (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
@@ -419,7 +425,10 @@ fn bind_depth(
                 bound = coerce(bound, Type::Float8)?;
             }
             let ty = bound.ty;
-            if !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8) {
+            if !matches!(
+                ty,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
+            ) {
                 return Err(SqlError::new("42883", format!("operator does not exist: {} {}", if negative { "-" } else { "+" }, ty.display_name()))
                     .at(expr.position).hint("No operator matches the given name and argument type. You might need to add an explicit type cast."));
             }
@@ -574,8 +583,12 @@ fn bind_depth(
                         return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
                             .at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
                     }
-                    (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
-                    | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
+                    (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
+                    | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
+                    (Type::Float8, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+                    | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => {
+                        Type::Float8
+                    }
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
@@ -695,12 +708,14 @@ fn bind_depth(
             if matches!(
                 named(name),
                 Some(
-                    Function::VarcharIn
+                    Function::NumericIn
+                        | Function::VarcharIn
                         | Function::TimestampIn
                         | Function::TimestamptzIn
                         | Function::ArrayIn
                 )
             ) {
+                let numeric = named(name) == Some(Function::NumericIn);
                 let timestamptz = named(name) == Some(Function::TimestamptzIn);
                 let timestamp = named(name) == Some(Function::TimestampIn) || timestamptz;
                 let array = named(name) == Some(Function::ArrayIn);
@@ -728,14 +743,18 @@ fn bind_depth(
                     values.push(coerce(bound, target)?);
                 }
                 return Ok(Bound {
-                    kind: if array {
+                    kind: if numeric {
+                        Kind::NumericInput(values)
+                    } else if array {
                         Kind::ArrayInput(values)
                     } else if timestamp {
                         Kind::TimestampInput(values)
                     } else {
                         Kind::VarcharInput(values)
                     },
-                    ty: if array {
+                    ty: if numeric {
+                        Type::Numeric
+                    } else if array {
                         Type::AnyArray
                     } else if timestamptz {
                         Type::Timestamptz(None)
@@ -866,6 +885,7 @@ pub fn evaluate(
                 cast(Value::Integer(negated), Type::Int8, expr.ty)?
             }
             Value::Float8(value) => Value::Float8(super::float8::Float8::new(-value.get())),
+            Value::Numeric(value) => Value::Numeric(value.negate()),
             _ => return Err(SqlError::new("XX000", "invalid unary minus operand")),
         },
         Kind::NullIf(left, right) => {
@@ -991,6 +1011,27 @@ pub fn evaluate(
                 )?)
             } else {
                 return Err(SqlError::new("XX000", "invalid varchar input arguments"));
+            }
+        }
+        Kind::NumericInput(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
+                values.as_slice()
+            {
+                if *typmod != -1 {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "numeric type modifiers are not supported",
+                    ));
+                }
+                Value::Numeric(super::numeric::input(text)?)
+            } else {
+                return Err(SqlError::new("XX000", "invalid numeric input arguments"));
             }
         }
         Kind::TimestampInput(args) => {

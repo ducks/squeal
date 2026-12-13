@@ -13,11 +13,13 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b28 completes CURRENT_TIMESTAMP/now() and stored clock defaults. The retained
-schema audit accepts 365/401 CREATE declarations independently, including every
-clock default. Next investigate exact decimal literal/default semantics for
-posts/topics; remaining types, constraints and resource limits still block a
-faithful import. See docs/CURRENT-TIMESTAMP.md. Application boot is not qualified.
+011b28 completes CURRENT_TIMESTAMP/now() and stored clock defaults. 011b29 adds
+exact finite numeric values and clears decimal defaults. The retained schema audit
+accepts 373/401 CREATE declarations independently, including posts and every clock
+default. Topics now reaches its named CHECK constraints (has_category_id and
+pm_has_no_category). Check constraints are the next core-table gate; types,
+numeric modifiers and resource limits remain. See docs/NUMERIC.md. Full import and
+application boot are not qualified.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge
 for each completed slice. Future slices are gates, not promises that all their

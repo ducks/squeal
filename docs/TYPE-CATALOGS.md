@@ -5,9 +5,10 @@ parser, binder, filters, IN expressions, joins, ordering and prepared execution
 operate on their rows. No query strings or adapter-specific OID lists select
 special responses.
 
-Pg_type is generated from the executable input-function inventory. Its twenty-three rows
+Pg_type is generated from the executable input-function inventory. Its twenty-seven rows
 describe bool, bytea, internal char, name, int8, int2, int4, regproc, text, oid, float8,
-inet, varchar, date, timestamp, json, cstring, anyarray and five concrete arrays:
+inet, varchar, date, timestamp, timestamptz, numeric, regclass, json, jsonb,
+cstring, anyarray and five concrete arrays:
 int4[], int8[], text[], varchar[] and inet[]. Array entries share the executable
 array_in routine and carry their actual element OIDs.
 Other arrays, ranges, enums, domains and composite row types are not
@@ -20,7 +21,7 @@ implemented.
 | pg_range | rngtypid: oid, rngsubtype: oid |
 
 Typinput identifies a real implemented input routine. Cstring is marked as a
-pseudo type, as is anyarray; the other twenty-one are base types. PostgreSQL's
+pseudo type, as is anyarray; the other twenty-five are base types. PostgreSQL's
 name.typelem = 18 is preserved because name contains char bytes. The supported
 array entries do not imply subscripting support.
 
@@ -55,7 +56,7 @@ fields.
 
 Reference comparisons filter PostgreSQL to the shared supported type inventory.
 Separate Squeal-only assertions check that the complete local inventory contains
-exactly fourteen types and no ranges. Those assertions do not claim PostgreSQL's
+exactly twenty-seven types and no ranges. Those assertions do not claim PostgreSQL's
 larger catalog inventory is reproduced.
 
 ## Actual ActiveRecord result

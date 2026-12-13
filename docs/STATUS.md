@@ -3,7 +3,16 @@
 Updated 2026-12-12. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b28 transaction timestamps](CURRENT-TIMESTAMP.md) exposes
+Latest slice: [011b29 exact numerics](NUMERIC.md) clears decimal defaults without
+substituting floating-point literals. Exact digits/scale, integer rounding,
+numeric-to-float8 casts, binary results and durable defaults are qualified.
+214 Rust/22 Python tests, 1,794 SQL statements, 98 storage tests and all wire,
+transaction and unchanged ActiveRecord checks pass. Independent original CREATE
+probes improve from 365 to 373/401, including posts. Topics now reaches named
+CHECK constraints; those require real enforcement next. Numeric modifiers, other
+types and resource limits also remain. Full import/boot is still unqualified.
+
+Previous slice: [011b28 transaction timestamps](CURRENT-TIMESTAMP.md) exposes
 CURRENT_TIMESTAMP/now() and durable execution-time defaults. Literal timestamptz
 defaults retain their definition-time timezone. Qualification: 211 Rust/22 Python,
 1,730 SQL statements, 96 storage tests and all wire/transaction/ActiveRecord checks.

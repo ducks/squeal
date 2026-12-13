@@ -30,6 +30,7 @@ enum RowChange {
 fn stored_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Float8(a), Value::Float8(b)) => a.bits() == b.bits(),
+        (Value::Numeric(a), Value::Numeric(b)) => a.output() == b.output(),
         (Value::Array(a), Value::Array(b)) => {
             a.element == b.element
                 && a.dimensions == b.dimensions

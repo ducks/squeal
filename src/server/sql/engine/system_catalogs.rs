@@ -73,6 +73,7 @@ fn type_catalog() -> Table {
                     | Type::Int4
                     | Type::Int8
                     | Type::Float8
+                    | Type::Numeric
                     | Type::Oid
                     | Type::Regproc
                     | Type::Regclass
@@ -113,7 +114,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 26);
+        assert_eq!(types.rows.len(), 27);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -135,7 +136,7 @@ mod tests {
             seen,
             [
                 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 701, 869, 1007, 1009, 1015, 1016,
-                1041, 1043, 1082, 1114, 1184, 2205, 2275, 2277, 3802
+                1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 3802
             ]
             .into_iter()
             .collect()
@@ -158,7 +159,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            24
+            25
         );
         assert_eq!(
             types

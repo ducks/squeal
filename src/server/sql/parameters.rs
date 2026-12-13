@@ -188,6 +188,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             (_, Value::Null)
             | (Type::Bool, Value::Bool(_))
             | (Type::Int8, Value::Integer(_))
+            | (Type::Numeric, Value::Numeric(_))
             | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
