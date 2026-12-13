@@ -1,0 +1,16 @@
+what = "Qualify tables through 128 columns and import the retained user_options table"
+why = "The captured user_options declaration has 85 columns and is blocked by the current 64-column table bound."
+how = "Centralize a 128-column table limit, account column metadata in catalog/write budgets, and test boundary schemas, high-index fields, prepared wire I/O, defaults, checks, COPY and recovery. Compare the original captured declaration and three data rows against PostgreSQL."
+backup = "Keep expression depth, parameter, join-width, row and byte limits explicit and independent; reject oversized schemas atomically rather than widening every limit."
+
+[context]
+id = "011b31-wide-tables"
+status = "complete"
+evidence = ["evidence/milestones/011b31-wide-tables.json", "docs/WIDE-TABLES.md", "tests/wide_cases.py", "tests/wide_storage.py", "src/server/sql/engine/wide_tests.rs"]
+branch = "feature/wide-table-qualification"
+depends_on = ["011b30-named-checks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/common/heaptuple.c", "src/backend/executor/execMain.c", "src/backend/commands/copyfrom.c", "src/backend/access/common/printtup.c"]
+acceptance = ["Tables through 128 columns preserve every field and reject 129 columns without partial publication.", "Column metadata and row/default payloads remain budgeted; catalog validation, snapshots and recovery enforce limits.", "Prepared parameters, text/binary results, COPY and high-index defaults/constraints agree with PostgreSQL.", "The original user_options declaration and its three retained rows round-trip without modifying SQL or data; independent schema progress remains distinct from full import."]
+validation = ["Live differential/wire checks, unit budget boundaries, both WAL formats and corruption tests, original table import probe and complete regression suites."]

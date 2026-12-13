@@ -1,0 +1,78 @@
+{
+  "scope": "128-column table qualification and unchanged captured user_options import",
+  "postgresql": "18.7",
+  "wide_tables_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 215,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 1822,
+  "focused_wide_statements": 12,
+  "wide_exact_protocol_conversations": 22,
+  "high_index_constraint_errors": 4,
+  "storage_tests": 102,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 83,
+  "adapter_artifacts": "evidence/runs/1797199990176649081-3429418-activerecord",
+  "artifacts": "evidence/runs/20261213-wide-tables",
+  "squeal_sha256": "0a433d2e6d4beafc6d2a039ff1e073c2bc92bb15be16ac421ff763b1f56475f0",
+  "artifact_sha256": {
+    "final-qualification.log": "edbc983e01e6e16c4fbca1914b79d243788d5e8170f407116f43df27aecabfe4",
+    "focused.log": "855d28b2a580a5310fe9928748b089c7c44e12f5837c791976d8996b525087d2",
+    "schema-create-probe.py": "10fb699013db421ccb6977ba99ee7d29de04fab9e3c110b2bccd0e5b381c7124",
+    "schema-create-probe-final.json": "23fa37a103d61c59324e50b7332d9cdac79f765e18551696a3500c8923d3cfba",
+    "user-options-probe.py": "f9f7179035d86f17aa2fbe8faf37b03ed89f49422f89f6724d9b6eb4b9c8349d",
+    "user-options-probe.json": "a443df9340e9c4bda776eceb718adc2b9a99fac7826c606873fb71a9c09daf9c"
+  },
+  "commands": [
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; python3 tests/wide_storage.py && python3 evidence/runs/20261213-wide-tables/user-options-probe.py && python3 evidence/runs/20261213-wide-tables/schema-create-probe.py'"
+  ],
+  "qualification_note": "Both commands passed. Original-table probe and final regression use the same binary hash. Tests-only additions followed the focused probe. No full upstream schedule run.",
+  "user_options_import": {
+    "scope": "One original table and its original COPY block, not a full Discourse restore.",
+    "columns": 85,
+    "rows": 3,
+    "matches_postgres": true,
+    "matches_after_restart": true,
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "create_sha256": "53a2f0a552d8048b2c8179dc441774ba866917e67bb25c828f85b37b0033bef1",
+    "copy_sha256": "7c50a9e715f6818267f49331b797448e323847eade0570ab56f896e2bf9c97dc",
+    "result_sha256": "77617eb5c68b2c141a71a261e909b51e0c6f15e5fa44a6a50f48395bbdf19217",
+    "binary_sha256": "0a433d2e6d4beafc6d2a039ff1e073c2bc92bb15be16ac421ff763b1f56475f0",
+    "script_sha256": "f9f7179035d86f17aa2fbe8faf37b03ed89f49422f89f6724d9b6eb4b9c8349d"
+  },
+  "schema_audit": {
+    "previous_accepted": 378,
+    "accepted_create_declarations": 379,
+    "total_create_declarations": 401,
+    "newly_accepted": [
+      "user_options"
+    ],
+    "scope": "Independent unchanged CREATE statements, not full schema/data replay.",
+    "remaining_with_rows": {
+      "post_search_data": 16,
+      "topic_search_data": 12,
+      "user_search_data": 3
+    },
+    "remaining_declaration_blockers": {
+      "numeric_modifiers": 6,
+      "qualified_extension_types": 5,
+      "tsvector": 6,
+      "uuid": 4,
+      "int4range": 1
+    }
+  },
+  "limits": [
+    "128 columns per table, 128 combined source/join columns, 128 parameters, 128 relations, 10000 rows; independent bounds.",
+    "32 MiB catalog metadata/default/value budget; no total RSS claim.",
+    "Recovery and writes now charge column metadata; a previously near-budget catalog may be rejected.",
+    "Origin metadata, full import, separate DDL, app boot and deployment are not qualified by this slice."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

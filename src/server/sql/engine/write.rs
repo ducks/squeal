@@ -138,7 +138,7 @@ fn prepare_bound(
     let mut rows = Vec::with_capacity(inputs.len());
     let check_plan = checks::compile(&table.checks, &table.columns)?;
     let mut default_bytes = checks::plan_bytes(&check_plan)
-        + table.constraint_bytes()
+        + table.metadata_bytes()
         + table
             .defaults
             .values()
@@ -489,7 +489,7 @@ impl PreparedInsert {
     ) -> Result<Output> {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
-        let mut bytes: usize = catalog.constraint_bytes()
+        let mut bytes: usize = catalog.metadata_bytes()
             + catalog.ownership_bytes()
             + catalog.relation_oid_bytes()
             + catalog
