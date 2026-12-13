@@ -1,3 +1,10 @@
+// Defaults and row payloads are charged separately by callers.
+pub(super) fn column_bytes(column: &Column) -> usize {
+    std::mem::size_of::<Column>()
+        + column.name.len()
+        + column.qualifier.as_ref().map_or(0, String::len)
+}
+
 use super::*;
 
 pub(super) fn name_bytes(name: &str) -> usize {
@@ -70,8 +77,9 @@ pub(super) fn choose(
 }
 
 impl Table {
-    pub(super) fn constraint_bytes(&self) -> usize {
-        checks::bytes(&self.checks)
+    pub(super) fn metadata_bytes(&self) -> usize {
+        self.columns.iter().map(column_bytes).sum::<usize>()
+            + checks::bytes(&self.checks)
             + self
                 .not_null_names
                 .as_ref()
@@ -117,8 +125,8 @@ impl Catalog {
             .collect()
     }
 
-    pub(super) fn constraint_bytes(&self) -> usize {
-        self.tables.values().map(Table::constraint_bytes).sum()
+    pub(super) fn metadata_bytes(&self) -> usize {
+        self.tables.values().map(Table::metadata_bytes).sum()
     }
 
     pub(in super::super) fn migrate_not_null_names(&mut self) -> Result<bool> {

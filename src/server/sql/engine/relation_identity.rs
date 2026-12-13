@@ -153,7 +153,7 @@ impl Catalog {
             .collect();
         names.sort();
         let additional: usize = names.iter().map(|name| entry_bytes(name)).sum();
-        let bytes = self.constraint_bytes()
+        let bytes = self.metadata_bytes()
             + self.ownership_bytes()
             + self
                 .sequences

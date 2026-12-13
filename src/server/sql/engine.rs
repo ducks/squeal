@@ -21,6 +21,8 @@ mod system_catalogs;
 mod timestamptz_tests;
 #[cfg(test)]
 mod validation_perf_tests;
+#[cfg(test)]
+mod wide_tests;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
 use super::parser::{Expr, Item, Select, Source, Statement};
@@ -36,6 +38,7 @@ pub(super) use write::{
     prepare_insert_with_context, prepare_insert_with_inferred_parameters_with_context,
 };
 
+const MAX_COLUMNS: usize = 128;
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
@@ -258,18 +261,9 @@ impl Catalog {
                     + 1024
                     + name.name.len()
                     + table.not_null.len() * (std::mem::size_of::<usize>() + 64)
-                    + table.constraint_bytes(),
+                    + table.metadata_bytes(),
                 budget,
             )?;
-            for column in &table.columns {
-                charge(
-                    &mut bytes,
-                    std::mem::size_of::<Column>()
-                        + column.name.len()
-                        + column.qualifier.as_ref().map_or(0, String::len),
-                    budget,
-                )?;
-            }
             for default in table.defaults.values() {
                 charge(&mut bytes, default.bytes(), budget)?;
             }
@@ -362,8 +356,10 @@ impl Catalog {
             return Err(limit("too many stored relations"));
         }
         self.validate_sequence_ownership()?;
-        let mut bytes =
-            self.constraint_bytes() + self.ownership_bytes() + self.relation_oid_bytes();
+        let mut bytes = self.metadata_bytes() + self.ownership_bytes() + self.relation_oid_bytes();
+        if bytes > MAX_BYTES {
+            return Err(limit("stored catalog exceeds memory budget"));
+        }
         for (name, definition) in &self.sequences {
             if name.is_empty()
                 || name.contains('\0')
@@ -384,7 +380,7 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.columns.is_empty()
-                || table.columns.len() > 64
+                || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_ROWS
                 || table
                     .not_null
@@ -619,7 +615,9 @@ pub fn execute_with_context(
                     "zero-column tables are not supported",
                 ));
             }
-            if definitions.len() > 64 || catalog.tables.len() + catalog.sequences.len() >= 128 {
+            if definitions.len() > MAX_COLUMNS
+                || catalog.tables.len() + catalog.sequences.len() >= 128
+            {
                 return Err(limit("catalog capacity exceeded"));
             }
             let mut names = BTreeSet::new();
@@ -630,7 +628,7 @@ pub fn execute_with_context(
             let mut used_names = catalog.constraint_names();
             used_names.extend(check_definitions.iter().map(|(name, _)| name.clone()));
             let mut defaults = BTreeMap::new();
-            let mut bytes = catalog.constraint_bytes()
+            let mut bytes = catalog.metadata_bytes()
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
@@ -688,6 +686,10 @@ pub fn execute_with_context(
                     name: column,
                     ty,
                 };
+                bytes = bytes
+                    .checked_add(not_null::column_bytes(&column))
+                    .filter(|n| *n <= MAX_BYTES)
+                    .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                 if let Some(expr) = default {
                     let value = defaults::StoredDefault::new_with_catalog(
                         &expr,
@@ -783,7 +785,7 @@ pub fn execute_with_context(
             if catalog.tables.len() + catalog.sequences.len() >= 128 {
                 return Err(limit("catalog capacity exceeded"));
             }
-            let bytes = catalog.constraint_bytes()
+            let bytes = catalog.metadata_bytes()
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog

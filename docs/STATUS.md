@@ -3,7 +3,15 @@
 Updated 2026-12-13. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b30 named CHECK constraints](CHECK-CONSTRAINTS.md) enforces
+Latest slice: [011b31 wide tables](WIDE-TABLES.md) qualifies schemas through 128
+columns with bounded metadata/value accounting, complete wire results and crash
+recovery. The unchanged 85-column user_options CREATE and COPY import all three
+rows, matching PostgreSQL before and after restart. Independent CREATE acceptance
+improves from 378 to 379/401. Qualification passes 222 Rust/22 Python tests,
+1,822 SQL comparisons, 102 storage tests and all wire, transaction and unchanged
+ActiveRecord checks. Full restore and Discourse boot remain unqualified.
+
+Previous slice: [011b30 named CHECK constraints](CHECK-CONSTRAINTS.md) enforces
 false-only rejection on INSERT/COPY, after NOT NULL and in name order. Definitions
 participate in prepared-schema identity and cached row validation, and recovery
 rejects invalid expressions or violating rows. Independent original CREATE
