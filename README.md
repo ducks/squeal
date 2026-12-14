@@ -44,7 +44,8 @@ PostgreSQL or ready for production data.
 - [Transaction timestamps](docs/CURRENT-TIMESTAMP.md): CURRENT_TIMESTAMP and now(),
   including durable defaults evaluated in the inserting transaction.
 - [Exact finite numerics](docs/NUMERIC.md), including decimal defaults, preserved
-  scale, numeric rounding and conversion to double precision.
+  scale, [precision/signed scale](docs/NUMERIC-TYPMODS.md), numeric rounding and
+  conversion to double precision.
 - [Named CHECK constraints](docs/CHECK-CONSTRAINTS.md), enforced on INSERT/COPY
   and revalidated during recovery.
 - [Sequence ownership](docs/SEQUENCE-OWNERSHIP.md), including transactional owner

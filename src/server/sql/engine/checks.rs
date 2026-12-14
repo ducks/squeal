@@ -21,6 +21,7 @@ fn scalar(ty: Type) -> bool {
             | Type::Int8
             | Type::Float8
             | Type::Numeric
+            | Type::NumericModified { .. }
             | Type::Text
             | Type::Varchar(_)
             | Type::Name

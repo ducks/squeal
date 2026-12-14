@@ -138,7 +138,7 @@ pub fn coerce_mode_with_context(
             kind: Kind::Cast(Box::new(expr), explicit),
         });
     }
-    if expr.ty == Type::Numeric || target == Type::Numeric {
+    if expr.ty.is_numeric() || target.is_numeric() {
         super::numeric::validate_cast(expr.ty, target)?;
     }
     super::uuid::validate_cast(expr.ty, target)?;
@@ -198,7 +198,7 @@ pub fn common_type(
 ) -> Result<(Type, Vec<Bound>)> {
     let mut target = Type::Unknown;
     for (position, bound) in positions.iter().zip(&args) {
-        target = match (target, bound.ty) {
+        target = match (target.numeric_base(), bound.ty.numeric_base()) {
             (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
             | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
             (Type::Unknown, t) => t,
@@ -246,6 +246,13 @@ pub fn common_type(
                 .at(*position));
             }
         };
+    }
+    if target == Type::Numeric
+        && args
+            .first()
+            .is_some_and(|first| first.ty.is_numeric() && args.iter().all(|a| a.ty == first.ty))
+    {
+        target = args[0].ty;
     }
     if target == Type::Unknown {
         target = Type::Text;
@@ -429,7 +436,12 @@ fn bind_depth(
             let ty = bound.ty;
             if !matches!(
                 ty,
-                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
+                Type::Int2
+                    | Type::Int4
+                    | Type::Int8
+                    | Type::Float8
+                    | Type::Numeric
+                    | Type::NumericModified { .. }
             ) {
                 return Err(SqlError::new("42883", format!("operator does not exist: {} {}", if negative { "-" } else { "+" }, ty.display_name()))
                     .at(expr.position).hint("No operator matches the given name and argument type. You might need to add an explicit type cast."));
@@ -439,7 +451,7 @@ fn bind_depth(
             } else {
                 Kind::UnaryPlus(Box::new(bound))
             };
-            (kind, ty, "?column?".into())
+            (kind, ty.numeric_base(), "?column?".into())
         }
         ExprKind::Column(qualifier, name) => {
             if let Some(qualifier) = qualifier {
@@ -1025,13 +1037,11 @@ pub fn evaluate(
             } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
                 values.as_slice()
             {
-                if *typmod != -1 {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "numeric type modifiers are not supported",
-                    ));
-                }
-                Value::Numeric(super::numeric::input(text)?)
+                let target = super::numeric::packed_modifier(
+                    i32::try_from(*typmod)
+                        .map_err(|_| SqlError::new("22003", "integer out of range"))?,
+                )?;
+                Value::Numeric(super::numeric::input(text)?.apply(target)?)
             } else {
                 return Err(SqlError::new("XX000", "invalid numeric input arguments"));
             }

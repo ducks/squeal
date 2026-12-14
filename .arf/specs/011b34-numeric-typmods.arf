@@ -1,0 +1,16 @@
+what = "Implement numeric precision and signed scale modifiers"
+why = "Six captured Discourse declarations require numeric(20,10) or numeric(10,4), including exact decimal defaults."
+how = "Apply PostgreSQL rounding before overflow, retain typmods in column/cast/protocol metadata and prepared schema identity, validate stored numeric values, and preserve legacy unconstrained Numeric catalogs."
+backup = "Keep finite exact decimal and resource limits explicit; do not use floating point or weaken overflow, defaults or recovery invariants."
+
+[context]
+id = "011b34-numeric-typmods"
+status = "complete"
+evidence = ["evidence/milestones/011b34-numeric-typmods.json", "docs/NUMERIC-TYPMODS.md", "src/server/sql/numeric.rs", "tests/numeric_typmod_cases.py", "tests/numeric_typmod_storage.py"]
+branch = "feature/numeric-typmods"
+depends_on = ["011b33-uuid-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c", "src/backend/parser/parse_coerce.c"]
+acceptance = ["Precision/scale declarations, ties-away rounding and post-rounding overflow match PostgreSQL, including negative scale and scale greater than precision.", "Typmods survive casts, columns, prepared schemas, wire metadata, defaults and both WAL layouts.", "Legacy unconstrained Numeric catalogs remain readable; invalid modified types/values fail recovery.", "Independent original CREATE audit records progress without claiming full import or application boot."]
+validation = ["Unit and differential SQL/protocol tests, randomized rounding cases, corruption/recovery tests, unchanged schema audit and full regressions."]

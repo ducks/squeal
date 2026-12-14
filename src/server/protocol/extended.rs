@@ -295,7 +295,9 @@ pub(super) fn encode(
                 .to_vec(),
         ),
         (Value::Integer(value), Type::Int8) => Some(value.to_be_bytes().to_vec()),
-        (Value::Numeric(value), Type::Numeric) => Some(value.binary()),
+        (Value::Numeric(value), Type::Numeric | Type::NumericModified { .. }) => {
+            Some(value.binary())
+        }
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),

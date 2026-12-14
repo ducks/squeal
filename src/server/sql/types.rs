@@ -95,6 +95,7 @@ impl SqlError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Type {
     Array(super::array::Element),
     AnyArray,
@@ -109,6 +110,7 @@ pub enum Type {
     Int8,
     Float8,
     Numeric,
+    NumericModified { precision: u16, scale: i16 },
     TsVector,
     Uuid,
     Oid,
@@ -176,7 +178,7 @@ impl Type {
             Self::Int4 => "int4",
             Self::Int8 => "int8",
             Self::Float8 => "float8",
-            Self::Numeric => "numeric",
+            Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
@@ -205,7 +207,7 @@ impl Type {
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
             Self::Float8 => "double precision",
-            Self::Numeric => "numeric",
+            Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
@@ -235,7 +237,7 @@ impl Type {
             Self::Int4 => 23,
             Self::Int8 => 20,
             Self::Float8 => 701,
-            Self::Numeric => 1700,
+            Self::Numeric | Self::NumericModified { .. } => 1700,
             Self::TsVector => 3614,
             Self::Uuid => 2950,
             Self::Oid => 26,
@@ -262,9 +264,25 @@ impl Type {
             _ => -1,
         }
     }
+    pub fn is_numeric(self) -> bool {
+        matches!(self, Self::Numeric | Self::NumericModified { .. })
+    }
+    pub fn numeric_base(self) -> Self {
+        if self.is_numeric() {
+            Self::Numeric
+        } else {
+            self
+        }
+    }
+    pub fn valid_numeric_modifier(self) -> bool {
+        !matches!(self, Self::NumericModified { precision, scale } if !(1..=1000).contains(&precision) || !(-1000..=1000).contains(&scale))
+    }
     pub fn typmod(self) -> i32 {
         match self {
             Self::Array(element) => element.ty().typmod(),
+            Self::NumericModified { precision, scale } => {
+                ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
+            }
             Self::Varchar(Some(length)) => length as i32 + 4,
             Self::Timestamp(Some(precision)) | Self::Timestamptz(Some(precision)) => {
                 precision as i32
@@ -275,6 +293,7 @@ impl Type {
     pub fn base_type(self) -> Self {
         match self {
             Self::Array(element) => Self::Array(element.base()),
+            Self::NumericModified { .. } => Self::Numeric,
             Self::Varchar(_) => Self::Varchar(None),
             Self::Timestamp(_) => Self::Timestamp(None),
             Self::Timestamptz(_) => Self::Timestamptz(None),
@@ -283,6 +302,7 @@ impl Type {
     }
     pub fn string_cast_type(self) -> Self {
         match self {
+            Self::NumericModified { .. } => Self::Numeric,
             Self::Varchar(_) => Self::Text,
             _ => self,
         }
@@ -415,7 +435,7 @@ pub fn cast_context(
     if source == Type::TsVector || target == Type::TsVector {
         return super::tsvector::cast(value, source, target, explicit, context);
     }
-    if source == Type::Numeric || target == Type::Numeric {
+    if source.is_numeric() || target.is_numeric() {
         return super::numeric::cast(value, source, target, explicit, context);
     }
     if source == Type::Regclass || target == Type::Regclass {

@@ -3,7 +3,15 @@
 Updated 2026-12-14. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b33 UUID values](UUID.md) preserves all 128 bits through typed
+Latest slice: [011b34 numeric precision/scale](NUMERIC-TYPMODS.md) adds exact
+rounding before overflow, signed scale, type metadata and recovery validation
+while retaining legacy unconstrained Numeric storage. All six original numeric
+modifier declarations pass, moving independent CREATE acceptance from 388 to
+394/401. Qualification passes 230 Rust/22 Python tests, 2,005 SQL comparisons,
+108 storage tests and all wire, transaction and unchanged ActiveRecord suites.
+Full import and actual Discourse boot remain unqualified.
+
+Previous slice: [011b33 UUID values](UUID.md) preserves all 128 bits through typed
 SQL, text/binary parameters and results, COPY, stored defaults and recovery.
 Independent original CREATE acceptance improves from 385 to 388/401. Three UUID
 declarations now pass; dsa_statement_of_records still needs gen_random_uuid().

@@ -76,6 +76,7 @@ fn type_catalog() -> Table {
                     | Type::Int8
                     | Type::Float8
                     | Type::Numeric
+                    | Type::NumericModified { .. }
                     | Type::TsVector
                     | Type::Uuid
                     | Type::Oid
