@@ -1,0 +1,16 @@
+what = "Implement typed UUID values and qualify captured declarations"
+why = "Four captured Discourse declarations require UUID, which must preserve all 128 bits without text substitution or generation stubs."
+how = "Implement PostgreSQL 18.7 UUID input, canonical output, comparison, typed metadata, text/binary parameters and results, COPY, defaults and durable recovery. Compare real behavior and original schema declarations."
+backup = "Reject UUID generation, extraction, arrays and unsupported casts explicitly; do not advertise functions without executable semantics."
+
+[context]
+id = "011b33-uuid-values"
+status = "complete"
+evidence = ["evidence/milestones/011b33-uuid-values.json", "docs/UUID.md", "src/server/sql/uuid.rs", "tests/uuid_cases.py", "tests/uuid_storage.py"]
+branch = "feature/uuid-values"
+depends_on = ["011b32-tsvector-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/uuid.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Accepted input spellings, canonical output, comparison and errors match PostgreSQL.", "Text and binary parameters/results retain all 128 bits, with correct metadata and invalid-length errors.", "COPY, typed defaults and recovery preserve UUIDs; malformed stored values fail closed.", "Original declaration audit records progress without claiming a full import or Discourse boot."]
+validation = ["Unit and differential SQL/protocol cases, both WAL layouts and corruption checks, independent captured declaration audit and full regression suites."]

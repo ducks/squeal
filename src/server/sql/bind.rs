@@ -141,6 +141,7 @@ pub fn coerce_mode_with_context(
     if expr.ty == Type::Numeric || target == Type::Numeric {
         super::numeric::validate_cast(expr.ty, target)?;
     }
+    super::uuid::validate_cast(expr.ty, target)?;
     super::tsvector::validate_cast(expr.ty, target)?;
     super::array_cast::validate(expr.ty, target)?;
     super::jsonb_cast::validate(expr.ty, target)?;

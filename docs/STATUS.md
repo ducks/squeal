@@ -1,9 +1,18 @@
 # Implementation status
 
-Updated 2026-12-13. Read-only Discourse is the next application milestone.
+Updated 2026-12-14. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b32 typed tsvector values](TSVECTOR.md) retains normalized
+Latest slice: [011b33 UUID values](UUID.md) preserves all 128 bits through typed
+SQL, text/binary parameters and results, COPY, stored defaults and recovery.
+Independent original CREATE acceptance improves from 385 to 388/401. Three UUID
+declarations now pass; dsa_statement_of_records still needs gen_random_uuid().
+All four UUID tables are empty in the retained fixture. Qualification passes
+228 Rust/22 Python tests, 1,896 SQL comparisons, 106 storage tests and all wire,
+transaction and unchanged ActiveRecord suites. Full import and actual Discourse
+boot remain unqualified.
+
+Previous slice: [011b32 typed tsvector values](TSVECTOR.md) retains normalized
 lexemes, positions and weights through typed SQL, wire results, COPY and recovery.
 The original three populated search tables import all 31 rows unchanged and match
 PostgreSQL after restart. Independent CREATE acceptance improves from 379 to

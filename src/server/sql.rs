@@ -52,6 +52,7 @@ pub(crate) mod timezone;
 mod transaction;
 pub(crate) mod tsvector;
 mod types;
+pub(crate) mod uuid;
 mod varchar;
 #[cfg(test)]
 mod write_prepare_tests;

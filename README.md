@@ -17,6 +17,9 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Typed UUID values](docs/UUID.md): canonical input/output, binary parameters
+  and results, comparison, defaults and durable storage.
+
 - [Typed search vectors](docs/TSVECTOR.md): lexemes, positions and weights,
   typed input/output, comparison, COPY and durable storage.
 

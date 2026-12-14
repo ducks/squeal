@@ -110,6 +110,7 @@ pub enum Type {
     Float8,
     Numeric,
     TsVector,
+    Uuid,
     Oid,
     Regproc,
     Regclass,
@@ -143,6 +144,7 @@ impl Type {
             "float8" => Ok(Self::Float8),
             "numeric" | "decimal" => Ok(Self::Numeric),
             "tsvector" => Ok(Self::TsVector),
+            "uuid" => Ok(Self::Uuid),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
             "timestamptz" => Ok(Self::Timestamptz(None)),
@@ -176,6 +178,7 @@ impl Type {
             Self::Float8 => "float8",
             Self::Numeric => "numeric",
             Self::TsVector => "tsvector",
+            Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
@@ -204,6 +207,7 @@ impl Type {
             Self::Float8 => "double precision",
             Self::Numeric => "numeric",
             Self::TsVector => "tsvector",
+            Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
@@ -233,6 +237,7 @@ impl Type {
             Self::Float8 => 701,
             Self::Numeric => 1700,
             Self::TsVector => 3614,
+            Self::Uuid => 2950,
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
@@ -252,6 +257,7 @@ impl Type {
             Self::Int4 | Self::Oid | Self::Regproc | Self::Regclass | Self::Date => 4,
             Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => 8,
             Self::Name => 64,
+            Self::Uuid => 16,
             Self::Cstring => -2,
             _ => -1,
         }
@@ -298,6 +304,7 @@ pub enum Value {
     Float8(super::float8::Float8),
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
+    Uuid(super::uuid::Uuid),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -321,6 +328,7 @@ impl Value {
             Self::Integer(v) => Some(v.to_string()),
             Self::Numeric(v) => Some(v.output()),
             Self::TsVector(v) => Some(v.output()),
+            Self::Uuid(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
@@ -400,6 +408,9 @@ pub fn cast_context(
 ) -> Result<Value> {
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
+    }
+    if source == Type::Uuid || target == Type::Uuid {
+        return super::uuid::cast(value, source, target, explicit, context);
     }
     if source == Type::TsVector || target == Type::TsVector {
         return super::tsvector::cast(value, source, target, explicit, context);
@@ -518,6 +529,7 @@ pub fn cast_context(
                 Value::Float8(value) => super::float8::render(value, context.extra_float_digits),
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
+                Value::Uuid(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
                 Value::Relation(value) => super::regclass::output(value, context.relations),

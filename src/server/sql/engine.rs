@@ -483,6 +483,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Relation(_), Type::Regclass)
         | (Value::Integer(_), Type::Int8)
         | (Value::Float8(_), Type::Float8)
+        | (Value::Uuid(_), Type::Uuid)
         | (Value::Bytes(_), Type::Bytea) => true,
         (Value::Numeric(v), Type::Numeric) => v.valid(),
         (Value::TsVector(v), Type::TsVector) => v.valid(),

@@ -105,6 +105,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         701 => Ok(Type::Float8),
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
+        2950 => Ok(Type::Uuid),
         17 => Ok(Type::Bytea),
         114 => Ok(Type::Json),
         3802 => Ok(Type::Jsonb),
@@ -210,6 +211,17 @@ fn decode_with_relations(
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
+        (Type::Uuid, 16) => Ok(Value::Uuid(sql::uuid::Uuid::from_bytes(
+            bytes.try_into().expect("checked width"),
+        ))),
+        (Type::Uuid, _) => Err(SqlError::new(
+            if bytes.len() < 16 { "08P01" } else { "22P03" },
+            if bytes.len() < 16 {
+                "insufficient data left in message"
+            } else {
+                "invalid binary uuid length"
+            },
+        )),
         (Type::TsVector, _) => Err(SqlError::new(
             "0A000",
             "binary tsvector parameters are not supported",
@@ -285,6 +297,7 @@ pub(super) fn encode(
         (Value::Integer(value), Type::Int8) => Some(value.to_be_bytes().to_vec()),
         (Value::Numeric(value), Type::Numeric) => Some(value.binary()),
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
+        (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
         (Value::Inet(value), Type::Inet) => Some(value.binary()),
@@ -538,7 +551,16 @@ impl State {
                             format,
                             Some(&relations),
                             session.evaluation_context(),
-                        )?
+                        )
+                        .map_err(|mut error| {
+                            if *ty == Type::Uuid && format == 1 && error.code == "22P03" {
+                                error.message = format!(
+                                    "incorrect binary data format in bind parameter {}",
+                                    values.len() + 1
+                                );
+                            }
+                            error
+                        })?
                     });
                 }
                 let formats = expand_formats(&reader.formats(false)?, statement.describe().len())?;
