@@ -1,0 +1,16 @@
+what = "Implement canonical int4range values, wire codecs and durable storage"
+why = "The retained summary_sections declaration requires integer range values; accepting its type must preserve actual range semantics."
+how = "Follow pinned PostgreSQL range parsing, discrete canonicalization, ordering and binary codecs. Integrate concrete range and transient anyrange input results, catalog inventory, defaults, COPY and recovery validation."
+backup = "Reject unsupported range types, arrays, constructors and operators explicitly; never reduce ranges to unchecked text or erase original schemas."
+
+[context]
+id = "011b36-int4range-values"
+status = "complete"
+evidence = ["evidence/milestones/011b36-int4range-values.json", "docs/INT4RANGE.md", "src/server/sql/int4range.rs", "tests/int4range_cases.py", "tests/int4range_storage.py"]
+branch = "feature/int4range-values"
+depends_on = ["011b35-random-uuid-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/rangetypes.c", "src/include/utils/rangetypes.h", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Text grammar, empty/unbounded values, discrete canonicalization, comparison and int4 overflow match PostgreSQL.", "Text/binary parameters and results, input functions and supported type/range catalog metadata remain accurate.", "Stored values/defaults and COPY preserve semantics across both WAL layouts; malformed or noncanonical stored data fails closed.", "Original summary_sections CREATE/COPY and independent schema audit are recorded separately from full import/application boot."]
+validation = ["Unit tests, PostgreSQL differential SQL/protocol and randomized values, malformed binary inputs, both WAL layouts and corruption tests, unchanged retained schema probes and full regressions."]

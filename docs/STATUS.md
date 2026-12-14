@@ -3,7 +3,15 @@
 Updated 2026-12-14. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b35 random UUID defaults](RANDOM-UUID.md) adds secure runtime
+Latest slice: [011b36 integer ranges](INT4RANGE.md) adds canonical int4range
+values, comparison, text/binary codecs, executable input functions and recovery.
+The original summary_sections CREATE and empty COPY match PostgreSQL and survive
+restart. Independent CREATE acceptance is 396/401; the five remaining declarations
+need two custom enums and halfvec. Full import and actual Discourse boot remain
+unqualified. Qualification passes 234 Rust/22 Python tests, 2,055 SQL comparisons,
+113 storage tests and all wire, transaction and ActiveRecord suites.
+
+Previous slice: [011b35 random UUID defaults](RANDOM-UUID.md) adds secure runtime
 version-4 generation, per-row executable defaults and explicit entropy failures.
 The original dsa_statement_of_records declaration now passes unchanged, moving
 independent CREATE acceptance to 395/401. Full import and actual Discourse boot

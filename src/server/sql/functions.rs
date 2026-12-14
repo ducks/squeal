@@ -8,6 +8,8 @@ pub enum Function {
     TsVectorIn = 3610,
     UuidIn = 2952,
     ArrayIn = 750,
+    RangeIn = 3834,
+    AnyRangeIn = 3832,
     AnyArrayIn = 2296,
     BoolIn = 1242,
     ByteaIn = 1244,
@@ -45,6 +47,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("tsvectorin", Function::TsVectorIn),
     ("uuid_in", Function::UuidIn),
     ("array_in", Function::ArrayIn),
+    ("range_in", Function::RangeIn),
+    ("anyrange_in", Function::AnyRangeIn),
     ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
     ("byteain", Function::ByteaIn),
@@ -77,6 +81,8 @@ impl Function {
         use super::types::Type;
         Some(match self {
             Self::AnyArrayIn => Type::AnyArray,
+            Self::AnyRangeIn => Type::AnyRange,
+            Self::RangeIn => Type::Int4Range,
             Self::BoolIn => Type::Bool,
             Self::ByteaIn => Type::Bytea,
             Self::CharIn => Type::Char,
@@ -166,6 +172,8 @@ mod tests {
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
                 Function::NumericIn
                 | Function::ArrayIn
+                | Function::RangeIn
+                | Function::AnyRangeIn
                 | Function::VarcharIn
                 | Function::TimestampIn
                 | Function::TimestamptzIn => {

@@ -36,6 +36,7 @@ pub enum Kind {
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
     ArrayInput(Vec<Bound>),
+    RangeInput(Vec<Bound>, bool),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -69,7 +70,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::VarcharInput(args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
-        | Kind::ArrayInput(args) => args.iter().any(volatile),
+        | Kind::ArrayInput(args)
+        | Kind::RangeInput(args, _) => args.iter().any(volatile),
         Kind::Case(branches, fallback) => {
             branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
         }
@@ -182,6 +184,7 @@ pub fn coerce_mode_with_context(
         super::numeric::validate_cast(expr.ty, target)?;
     }
     super::uuid::validate_cast(expr.ty, target)?;
+    super::int4range::validate_cast(expr.ty, target)?;
     super::tsvector::validate_cast(expr.ty, target)?;
     super::array_cast::validate(expr.ty, target)?;
     super::jsonb_cast::validate(expr.ty, target)?;
@@ -786,12 +789,15 @@ fn bind_depth(
                         | Function::TimestampIn
                         | Function::TimestamptzIn
                         | Function::ArrayIn
+                        | Function::RangeIn
+                        | Function::AnyRangeIn
                 )
             ) {
                 let numeric = named(name) == Some(Function::NumericIn);
                 let timestamptz = named(name) == Some(Function::TimestamptzIn);
                 let timestamp = named(name) == Some(Function::TimestampIn) || timestamptz;
                 let array = named(name) == Some(Function::ArrayIn);
+                let range = matches!(named(name), Some(Function::RangeIn | Function::AnyRangeIn));
                 if args.len() != 3 {
                     return Err(SqlError::new(
                         "42883",
@@ -816,7 +822,9 @@ fn bind_depth(
                     values.push(coerce(bound, target)?);
                 }
                 return Ok(Bound {
-                    kind: if numeric {
+                    kind: if range {
+                        Kind::RangeInput(values, named(name) == Some(Function::AnyRangeIn))
+                    } else if numeric {
                         Kind::NumericInput(values)
                     } else if array {
                         Kind::ArrayInput(values)
@@ -825,7 +833,9 @@ fn bind_depth(
                     } else {
                         Kind::VarcharInput(values)
                     },
-                    ty: if numeric {
+                    ty: if range {
+                        Type::AnyRange
+                    } else if numeric {
                         Type::Numeric
                     } else if array {
                         Type::AnyArray
@@ -1033,6 +1043,32 @@ pub fn evaluate(
             let value = evaluate(input, row, parameters, context)?;
             // These are actual type input calls, not SQL casts from cstring.
             cast_context(value, Type::Unknown, *target, false, context)?
+        }
+        Kind::RangeInput(args, pseudo) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if *pseudo {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cannot accept a value of type anyrange",
+                ));
+            } else if let [Value::Text(text), Value::Integer(oid), Value::Integer(_)] =
+                values.as_slice()
+            {
+                if *oid != 3904 {
+                    return Err(SqlError::new(
+                        "0A000",
+                        format!("range type OID {oid} is not supported"),
+                    ));
+                }
+                Value::Int4Range(super::int4range::input(text)?)
+            } else {
+                return Err(SqlError::new("XX000", "invalid range input arguments"));
+            }
         }
         Kind::ArrayInput(args) => {
             let values = args

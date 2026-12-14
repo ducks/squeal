@@ -99,6 +99,8 @@ impl SqlError {
 pub enum Type {
     Array(super::array::Element),
     AnyArray,
+    AnyRange,
+    Int4Range,
     Inet,
     Json,
     Jsonb,
@@ -129,6 +131,8 @@ impl Type {
     pub fn named(name: &str) -> Result<Self> {
         match name {
             "anyarray" => Ok(Self::AnyArray),
+            "anyrange" => Ok(Self::AnyRange),
+            "int4range" => Ok(Self::Int4Range),
             "_int4" => Ok(Self::Array(super::array::Element::Int4)),
             "_int8" => Ok(Self::Array(super::array::Element::Int8)),
             "_text" => Ok(Self::Array(super::array::Element::Text)),
@@ -168,6 +172,8 @@ impl Type {
         match self {
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
+            Self::AnyRange => "anyrange",
+            Self::Int4Range => "int4range",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
@@ -197,6 +203,8 @@ impl Type {
         match self {
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
+            Self::AnyRange => "anyrange",
+            Self::Int4Range => "int4range",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
@@ -227,6 +235,8 @@ impl Type {
         match self {
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
+            Self::AnyRange => 3831,
+            Self::Int4Range => 3904,
             Self::Json => 114,
             Self::Jsonb => 3802,
             Self::Date => 1082,
@@ -325,6 +335,7 @@ pub enum Value {
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
     Uuid(super::uuid::Uuid),
+    Int4Range(super::int4range::Int4Range),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -349,6 +360,7 @@ impl Value {
             Self::Numeric(v) => Some(v.output()),
             Self::TsVector(v) => Some(v.output()),
             Self::Uuid(v) => Some(v.output()),
+            Self::Int4Range(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
@@ -428,6 +440,11 @@ pub fn cast_context(
 ) -> Result<Value> {
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Int4Range | Type::AnyRange)
+        || matches!(target, Type::Int4Range | Type::AnyRange)
+    {
+        return super::int4range::cast(value, source, target, explicit, context);
     }
     if source == Type::Uuid || target == Type::Uuid {
         return super::uuid::cast(value, source, target, explicit, context);
@@ -550,6 +567,7 @@ pub fn cast_context(
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
                 Value::Uuid(value) => value.output(),
+                Value::Int4Range(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
                 Value::Relation(value) => super::regclass::output(value, context.relations),

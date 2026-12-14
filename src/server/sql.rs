@@ -19,6 +19,7 @@ pub(crate) mod inet;
 mod inference;
 #[cfg(test)]
 mod inference_tests;
+pub(crate) mod int4range;
 mod integer;
 pub(crate) mod json;
 pub(crate) mod jsonb;

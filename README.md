@@ -17,6 +17,9 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Integer ranges](docs/INT4RANGE.md): canonical bounds, comparison, binary codecs,
+  defaults, COPY and durable storage.
+
 - [Typed UUID values](docs/UUID.md): canonical input/output, binary parameters
   and results, comparison, defaults and durable storage, including
   [secure version-4 generation](docs/RANDOM-UUID.md) and per-row defaults.
