@@ -2,6 +2,8 @@
 #[repr(u32)]
 pub enum Function {
     Now = 1299,
+    GenRandomUuid = 3432,
+    UuidV4 = 6428,
     NumericIn = 1701,
     TsVectorIn = 3610,
     UuidIn = 2952,
@@ -37,6 +39,8 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
+    ("gen_random_uuid", Function::GenRandomUuid),
+    ("uuidv4", Function::UuidV4),
     ("numeric_in", Function::NumericIn),
     ("tsvectorin", Function::TsVectorIn),
     ("uuid_in", Function::UuidIn),
@@ -142,6 +146,13 @@ mod tests {
             assert!(FUNCTIONS[..index].iter().all(|(prior_name, prior)| {
                 name != prior_name && *function as u32 != *prior as u32
             }));
+            if matches!(function, Function::GenRandomUuid | Function::UuidV4) {
+                let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
+                assert!(
+                    matches!(result.rows.as_slice(),[row] if matches!(row.as_slice(),[Value::Uuid(_)]))
+                );
+                continue;
+            }
             if *function == Function::Now {
                 assert_eq!(
                     run("SELECT now()", &mut catalog).err().unwrap().code,

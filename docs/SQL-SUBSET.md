@@ -115,5 +115,7 @@ parameters, binary results, defaults and COPY. Search query execution, dictionar
 ranking, binary input and tsvector arrays remain unsupported.
 
 Typed [UUID values](UUID.md) preserve 128 bits through input/output, text/binary
-parameters and results, comparison, defaults and COPY. UUID generation, extraction,
-arrays and typmods remain unsupported.
+parameters and results, comparison, defaults and COPY. Secure version-4 generation
+via gen_random_uuid()/uuidv4() and per-row defaults is described in
+[RANDOM-UUID.md](RANDOM-UUID.md). Other generation versions, extraction, arrays
+and typmods remain unsupported.

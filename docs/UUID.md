@@ -21,9 +21,10 @@ layouts and checkpoint thresholds 1/1000 preserve rows and typed defaults throug
 process crashes while discarding uncommitted rows. Corruption tests rewrite valid
 checksums to exercise malformed stored rows and defaults, not only checksum errors.
 
-UUID generation, version/timestamp extraction, UUID arrays/typmods and UUID CHECK
-expressions remain explicitly unsupported. No random or time-based generation
-function is advertised or replaced with a constant.
+Version/timestamp extraction, UUID arrays/typmods and UUID CHECK expressions
+remain unsupported. Follow-up [011b35](RANDOM-UUID.md) adds secure version-4
+generation and execution-time defaults. The evidence below records the original
+011b33 scope.
 
 ## Retained schema
 

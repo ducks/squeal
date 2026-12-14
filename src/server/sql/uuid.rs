@@ -59,6 +59,18 @@ pub fn input(original: &str) -> Result<Uuid> {
     Ok(Uuid(value))
 }
 
+pub fn random() -> Result<Uuid> {
+    let failure = || SqlError::new("XX000", "could not generate random values");
+    if crate::fault::selected("uuid_entropy") {
+        return Err(failure());
+    }
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| failure())?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(Uuid(bytes))
+}
+
 impl Uuid {
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(bytes)
@@ -190,7 +202,6 @@ mod tests {
             )]]
         );
         for sql in [
-            "SELECT gen_random_uuid()",
             "SELECT uuidv7()",
             "SELECT NULL::uuid::int",
             "SELECT NULL::bytea::uuid",

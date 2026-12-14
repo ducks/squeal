@@ -1,0 +1,72 @@
+{
+  "scope": "Secure runtime version-4 UUIDs, volatile expression timing and durable per-row defaults",
+  "postgresql": "18.7",
+  "random_uuid_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 223,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 2013,
+  "focused_deterministic_statements": 8,
+  "exact_deterministic_protocol_conversations": 49,
+  "random_protocol_conversations": 18,
+  "independently_validated_distinct_uuid_values_per_engine": 426,
+  "signature_sqlstate_checks": 2,
+  "storage_tests": 111,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 87,
+  "adapter_artifacts": "evidence/runs/1797272984861200934-2645817-activerecord",
+  "artifacts": "evidence/runs/20261214-random-uuid",
+  "squeal_sha256": "2aa5790da45505f8ecd20483bd85b9b794c0a64012562f2cb1d9a1334bc5a923",
+  "fault_binary_sha256": "6a419532e3c957416eeb1231cbfbcef7c36b3caf96925039936ea9322d55ffbf",
+  "artifact_sha256": {
+    "schema-create-probe-final.json": "5247bc6b7116f944e89437973d803ae71efc576b2eddc7f9984db58de7e34fcf",
+    "build.log": "6ea2909ab8f73988d3bd6a4a38c8af87701d1f56642d83f5c16d534b5f26ad2f",
+    "focused-protocol.log": "0593ad921271f14dde946a6890aa1d1c38dd266cdcff97b517ca1072f85988b8",
+    "schema-create-probe.py": "2f48ee0b128cfb761c8bd94c180bc3a215b6af90e1596b80c4bfe79bc7400c1e",
+    "schema-create-probe-before-sorted-only-deferral.json": "32a6ba5f784335bca60d5a8b434110948db556887a90c7b086b76f848932840f",
+    "build-final.log": "289c3830598cc341fd7593e29bbe0ae014e4e158254bc0c334e5513526d0bf3d",
+    "final-qualification.log": "e1202e00e9807533ca4bf2144f9c6edf14993a2ba7057c9444f8883b7b116734",
+    "focused-storage.log": "329dcf537843379cff2a15ada76818aefc0dbf5bd6ec4e6013581baad5f50fe6",
+    "final-schema-audit.log": "8eb0d515649711bd7fea971df83a3f312932a03a04729817e6a65d8c3b89ddfd"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && cargo build --bin squeal --features fault-injection --target-dir target/faults'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; python3 tests/sql_differential.py --random-uuid-only'",
+    "nix-shell --run 'python3 tests/random_uuid_storage.py && python3 evidence/runs/20261214-random-uuid/schema-create-probe.py'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; cargo fmt && make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261214-random-uuid/schema-create-probe.py'"
+  ],
+  "qualification_note": "Final regression command and repeated original schema audit use the final binary. Focused protocol/storage logs predate restricting deferral to sorted queries; both suites are included again in final regression. Live PostgreSQL probes corrected OFFSET evaluation timing. Source review identified unnecessary unsorted deferral, fixed before final qualification. Random bytes are validated independently, never counted as exact output equality.",
+  "schema_audit": {
+    "previous_accepted": 394,
+    "accepted_create_declarations": 395,
+    "total_create_declarations": 401,
+    "newly_accepted": [
+      "dsa_statement_of_records"
+    ],
+    "retained_rows_in_new_tables": 0,
+    "scope": "Original CREATE TABLE declarations tested independently in one empty-at-each-probe catalog. No separate defaults, sequences, indexes, constraints, extensions, COPY data or query replay. Not a faithful import or full schema qualification.",
+    "remaining_declaration_blockers": {
+      "qualified_extension_types": 5,
+      "int4range": 1
+    }
+  },
+  "semantics": [
+    "OS entropy via getrandom; RFC version-4/variant bits; explicit XX000 entropy failure.",
+    "No generation during preparation, CREATE/ALTER, recovery or empty COPY. Runtime per-call/per-row defaults persist as typed sources.",
+    "Independent sort defers volatile output until consumed; OFFSET still evaluates skipped rows; LIMIT0 and short-circuit branches avoid generation. DISTINCT/order-used outputs evaluate before sorting.",
+    "Both WAL layouts and checkpoint1/1000 recover rows/defaults. Invalid source/type/value/sequence/cast data fails closed. Failed inserts and COPY remain atomic."
+  ],
+  "limits": [
+    "Linux entropy execution qualified; no cross-platform runtime claim.",
+    "Other UUID generation versions, extraction and arrays remain unsupported.",
+    "Full catalog capacity, separate DDL/data and application replay remain. No full restore, Discourse boot or production claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

@@ -225,6 +225,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         }
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
+        | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
