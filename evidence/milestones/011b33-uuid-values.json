@@ -1,0 +1,75 @@
+{
+  "scope": "Typed UUID input/output, comparison, text/binary parameters/results, defaults, COPY and recovery",
+  "postgresql": "18.7",
+  "uuid_values_qualified": true,
+  "uuid_generation_qualified": false,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 221,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 1896,
+  "focused_uuid_statements": 28,
+  "uuid_exact_protocol_conversations": 1714,
+  "uuid_separator_masks": 128,
+  "arbitrary_binary_uuid_values": 68,
+  "exact_error_comparisons": 40,
+  "storage_tests": 106,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 85,
+  "adapter_artifacts": "evidence/runs/1797260000616796134-1195743-activerecord",
+  "artifacts": "evidence/runs/20261213-uuid",
+  "squeal_sha256": "fccb9462e15e1c3033f974b58e16f6337e74f3bfc7d1a862a56b3733c1c40c9c",
+  "artifact_sha256": {
+    "final-qualification.log": "b31d64ab30e84d9d90c39a71ff5b58532ac9075b01917167a2e262c675f6973f",
+    "build.log": "60e115803a212fd59eef6a6e295dcb3909fb419eaec1a77d8c162144060586a6",
+    "focused-protocol.log": "344a1150c56cda55673622d70e51c1f56bb2e8489a04fa3e275f43de2831dbd2",
+    "focused-storage.log": "29e2e35a584a00862b118525f3a251b8715727396a1a92007e47c9cda1572a78",
+    "schema-create-probe.py": "4266cb568b9791d664ca56a1c7752ada255ad3a3871c4fe6e63f36ec26179d96",
+    "schema-create-probe-final.json": "08dad19c82fc47df2c250f6d1806199f41062364998c0ee083eb2e40b76094e4",
+    "uuid-declaration-inventory.py": "47d20818b0aa25b3ffbee1493c16a7d61016d18349c62c4f51ac5d95bfacc7af",
+    "uuid-declaration-inventory.json": "e16654484f6e84024fdc33b2f54986dd451e152a303e6a92cce1e18fbfc2e13c"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; python3 tests/sql_differential.py --uuid-only'",
+    "nix-shell --run 'python3 tests/uuid_storage.py && python3 evidence/runs/20261213-uuid/schema-create-probe.py'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_note": "All commands passed. Protocol and storage work were isolated in parallel; an independent source review found no blocking issues. Preliminary PostgreSQL-vs-PostgreSQL protocol checks validate the harness only. Final results above are PostgreSQL-vs-Squeal, using the same binary hash as the schema audit.",
+  "schema_audit": {
+    "previous_accepted": 385,
+    "accepted_create_declarations": 388,
+    "total_create_declarations": 401,
+    "newly_accepted": [
+      "email_logs",
+      "external_upload_stubs",
+      "post_reply_keys"
+    ],
+    "next_generation_blocker": "dsa_statement_of_records.id uuid DEFAULT gen_random_uuid() NOT NULL",
+    "retained_uuid_rows": 0,
+    "scope": "Independent unchanged CREATE declarations; all four UUID tables empty in retained fixture. Not full import or original UUID data qualification.",
+    "remaining_declaration_blockers": {
+      "numeric_modifiers": 6,
+      "qualified_extension_types": 5,
+      "uuid_generation_default": 1,
+      "int4range": 1
+    }
+  },
+  "semantics": [
+    "Fixed128-bit storage and unsigned byte ordering; canonical lowercase output, alternate hyphens/braces and uppercase input.",
+    "Type OID2950, size16, executable uuid_in OID2952; text/binary Bind and results, exact short/excess binary diagnostics with parameter index.",
+    "Both WAL layouts/checkpoint1 and1000 recover UUID rows and typed defaults; malformed/noncanonical stored rows/defaults fail before serving."
+  ],
+  "limits": [
+    "No UUID generation, extraction, arrays, typmods or UUID CHECK expressions.",
+    "Existing relation/row/catalog/wire limits remain.",
+    "128-relation capacity, remaining types/defaults, separate DDL/data and application replay remain full-import gates.",
+    "No claim of full origin metadata, full restore, Discourse boot, authentication or production readiness."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

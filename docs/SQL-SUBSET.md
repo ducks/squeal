@@ -112,3 +112,7 @@ the tested subset, extensions, extended protocol or cancellation.
 Typed [tsvector values](TSVECTOR.md) support normalization, comparison, text
 parameters, binary results, defaults and COPY. Search query execution, dictionaries,
 ranking, binary input and tsvector arrays remain unsupported.
+
+Typed [UUID values](UUID.md) preserve 128 bits through input/output, text/binary
+parameters and results, comparison, defaults and COPY. UUID generation, extraction,
+arrays and typmods remain unsupported.
