@@ -90,7 +90,8 @@ enum Step {
 }
 
 fn supported_type(ty: Type) -> bool {
-    !matches!(ty, Type::Unknown | Type::Cstring | Type::AnyArray)
+    ty.valid_numeric_modifier()
+        && !matches!(ty, Type::Unknown | Type::Cstring | Type::AnyArray)
         && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Array(super::super::array::Element::Varchar(Some(n))) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Timestamp(Some(n)) | Type::Timestamptz(Some(n)) if n > 6)

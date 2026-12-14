@@ -48,8 +48,9 @@ remain unqualified; unchanged whole upstream coverage remains 2/235.
 ## Boundaries
 
 Numeric input and expanded decimal output are each bounded to 4,096 bytes. Larger
-values fail explicitly; PostgreSQL supports a wider range. Numeric precision/scale
-modifiers, special values (NaN/infinities), binary input parameters, numeric arrays,
+values fail explicitly; PostgreSQL supports a wider range. Precision/scale
+modifiers are now qualified in [slice 011b34](NUMERIC-TYPMODS.md). Special values
+(NaN/infinities), binary input parameters, numeric arrays,
 arithmetic and float8-to-numeric conversion remain unsupported. Decimal input
 accepts ordinary decimal/exponent syntax, not digit separators or radix prefixes.
 Bare integer literals outside int8 remain outside the existing integer parser's

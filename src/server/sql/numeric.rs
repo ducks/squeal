@@ -97,7 +97,107 @@ pub fn input(original: &str) -> Result<Numeric> {
     Ok(Numeric(number))
 }
 
+pub fn modifier(precision: i32, scale: i32) -> Result<Type> {
+    if !(1..=1000).contains(&precision) {
+        return Err(SqlError::new(
+            "22023",
+            format!("NUMERIC precision {precision} must be between 1 and 1000"),
+        ));
+    }
+    if !(-1000..=1000).contains(&scale) {
+        return Err(SqlError::new(
+            "22023",
+            format!("NUMERIC scale {scale} must be between -1000 and 1000"),
+        ));
+    }
+    Ok(Type::NumericModified {
+        precision: precision as u16,
+        scale: scale as i16,
+    })
+}
+
+pub fn packed_modifier(typmod: i32) -> Result<Type> {
+    if typmod < 4 {
+        return Ok(Type::Numeric);
+    }
+    let precision = (typmod - 4) >> 16;
+    let scale = (((typmod - 4) & 0x7ff) ^ 1024) - 1024;
+    modifier(precision, scale).map_err(|_| {
+        SqlError::new(
+            "0A000",
+            "raw numeric type modifier outside supported precision/scale domain",
+        )
+    })
+}
+
 impl Numeric {
+    pub fn apply(mut self, target: Type) -> Result<Self> {
+        let Type::NumericModified { precision, scale } = target else {
+            return Ok(self);
+        };
+        modifier(i32::from(precision), i32::from(scale))?;
+        let number = &mut self.0;
+        let keep = number.point + i32::from(scale);
+        if keep < number.digits.len() as i32 {
+            let round = keep >= 0
+                && number
+                    .digits
+                    .as_bytes()
+                    .get(keep as usize)
+                    .is_some_and(|c| *c >= b'5');
+            let mut digits = number.digits.as_bytes()[..keep.max(0) as usize].to_vec();
+            if round {
+                let mut carry = true;
+                for digit in digits.iter_mut().rev() {
+                    if *digit < b'9' {
+                        *digit += 1;
+                        carry = false;
+                        break;
+                    }
+                    *digit = b'0';
+                }
+                if carry {
+                    digits.insert(0, b'1');
+                    number.point = if keep == 0 {
+                        1 - i32::from(scale)
+                    } else {
+                        number.point + 1
+                    };
+                }
+            }
+            while digits.last() == Some(&b'0') {
+                digits.pop();
+            }
+            number.digits = String::from_utf8(digits).expect("decimal digits");
+        }
+        number.scale = scale.max(0) as u16;
+        if number.digits.is_empty() {
+            number.point = 0;
+            number.negative = false;
+        }
+        let maxdigits = i32::from(precision) - i32::from(scale);
+        if !number.digits.is_empty() && number.point > maxdigits {
+            let bound = if maxdigits == 0 {
+                "1".into()
+            } else {
+                format!("10^{maxdigits}")
+            };
+            return Err(SqlError::new("22003","numeric field overflow").detail(format!("A field with precision {precision}, scale {scale} must round to an absolute value less than {bound}.")));
+        }
+        if !self.valid() {
+            return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
+        }
+        Ok(self)
+    }
+    pub fn valid_for(&self, ty: Type) -> bool {
+        self.valid()
+            && ty.valid_numeric_modifier()
+            && self
+                .clone()
+                .apply(ty)
+                .is_ok_and(|rounded| rounded.output() == self.output())
+    }
+
     pub fn output(&self) -> String {
         let mut out = String::with_capacity(self.0.rendered_len());
         self.0.write(&mut out);
@@ -239,24 +339,33 @@ pub fn cast(
     context: EvaluationContext,
 ) -> Result<Value> {
     validate_cast(source, target)?;
+    if !target.valid_numeric_modifier() {
+        return Err(SqlError::new("22023", "invalid numeric type modifier"));
+    }
     if value == Value::Null {
         return Ok(value);
     }
-    match (value, target) {
-        (Value::Numeric(v), Type::Numeric) => Ok(Value::Numeric(v)),
-        (Value::Text(v), Type::Numeric) => Ok(Value::Numeric(input(&v)?)),
-        (Value::Integer(v), Type::Numeric) => Ok(Value::Numeric(input(&v.to_string())?)),
-        (Value::Numeric(v), Type::Float8) => Ok(Value::Float8(super::float8::input(&v.output())?)),
-        (Value::Numeric(v), Type::Int2 | Type::Int4 | Type::Int8) => {
-            Ok(Value::Integer(v.integer(target)?))
-        }
-        (Value::Numeric(v), _) => cast_context(
-            Value::Text(v.output()),
-            Type::Text,
-            target,
-            explicit,
-            context,
-        ),
+    if target.is_numeric() {
+        let value = match value {
+            Value::Numeric(v) => v,
+            Value::Text(v) => input(&v)?,
+            Value::Integer(v) => input(&v.to_string())?,
+            _ => return Err(SqlError::new("XX000", "invalid numeric conversion")),
+        };
+        return Ok(Value::Numeric(value.apply(target)?));
+    }
+    match value {
+        Value::Numeric(v) => match target {
+            Type::Float8 => Ok(Value::Float8(super::float8::input(&v.output())?)),
+            Type::Int2 | Type::Int4 | Type::Int8 => Ok(Value::Integer(v.integer(target)?)),
+            _ => cast_context(
+                Value::Text(v.output()),
+                Type::Text,
+                target,
+                explicit,
+                context,
+            ),
+        },
         _ => Err(SqlError::new("XX000", "invalid numeric conversion")),
     }
 }
@@ -345,5 +454,77 @@ mod tests {
                 .code,
             "22003"
         );
+    }
+}
+
+#[cfg(test)]
+mod typmod_tests {
+    use super::*;
+    use crate::sql::{Catalog, run};
+
+    #[test]
+    fn exact_rounding_precedes_precision_check() {
+        for (text, p, s, expected) in [
+            ("9.994", 3, 2, "9.99"),
+            ("-2.5", 1, 0, "-3"),
+            ("2.5", 1, 0, "3"),
+            ("99499", 2, -3, "99000"),
+            ("-150", 2, -2, "-200"),
+            ("0.009994", 3, 5, "0.00999"),
+            ("0.00001", 2, 4, "0.0000"),
+            ("0", 1, 5, "0.00000"),
+            ("-0.00005", 2, 4, "-0.0001"),
+            ("99.95", 4, 1, "100.0"),
+        ] {
+            let value = input(text).unwrap().apply(modifier(p, s).unwrap()).unwrap();
+            assert_eq!(value.output(), expected, "{text}");
+            assert!(value.valid_for(modifier(p, s).unwrap()));
+        }
+        for (text, p, s) in [("9.995", 3, 2), ("99500", 2, -3), ("0.009995", 3, 5)] {
+            let error = input(text)
+                .unwrap()
+                .apply(modifier(p, s).unwrap())
+                .unwrap_err();
+            assert_eq!(error.code, "22003");
+            assert_eq!(error.message, "numeric field overflow");
+        }
+    }
+
+    #[test]
+    fn legacy_type_and_modified_storage_are_distinct() {
+        assert_eq!(
+            serde_json::to_string(&Type::Numeric).unwrap(),
+            "\"Numeric\""
+        );
+        assert_eq!(
+            serde_json::from_str::<Type>("\"Numeric\"").unwrap(),
+            Type::Numeric
+        );
+        for (p, s) in [(1, 0), (20, 10), (2, -3), (1, 1000), (1000, -1000)] {
+            let ty = modifier(p, s).unwrap();
+            assert_eq!(packed_modifier(ty.typmod()).unwrap(), ty);
+            assert_eq!(ty.oid(), 1700);
+            assert_eq!(ty.base_type(), Type::Numeric);
+        }
+        assert!(!input("1.2").unwrap().valid_for(modifier(5, 2).unwrap()));
+        assert!(!input("150").unwrap().valid_for(modifier(2, -2).unwrap()));
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE n(v numeric(3,2) DEFAULT 9.995)", &mut catalog).unwrap();
+        assert_eq!(
+            run("INSERT INTO n DEFAULT VALUES", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "22003"
+        );
+        assert!(
+            run("SELECT * FROM n", &mut catalog)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        let restored: Catalog =
+            serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        restored.validate().unwrap();
     }
 }

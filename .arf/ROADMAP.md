@@ -21,12 +21,14 @@ CREATE/COPY with all three rows, including restart and PostgreSQL comparison.
 populated search tables, using their original CREATE/COPY blocks. Independent
 original CREATE acceptance was 385/401. 011b33 qualifies typed UUID values and
 text/binary wire values, clearing three more declarations for 388/401. The fourth
-UUID table still requires gen_random_uuid() as its default. Remaining gates are
-numeric modifiers (6), qualified extension types (5), int4range (1) and generation
-(1). Empty tables still require correct schemas. Next type gate: numeric modifiers.
-Full import also needs catalog capacity, separate DDL and remaining data
-qualification. See docs/UUID.md. Search execution and application boot are not
-qualified.
+UUID table still requires gen_random_uuid() as its default. 011b34 qualifies
+numeric precision and signed scale, clearing all six numeric
+modifier declarations for 394/401. The seven remaining declarations require
+qualified extension types (5), int4range (1) and UUID generation (1). Empty tables
+still require correct schemas. Next gate: secure runtime gen_random_uuid() and
+per-row volatile defaults, followed by range/extension semantics. Full import also
+needs catalog capacity, separate DDL and remaining data qualification. See
+docs/NUMERIC-TYPMODS.md. Search execution and application boot are not qualified.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge
 for each completed slice. Future slices are gates, not promises that all their

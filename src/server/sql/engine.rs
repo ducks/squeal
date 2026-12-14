@@ -404,7 +404,8 @@ impl Catalog {
             }
             let mut names = BTreeSet::new();
             for column in &table.columns {
-                if column.name.is_empty()
+                if !column.ty.valid_numeric_modifier()
+                    || column.name.is_empty()
                     || column.name.contains('\0')
                     || !names.insert(&column.name)
                     || matches!(column.ty, Type::Unknown | Type::Cstring | Type::AnyArray)
@@ -485,7 +486,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Float8(_), Type::Float8)
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Bytes(_), Type::Bytea) => true,
-        (Value::Numeric(v), Type::Numeric) => v.valid(),
+        (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
         (Value::TsVector(v), Type::TsVector) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),

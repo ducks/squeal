@@ -339,11 +339,39 @@ impl Parser {
             name
         };
         let ty = Type::named(&name)?;
-        if ty == Type::Numeric && self.is("(") {
-            return Err(SqlError::new(
-                "0A000",
-                "numeric type modifiers are not supported",
-            ));
+        if ty == Type::Numeric && self.eat("(") {
+            let mut modifiers = Vec::new();
+            loop {
+                let negative = self.eat("-");
+                if !negative {
+                    self.eat("+");
+                }
+                let token = self
+                    .tokens
+                    .get(self.cursor)
+                    .cloned()
+                    .ok_or_else(|| self.fail("expected numeric type modifier"))?;
+                let TokenKind::Number(value) = token.kind else {
+                    return Err(self.fail("expected numeric type modifier"));
+                };
+                self.cursor += 1;
+                let signed = format!("{}{value}", if negative { "-" } else { "" });
+                modifiers.push(
+                    signed
+                        .parse::<i32>()
+                        .map_err(|_| self.fail("numeric type modifier must be a signed integer"))?,
+                );
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+            let (precision, scale) = match modifiers.as_slice() {
+                [precision] => (*precision, 0),
+                [precision, scale] => (*precision, *scale),
+                _ => return Err(SqlError::new("22023", "invalid NUMERIC type modifier")),
+            };
+            return super::numeric::modifier(precision, scale);
         }
         if matches!(ty, Type::Timestamp(_) | Type::Timestamptz(_)) {
             let precision = if self.eat("(") {

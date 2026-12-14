@@ -1,0 +1,75 @@
+{
+  "scope": "Exact numeric precision/signed scale, rounding before overflow, metadata, deferred defaults and recovery",
+  "postgresql": "18.7",
+  "numeric_typmods_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 223,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 2005,
+  "focused_typmod_statements": 109,
+  "typmod_exact_protocol_conversations": 379,
+  "exact_error_comparisons": 15,
+  "parameter_overflow_phase_comparisons": 5,
+  "randomized_sql_cases": 64,
+  "storage_tests": 108,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 86,
+  "adapter_artifacts": "evidence/runs/1797264289000403714-1704706-activerecord",
+  "artifacts": "evidence/runs/20261214-numeric-typmods",
+  "squeal_sha256": "5b4d084f1732286a0c94479ea559874c00635b0c92da81f12f7e105e85562675",
+  "artifact_sha256": {
+    "final-qualification.log": "b752f571f82aa54aa9e2b3a7cb8bd65c97916f0e7bd89ab9cfa7ece731d34eaf",
+    "build.log": "aaf96b96fe01d683dc8d342ca1e55379f5a8f7197251fef882c29c47c0dc5a04",
+    "focused-protocol.log": "2877f3a84839fd54c86bec25114c50151f78b32cf1a36ece6229e89982ab107a",
+    "focused-storage.log": "6ed3c211dca7f46304acb9099f748f268304981fdb955cd97b4d7fcbdb94da40",
+    "schema-create-probe.py": "e8785d8c52ef25d51e413417f8ab044a7ca7fed06888f8a3b244cc19dc8551c0",
+    "schema-create-probe-final.json": "58dc47b5166fa552fca2b2c59cee5780eaee1a8bfc625434dad09846415cbbd8"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; python3 tests/sql_differential.py --numeric-typmods-only'",
+    "nix-shell --run 'python3 tests/numeric_typmod_storage.py && python3 evidence/runs/20261214-numeric-typmods/schema-create-probe.py'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_note": "All recorded final commands passed. Parallel source/protocol review found no blocking issues. An initial lint finding was fixed before qualification. Preliminary PostgreSQL-vs-PostgreSQL harness checks carry no Squeal credit. Final comparisons use the same binary hash as the schema audit.",
+  "schema_audit": {
+    "previous_accepted": 388,
+    "accepted_create_declarations": 394,
+    "total_create_declarations": 401,
+    "newly_accepted": [
+      "ai_api_audit_logs",
+      "ai_api_request_stats",
+      "decision_model_feature_credit_costs",
+      "llm_feature_credit_costs",
+      "llm_quota_usages",
+      "llm_quotas"
+    ],
+    "retained_rows_in_new_tables": 0,
+    "scope": "Independent unchanged CREATE declarations, not full import or captured numeric-row replay.",
+    "remaining_declaration_blockers": {
+      "qualified_extension_types": 5,
+      "uuid_generation_default": 1,
+      "int4range": 1
+    }
+  },
+  "semantics": [
+    "Precision1..1000 and scale-1000..1000 independently; omittedscale0. Exact ties-away rounding followed by overflow22003 with PostgreSQL DETAIL.",
+    "Wire typmod=((precision<<16)|(scale&0x7ff))+4, OID1700. Unary signs drop modifier; matching common expressions preserve it and NULLIF retains left modifier.",
+    "CREATE/default validation retains deferred coercion. INSERT/COPY overflow is atomic; stored defaults and their cast steps are validated.",
+    "Legacy Numeric unit type is unchanged. Separate NumericModified carries precision/scale; invalid stored modifiers and violating values fail closed in both WAL formats/checkpoint1/1000."
+  ],
+  "limits": [
+    "Existing finite numeric4096-byte input/expanded-output limits; no nonfinites, numeric arrays/arithmetic/binary input or float8-to-numeric conversion.",
+    "Raw packed modifiers outside supported declaration domain explicitly0A000.",
+    "Five parameter overflows occur at PostgreSQL Bind versus Squeal Execute; SQLSTATE/primary/DETAIL match, phase parity not claimed.",
+    "Mixed-modifier constant COALESCE portal metadata can differ after PostgreSQL constant folding; excluded from exact parity claims.",
+    "128-relation capacity, remaining types/defaults, separate DDL/data and application replay remain. No full restore, Discourse boot or production claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

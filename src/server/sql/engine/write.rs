@@ -285,10 +285,10 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
         && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
         && !matches!((bound.ty, target), (Type::Text, Type::Char))
         && !matches!(
-            (bound.ty, target),
+            (bound.ty.numeric_base(), target.numeric_base()),
             (
                 Type::Numeric,
-                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
             ) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric)
                 | (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
                 | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
