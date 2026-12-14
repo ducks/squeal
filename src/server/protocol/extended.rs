@@ -106,6 +106,8 @@ fn type_oid(oid: i32) -> Result<Type> {
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
         2950 => Ok(Type::Uuid),
+        3904 => Ok(Type::Int4Range),
+        3831 => Ok(Type::AnyRange),
         17 => Ok(Type::Bytea),
         114 => Ok(Type::Json),
         3802 => Ok(Type::Jsonb),
@@ -162,6 +164,13 @@ fn decode_with_relations(
         return sql::decode_text_value(text(bytes)?, ty);
     }
     match (ty, bytes.len()) {
+        (Type::Int4Range, _) => Ok(Value::Int4Range(sql::int4range::Int4Range::from_binary(
+            bytes,
+        )?)),
+        (Type::AnyRange, _) => Err(SqlError::new(
+            "42883",
+            "no binary input function available for type anyrange",
+        )),
         (Type::AnyArray, _) => Err(SqlError::new(
             "0A000",
             "cannot accept a value of type anyarray",
@@ -276,6 +285,12 @@ pub(super) fn encode(
     if format == 0 {
         return Ok(value.wire_with_context(context).map(String::into_bytes));
     }
+    if ty == Type::AnyRange {
+        return Err(SqlError::new(
+            "42883",
+            "no binary output function available for type anyrange",
+        ));
+    }
     Ok(match (value, ty) {
         (Value::Null, _) => None,
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
@@ -300,6 +315,7 @@ pub(super) fn encode(
         }
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
+        (Value::Int4Range(value), Type::Int4Range) => Some(value.binary()),
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
         (Value::Inet(value), Type::Inet) => Some(value.binary()),
@@ -540,6 +556,12 @@ impl State {
                 };
                 let mut values = Vec::with_capacity(count);
                 for (ty, format) in statement.parameter_types().iter().zip(formats) {
+                    if *ty == Type::AnyRange && format == 1 {
+                        return Err(SqlError::new(
+                            "42883",
+                            "no binary input function available for type anyrange",
+                        ));
+                    }
                     let length = reader.i32()?;
                     values.push(if length == -1 {
                         Value::Null
@@ -696,6 +718,18 @@ impl State {
                     && portal.formats.iter().any(|format| ![0, 1].contains(format))
                 {
                     return Err(SqlError::new("22023", "unsupported result format code"));
+                }
+                if !output.rows.is_empty()
+                    && output
+                        .columns
+                        .iter()
+                        .zip(&portal.formats)
+                        .any(|(column, format)| column.ty == Type::AnyRange && *format == 1)
+                {
+                    return Err(SqlError::new(
+                        "42883",
+                        "no binary output function available for type anyrange",
+                    ));
                 }
                 portal.completed = Some(if output.tag.starts_with("SELECT ") {
                     "SELECT 0".into()

@@ -408,7 +408,10 @@ impl Catalog {
                     || column.name.is_empty()
                     || column.name.contains('\0')
                     || !names.insert(&column.name)
-                    || matches!(column.ty, Type::Unknown | Type::Cstring | Type::AnyArray)
+                    || matches!(
+                        column.ty,
+                        Type::Unknown | Type::Cstring | Type::AnyArray | Type::AnyRange
+                    )
                     || matches!(column.ty, Type::Array(super::array::Element::Varchar(Some(n))) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || matches!(column.ty, Type::Varchar(Some(n)) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || matches!(column.ty, Type::Timestamp(Some(precision)) | Type::Timestamptz(Some(precision)) if precision > 6)
@@ -485,6 +488,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Integer(_), Type::Int8)
         | (Value::Float8(_), Type::Float8)
         | (Value::Uuid(_), Type::Uuid)
+        | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
         (Value::TsVector(v), Type::TsVector) => v.valid(),
@@ -656,7 +660,7 @@ pub fn execute_with_context(
                 .filter(|bytes| *bytes <= MAX_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
-                if matches!(ty, Type::Cstring | Type::AnyArray) {
+                if matches!(ty, Type::Cstring | Type::AnyArray | Type::AnyRange) {
                     return Err(SqlError::new(
                         "42P16",
                         format!("column \"{column}\" has pseudo-type {}", ty.name()),

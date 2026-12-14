@@ -20,7 +20,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 "pg_range",
                 &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
             ),
-            rows: Default::default(),
+            rows: vec![vec![Value::Integer(3904), Value::Integer(23)]].into(),
         })),
         _ => None,
     }
@@ -62,7 +62,8 @@ fn type_catalog() -> Table {
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
-                    Type::Cstring | Type::AnyArray => b'p',
+                    Type::Cstring | Type::AnyArray | Type::AnyRange => b'p',
+                    Type::Int4Range => b'r',
                     Type::Bool
                     | Type::Json
                     | Type::Jsonb
@@ -119,7 +120,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 29);
+        assert_eq!(types.rows.len(), 31);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -141,7 +142,7 @@ mod tests {
             seen,
             [
                 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 701, 869, 1007, 1009, 1015, 1016,
-                1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3614, 3802
+                1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3614, 3802, 3831, 3904
             ]
             .into_iter()
             .collect()
@@ -172,7 +173,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'p'))
                 .count(),
-            2
+            3
         );
         let jsonb = types
             .rows
@@ -183,9 +184,12 @@ mod tests {
     }
 
     #[test]
-    fn range_inventory_is_empty_and_builtins_are_distinct() {
+    fn range_inventory_tracks_supported_types_and_builtins_are_distinct() {
         let ranges = table("pg_range").unwrap();
-        assert!(ranges.rows.is_empty());
+        assert_eq!(
+            ranges.rows.as_ref(),
+            &[vec![Value::Integer(3904), Value::Integer(23)]]
+        );
         assert_eq!(ranges.columns.len(), 2);
         assert!(ranges.columns.iter().all(|column| column.ty == Type::Oid));
         assert!(is_reserved("pg_type"));

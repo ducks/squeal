@@ -119,3 +119,8 @@ parameters and results, comparison, defaults and COPY. Secure version-4 generati
 via gen_random_uuid()/uuidv4() and per-row defaults is described in
 [RANDOM-UUID.md](RANDOM-UUID.md). Other generation versions, extraction, arrays
 and typmods remain unsupported.
+
+Typed [int4range values](INT4RANGE.md) support canonicalization, comparison,
+text/binary parameters and results, input functions, defaults and COPY. Range
+constructors/accessors, containment/set operations, arrays and other range types
+remain unsupported.

@@ -111,11 +111,9 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
             ],
         ]
     );
-    assert!(
-        run("SELECT * FROM pg_range", &mut catalog)
-            .unwrap()
-            .rows
-            .is_empty()
+    assert_eq!(
+        run("SELECT * FROM pg_range", &mut catalog).unwrap().rows,
+        vec![vec![Value::Integer(3904), Value::Integer(23)]]
     );
     assert!(catalog.tables.is_empty());
     assert_eq!(

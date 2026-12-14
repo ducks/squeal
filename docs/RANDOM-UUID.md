@@ -12,8 +12,8 @@ The binder retains a volatile expression. Parse, Bind and Describe do not run it
 CREATE/ALTER store a typed executable default source, not one generated UUID.
 INSERT and omitted-column COPY evaluate that source for each row; zero-row COPY
 needs no entropy. Casts around defaults retain their runtime coercion steps.
-Prepared executions generate fresh values, while a suspended portal retains its
-already executed result. Rollback discards inserted rows, not calls to entropy.
+New Bind/Execute cycles generate fresh values; re-executing a completed SELECT
+portal returns no further rows. Portal suspension remains unsupported. Rollback discards inserted rows, not calls to entropy.
 Mixed sequence/UUID defaults retain existing nontransactional sequence semantics.
 
 Expressions used by DISTINCT or sorting must execute before those operations.

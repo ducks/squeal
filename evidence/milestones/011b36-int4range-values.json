@@ -1,0 +1,76 @@
+{
+  "scope": "Canonical int4range values, concrete wire codecs, transient anyrange input results, durable defaults and recovery",
+  "postgresql": "18.7",
+  "int4range_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 227,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 2055,
+  "focused_deterministic_statements": 42,
+  "exact_protocol_conversations": 1241,
+  "exact_sqlstate_primary_detail_errors": 50,
+  "not_null_primary_code_comparison_only": 1,
+  "valid_text_cases": 89,
+  "randomized_text_cases": 64,
+  "binary_input_cases": 31,
+  "storage_tests": 113,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 88,
+  "adapter_artifacts": "evidence/runs/1797280179824776619-3439921-activerecord",
+  "artifacts": "evidence/runs/20261214-int4range",
+  "squeal_sha256": "30515e417c158d9ee9b4720043983016474ceb49ca1fc085c7ae5976e54687c7",
+  "artifact_sha256": {
+    "schema-create-probe-final.json": "6f384ce8b211b0dbf025d430a201d4116e16168650596929fb07e959c60dc2df",
+    "build.log": "d548f3f3485fde0e3c707d2cbce743efdc36e0cec4155105a75c7cf001556522",
+    "focused-protocol.log": "10040b7860e092f640c24251b3210d017a8c0761e1ef9471cb227ff1e656194d",
+    "schema-create-probe.py": "35e0383e250059d51b2f4ceb18dcf6c60b4ac09d75ebc416aa55aa4a3a0f691e",
+    "summary-sections-probe.json": "1d1cd7a7c50cdff083fd9da639c3f0d0b63d8734c820e3eda339e3f22f76b474",
+    "focused-protocol-notnull-detail-failed.log": "5c80ada262be5dd1120c74036128ffb08a2a33606ae4a03be3363d3de9c2d6b4",
+    "build-final.log": "30becc36ac1f29ab6847b7069d48293b848090480b88a60bd62eb117c44228dc",
+    "final-qualification.log": "e6f685c095631908d3cf4027f5a6921b3066bf40a8c86aa84569bf4117482b3a",
+    "focused-storage.log": "1a20effb466b169463d3e74dbc1b50c735276fd60527a6b3b94f472d031a40b3",
+    "summary-sections-probe.py": "3d0fc95566322dd321d9426ed99c414e5927c8e65c112034b5a941a90e8db676"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; python3 tests/sql_differential.py --int4range-only'",
+    "nix-shell --run 'python3 tests/int4range_storage.py && python3 evidence/runs/20261214-int4range/summary-sections-probe.py && python3 evidence/runs/20261214-int4range/schema-create-probe.py'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_note": "Final qualification commands passed. Initial test compile/lint mistakes and the old empty pg_range inventory expectation were corrected. Focused differential testing exposed the existing NOT NULL DETAIL gap, now explicitly separated from exact range errors. Protocol review caught missing AnyRange binary input/output functions; final tests assert PostgreSQL error phases including NULL and LIMIT0. Reference-only harness validation carries no Squeal compatibility credit.",
+  "schema_audit": {
+    "previous_accepted": 395,
+    "accepted_create_declarations": 396,
+    "total_create_declarations": 401,
+    "newly_accepted": [
+      "summary_sections"
+    ],
+    "retained_rows_in_new_tables": 0,
+    "scope": "Original CREATE TABLE declarations tested independently in one empty-at-each-probe catalog. No separate defaults, sequences, indexes, constraints, extensions, COPY data or query replay. Not a faithful import or full schema qualification.",
+    "remaining_declaration_blockers": {
+      "user_defined_enum_tables": 2,
+      "pgvector_halfvec_tables": 3
+    }
+  },
+  "semantics": [
+    "Canonical discrete [lower,upper), empty and unbounded values; checked int4 increments and exact range grammar/error detail.",
+    "Concrete OID3904 binary parameters/results; masks reserved flags, validates bounded slices and mirrors int4 subtype consumption.",
+    "Catalog31types:27base,3pseudo,1range; pg_range maps3904 to23. range_in resultAnyRange3831, no binary input/output function; rejects column persistence.",
+    "Both WAL layouts/checkpoint1/1000 preserve typed rows/defaults and COPY atomicity; 11 corrupt/noncanonical payloads rejected for rows/defaults.",
+    "Original summary_sections CREATE and empty COPY match PostgreSQL and survive restart."
+  ],
+  "limits": [
+    "64KiB text input; all retained concrete range values fixed-size.",
+    "No range constructors/accessors, containment/set operators, CHECK expressions, arrays, multiranges or other range types.",
+    "Only range_in concrete OID3904 supported; polymorphic comparisons rejected0A000.",
+    "NOT NULL SQLSTATE/primary match, existing failing-row DETAIL omitted; no detail parity claim.",
+    "Full catalog capacity, separate DDL/data and application replay remain. No full restore, Discourse boot or production claim."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

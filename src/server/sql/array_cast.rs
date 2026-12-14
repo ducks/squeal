@@ -1,10 +1,13 @@
 use super::types::*;
 
 pub fn require_concrete(ty: Type) -> Result<()> {
-    if ty == Type::AnyArray {
+    if matches!(ty, Type::AnyArray | Type::AnyRange) {
         return Err(SqlError::new(
             "0A000",
-            "operators on polymorphic anyarray results are not supported",
+            format!(
+                "operators on polymorphic {} results are not supported",
+                ty.name()
+            ),
         ));
     }
     Ok(())
