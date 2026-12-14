@@ -49,6 +49,7 @@ import current_timestamp_cases
 import numeric_cases
 import check_cases
 import wide_cases
+import tsvector_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / '.cache/reference/install/bin'
@@ -235,12 +236,15 @@ def check():
             queries.extend(numeric_cases.QUERIES)
             queries.extend(check_cases.QUERIES)
             queries.extend(wide_cases.QUERIES)
+            queries.extend(tsvector_cases.QUERIES)
             for a in ['true', 'false', 'null']:
                 for b in ['true', 'false', 'null']:
                     queries.append(f'SELECT ({a}) AND ({b}), ({a}) OR ({b}), NOT ({a})')
             focused = regclass_cases if '--regclass-only' in sys.argv else sequence_ownership_cases if '--sequence-ownership-only' in sys.argv else alter_default_cases if '--alter-defaults-only' in sys.argv else sequence_default_cases if '--sequence-defaults-only' in sys.argv else array_cases if '--array-only' in sys.argv else json_cases if '--json-only' in sys.argv else jsonb_cases if '--jsonb-only' in sys.argv else not_null_cases if '--not-null-only' in sys.argv else default_cases if '--defaults-only' in sys.argv else sequence_cases if '--sequences-only' in sys.argv else sequence_value_cases if '--sequence-values-only' in sys.argv else None
             if '--named-not-null-only' in sys.argv:
                 focused = named_not_null_cases
+            if '--tsvector-only' in sys.argv:
+                focused = tsvector_cases
             if '--wide-only' in sys.argv:
                 focused = wide_cases
             if '--checks-only' in sys.argv:
@@ -303,6 +307,7 @@ def check():
             numeric_cases.check_protocol(reference_port, squeal_port)
             check_cases.check_protocol(reference_port, squeal_port)
             wide_cases.check_protocol(reference_port, squeal_port)
+            tsvector_cases.check_protocol(reference_port, squeal_port)
             transaction_script = '''BEGIN;
 CREATE TABLE tx_compare (n int);
 INSERT INTO tx_compare VALUES (11);

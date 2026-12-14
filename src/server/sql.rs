@@ -50,6 +50,7 @@ pub(crate) mod timestamp;
 pub(crate) mod timestamptz;
 pub(crate) mod timezone;
 mod transaction;
+pub(crate) mod tsvector;
 mod types;
 mod varchar;
 #[cfg(test)]

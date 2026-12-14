@@ -104,6 +104,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         1184 => Ok(Type::Timestamptz(None)),
         701 => Ok(Type::Float8),
         1700 => Ok(Type::Numeric),
+        3614 => Ok(Type::TsVector),
         17 => Ok(Type::Bytea),
         114 => Ok(Type::Json),
         3802 => Ok(Type::Jsonb),
@@ -209,6 +210,10 @@ fn decode_with_relations(
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
+        (Type::TsVector, _) => Err(SqlError::new(
+            "0A000",
+            "binary tsvector parameters are not supported",
+        )),
         (Type::Numeric, _) => Err(SqlError::new(
             "0A000",
             "binary numeric parameters are not supported",
@@ -279,6 +284,7 @@ pub(super) fn encode(
         ),
         (Value::Integer(value), Type::Int8) => Some(value.to_be_bytes().to_vec()),
         (Value::Numeric(value), Type::Numeric) => Some(value.binary()),
+        (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
         (Value::Inet(value), Type::Inet) => Some(value.binary()),

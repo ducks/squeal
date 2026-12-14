@@ -3,7 +3,16 @@
 Updated 2026-12-13. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b31 wide tables](WIDE-TABLES.md) qualifies schemas through 128
+Latest slice: [011b32 typed tsvector values](TSVECTOR.md) retains normalized
+lexemes, positions and weights through typed SQL, wire results, COPY and recovery.
+The original three populated search tables import all 31 rows unchanged and match
+PostgreSQL after restart. Independent CREATE acceptance improves from 379 to
+385/401. Qualification passes 225 Rust/22 Python tests, 1,868 SQL comparisons,
+104 storage tests and all wire, transaction and unchanged ActiveRecord suites.
+Text-search generation, matching/ranking, full restore and actual Discourse boot
+remain unqualified.
+
+Previous slice: [011b31 wide tables](WIDE-TABLES.md) qualifies schemas through 128
 columns with bounded metadata/value accounting, complete wire results and crash
 recovery. The unchanged 85-column user_options CREATE and COPY import all three
 rows, matching PostgreSQL before and after restart. Independent CREATE acceptance

@@ -17,11 +17,14 @@ See [current evidence](../docs/STATUS.md).
 exact finite numeric values; 011b30 implements named table CHECK enforcement.
 011b31 qualifies 128-column tables and the unchanged 85-column user_options
 CREATE/COPY with all three rows, including restart and PostgreSQL comparison.
-Independent original CREATE acceptance is now 379/401. Remaining declarations
-require uuid, tsvector, numeric modifiers and extension/range types. Full import
-also needs catalog capacity, separate DDL and data qualification. See
-docs/WIDE-TABLES.md. Application boot is not qualified. Blocked search tables
-have real rows and require tsvector semantics, not omitted data or text substitution.
+011b32 adds typed tsvector values and qualifies all 31 retained rows in the three
+populated search tables, using their original CREATE/COPY blocks. Independent
+original CREATE acceptance is now 385/401. Remaining declarations require UUID,
+numeric modifiers and extension/range types. They remain necessary even when
+empty in the captured fixture. Full import also needs catalog capacity, separate
+DDL and remaining data qualification. See docs/TSVECTOR.md. Text-search execution
+and application boot are not qualified. Next type gate: UUID, followed by numeric
+modifiers, with extension/range semantics and capacity still explicit blockers.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge
 for each completed slice. Future slices are gates, not promises that all their

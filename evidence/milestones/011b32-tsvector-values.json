@@ -1,0 +1,106 @@
+{
+  "scope": "Bounded typed tsvector I/O, normalization/comparison, defaults, COPY and recovery",
+  "postgresql": "18.7",
+  "tsvector_values_qualified": true,
+  "text_search_execution_qualified": false,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 218,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 1868,
+  "focused_tsvector_statements": 46,
+  "tsvector_exact_protocol_conversations": 973,
+  "normalization_comparison_values": 106,
+  "exact_syntax_error_comparisons": 9,
+  "storage_tests": 104,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 84,
+  "adapter_artifacts": "evidence/runs/1797206619953210692-4142407-activerecord",
+  "artifacts": "evidence/runs/20261213-tsvector",
+  "squeal_sha256": "a68c21a3d45097d1a1fd545436f4182cf2f465f96445c30159d1a8ae2c06a620",
+  "artifact_sha256": {
+    "final-qualification.log": "0aebdd5a27a02780b451dbdc246180ed14a34424606d6ba60af58924a57c87d7",
+    "focused.log": "55b30d5e90e6cbd27ae0e7e273c5b3124605651b6188761b0833e6a160ff06ab",
+    "schema-create-probe.py": "e1b2c51e865f4f952cded7ec1f35321473f41bb5bed7ebfadeb188981797a357",
+    "schema-create-probe-final.json": "92073e292127114ed0c53bd580c5d82cdb7ea19ff70c0b346bfb80c38f1148db",
+    "search-data-probe.py": "8553e78a640bb6ce26c4f90ad195a169bd9ca3d298f4d69d4cd10d2d1b0d9d9f",
+    "search-data-probe.json": "c52d741a25d1ff82435b2d2ec3d0e937f473db4ea622b2d45ada3b0aabe2569d"
+  },
+  "commands": [
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; cargo fmt && make lint test && cargo build --bin squeal && python3 tests/sql_differential.py --tsvector-only && python3 tests/tsvector_storage.py && python3 evidence/runs/20261213-tsvector/search-data-probe.py && python3 evidence/runs/20261213-tsvector/schema-create-probe.py'",
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "qualification_note": "Both commands passed. The first unit run caught stale catalog inventory expectations; updated to 28 types (26 base, 2 pseudo). Final recovery tests use explicitly typed stored defaults. Final binary matches retained-data and schema probes. No upstream full schedule rerun.",
+  "search_data_import": {
+    "scope": "Three original table declarations and COPY blocks; not full restore or search execution.",
+    "matches_after_restart": true,
+    "tables": [
+      {
+        "table": "post_search_data",
+        "rows": 16,
+        "matches_postgres": true,
+        "create_sha256": "b4536ae88cc733d16749be66d0e5de843b5d5776aea6f9c0201d0bd42143a966",
+        "copy_sha256": "d271a4918c75d3c946e6d7ea3b25ee5ec62bdebed6d88bb1c29fbc68ba29b4a5",
+        "result_sha256": "d0f63ab4697db5fdaeb83217dd2e26454943aac41c7a8df8973c48d8d388be33"
+      },
+      {
+        "table": "topic_search_data",
+        "rows": 12,
+        "matches_postgres": true,
+        "create_sha256": "c3f4d7c890cc75e2d7c16463f1d4d3ddf5ae57c3a2f8d102cafeac9d23cd31fa",
+        "copy_sha256": "99ee29bf64f90f6d582d23beb2fdf76242cbc00f17587331f9292c5c64e2b852",
+        "result_sha256": "44d5196cf2fdb35e5d505efbb34456de4f42cded90129e3a31e53d943d9edc7c"
+      },
+      {
+        "table": "user_search_data",
+        "rows": 3,
+        "matches_postgres": true,
+        "create_sha256": "1dd8ab15b741f0975bc0cdd6fc020ac4cfc3804b81dc5884c29139ad2f6abdf9",
+        "copy_sha256": "6f15b325aab8728204bc81619f289b94634ef6fe6ab074dfa6bd3cdcb3011df3",
+        "result_sha256": "8ec669fcf79a1dda0c65d7c973044cbaad2501cc642ae0803aaeac3b3b79de23"
+      }
+    ],
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "a68c21a3d45097d1a1fd545436f4182cf2f465f96445c30159d1a8ae2c06a620",
+    "script_sha256": "8553e78a640bb6ce26c4f90ad195a169bd9ca3d298f4d69d4cd10d2d1b0d9d9f"
+  },
+  "schema_audit": {
+    "previous_accepted": 379,
+    "accepted_create_declarations": 385,
+    "total_create_declarations": 401,
+    "newly_accepted": [
+      "category_search_data",
+      "chat_message_search_data",
+      "post_search_data",
+      "tag_search_data",
+      "topic_search_data",
+      "user_search_data"
+    ],
+    "scope": "Independent unchanged CREATE declarations, not full schema/data replay.",
+    "remaining_declaration_blockers": {
+      "numeric_modifiers": 6,
+      "qualified_extension_types": 5,
+      "uuid": 4,
+      "int4range": 1
+    }
+  },
+  "semantics": [
+    "Typed lexemes with byte sorting, merged duplicates, sorted weighted positions, PostgreSQL saturation/truncation boundaries and canonical escaped output.",
+    "Comparison follows packed datum size, lexeme count, position presence, lexeme bytes and reverse position/weight comparisons.",
+    "Type OID 3614 and executable tsvectorin OID 3610; text parameters, binary results, defaults, INSERT and COPY.",
+    "Both WAL layouts/checkpoint thresholds 1 and 1000 recover rows and defaults; malformed/noncanonical persisted vectors fail closed."
+  ],
+  "limits": [
+    "64 KiB input and canonical output, 4096 lexemes, 2047 bytes/lexeme, 256 retained positions per lexeme, position saturation 16383.",
+    "Input position numerals above signed-int maximum explicitly reject with 54001, as do Squeal resource limits; PostgreSQL lexeme bound errors retain 54000.",
+    "No binary input, tsvector arrays/typmods, CHECK expressions using tsvector, dictionaries/tokenization, tsquery/matching/ranking or search indexes.",
+    "128-relation capacity, remaining types, separate DDL/data and application replay remain full-import gates.",
+    "No claim of full origin metadata, full restore, Discourse boot, authentication or production readiness."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}
