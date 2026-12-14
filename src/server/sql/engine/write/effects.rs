@@ -16,6 +16,7 @@ fn supported(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
+        | Kind::RandomUuid(_)
         | Kind::Literal(_)
         | Kind::Parameter(_) => true,
         Kind::Cast(inner, _) | Kind::UnaryPlus(inner) | Kind::UnaryMinus(inner) => {

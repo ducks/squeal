@@ -18,6 +18,7 @@ pub struct Bound {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     TransactionTimestamp(Option<u8>),
+    RandomUuid(super::functions::Function),
     Nextval(u64),
     InferredParameter(super::inference::Parameter),
     Parameter(usize),
@@ -46,6 +47,45 @@ impl PartialEq for Bound {
     fn eq(&self, other: &Self) -> bool {
         // Output labels do not change expression identity during ORDER BY binding.
         self.ty == other.ty && self.kind == other.kind
+    }
+}
+
+// Volatile outputs can run after sorting unless sort keys or DISTINCT need
+// them first. OFFSET still consumes evaluated rows.
+pub(super) fn volatile(expr: &Bound) -> bool {
+    match &expr.kind {
+        Kind::RandomUuid(_) => true,
+        Kind::Cast(e, _)
+        | Kind::Input(_, e)
+        | Kind::UnaryPlus(e)
+        | Kind::UnaryMinus(e)
+        | Kind::Not(e)
+        | Kind::Is(e, ..) => volatile(e),
+        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
+            volatile(a) || volatile(b)
+        }
+        Kind::Coalesce(args)
+        | Kind::MinMax(_, args)
+        | Kind::VarcharInput(args)
+        | Kind::NumericInput(args)
+        | Kind::TimestampInput(args)
+        | Kind::ArrayInput(args) => args.iter().any(volatile),
+        Kind::Case(branches, fallback) => {
+            branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
+        }
+        Kind::In(plan) => {
+            volatile(&plan.left)
+                || plan
+                    .groups
+                    .iter()
+                    .any(|group| group.values.iter().any(volatile))
+        }
+        Kind::Nextval(_)
+        | Kind::TransactionTimestamp(_)
+        | Kind::InferredParameter(_)
+        | Kind::Parameter(_)
+        | Kind::Literal(_)
+        | Kind::Column(_) => false,
     }
 }
 
@@ -700,6 +740,25 @@ fn bind_depth(
             );
         }
         ExprKind::Call(name, args) => {
+            if let Some(
+                function @ (super::functions::Function::GenRandomUuid
+                | super::functions::Function::UuidV4),
+            ) = super::functions::named(name)
+            {
+                if !args.is_empty() {
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires no arguments"))
+                            .at(expr.position),
+                    );
+                }
+                return Ok(Bound {
+                    kind: Kind::RandomUuid(function),
+                    ty: Type::Uuid,
+                    label: super::functions::name_for_oid(function as u32)
+                        .expect("registered UUID function")
+                        .into(),
+                });
+            }
             if super::functions::named(name) == Some(super::functions::Function::Now) {
                 if !args.is_empty() {
                     return Err(
@@ -855,6 +914,7 @@ pub fn evaluate(
     context: EvaluationContext,
 ) -> Result<Value> {
     let result = match &expr.kind {
+        Kind::RandomUuid(_) => Value::Uuid(super::uuid::random()?),
         Kind::TransactionTimestamp(precision) => {
             let value = context.transaction_timestamp.ok_or_else(|| {
                 SqlError::new(

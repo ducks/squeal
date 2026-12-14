@@ -1458,6 +1458,19 @@ impl PreparedSelect<'_> {
         } = self;
         let relations = context.relations.cloned().unwrap_or(relations);
         let context = context.with_relations(&relations);
+        let deferred: Vec<_> = projections
+            .iter()
+            .enumerate()
+            .map(|(index, expr)| {
+                !distinct
+                    && !order.is_empty()
+                    && bind::volatile(expr)
+                    && !order
+                        .iter()
+                        .any(|(key, _)| matches!(key, super::order::Key::Output(i) if *i==index))
+            })
+            .collect();
+        let has_deferred = deferred.iter().any(|value| *value);
         let mut results = Vec::new();
         let offset = page_count(offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
         let count = page_count(count.as_ref(), "LIMIT", parameters, context)?;
@@ -1485,11 +1498,13 @@ impl PreparedSelect<'_> {
                 Ok(())
             };
             let mut projected = Vec::with_capacity(projections.len());
-            for expression in &projections {
-                retain(
-                    &mut projected,
-                    bind::evaluate(expression, row, parameters, context)?,
-                )?;
+            for (expression, deferred) in projections.iter().zip(&deferred) {
+                let value = if *deferred {
+                    Value::Null
+                } else {
+                    bind::evaluate(expression, row, parameters, context)?
+                };
+                retain(&mut projected, value)?;
             }
             let mut keys = Vec::with_capacity(order.len());
             for (key, _) in &order {
@@ -1498,7 +1513,16 @@ impl PreparedSelect<'_> {
                     key.evaluate(row, &projected, parameters, context)?,
                 )?;
             }
-            results.push((projected, keys));
+            let source = if has_deferred {
+                let mut source = Vec::with_capacity(row.len());
+                for value in row {
+                    retain(&mut source, value.clone())?;
+                }
+                Some(source)
+            } else {
+                None
+            };
+            results.push((projected, keys, source));
             if !distinct
                 && order.is_empty()
                 && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
@@ -1527,10 +1551,10 @@ impl PreparedSelect<'_> {
         if distinct {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
-            results.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-            results.dedup_by(|(a, _), (b, _)| a == b);
+            results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
+            results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        results.sort_by(|(_, a), (_, b)| {
+        results.sort_by(|(_, a, _), (_, b, _)| {
             for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {
                 let ordering = match (a, b) {
                     (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
@@ -1554,12 +1578,26 @@ impl PreparedSelect<'_> {
         let length = count
             .unwrap_or(u64::MAX)
             .min((results.len() - start) as u64) as usize;
-        let output: Vec<_> = results
-            .into_iter()
-            .skip(start)
-            .take(length)
-            .map(|(row, _)| row)
-            .collect();
+        let mut output = Vec::with_capacity(length);
+        // OFFSET consumes projected rows too; LIMIT stops evaluation after its page.
+        for (index, (mut row, _, source)) in results.into_iter().take(start + length).enumerate() {
+            if let Some(source) = source {
+                for (index, expr) in projections.iter().enumerate() {
+                    if deferred[index] {
+                        let value = bind::evaluate(expr, &source, parameters, context)?;
+                        bytes = bytes
+                            .checked_sub(Value::Null.bytes())
+                            .and_then(|n| n.checked_add(value.bytes()))
+                            .filter(|n| *n <= MAX_BYTES)
+                            .ok_or_else(|| limit("query result memory limit exceeded"))?;
+                        row[index] = value;
+                    }
+                }
+            }
+            if index >= start {
+                output.push(row);
+            }
+        }
         let tag = format!("SELECT {}", output.len());
         Ok(Output {
             relations,

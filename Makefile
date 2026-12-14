@@ -63,6 +63,7 @@ test-storage:
 	python3 tests/tsvector_storage.py
 	python3 tests/uuid_storage.py
 	python3 tests/numeric_typmod_storage.py
+	python3 tests/random_uuid_storage.py
 
 bench-storage:
 	cargo build --release --bin squeal

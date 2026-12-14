@@ -1,0 +1,16 @@
+what = "Generate secure version-4 UUIDs at execution time and in per-row defaults"
+why = "The retained dsa_statement_of_records declaration requires gen_random_uuid() without preparing, storing or reusing one generated constant."
+how = "Use OS entropy, dedicated volatile expression/default sources and runtime evaluation, preserving prepared execution, COPY, sequence interactions and durable generated rows."
+backup = "Fail explicitly on entropy errors; never use time, counters, a seeded PRNG or constant defaults as substitutes. Keep unsupported UUID generation versions separate."
+
+[context]
+id = "011b35-random-uuid-defaults"
+status = "complete"
+evidence = ["evidence/milestones/011b35-random-uuid-defaults.json", "docs/RANDOM-UUID.md", "src/server/sql/uuid.rs", "tests/random_uuid_cases.py", "tests/random_uuid_storage.py"]
+branch = "feature/random-uuid-defaults"
+depends_on = ["011b34-numeric-typmods"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/uuid.c", "src/include/catalog/pg_proc.dat", "src/backend/optimizer/util/clauses.c"]
+acceptance = ["gen_random_uuid and uuidv4 execute with OS entropy, correct v4/variant bits and explicit entropy failure.", "CREATE/ALTER, Parse/Bind/Describe, recovery and zero-row COPY do not generate UUIDs; execution generates fresh values per call/defaulted row.", "Prepared execution, rollback, COPY and mixed sequence/default evaluation preserve semantics.", "Both WAL layouts retain generated rows and executable defaults; invalid persisted sources fail closed.", "Original declaration audit records progress separately from full Discourse restore/boot."]
+validation = ["Runtime/wire behavior compared with PostgreSQL without treating random bytes as exact output parity, entropy fault injection, corruption/recovery tests and full regression suites."]

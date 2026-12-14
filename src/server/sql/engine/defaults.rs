@@ -20,6 +20,7 @@ pub(super) struct StoredDefault {
 enum Source {
     Nextval,
     TransactionTimestamp,
+    RandomUuid,
 }
 
 impl<'de> serde::Deserialize<'de> for Source {
@@ -30,6 +31,7 @@ impl<'de> serde::Deserialize<'de> for Source {
         match source.as_str() {
             "nextval" => Ok(Self::Nextval),
             "transaction_timestamp" => Ok(Self::TransactionTimestamp),
+            "random_uuid" => Ok(Self::RandomUuid),
             _ => Err(serde::de::Error::custom("invalid stored default source")),
         }
     }
@@ -177,8 +179,7 @@ fn normalize(expr: &Expr, depth: usize, context: BindingContext) -> Result<Bound
             bind::bind_with_context(expr, &[], context)
         }
         ExprKind::Call(name, _)
-            if super::super::functions::named(name)
-                == Some(super::super::functions::Function::Now) =>
+            if matches!(super::super::functions::named(name), Some(super::super::functions::Function::Now | super::super::functions::Function::GenRandomUuid | super::super::functions::Function::UuidV4)) =>
         {
             bind::bind_with_context(expr, &[], context)
         }
@@ -200,7 +201,7 @@ fn normalize(expr: &Expr, depth: usize, context: BindingContext) -> Result<Bound
         }
         _ => Err(SqlError::new(
             "0A000",
-            "only literal and transaction-clock defaults with casts and unary signs are supported",
+            "only literal, transaction-clock and random UUID defaults with casts and unary signs are supported",
         )
         .at(expr.position)),
     }
@@ -214,7 +215,10 @@ impl StoredDefault {
                 "COPY omitting sequence-backed defaults is not supported",
             ));
         }
-        if self.source == Some(Source::TransactionTimestamp) {
+        if matches!(
+            self.source,
+            Some(Source::TransactionTimestamp | Source::RandomUuid)
+        ) {
             return Ok(());
         }
         let mut value = self.value.clone();
@@ -341,6 +345,16 @@ impl StoredDefault {
                         sequence_id: Some(id),
                     });
                 }
+                Kind::RandomUuid(_) => {
+                    steps.reverse();
+                    return Ok(Self {
+                        value: Value::Null,
+                        ty: Type::Uuid,
+                        steps,
+                        source: Some(Source::RandomUuid),
+                        sequence_id: None,
+                    });
+                }
                 Kind::TransactionTimestamp(precision) => {
                     steps.reverse();
                     return Ok(Self {
@@ -396,6 +410,11 @@ impl StoredDefault {
                 if id > 0 && self.ty == Type::Int8 && self.value == Value::Null =>
             {
                 Kind::Nextval(id)
+            }
+            (Some(Source::RandomUuid), None)
+                if self.value == Value::Null && self.ty == Type::Uuid =>
+            {
+                Kind::RandomUuid(super::super::functions::Function::GenRandomUuid)
             }
             (Some(Source::TransactionTimestamp), None) if self.value == Value::Null => {
                 let Type::Timestamptz(precision) = self.ty else {
