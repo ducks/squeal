@@ -109,6 +109,7 @@ pub enum Type {
     Int8,
     Float8,
     Numeric,
+    TsVector,
     Oid,
     Regproc,
     Regclass,
@@ -141,6 +142,7 @@ impl Type {
             "bigint" | "int8" => Ok(Self::Int8),
             "float8" => Ok(Self::Float8),
             "numeric" | "decimal" => Ok(Self::Numeric),
+            "tsvector" => Ok(Self::TsVector),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
             "timestamptz" => Ok(Self::Timestamptz(None)),
@@ -173,6 +175,7 @@ impl Type {
             Self::Int8 => "int8",
             Self::Float8 => "float8",
             Self::Numeric => "numeric",
+            Self::TsVector => "tsvector",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
@@ -200,6 +203,7 @@ impl Type {
             Self::Int8 => "bigint",
             Self::Float8 => "double precision",
             Self::Numeric => "numeric",
+            Self::TsVector => "tsvector",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
@@ -228,6 +232,7 @@ impl Type {
             Self::Int8 => 20,
             Self::Float8 => 701,
             Self::Numeric => 1700,
+            Self::TsVector => 3614,
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
@@ -292,6 +297,7 @@ pub enum Value {
     Timestamptz(i64),
     Float8(super::float8::Float8),
     Numeric(super::numeric::Numeric),
+    TsVector(super::tsvector::TsVector),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -314,6 +320,7 @@ impl Value {
             Self::Bool(v) => Some(if *v { "t" } else { "f" }.into()),
             Self::Integer(v) => Some(v.to_string()),
             Self::Numeric(v) => Some(v.output()),
+            Self::TsVector(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
@@ -336,6 +343,7 @@ impl Value {
             Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
             Self::Numeric(v) => v.bytes(),
+            Self::TsVector(v) => v.bytes(),
             _ => 24,
         }
     }
@@ -392,6 +400,9 @@ pub fn cast_context(
 ) -> Result<Value> {
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
+    }
+    if source == Type::TsVector || target == Type::TsVector {
+        return super::tsvector::cast(value, source, target, explicit, context);
     }
     if source == Type::Numeric || target == Type::Numeric {
         return super::numeric::cast(value, source, target, explicit, context);
@@ -506,6 +517,7 @@ pub fn cast_context(
                 Value::Integer(value) => value.to_string(),
                 Value::Float8(value) => super::float8::render(value, context.extra_float_digits),
                 Value::Numeric(value) => value.output(),
+                Value::TsVector(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
                 Value::Relation(value) => super::regclass::output(value, context.relations),

@@ -1,0 +1,16 @@
+what = "Implement bounded typed tsvector values and retain captured search data"
+why = "Six captured table declarations require tsvector; three contain search rows whose weighted lexemes and positions must survive unchanged import."
+how = "Use PostgreSQL 18.7 input, output and comparison behavior to implement normalized lexemes/positions, typed casts, wire output, COPY, defaults and recovery. Compare generic cases and original retained table imports with the reference."
+backup = "Keep input size, lexeme and position bounds explicit; reject unsupported binary input, arrays, text-search generation/query/ranking operations rather than substituting text or canned results."
+
+[context]
+id = "011b32-tsvector-values"
+status = "complete"
+evidence = ["evidence/milestones/011b32-tsvector-values.json", "docs/TSVECTOR.md", "src/server/sql/tsvector.rs", "tests/tsvector_cases.py", "tests/tsvector_storage.py"]
+branch = "feature/tsvector-values"
+depends_on = ["011b31-wide-tables"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tsvector.c", "src/backend/utils/adt/tsvector_parser.c", "src/backend/utils/adt/tsvector_op.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Normalized lexemes and weighted positions match PostgreSQL, including escapes, duplicates and bounded errors.", "Typed metadata, text parameters, binary results, comparison, COPY and defaults preserve semantics.", "Both WAL formats preserve valid vectors and reject malformed stored values.", "Original populated search table declarations and COPY blocks compare with PostgreSQL after restart; independent audit remains distinct from a full restore."]
+validation = ["Differential SQL/protocol and randomized normalization/comparison probes, corruption tests, retained-data probes and full regression suites."]

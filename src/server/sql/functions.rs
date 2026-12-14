@@ -3,6 +3,7 @@
 pub enum Function {
     Now = 1299,
     NumericIn = 1701,
+    TsVectorIn = 3610,
     ArrayIn = 750,
     AnyArrayIn = 2296,
     BoolIn = 1242,
@@ -36,6 +37,7 @@ pub enum Function {
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("numeric_in", Function::NumericIn),
+    ("tsvectorin", Function::TsVectorIn),
     ("array_in", Function::ArrayIn),
     ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
@@ -81,6 +83,7 @@ impl Function {
             Self::Int8In => Type::Int8,
             Self::Float8In => Type::Float8,
             Self::NumericIn => Type::Numeric,
+            Self::TsVectorIn => Type::TsVector,
             Self::OidIn => Type::Oid,
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),

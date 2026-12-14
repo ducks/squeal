@@ -108,3 +108,7 @@ file needs no test_setup or C helpers. Other schedule prerequisites still apply.
 No claim is made for general SQL, catalogs, constraints, arbitrary functions,
 subqueries, aggregates, arithmetic, UPDATE/DELETE, full cast/error parity outside
 the tested subset, extensions, extended protocol or cancellation.
+
+Typed [tsvector values](TSVECTOR.md) support normalization, comparison, text
+parameters, binary results, defaults and COPY. Search query execution, dictionaries,
+ranking, binary input and tsvector arrays remain unsupported.

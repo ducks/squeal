@@ -17,6 +17,9 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Typed search vectors](docs/TSVECTOR.md): lexemes, positions and weights,
+  typed input/output, comparison, COPY and durable storage.
+
 - Tables, typed rows, INSERT, text COPY, filters, joins, ordering and a growing
   [SQL subset](docs/SQL-SUBSET.md).
 - [Transactions](docs/TRANSACTIONS.md), atomic writes, rollback and failed-session
