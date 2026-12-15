@@ -10,6 +10,7 @@ mod cstring;
 pub(crate) mod date;
 mod decimal;
 mod engine;
+pub(crate) mod enums;
 #[cfg(test)]
 mod extended_transaction_tests;
 pub(crate) mod float8;
@@ -72,6 +73,6 @@ pub fn decode_text_value(value: &str, ty: Type) -> Result<Value, SqlError> {
 
 #[cfg(test)]
 pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
-    let statement = parser::parse(query)?;
+    let statement = parser::parse_with_enums(query, catalog.enum_types())?;
     engine::execute(statement, catalog)
 }

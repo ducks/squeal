@@ -1,0 +1,16 @@
+what = "Create immutable catalog-backed enum types and preserve typed values"
+why = "Two original Discourse tables depend on CREATE TYPE AS ENUM declarations and need declaration-order semantics rather than text aliases."
+how = "Add durable enum definitions and rollback-safe type identities, catalog-aware parsing/binding/wire decoding, dynamic pg_type rows, typed values/defaults/COPY and fail-closed recovery."
+backup = "Keep ALTER/DROP ENUM, enum arrays and CHECK expressions explicitly unsupported; validate all stored references and never reuse aborted type identities."
+
+[context]
+id = "011b37-enum-types"
+status = "complete"
+evidence = ["evidence/milestones/011b37-enum-types.json", "docs/ENUMS.md", "src/server/sql/enums.rs", "src/server/sql/engine/enum_catalog.rs", "tests/enum_cases.py", "tests/enum_storage.py"]
+branch = "feature/enum-types"
+depends_on = ["011b36-int4range-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/enum.c", "src/backend/catalog/pg_enum.c", "src/backend/commands/typecmds.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Original CREATE TYPE declarations and dependent CREATE/COPY blocks execute with real enum identities.", "Enum equality/order/casts/input and text/binary labels preserve declared membership and order; dynamic wire OIDs agree with each server's catalog.", "Preparation, transaction rollback, COPY/defaults and recovery preserve definitions and reject stale/malformed references.", "Legacy catalogs load without enum metadata, both WAL layouts preserve definitions/values and metadata is budgeted.", "Evidence separates prerequisite-aware declaration audit from old independent CREATE audit and full import/boot."]
+validation = ["Parser/value/unit tests, PostgreSQL protocol/SQL differential tests with explicit dynamic-identity checks, crash/corruption tests, original declaration probes and full regressions."]

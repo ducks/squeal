@@ -87,7 +87,7 @@ def check_protocol(reference_port, squeal_port):
 
         # This is an honest Squeal inventory assertion, not a comparison with
         # PostgreSQL's much larger pg_type/pg_range inventories.
-        squeal.send('Q', b'SELECT oid, typname FROM pg_type ORDER BY oid\0')
+        squeal.send('Q', b'SELECT oid, typname FROM pg_type WHERE oid < 16384 ORDER BY oid\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] == 'E' for e in events), events
         rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]
@@ -96,7 +96,7 @@ def check_protocol(reference_port, squeal_port):
                         ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['701', 'float8'],
                         ['869', 'inet'], ['1007', '_int4'], ['1009', '_text'], ['1015', '_varchar'],
                         ['1016', '_int8'], ['1041', '_inet'], ['1043', 'varchar'], ['1082', 'date'],
-                        ['1114', 'timestamp'], ['1184', 'timestamptz'], ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2277', 'anyarray'], ['2950', 'uuid'], ['3614', 'tsvector'], ['3802', 'jsonb'], ['3831', 'anyrange'], ['3904', 'int4range']], rows
+                        ['1114', 'timestamp'], ['1184', 'timestamptz'], ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2277', 'anyarray'], ['2950', 'uuid'], ['3500', 'anyenum'], ['3614', 'tsvector'], ['3802', 'jsonb'], ['3831', 'anyrange'], ['3904', 'int4range']], rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] == 'E' for e in events), events

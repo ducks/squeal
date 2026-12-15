@@ -14,6 +14,7 @@ pub struct EvaluationContext<'a> {
     pub statement_timestamp: Option<i64>,
     pub transaction_timestamp: Option<i64>,
     pub relations: Option<&'a super::regclass::RelationNames>,
+    pub enums: Option<&'a super::enums::Registry>,
     pub bytea_escape: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
@@ -23,6 +24,7 @@ impl Default for EvaluationContext<'_> {
         Self {
             timezone: super::timezone::TimeZone::default(),
             relations: None,
+            enums: None,
             statement_timestamp: None,
             transaction_timestamp: None,
             bytea_escape: false,
@@ -39,6 +41,7 @@ impl EvaluationContext<'_> {
         EvaluationContext {
             timezone: self.timezone,
             relations: Some(relations),
+            enums: Some(&relations.enums),
             statement_timestamp: self.statement_timestamp,
             transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
@@ -49,23 +52,38 @@ impl EvaluationContext<'_> {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct BindingContext {
+pub struct BindingContext<'a> {
+    pub enums: Option<&'a super::enums::Registry>,
     pub timezone: super::timezone::TimeZone,
 }
 
-impl BindingContext {
-    pub fn evaluation(self) -> EvaluationContext<'static> {
+impl<'a> BindingContext<'a> {
+    pub fn with_enums(self, enums: &super::enums::Registry) -> BindingContext<'_> {
+        BindingContext {
+            enums: Some(enums),
+            timezone: self.timezone,
+        }
+    }
+    pub fn without_enums(self) -> BindingContext<'static> {
+        BindingContext {
+            timezone: self.timezone,
+            enums: None,
+        }
+    }
+    pub fn evaluation(self) -> EvaluationContext<'a> {
         EvaluationContext {
             timezone: self.timezone,
+            enums: self.enums,
             ..EvaluationContext::default()
         }
     }
 }
 
-impl From<EvaluationContext<'_>> for BindingContext {
-    fn from(context: EvaluationContext<'_>) -> Self {
+impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
+    fn from(context: EvaluationContext<'a>) -> Self {
         Self {
             timezone: context.timezone,
+            enums: context.enums,
         }
     }
 }
@@ -100,6 +118,8 @@ pub enum Type {
     Array(super::array::Element),
     AnyArray,
     AnyRange,
+    AnyEnum,
+    Enum(u32),
     Int4Range,
     Inet,
     Json,
@@ -132,6 +152,7 @@ impl Type {
         match name {
             "anyarray" => Ok(Self::AnyArray),
             "anyrange" => Ok(Self::AnyRange),
+            "anyenum" => Ok(Self::AnyEnum),
             "int4range" => Ok(Self::Int4Range),
             "_int4" => Ok(Self::Array(super::array::Element::Int4)),
             "_int8" => Ok(Self::Array(super::array::Element::Int8)),
@@ -173,6 +194,8 @@ impl Type {
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
+            Self::AnyEnum => "anyenum",
+            Self::Enum(_) => "enum",
             Self::Int4Range => "int4range",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
@@ -204,6 +227,8 @@ impl Type {
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
+            Self::AnyEnum => "anyenum",
+            Self::Enum(_) => "enum",
             Self::Int4Range => "int4range",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
@@ -236,6 +261,8 @@ impl Type {
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
             Self::AnyRange => 3831,
+            Self::AnyEnum => 3500,
+            Self::Enum(oid) => oid as i32,
             Self::Int4Range => 3904,
             Self::Json => 114,
             Self::Jsonb => 3802,
@@ -266,7 +293,13 @@ impl Type {
         match self {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
-            Self::Int4 | Self::Oid | Self::Regproc | Self::Regclass | Self::Date => 4,
+            Self::Int4
+            | Self::Oid
+            | Self::Regproc
+            | Self::Regclass
+            | Self::Date
+            | Self::Enum(_)
+            | Self::AnyEnum => 4,
             Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => 8,
             Self::Name => 64,
             Self::Uuid => 16,
@@ -335,6 +368,7 @@ pub enum Value {
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
     Uuid(super::uuid::Uuid),
+    Enum(super::enums::EnumValue),
     Int4Range(super::int4range::Int4Range),
     Bytes(Vec<u8>),
     Date(i32),
@@ -360,6 +394,7 @@ impl Value {
             Self::Numeric(v) => Some(v.output()),
             Self::TsVector(v) => Some(v.output()),
             Self::Uuid(v) => Some(v.output()),
+            Self::Enum(v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
@@ -382,6 +417,7 @@ impl Value {
             Self::Bytes(v) => v.len() * 4 + 24,
             Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
+            Self::Enum(v) => v.bytes(),
             Self::Numeric(v) => v.bytes(),
             Self::TsVector(v) => v.bytes(),
             _ => 24,
@@ -445,6 +481,11 @@ pub fn cast_context(
         || matches!(target, Type::Int4Range | Type::AnyRange)
     {
         return super::int4range::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Enum(_) | Type::AnyEnum)
+        || matches!(target, Type::Enum(_) | Type::AnyEnum)
+    {
+        return super::enums::cast(value, source, target, explicit, context);
     }
     if source == Type::Uuid || target == Type::Uuid {
         return super::uuid::cast(value, source, target, explicit, context);
@@ -567,6 +608,7 @@ pub fn cast_context(
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
                 Value::Uuid(value) => value.output(),
+                Value::Enum(value) => value.label,
                 Value::Int4Range(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),

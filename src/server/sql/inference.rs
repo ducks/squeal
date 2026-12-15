@@ -253,7 +253,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
-        | Kind::RangeInput(args, _) => {
+        | Kind::RangeInput(args, _)
+        | Kind::EnumInput(args) => {
             for e in args {
                 finish(e)?;
             }

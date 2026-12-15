@@ -65,6 +65,7 @@ pub enum Statement {
     AlterDefault(RelationName, String, Option<Expr>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
+    CreateEnum(RelationName, Vec<String>),
     Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
     Drop(RelationName),
     DropSequence(RelationName),
@@ -235,13 +236,14 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
-struct Parser {
+struct Parser<'a> {
+    enums: Option<&'a super::enums::Registry>,
     source: Vec<char>,
     tokens: Vec<Token>,
     cursor: usize,
     depth: usize,
 }
-impl Parser {
+impl Parser<'_> {
     fn is(&self, value: &str) -> bool {
         self.tokens.get(self.cursor).is_some_and(|t| match &t.kind {
             TokenKind::Word(s) | TokenKind::Symbol(s) => s == value,
@@ -304,41 +306,97 @@ impl Parser {
     fn cast_datatype(&mut self) -> Result<(Type, String)> {
         let start = self.cursor;
         let ty = self.datatype()?;
-        let internal_name = matches!(self.tokens.get(start).map(|token| &token.kind),
+        let name_position = if matches!(self.tokens.get(start + 1).map(|token| &token.kind), Some(TokenKind::Symbol(symbol)) if symbol==".")
+        {
+            start + 2
+        } else {
+            start
+        };
+        let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Array(element) if !internal_name => element.ty().name(),
-            _ => ty.name(),
+            Type::Enum(_) => match &self.tokens[self.cursor - 1].kind {
+                TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
+                _ => unreachable!("enum datatype ends with its identifier"),
+            },
+            Type::Array(element) if !internal_name => element.ty().name().into(),
+            _ => ty.name().into(),
         };
-        Ok((ty, label.into()))
+        Ok((ty, label))
+    }
+    fn named_datatype(&self, schema: Option<&str>, name: &str, quoted: bool) -> Result<Type> {
+        let internal_char = name == "char" && (quoted || schema == Some("pg_catalog"));
+        let builtin = if internal_char {
+            Ok(Type::Char)
+        } else {
+            Type::named(name)
+        };
+        if schema.is_none() {
+            if let Ok(ty) = builtin {
+                return Ok(ty);
+            }
+        } else if schema == Some("pg_catalog") {
+            if let Ok(ty) = builtin {
+                if ty.name() == name {
+                    return Ok(ty);
+                }
+            }
+        }
+        if let Some(oid) = self.enums.and_then(|enums| enums.resolve(schema, name)) {
+            return Ok(Type::Enum(oid));
+        }
+        let name = schema.map_or_else(|| name.to_owned(), |schema| format!("{schema}.{name}"));
+        Err(SqlError::new(
+            "42704",
+            format!("type \"{name}\" does not exist"),
+        ))
     }
     fn scalar_datatype(&mut self) -> Result<Type> {
         let type_position = self
             .tokens
             .get(self.cursor)
             .map_or(1, |token| token.position);
-        if matches!(self.tokens.get(self.cursor).map(|t| &t.kind),
-            Some(TokenKind::Quoted(name)) if name == "char")
-        {
-            self.cursor += 1;
-            return Ok(Type::Char);
-        }
-        let name = self.identifier()?;
-        let name = if name == "double" {
-            self.expect("precision")?;
-            "float8".to_owned()
-        } else if name == "character" || name == "char" {
-            if !self.eat("varying") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "SQL CHAR is not supported; internal byte type requires quoted \"char\"",
-                ));
-            }
-            "varchar".to_owned()
+        let quoted = matches!(
+            self.tokens.get(self.cursor).map(|t| &t.kind),
+            Some(TokenKind::Quoted(_))
+        );
+        let first = self.identifier()?;
+        let (schema, mut name, quoted) = if self.eat(".") {
+            let quoted = matches!(
+                self.tokens.get(self.cursor).map(|t| &t.kind),
+                Some(TokenKind::Quoted(_))
+            );
+            (Some(first), self.identifier()?, quoted)
         } else {
-            name
+            (None, first, quoted)
         };
-        let ty = Type::named(&name)?;
+        if self.is(".") {
+            return Err(SqlError::new(
+                "0A000",
+                "database-qualified type names are not supported",
+            ));
+        }
+        if schema.is_none() && !quoted {
+            if name == "double" {
+                self.expect("precision")?;
+                name = "float8".into();
+            } else if name == "character" || name == "char" {
+                if !self.eat("varying") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "SQL CHAR is not supported; internal byte type requires quoted \"char\"",
+                    ));
+                }
+                name = "varchar".into();
+            }
+        }
+        let ty = self.named_datatype(schema.as_deref(), &name, quoted)?;
+        if matches!(ty, Type::Enum(_)) && self.is("(") {
+            return Err(SqlError::new(
+                "0A000",
+                "enum type modifiers are not supported",
+            ));
+        }
         if ty == Type::Numeric && self.eat("(") {
             let mut modifiers = Vec::new();
             loop {
@@ -468,7 +526,14 @@ impl Parser {
         let position = token.position;
         let kind = match token.kind {
             TokenKind::Quoted(s) => {
-                if self.eat("(") {
+                if matches!(
+                    self.tokens.get(self.cursor).map(|t| &t.kind),
+                    Some(TokenKind::String(_))
+                ) {
+                    let ty = self.named_datatype(None, &s, true)?;
+                    let value = self.expr(7)?;
+                    ExprKind::Cast(Box::new(value), ty, None, Some(s))
+                } else if self.eat("(") {
                     ExprKind::Call(s, self.arguments()?)
                 } else if self.eat(".") {
                     self.qualified_expression(s)?
@@ -620,10 +685,16 @@ impl Parser {
                     self.tokens.get(self.cursor).map(|t| &t.kind),
                     Some(TokenKind::String(_))
                 ) && s != "char"
-                    && Type::named(&s).is_ok()
+                    && (Type::named(&s).is_ok()
+                        || self
+                            .enums
+                            .and_then(|enums| enums.resolve(None, &s))
+                            .is_some())
                 {
+                    let ty = self.named_datatype(None, &s, false)?;
                     let value = self.expr(7)?;
-                    ExprKind::Cast(Box::new(value), Type::named(&s)?, None, None)
+                    let label = matches!(ty, Type::Enum(_)).then_some(s);
+                    ExprKind::Cast(Box::new(value), ty, None, label)
                 } else if self.eat(".") {
                     self.qualified_expression(s)?
                 } else {
@@ -721,8 +792,19 @@ impl Parser {
         Ok(left)
     }
     fn qualified_expression(&mut self, schema: String) -> Result<ExprKind> {
+        let quoted = matches!(
+            self.tokens.get(self.cursor).map(|t| &t.kind),
+            Some(TokenKind::Quoted(_))
+        );
         let name = self.identifier()?;
-        if self.eat("(") {
+        if matches!(
+            self.tokens.get(self.cursor).map(|t| &t.kind),
+            Some(TokenKind::String(_))
+        ) {
+            let ty = self.named_datatype(Some(&schema), &name, quoted)?;
+            let value = self.expr(7)?;
+            Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
+        } else if self.eat("(") {
             if schema != "pg_catalog" {
                 return Err(SqlError::new(
                     "0A000",
@@ -904,6 +986,9 @@ impl Parser {
     }
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("alter") {
+            if self.is("type") {
+                return Err(SqlError::new("0A000", "ALTER TYPE is not supported"));
+            }
             if self.eat("sequence") {
                 let name = self.relation_name()?;
                 self.expect("owned")?;
@@ -1013,6 +1098,36 @@ impl Parser {
             return Ok(Statement::Select(self.select()?));
         }
         if self.eat("create") {
+            if self.eat("type") {
+                let name = self.relation_name()?;
+                self.expect("as")?;
+                if !self.eat("enum") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only CREATE TYPE AS ENUM is supported",
+                    ));
+                }
+                self.expect("(")?;
+                let mut labels = Vec::new();
+                if !self.eat(")") {
+                    loop {
+                        let Some(Token {
+                            kind: TokenKind::String(label),
+                            ..
+                        }) = self.tokens.get(self.cursor)
+                        else {
+                            return Err(self.fail("expected enum label string"));
+                        };
+                        labels.push(label.clone());
+                        self.cursor += 1;
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
+                return Ok(Statement::CreateEnum(name, labels));
+            }
             if self.eat("sequence") {
                 if self.is("if") {
                     return Err(SqlError::new(
@@ -1272,6 +1387,9 @@ impl Parser {
             return Ok(Statement::Insert(name, columns, rows));
         }
         if self.eat("drop") {
+            if self.is("type") {
+                return Err(SqlError::new("0A000", "DROP TYPE is not supported"));
+            }
             if self.eat("sequence") {
                 if self.is("if") {
                     return Err(SqlError::new(
@@ -1423,8 +1541,18 @@ impl Parser {
     }
 }
 
+#[cfg(test)]
 pub fn parse_type_name(name: &str) -> Result<Type> {
+    parse_type_name_inner(name, None)
+}
+
+pub fn parse_type_name_with_enums(name: &str, enums: &super::enums::Registry) -> Result<Type> {
+    parse_type_name_inner(name, Some(enums))
+}
+
+fn parse_type_name_inner(name: &str, enums: Option<&super::enums::Registry>) -> Result<Type> {
     let mut parser = Parser {
+        enums,
         source: name.chars().collect(),
         tokens: tokenize(name)?,
         cursor: 0,
@@ -1510,7 +1638,16 @@ pub fn parse_relation_name(name: &str) -> Result<RelationName> {
 }
 
 pub fn parse(sql: &str) -> Result<Statement> {
+    parse_inner(sql, None)
+}
+
+pub fn parse_with_enums(sql: &str, enums: &super::enums::Registry) -> Result<Statement> {
+    parse_inner(sql, Some(enums))
+}
+
+fn parse_inner(sql: &str, enums: Option<&super::enums::Registry>) -> Result<Statement> {
     let mut parser = Parser {
+        enums,
         source: sql.chars().collect(),
         tokens: tokenize(sql)?,
         cursor: 0,
@@ -1530,6 +1667,7 @@ pub fn parse(sql: &str) -> Result<Statement> {
 
 pub(super) fn check_expression(sql: &str) -> Result<Expr> {
     let mut parser = Parser {
+        enums: None,
         source: sql.chars().collect(),
         tokens: tokenize(sql)?,
         cursor: 0,
@@ -1543,4 +1681,290 @@ pub(super) fn check_expression(sql: &str) -> Result<Expr> {
         ));
     }
     Ok(expr)
+}
+
+pub(super) fn validate_enum_references(
+    statement: &Statement,
+    enums: &super::enums::Registry,
+) -> Result<()> {
+    match statement {
+        Statement::Select(select) => validate_select_enum_references(select, enums),
+        Statement::Create(_, columns, _) => {
+            for (_, ty, _, default) in columns {
+                validate_enum_type(*ty, enums)?;
+                if let Some(default) = default {
+                    validate_enum_expression(default, enums)?;
+                }
+            }
+            Ok(())
+        }
+        Statement::Insert(_, _, rows) => {
+            for expression in rows.iter().flatten() {
+                validate_enum_expression(expression, enums)?;
+            }
+            Ok(())
+        }
+        Statement::AlterDefault(_, _, Some(expression)) => {
+            validate_enum_expression(expression, enums)
+        }
+        Statement::Setting(_)
+        | Statement::Begin
+        | Statement::Commit
+        | Statement::Rollback
+        | Statement::Empty
+        | Statement::AlterDefault(_, _, None)
+        | Statement::AlterSequenceOwner(_, _)
+        | Statement::CreateSequence(_, _)
+        | Statement::CreateEnum(_, _)
+        | Statement::Drop(_)
+        | Statement::DropSequence(_)
+        | Statement::CopyFrom(_, _) => Ok(()),
+    }
+}
+
+pub(super) fn validate_select_enum_references(
+    select: &Select,
+    enums: &super::enums::Registry,
+) -> Result<()> {
+    for item in &select.items {
+        if let Item::Expr(expression, _) = item {
+            validate_enum_expression(expression, enums)?;
+        }
+    }
+    for source in &select.sources {
+        validate_enum_source(source, enums)?;
+    }
+    for expression in select
+        .filter
+        .iter()
+        .chain(select.limit.iter())
+        .chain(select.offset.iter())
+    {
+        validate_enum_expression(expression, enums)?;
+    }
+    for (expression, _) in &select.order {
+        validate_enum_expression(expression, enums)?;
+    }
+    Ok(())
+}
+
+fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
+    if let Type::Enum(oid) = ty {
+        if enums.definition(oid).is_none() {
+            return Err(SqlError::new(
+                "42704",
+                format!("type with OID {oid} does not exist"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Result<()> {
+    match source {
+        Source::Table(_, _) => Ok(()),
+        Source::Function(_, args) => {
+            for arg in args {
+                validate_enum_expression(arg, enums)?;
+            }
+            Ok(())
+        }
+        Source::Join(left, right, condition, _) => {
+            validate_enum_source(left, enums)?;
+            validate_enum_source(right, enums)?;
+            validate_enum_expression(condition, enums)
+        }
+    }
+}
+
+fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -> Result<()> {
+    match &expression.kind {
+        ExprKind::Literal(_, ty) | ExprKind::Parameter(_, Some(ty)) => {
+            validate_enum_type(*ty, enums)
+        }
+        ExprKind::Cast(inner, ty, _, _) => {
+            validate_enum_type(*ty, enums)?;
+            validate_enum_expression(inner, enums)
+        }
+        ExprKind::UnaryPlus(inner)
+        | ExprKind::UnaryMinus(inner)
+        | ExprKind::Not(inner)
+        | ExprKind::Is(inner, _, _, _) => validate_enum_expression(inner, enums),
+        ExprKind::Binary(_, left, right) => {
+            validate_enum_expression(left, enums)?;
+            validate_enum_expression(right, enums)
+        }
+        ExprKind::Call(_, args)
+        | ExprKind::Coalesce(args)
+        | ExprKind::NullIf(args)
+        | ExprKind::MinMax(_, args) => {
+            for arg in args {
+                validate_enum_expression(arg, enums)?;
+            }
+            Ok(())
+        }
+        ExprKind::Case(branches, fallback) => {
+            for (condition, value) in branches {
+                validate_enum_expression(condition, enums)?;
+                validate_enum_expression(value, enums)?;
+            }
+            validate_enum_expression(fallback, enums)
+        }
+        ExprKind::In(left, args, _) => {
+            validate_enum_expression(left, enums)?;
+            for arg in args {
+                validate_enum_expression(arg, enums)?;
+            }
+            Ok(())
+        }
+        ExprKind::CurrentTimestamp(_)
+        | ExprKind::Default
+        | ExprKind::InferredParameter(_, _)
+        | ExprKind::Parameter(_, None)
+        | ExprKind::Column(_, _) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod enum_tests {
+    use super::*;
+
+    fn registry() -> super::super::enums::Registry {
+        let mut types = super::super::enums::Registry::default();
+        types
+            .insert(16384, "mood".into(), vec!["sad".into(), "ok".into()])
+            .unwrap();
+        types
+            .insert(16385, "Mixed.Type".into(), vec!["x".into()])
+            .unwrap();
+        types
+    }
+
+    #[test]
+    fn enum_declarations_preserve_identifiers_and_label_order() {
+        let Statement::CreateEnum(name, labels) =
+            parse("CREATE TYPE public.\"Mixed.Type\" AS ENUM ('z', '', 'a''b')").unwrap()
+        else {
+            panic!("enum declaration expected");
+        };
+        assert_eq!(
+            name,
+            RelationName::new(Some("public".into()), "Mixed.Type".into())
+        );
+        assert_eq!(labels, ["z", "", "a'b"]);
+        assert!(
+            matches!(parse("CREATE TYPE empty_enum AS ENUM ()").unwrap(), Statement::CreateEnum(_, labels) if labels.is_empty())
+        );
+        for sql in [
+            "CREATE TYPE mood AS ENUM (ok)",
+            "CREATE TYPE mood AS ENUM ('ok',)",
+            "CREATE TYPE mood AS ('ok')",
+            "CREATE TYPE mood AS ENUM ('ok') garbage",
+            "ALTER TYPE mood ADD VALUE 'new'",
+            "DROP TYPE mood",
+        ] {
+            assert!(parse(sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn enum_types_resolve_from_catalog_with_qualified_names() {
+        let types = registry();
+        for spelling in ["mood", "public.mood", "\"mood\""] {
+            assert_eq!(
+                parse_type_name_with_enums(spelling, &types).unwrap(),
+                Type::Enum(16384)
+            );
+            assert_eq!(parse_type_name(spelling).unwrap_err().code, "42704");
+        }
+        assert_eq!(
+            parse_type_name_with_enums("public.\"Mixed.Type\"", &types).unwrap(),
+            Type::Enum(16385)
+        );
+        for spelling in [
+            "other.mood",
+            "pg_catalog.mood",
+            "\"Mood\"",
+            "public.integer",
+        ] {
+            assert_eq!(
+                parse_type_name_with_enums(spelling, &types)
+                    .unwrap_err()
+                    .code,
+                "42704",
+                "{spelling}"
+            );
+        }
+        assert_eq!(
+            parse_type_name_with_enums("mood[]", &types)
+                .unwrap_err()
+                .code,
+            "0A000"
+        );
+        assert_eq!(
+            parse_type_name_with_enums("mood(2)", &types)
+                .unwrap_err()
+                .code,
+            "0A000"
+        );
+        assert_eq!(parse_type_name("pg_catalog.int4").unwrap(), Type::Int4);
+        assert_eq!(parse_type_name("pg_catalog.char").unwrap(), Type::Char);
+        assert_eq!(
+            parse_type_name("pg_catalog.numeric(5,2)").unwrap(),
+            Type::NumericModified {
+                precision: 5,
+                scale: 2
+            }
+        );
+        let Statement::Create(_, columns, _) = parse_with_enums(
+            "CREATE TABLE moods(value public.mood DEFAULT 'ok'::mood)",
+            &types,
+        )
+        .unwrap() else {
+            panic!("table declaration expected");
+        };
+        assert_eq!(columns[0].1, Type::Enum(16384));
+    }
+
+    #[test]
+    fn prepared_syntax_rejects_removed_enum_references_inside_expressions() {
+        let types = registry();
+        for sql in [
+            "SELECT 'ok'::mood = 'sad'::mood",
+            "SELECT CASE WHEN true THEN 'ok'::mood ELSE NULL END IS NULL",
+            "SELECT 1 FROM pg_type WHERE 'ok'::mood IN ('sad'::mood)",
+            "CREATE TABLE moods(value mood DEFAULT 'ok'::mood)",
+            "INSERT INTO moods VALUES ('ok'::mood)",
+            "ALTER TABLE moods ALTER value SET DEFAULT 'ok'::mood",
+        ] {
+            let syntax = parse_with_enums(sql, &types).unwrap();
+            validate_enum_references(&syntax, &types).unwrap();
+            assert_eq!(
+                validate_enum_references(&syntax, &super::super::enums::Registry::default())
+                    .unwrap_err()
+                    .code,
+                "42704",
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn enum_casts_and_typed_literals_keep_type_result_labels() {
+        let types = registry();
+        for sql in [
+            "SELECT 'ok'::public.mood",
+            "SELECT mood 'ok'",
+            "SELECT public.mood 'ok'",
+            "SELECT \"mood\" 'ok'",
+        ] {
+            let Statement::Select(select) = parse_with_enums(sql, &types).unwrap() else {
+                panic!("SELECT expected");
+            };
+            assert!(
+                matches!(&select.items[0], Item::Expr(Expr {kind: ExprKind::Cast(_, Type::Enum(16384), _, Some(label)), ..}, None) if label=="mood"),
+                "{sql}"
+            );
+        }
+    }
 }

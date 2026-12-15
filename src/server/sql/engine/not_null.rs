@@ -126,7 +126,11 @@ impl Catalog {
     }
 
     pub(super) fn metadata_bytes(&self) -> usize {
-        self.tables.values().map(Table::metadata_bytes).sum()
+        self.tables
+            .values()
+            .map(Table::metadata_bytes)
+            .sum::<usize>()
+            + self.enum_types().bytes() * 2
     }
 
     pub(in super::super) fn migrate_not_null_names(&mut self) -> Result<bool> {

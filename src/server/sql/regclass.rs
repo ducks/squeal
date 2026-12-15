@@ -5,11 +5,16 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
     pub(crate) names: BTreeMap<String, u32>,
+    pub(crate) enums: super::enums::Registry,
 }
 
 impl RelationNames {
     pub(crate) fn bytes(&self) -> usize {
-        self.names.keys().map(|name| name.len() + 160).sum()
+        self.names
+            .keys()
+            .map(|name| name.len() + 160)
+            .sum::<usize>()
+            + self.enums.bytes()
     }
 }
 
@@ -285,6 +290,7 @@ mod tests {
     fn relation_input_and_output_preserve_identity_and_quote_names() {
         let names = RelationNames {
             names: BTreeMap::from([("select".into(), 16384), ("Mixed Case".into(), 16385)]),
+            ..Default::default()
         };
         assert_eq!(input("public.select", Some(&names)).unwrap(), 16384);
         assert_eq!(input("\"Mixed Case\"", Some(&names)).unwrap(), 16385);

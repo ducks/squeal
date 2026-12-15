@@ -95,7 +95,7 @@ fn supported_type(ty: Type) -> bool {
     ty.valid_numeric_modifier()
         && !matches!(
             ty,
-            Type::Unknown | Type::Cstring | Type::AnyArray | Type::AnyRange
+            Type::Unknown | Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum
         )
         && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Array(super::super::array::Element::Varchar(Some(n))) if n == 0 || n > super::super::varchar::MAX_LENGTH)
@@ -261,6 +261,7 @@ impl StoredDefault {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        let context = context.with_enums(catalog.enum_types());
         if column.ty == Type::Regclass {
             return Err(SqlError::new(
                 "0A000",
@@ -452,6 +453,19 @@ impl StoredDefault {
         Ok(bound)
     }
 
+    pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {
+        let valid_type = |ty| !matches!(ty,Type::Enum(oid) if registry.definition(oid).is_none());
+        if !valid_type(self.ty)
+            || matches!(&self.value,Value::Enum(v) if !super::super::enums::valid_value(v,registry))
+            || self
+                .steps
+                .iter()
+                .any(|step| matches!(step,Step::Cast{target,..} if !valid_type(*target)))
+        {
+            return Err(limit("invalid stored enum default"));
+        }
+        Ok(())
+    }
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.value.bytes()

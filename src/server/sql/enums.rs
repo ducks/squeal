@@ -1,0 +1,372 @@
+use super::types::*;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+const MAX_TYPES: usize = 128;
+const MAX_LABELS: usize = 128;
+const MAX_NAME: usize = 63;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Registry {
+    pub definitions: BTreeMap<u32, Definition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub name: String,
+    pub labels: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnumValue {
+    pub oid: u32,
+    pub ordinal: u32,
+    pub label: String,
+}
+
+pub fn empty_registry() -> &'static Registry {
+    static EMPTY: OnceLock<Registry> = OnceLock::new();
+    EMPTY.get_or_init(Registry::default)
+}
+
+impl Registry {
+    pub fn resolve(&self, schema: Option<&str>, name: &str) -> Option<u32> {
+        if schema.is_some_and(|schema| schema != "public") {
+            return None;
+        }
+        self.definitions
+            .iter()
+            .find_map(|(oid, definition)| (definition.name == name).then_some(*oid))
+    }
+
+    pub fn definition(&self, oid: u32) -> Option<&Definition> {
+        self.definitions.get(&oid)
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.definitions
+            .values()
+            .map(|definition| {
+                192 + definition.name.len()
+                    + definition
+                        .labels
+                        .iter()
+                        .map(|label| label.len() + 48)
+                        .sum::<usize>()
+            })
+            .sum()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        if self.definitions.len() > MAX_TYPES {
+            return Err(invalid());
+        }
+        let mut names = BTreeSet::new();
+        for (oid, definition) in &self.definitions {
+            if *oid < 16384
+                || definition.name.is_empty()
+                || definition.name.len() > MAX_NAME
+                || definition.name.contains('\0')
+                || !names.insert(&definition.name)
+                || definition.labels.len() > MAX_LABELS
+            {
+                return Err(invalid());
+            }
+            let mut labels = BTreeSet::new();
+            for label in &definition.labels {
+                if label.len() > MAX_NAME || label.contains('\0') || !labels.insert(label) {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn insert(&mut self, oid: u32, name: String, labels: Vec<String>) -> Result<()> {
+        if self.resolve(Some("public"), &name).is_some() {
+            return Err(SqlError::new(
+                "42710",
+                format!("type \"{name}\" already exists"),
+            ));
+        }
+        if self.definitions.len() >= MAX_TYPES {
+            return Err(SqlError::new("54000", "enum type count limit exceeded"));
+        }
+        if labels.len() > MAX_LABELS {
+            return Err(SqlError::new("54000", "enum label count limit exceeded"));
+        }
+        if name.is_empty() || name.len() > MAX_NAME || name.contains('\0') {
+            return Err(SqlError::new(
+                "42622",
+                "enum type name exceeds supported identifier limits",
+            ));
+        }
+        if oid < 16384 || self.definitions.contains_key(&oid) {
+            return Err(SqlError::new(
+                "XX000",
+                "invalid allocated enum type identity",
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for label in &labels {
+            if label.len() > MAX_NAME {
+                return Err(
+                    SqlError::new("42602", format!("invalid enum label \"{label}\""))
+                        .detail("Labels must be 63 bytes or less."),
+                );
+            }
+            if label.contains('\0') {
+                return Err(SqlError::new(
+                    "22021",
+                    "invalid byte sequence for encoding UTF8: 0x00",
+                ));
+            }
+            if !seen.insert(label) {
+                return Err(SqlError::new(
+                    "23505",
+                    "duplicate key value violates unique constraint \"pg_enum_typid_label_index\"",
+                )
+                .detail(format!(
+                    "Key (enumtypid, enumlabel)=({oid}, {label}) already exists."
+                )));
+            }
+        }
+        self.definitions.insert(oid, Definition { name, labels });
+        Ok(())
+    }
+}
+
+impl EnumValue {
+    pub fn output(&self) -> String {
+        self.label.clone()
+    }
+    pub fn bytes(&self) -> usize {
+        self.label.len() + 48
+    }
+}
+
+pub fn input(label: &str, oid: u32, registry: &Registry) -> Result<EnumValue> {
+    let definition = registry.definition(oid).ok_or_else(|| {
+        SqlError::new("42704", format!("enum type with OID {oid} does not exist"))
+    })?;
+    let ordinal = definition
+        .labels
+        .iter()
+        .position(|candidate| candidate == label)
+        .ok_or_else(|| {
+            SqlError::new(
+                "22P02",
+                format!(
+                    "invalid input value for enum {}: \"{label}\"",
+                    quote_name(&definition.name)
+                ),
+            )
+        })?;
+    Ok(EnumValue {
+        oid,
+        ordinal: ordinal as u32,
+        label: label.into(),
+    })
+}
+
+pub fn valid_value(value: &EnumValue, registry: &Registry) -> bool {
+    registry
+        .definition(value.oid)
+        .and_then(|definition| definition.labels.get(value.ordinal as usize))
+        == Some(&value.label)
+}
+
+fn quote_name(name: &str) -> String {
+    let simple = !name.is_empty()
+        && name
+            .bytes()
+            .enumerate()
+            .all(|(i, c)| c == b'_' || c.is_ascii_lowercase() || (i > 0 && c.is_ascii_digit()))
+        && !super::keywords::QUOTED.contains(&name);
+    if simple {
+        name.into()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    let source = source.string_cast_type();
+    let target = target.string_cast_type();
+    if !matches!(source, Type::Enum(_) | Type::AnyEnum)
+        && !matches!(target, Type::Enum(_) | Type::AnyEnum)
+    {
+        return Ok(());
+    }
+    if source == target
+        || matches!(
+            (source, target),
+            (Type::Unknown | Type::Text | Type::Name, Type::Enum(_))
+                | (Type::Enum(_) | Type::AnyEnum, Type::Text | Type::Name)
+                | (Type::Unknown, Type::AnyEnum)
+        )
+    {
+        return Ok(());
+    }
+    Err(SqlError::new(
+        "42846",
+        format!(
+            "cannot cast type {} to {}",
+            source.display_name(),
+            target.display_name()
+        ),
+    ))
+}
+
+pub fn cast(
+    value: Value,
+    source: Type,
+    target: Type,
+    explicit: bool,
+    context: EvaluationContext,
+) -> Result<Value> {
+    validate_cast(source, target)?;
+    let registry = context.enums.unwrap_or_else(|| empty_registry());
+    if let Type::Enum(oid) = target {
+        if registry.definition(oid).is_none() {
+            return Err(SqlError::new(
+                "42704",
+                format!("enum type with OID {oid} does not exist"),
+            ));
+        }
+    }
+    if value == Value::Null {
+        return Ok(value);
+    }
+    if source == Type::AnyEnum && target == Type::AnyEnum {
+        return Ok(value);
+    }
+    match (value, target) {
+        (_, Type::AnyEnum) => Err(SqlError::new(
+            "0A000",
+            "cannot accept a value of type anyenum",
+        )),
+        (Value::Text(label), Type::Enum(oid)) => Ok(Value::Enum(input(&label, oid, registry)?)),
+        (Value::Enum(value), Type::Enum(oid))
+            if value.oid == oid && valid_value(&value, registry) =>
+        {
+            Ok(Value::Enum(value))
+        }
+        (Value::Enum(value), Type::Text | Type::Name | Type::Varchar(_))
+            if valid_value(&value, registry) =>
+        {
+            cast_context(
+                Value::Text(value.label),
+                Type::Text,
+                target,
+                explicit,
+                context,
+            )
+        }
+        _ => Err(SqlError::new("XX000", "invalid enum conversion")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn registry() -> Registry {
+        let mut registry = Registry::default();
+        registry
+            .insert(
+                16384,
+                "mood".into(),
+                vec!["z".into(), "a".into(), "".into()],
+            )
+            .unwrap();
+        registry
+    }
+    #[test]
+    fn values_use_declaration_order_and_exact_identity() {
+        let mut registry = registry();
+        assert!(input("z", 16384, &registry).unwrap() < input("a", 16384, &registry).unwrap());
+        assert_eq!(input("Z", 16384, &registry).unwrap_err().code, "22P02");
+        assert_eq!(input("z ", 16384, &registry).unwrap_err().code, "22P02");
+        registry
+            .insert(16385, "other".into(), vec!["z".into()])
+            .unwrap();
+        assert_ne!(
+            input("z", 16384, &registry).unwrap(),
+            input("z", 16385, &registry).unwrap()
+        );
+        assert_eq!(registry.resolve(Some("public"), "mood"), Some(16384));
+        assert_eq!(registry.resolve(Some("pg_catalog"), "mood"), None);
+        let mut value = input("z", 16384, &registry).unwrap();
+        value.ordinal = 1;
+        assert!(!valid_value(&value, &registry));
+        value.ordinal = 0;
+        value.label = "a".into();
+        assert!(!valid_value(&value, &registry));
+    }
+    #[test]
+    fn registry_validation_and_insertion_are_atomic() {
+        let mut registry = registry();
+        let before = registry.clone();
+        assert_eq!(
+            registry
+                .insert(16385, "new".into(), vec!["x".into(), "x".into()])
+                .unwrap_err()
+                .code,
+            "23505"
+        );
+        assert_eq!(registry, before);
+        assert_eq!(
+            registry
+                .insert(16385, "new".into(), vec!["a".repeat(64)])
+                .unwrap_err()
+                .code,
+            "42602"
+        );
+        assert_eq!(registry, before);
+        registry.insert(16385, "empty".into(), vec![]).unwrap();
+        registry.validate().unwrap();
+        let stored = serde_json::to_string(&registry).unwrap();
+        let restored: Registry = serde_json::from_str(&stored).unwrap();
+        assert_eq!(registry, restored);
+        registry
+            .definitions
+            .get_mut(&16384)
+            .unwrap()
+            .labels
+            .push("z".into());
+        assert!(registry.validate().is_err());
+    }
+    #[test]
+    fn labels_are_byte_bounded_and_persisted_values_require_membership() {
+        let mut registry = Registry::default();
+        registry
+            .insert(16384, "utf8".into(), vec!["猫".repeat(21)])
+            .unwrap();
+        assert!(
+            registry
+                .insert(16385, "too_long".into(), vec!["猫".repeat(22)])
+                .is_err()
+        );
+        let value = input(&"猫".repeat(21), 16384, &registry).unwrap();
+        let stored = serde_json::to_string(&value).unwrap();
+        let restored: EnumValue = serde_json::from_str(&stored).unwrap();
+        assert!(valid_value(&restored, &registry));
+        assert!(
+            serde_json::from_str::<EnumValue>(
+                "{\"oid\":16384,\"ordinal\":0,\"label\":\"x\",\"extra\":1}"
+            )
+            .is_err()
+        );
+        assert!(registry.bytes() >= value.bytes());
+        assert_eq!(
+            validate_cast(Type::Enum(16384), Type::Enum(16385))
+                .unwrap_err()
+                .code,
+            "42846"
+        );
+    }
+}

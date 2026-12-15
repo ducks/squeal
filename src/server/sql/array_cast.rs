@@ -1,7 +1,7 @@
 use super::types::*;
 
 pub fn require_concrete(ty: Type) -> Result<()> {
-    if matches!(ty, Type::AnyArray | Type::AnyRange) {
+    if matches!(ty, Type::AnyArray | Type::AnyRange | Type::AnyEnum) {
         return Err(SqlError::new(
             "0A000",
             format!(

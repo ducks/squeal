@@ -144,12 +144,13 @@ async fn snapshot_budget_counts_only_referenced_tables_and_checks_before_retenti
         .unwrap();
     session.sync().await.unwrap();
     let constant = session.prepare_statement("SELECT 1", &[]).await.unwrap();
+    let empty_budget = std::mem::size_of::<super::Catalog>() + 64;
     let constant_snapshot = session
-        .bind_snapshot(&constant, 256)
+        .bind_snapshot(&constant, empty_budget)
         .await
         .unwrap()
         .unwrap();
-    assert!(constant_snapshot.payload_bytes() <= 256);
+    assert!(constant_snapshot.payload_bytes() <= empty_budget);
     let select = session
         .prepare_statement("SELECT * FROM t", &[])
         .await

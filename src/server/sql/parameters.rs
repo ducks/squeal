@@ -196,6 +196,10 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
             | (Type::Char, Value::Byte(_)) => {}
+            (Type::Enum(oid), Value::Enum(value))
+                if *oid == value.oid && value.label.len() < 64 && !value.label.contains('\0') => {}
+            (Type::AnyEnum, Value::Enum(value))
+                if value.label.len() < 64 && !value.label.contains('\0') => {}
             (Type::Int4, Value::Integer(n)) => {
                 if i32::try_from(*n).is_err() {
                     return Err(SqlError::new("22003", "integer out of range"));

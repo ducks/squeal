@@ -10,6 +10,8 @@ pub enum Function {
     ArrayIn = 750,
     RangeIn = 3834,
     AnyRangeIn = 3832,
+    EnumIn = 3506,
+    AnyEnumIn = 3504,
     AnyArrayIn = 2296,
     BoolIn = 1242,
     ByteaIn = 1244,
@@ -49,6 +51,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("array_in", Function::ArrayIn),
     ("range_in", Function::RangeIn),
     ("anyrange_in", Function::AnyRangeIn),
+    ("enum_in", Function::EnumIn),
+    ("anyenum_in", Function::AnyEnumIn),
     ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
     ("byteain", Function::ByteaIn),
@@ -82,6 +86,7 @@ impl Function {
         Some(match self {
             Self::AnyArrayIn => Type::AnyArray,
             Self::AnyRangeIn => Type::AnyRange,
+            Self::AnyEnumIn => Type::AnyEnum,
             Self::RangeIn => Type::Int4Range,
             Self::BoolIn => Type::Bool,
             Self::ByteaIn => Type::Bytea,
@@ -167,6 +172,7 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::EnumIn => format!("SELECT {name}(NULL,0)"),
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
