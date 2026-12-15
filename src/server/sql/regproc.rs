@@ -12,7 +12,8 @@ pub fn input(value: &str) -> Result<u32> {
     let names = identifiers(value)?;
     let name = match names.as_slice() {
         [name] => Some(name),
-        [schema, name] if schema == "pg_catalog" => Some(name),
+        [schema, name] if schema == "pg_catalog" && name != "halfvec_in" => Some(name),
+        [schema, name] if schema == "public" && name == "halfvec_in" => Some(name),
         [_, _] => None,
         [_, _, _] => {
             return Err(SqlError::new(

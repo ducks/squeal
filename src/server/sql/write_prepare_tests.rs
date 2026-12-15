@@ -544,6 +544,88 @@ fn prepared_insert_rejects_stale_default_then_reprepares() {
 }
 
 #[test]
+fn halfvec_assignments_check_dimensions_and_default_bit_identity() {
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE half_defaults (value halfvec(1) DEFAULT '[0]')",
+        &mut catalog,
+    )
+    .unwrap();
+    let stale = prepare("INSERT INTO half_defaults DEFAULT VALUES", &catalog, &[]).unwrap();
+    run(
+        "ALTER TABLE half_defaults ALTER value SET DEFAULT '[-0]'",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        stale
+            .execute_with_parameters(&mut catalog, &[])
+            .err()
+            .unwrap()
+            .code,
+        "0A000"
+    );
+    let fresh = prepare("INSERT INTO half_defaults DEFAULT VALUES", &catalog, &[]).unwrap();
+    fresh.execute_with_parameters(&mut catalog, &[]).unwrap();
+    assert_eq!(
+        values("SELECT value::text FROM half_defaults", &mut catalog),
+        vec![vec![Value::Text("[-0]".into())]]
+    );
+
+    run(
+        "INSERT INTO half_defaults VALUES ('[1]'::halfvec)",
+        &mut catalog,
+    )
+    .unwrap();
+    let typed = prepare(
+        "INSERT INTO half_defaults VALUES ($1)",
+        &catalog,
+        &[Type::Halfvec(None)],
+    )
+    .unwrap();
+    typed
+        .clone()
+        .execute_with_parameters(
+            &mut catalog,
+            &[Value::Halfvec(super::halfvec::input("[2]").unwrap())],
+        )
+        .unwrap();
+    assert_eq!(
+        typed
+            .execute_with_parameters(
+                &mut catalog,
+                &[Value::Halfvec(super::halfvec::input("[2,3]").unwrap())]
+            )
+            .err()
+            .unwrap()
+            .code,
+        "22000"
+    );
+    assert_eq!(
+        values(
+            "SELECT value::text FROM half_defaults ORDER BY value",
+            &mut catalog
+        ),
+        vec![
+            vec![Value::Text("[-0]".into())],
+            vec![Value::Text("[1]".into())],
+            vec![Value::Text("[2]".into())]
+        ]
+    );
+
+    run("CREATE TABLE half_unbounded (value halfvec)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO half_unbounded VALUES ('[3]'::halfvec(1))",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        values("SELECT value::text FROM half_unbounded", &mut catalog),
+        vec![vec![Value::Text("[3]".into())]]
+    );
+}
+
+#[test]
 fn alter_default_preparation_is_nonexecuting() {
     let mut catalog = Catalog::default();
     run(

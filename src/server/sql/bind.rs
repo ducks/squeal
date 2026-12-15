@@ -35,6 +35,7 @@ pub enum Kind {
     VarcharInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
+    HalfvecInput(Vec<Bound>),
     ArrayInput(Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
@@ -79,6 +80,7 @@ pub(super) fn validate_enum_references(
         Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
+        | Kind::HalfvecInput(args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
@@ -125,6 +127,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
+        | Kind::HalfvecInput(args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
@@ -248,6 +251,7 @@ pub fn coerce_mode_with_context(
         super::numeric::validate_cast(expr.ty, target)?;
     }
     super::uuid::validate_cast(expr.ty, target)?;
+    super::halfvec_cast::validate_cast(expr.ty, target)?;
     super::enums::validate_cast(expr.ty, target)?;
     super::int4range::validate_cast(expr.ty, target)?;
     super::tsvector::validate_cast(expr.ty, target)?;
@@ -313,6 +317,7 @@ pub fn common_type(
     let mut target = Type::Unknown;
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target.numeric_base(), bound.ty.numeric_base()) {
+            (Type::Halfvec(a), Type::Halfvec(b)) => Type::Halfvec(if a == b { a } else { None }),
             (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
             | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
             (Type::Unknown, t) => t,
@@ -373,7 +378,11 @@ pub fn common_type(
     }
     if matches!(
         target,
-        Type::Varchar(_) | Type::Timestamp(_) | Type::Timestamptz(_) | Type::Array(_)
+        Type::Varchar(_)
+            | Type::Timestamp(_)
+            | Type::Timestamptz(_)
+            | Type::Array(_)
+            | Type::Halfvec(_)
     ) && args.iter().any(|arg| arg.ty != target)
     {
         target = target.base_type();
@@ -718,6 +727,7 @@ fn bind_depth(
                         Type::Float8
                     }
                     (Type::Unknown, Type::Unknown) => Type::Text,
+                    (Type::Halfvec(_), Type::Halfvec(_)) => Type::Halfvec(None),
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
                     (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
@@ -878,6 +888,7 @@ fn bind_depth(
                 named(name),
                 Some(
                     Function::NumericIn
+                        | Function::HalfvecIn
                         | Function::VarcharIn
                         | Function::TimestampIn
                         | Function::TimestamptzIn
@@ -887,6 +898,7 @@ fn bind_depth(
                 )
             ) {
                 let numeric = named(name) == Some(Function::NumericIn);
+                let halfvec = named(name) == Some(Function::HalfvecIn);
                 let timestamptz = named(name) == Some(Function::TimestamptzIn);
                 let timestamp = named(name) == Some(Function::TimestampIn) || timestamptz;
                 let array = named(name) == Some(Function::ArrayIn);
@@ -917,6 +929,8 @@ fn bind_depth(
                 return Ok(Bound {
                     kind: if range {
                         Kind::RangeInput(values, named(name) == Some(Function::AnyRangeIn))
+                    } else if halfvec {
+                        Kind::HalfvecInput(values)
                     } else if numeric {
                         Kind::NumericInput(values)
                     } else if array {
@@ -928,6 +942,8 @@ fn bind_depth(
                     },
                     ty: if range {
                         Type::AnyRange
+                    } else if halfvec {
+                        Type::Halfvec(None)
                     } else if numeric {
                         Type::Numeric
                     } else if array {
@@ -1235,6 +1251,28 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid varchar input arguments"));
             }
         }
+        Kind::HalfvecInput(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(text), Value::Integer(_), Value::Integer(dim)] =
+                values.as_slice()
+            {
+                let value = super::halfvec::input(text)?;
+                if *dim != -1 && *dim != value.dimensions() as i64 {
+                    return Err(SqlError::new(
+                        "22000",
+                        format!("expected {dim} dimensions, not {}", value.dimensions()),
+                    ));
+                }
+                Value::Halfvec(value)
+            } else {
+                unreachable!("typed halfvec input arguments")
+            }
+        }
         Kind::NumericInput(args) => {
             let values = args
                 .iter()
@@ -1298,21 +1336,23 @@ pub fn evaluate(
             evaluate(input, row, parameters, context)?,
             evaluate(datatype, row, parameters, context)?,
         ) {
-            (Value::Text(input), Value::Text(datatype)) => match cast_context(
-                Value::Text(input),
-                Type::Unknown,
-                super::parser::parse_type_name_with_enums(
+            (Value::Text(input), Value::Text(datatype)) => {
+                let ty = super::parser::parse_type_name_with_enums(
                     &datatype,
                     context
                         .enums
                         .unwrap_or_else(|| super::enums::empty_registry()),
-                )?,
-                false,
-                context,
-            ) {
-                Err(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
-                result => Value::Bool(result.is_ok()),
-            },
+                )?;
+                match cast_context(Value::Text(input), Type::Unknown, ty, false, context) {
+                    Err(error)
+                        if matches!(ty, Type::Halfvec(_))
+                            || matches!(error.code, "0A000" | "54001") =>
+                    {
+                        return Err(error);
+                    }
+                    result => Value::Bool(result.is_ok()),
+                }
+            }
             _ => Value::Null,
         },
     };

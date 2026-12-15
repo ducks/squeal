@@ -77,6 +77,7 @@ impl PartialEq for StoredDefault {
                     super::super::jsonb::output(left) == super::super::jsonb::output(right)
                 }
                 (Value::Float8(left), Value::Float8(right)) => left.bits() == right.bits(),
+                (Value::Halfvec(left), Value::Halfvec(right)) => left.encode() == right.encode(),
                 (Value::Numeric(left), Value::Numeric(right)) => left.output() == right.output(),
                 _ => self.value == other.value,
             }
@@ -686,6 +687,7 @@ mod tests {
         for (ty, first, second) in [
             ("jsonb", "'1.0'::jsonb", "'1'::jsonb"),
             ("float8", "'-0'::float8", "'0'::float8"),
+            ("halfvec", "'[0]'::halfvec", "'[-0]'::halfvec"),
         ] {
             run(
                 &format!("CREATE TABLE identity_test (v {ty} DEFAULT {first})"),

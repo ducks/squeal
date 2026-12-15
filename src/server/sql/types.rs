@@ -121,6 +121,7 @@ pub enum Type {
     AnyEnum,
     Enum(u32),
     Int4Range,
+    Halfvec(Option<u16>),
     Inet,
     Json,
     Jsonb,
@@ -197,6 +198,7 @@ impl Type {
             Self::AnyEnum => "anyenum",
             Self::Enum(_) => "enum",
             Self::Int4Range => "int4range",
+            Self::Halfvec(_) => "halfvec",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
@@ -230,6 +232,7 @@ impl Type {
             Self::AnyEnum => "anyenum",
             Self::Enum(_) => "enum",
             Self::Int4Range => "int4range",
+            Self::Halfvec(_) => "halfvec",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
@@ -264,6 +267,8 @@ impl Type {
             Self::AnyEnum => 3500,
             Self::Enum(oid) => oid as i32,
             Self::Int4Range => 3904,
+            // Native extension-compatible type, not a PostgreSQL-wide identity.
+            Self::Halfvec(_) => 8000,
             Self::Json => 114,
             Self::Jsonb => 3802,
             Self::Date => 1082,
@@ -318,6 +323,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if matches!(self, Self::Halfvec(Some(dim)) if !(1..=16000).contains(&dim)) {
+            return false;
+        }
         !matches!(self, Self::NumericModified { precision, scale } if !(1..=1000).contains(&precision) || !(-1000..=1000).contains(&scale))
     }
     pub fn typmod(self) -> i32 {
@@ -327,6 +335,7 @@ impl Type {
                 ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
             }
             Self::Varchar(Some(length)) => length as i32 + 4,
+            Self::Halfvec(Some(dim)) => i32::from(dim),
             Self::Timestamp(Some(precision)) | Self::Timestamptz(Some(precision)) => {
                 precision as i32
             }
@@ -338,6 +347,7 @@ impl Type {
             Self::Array(element) => Self::Array(element.base()),
             Self::NumericModified { .. } => Self::Numeric,
             Self::Varchar(_) => Self::Varchar(None),
+            Self::Halfvec(_) => Self::Halfvec(None),
             Self::Timestamp(_) => Self::Timestamp(None),
             Self::Timestamptz(_) => Self::Timestamptz(None),
             _ => self,
@@ -368,6 +378,7 @@ pub enum Value {
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
     Uuid(super::uuid::Uuid),
+    Halfvec(super::halfvec::HalfVec),
     Enum(super::enums::EnumValue),
     Int4Range(super::int4range::Int4Range),
     Bytes(Vec<u8>),
@@ -394,6 +405,7 @@ impl Value {
             Self::Numeric(v) => Some(v.output()),
             Self::TsVector(v) => Some(v.output()),
             Self::Uuid(v) => Some(v.output()),
+            Self::Halfvec(v) => Some(v.output()),
             Self::Enum(v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
@@ -420,6 +432,7 @@ impl Value {
             Self::Enum(v) => v.bytes(),
             Self::Numeric(v) => v.bytes(),
             Self::TsVector(v) => v.bytes(),
+            Self::Halfvec(v) => v.bytes(),
             _ => 24,
         }
     }
@@ -486,6 +499,9 @@ pub fn cast_context(
         || matches!(target, Type::Enum(_) | Type::AnyEnum)
     {
         return super::enums::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Halfvec(_)) || matches!(target, Type::Halfvec(_)) {
+        return super::halfvec_cast::cast(value, source, target, explicit, context);
     }
     if source == Type::Uuid || target == Type::Uuid {
         return super::uuid::cast(value, source, target, explicit, context);
@@ -608,6 +624,7 @@ pub fn cast_context(
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
                 Value::Uuid(value) => value.output(),
+                Value::Halfvec(value) => value.output(),
                 Value::Enum(value) => value.label,
                 Value::Int4Range(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),

@@ -3,7 +3,19 @@
 Updated 2026-12-15. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b37 catalog-backed enums](ENUMS.md) adds immutable definitions,
+Latest slice: [011b38 native halfvec](HALFVEC.md) adds finite half-precision
+vectors, dimension modifiers, wire codecs and durable values against pinned
+pgvector 0.8.7. All 401 original table declarations now pass the prerequisite-aware
+audit, with native halfvec preprovided and original enum declarations loaded.
+The three unchanged embedding-table CREATE/COPY blocks match PostgreSQL and
+survive restart. Full catalog capacity, extension installation, separate DDL/data
+and application startup remain unqualified. Constant-expression dimension
+metadata and prepared-error phase differences are recorded explicitly.
+Qualification passes 246 Rust/22 Python tests, 2,074 baseline SQL comparisons,
+122 storage tests and all wire, transaction and ActiveRecord suites. Focused
+pgvector checks include 571 exact conversations and all 63,488 finite half words.
+
+Previous slice: [011b37 catalog-backed enums](ENUMS.md) adds immutable definitions,
 durable type identities, declared-order values, wire labels and recovery checks.
 Both original enum CREATE TYPE statements and their dependent empty CREATE/COPY
 blocks match PostgreSQL through restart. The prerequisite-aware table audit is

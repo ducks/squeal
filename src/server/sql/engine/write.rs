@@ -294,6 +294,7 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                 | (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
                 | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
                 | (Type::Timestamp(_), Type::Timestamp(_))
+                | (Type::Halfvec(_), Type::Halfvec(_))
                 | (
                     Type::Timestamptz(_),
                     Type::Timestamptz(_) | Type::Timestamp(_) | Type::Date

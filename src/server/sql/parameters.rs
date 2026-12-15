@@ -196,6 +196,9 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
             | (Type::Char, Value::Byte(_)) => {}
+            (Type::Halfvec(dim), Value::Halfvec(value)) => {
+                value.check_dimensions(*dim)?;
+            }
             (Type::Enum(oid), Value::Enum(value))
                 if *oid == value.oid && value.label.len() < 64 && !value.label.contains('\0') => {}
             (Type::AnyEnum, Value::Enum(value))
