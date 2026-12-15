@@ -286,6 +286,7 @@ impl Catalog {
                             + match value {
                                 Value::Text(text) | Value::Json(text) => text.len(),
                                 Value::Enum(v) => v.label.len(),
+                                Value::Halfvec(v) => v.bytes(),
                                 Value::Bytes(bytes) => bytes.len(),
                                 Value::Array(value) => super::array::heap_bytes(value),
                                 Value::Jsonb(value) => super::jsonb::heap_bytes(value),
@@ -367,6 +368,9 @@ impl Catalog {
     pub fn validate(&self) -> Result<()> {
         if self.tables.len() + self.sequences.len() > 128 {
             return Err(limit("too many stored relations"));
+        }
+        if self.tables.contains_key("halfvec") || self.sequences.contains_key("halfvec") {
+            return Err(limit("stored relation conflicts with native halfvec type"));
         }
         self.validate_sequence_ownership()?;
         self.validate_enum_state()?;
@@ -519,6 +523,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
+        (Value::Halfvec(v), Type::Halfvec(dim)) => v.valid() && v.check_dimensions(dim).is_ok(),
         (Value::TsVector(v), Type::TsVector) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
@@ -647,6 +652,9 @@ pub fn execute_with_context(
                     "42602",
                     "empty identifiers are not supported",
                 ));
+            }
+            if name == "halfvec" {
+                return Err(SqlError::new("42710", "type \"halfvec\" already exists"));
             }
             if catalog
                 .enum_types()
@@ -827,6 +835,9 @@ pub fn execute_with_context(
         Statement::CreateSequence(name, options) => {
             let definition = super::sequence::Definition::new(options)?;
             require_writable(&name)?;
+            if name.name == "halfvec" {
+                return Err(SqlError::new("42710", "type \"halfvec\" already exists"));
+            }
             if catalog
                 .enum_types()
                 .resolve(Some("public"), &name.name)
@@ -1136,19 +1147,23 @@ fn source_rows(
                 text_argument(&args[0], parameters, context)?,
                 text_argument(&args[1], parameters, context)?,
             ) {
-                (Some(input), Some(datatype)) => cast_context(
-                    Value::Text(input),
-                    Type::Unknown,
-                    super::parser::parse_type_name_with_enums(
+                (Some(input), Some(datatype)) => {
+                    let ty = super::parser::parse_type_name_with_enums(
                         &datatype,
                         context
                             .enums
                             .unwrap_or_else(|| super::enums::empty_registry()),
-                    )?,
-                    false,
-                    context,
-                )
-                .err(),
+                    )?;
+                    let result =
+                        cast_context(Value::Text(input), Type::Unknown, ty, false, context);
+                    // pgvector input raises hard errors instead of using ErrorSaveContext.
+                    if matches!(ty, Type::Halfvec(_)) {
+                        result?;
+                        None
+                    } else {
+                        result.err()
+                    }
+                }
                 _ => None,
             };
             let row = match failure {

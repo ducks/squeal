@@ -1,0 +1,54 @@
+use super::types::*;
+
+pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    let source = source.string_cast_type();
+    let target = target.string_cast_type();
+    if !matches!(source, Type::Halfvec(_)) && !matches!(target, Type::Halfvec(_)) {
+        return Ok(());
+    }
+    if matches!(
+        (source, target),
+        (Type::Halfvec(_), Type::Halfvec(_) | Type::Text | Type::Name)
+            | (Type::Unknown | Type::Text | Type::Name, Type::Halfvec(_))
+    ) {
+        return Ok(());
+    }
+    Err(SqlError::new(
+        "42846",
+        format!(
+            "cannot cast type {} to {}",
+            source.display_name(),
+            target.display_name()
+        ),
+    ))
+}
+
+pub fn cast(
+    value: Value,
+    source: Type,
+    target: Type,
+    explicit: bool,
+    context: EvaluationContext,
+) -> Result<Value> {
+    validate_cast(source, target)?;
+    match (value, target) {
+        (Value::Null, _) => Ok(Value::Null),
+        (Value::Halfvec(v), Type::Halfvec(dim)) => {
+            v.check_dimensions(dim)?;
+            Ok(Value::Halfvec(v))
+        }
+        (Value::Text(text), Type::Halfvec(dim)) => {
+            let v = super::halfvec::input(&text)?;
+            v.check_dimensions(dim)?;
+            Ok(Value::Halfvec(v))
+        }
+        (Value::Halfvec(v), _) => cast_context(
+            Value::Text(v.output()),
+            Type::Text,
+            target,
+            explicit,
+            context,
+        ),
+        _ => Err(SqlError::new("42846", "invalid halfvec cast value")),
+    }
+}

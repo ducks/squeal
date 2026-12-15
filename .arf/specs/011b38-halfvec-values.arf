@@ -1,0 +1,17 @@
+what = "Implement native halfvec values against pinned pgvector semantics"
+why = "Three original Discourse table declarations require public.halfvec; empty retained tables still require a real typed implementation."
+how = "Pin pgvector 0.8.7, build an isolated PostgreSQL reference, implement finite half-precision vectors, dimension modifiers, wire codecs, casts, defaults and recovery."
+backup = "Expose only the implemented native public type and input function with Squeal-local bootstrap identities; reject CREATE EXTENSION and unsupported vector operations explicitly."
+
+[context]
+id = "011b38-halfvec-values"
+status = "complete"
+evidence = ["evidence/milestones/011b38-halfvec-values.json", "docs/HALFVEC.md", "pgvector.toml", "src/server/sql/halfvec.rs", "tests/halfvec_cases.py", "tests/halfvec_storage.py"]
+branch = "feature/halfvec-values"
+depends_on = ["011b37-enum-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c", "src/common/f2s.c"]
+extension_sources = ["pgvector.toml", "pgvector/src/halfvec.c", "pgvector/src/halfutils.c", "pgvector/src/halfutils.h", "pgvector/sql/vector.sql"]
+acceptance = ["Finite half values, rounding, text/binary codecs and dimension checks match pinned reference.", "Native public namespace and local OIDs are truthful; extension installation and unsupported operators remain rejected.", "Defaults, COPY, parameters and recovery preserve values and reject malformed storage.", "Original table declaration audit is recorded separately from full import and application boot."]
+validation = ["Unit and reference differential tests, protocol metadata checked per server, storage corruption/restart, original declarations and regressions."]

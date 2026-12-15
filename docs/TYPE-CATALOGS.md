@@ -12,6 +12,10 @@ array_in and carry actual element OIDs. int4range uses range_in and has a pg_ran
 row mapping OID 3904 to int4 OID 23. Other arrays, ranges, domains and composite row types are not advertised.
 [User-defined enums](ENUMS.md) add transaction-visible pg_type rows with their
 durable type OIDs, enum_in and typtype `e`.
+The native [public halfvec type](HALFVEC.md) adds a base-type row with local OID
+8000 and executable input function 8001. Those identities are Squeal-specific;
+extension comparisons resolve each server's catalog IDs separately. The shared
+PostgreSQL built-in inventory excludes this native row.
 
 | Relation | Available columns and types |
 | --- | --- |

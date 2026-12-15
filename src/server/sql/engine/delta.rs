@@ -30,6 +30,7 @@ enum RowChange {
 fn stored_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Float8(a), Value::Float8(b)) => a.bits() == b.bits(),
+        (Value::Halfvec(a), Value::Halfvec(b)) => a.encode() == b.encode(),
         (Value::Numeric(a), Value::Numeric(b)) => a.output() == b.output(),
         (Value::Array(a), Value::Array(b)) => {
             a.element == b.element
@@ -250,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn delta_comparison_preserves_float_bits_and_jsonb_scale() {
+    fn delta_comparison_preserves_float_bits_halfvec_bits_and_jsonb_scale() {
         let mut before = Catalog::default();
         run("CREATE TABLE payloads (n float8, j jsonb)", &mut before).unwrap();
         run("INSERT INTO payloads VALUES ('-0', '1.00')", &mut before).unwrap();
@@ -264,6 +265,7 @@ mod tests {
             after.delta_from(&before, 1).rows["payloads"],
             RowChange::Replace { .. }
         ));
+
         let mut changed = before.tables["payloads"].rows.to_vec();
         changed[0][1] = run("SELECT '1.0'::jsonb", &mut after).unwrap().rows[0][0].clone();
         after.tables.get_mut("payloads").unwrap().rows = changed.into();
@@ -271,5 +273,26 @@ mod tests {
             after.delta_from(&before, 1).rows["payloads"],
             RowChange::Replace { .. }
         ));
+
+        let mut before = Catalog::default();
+        run("CREATE TABLE half_payloads (v halfvec)", &mut before).unwrap();
+        run("INSERT INTO half_payloads VALUES ('[-0]')", &mut before).unwrap();
+        let mut after = before.clone();
+        after.tables.get_mut("half_payloads").unwrap().rows =
+            run("SELECT '[0]'::halfvec", &mut Catalog::default())
+                .unwrap()
+                .rows
+                .into();
+        let delta = after.delta_from(&before, 1);
+        assert!(matches!(
+            delta.rows["half_payloads"],
+            RowChange::Replace { .. }
+        ));
+        let decoded: CatalogDelta =
+            serde_json::from_slice(&serde_json::to_vec(&delta).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&decoded.apply(&before).unwrap()).unwrap(),
+            serde_json::to_vec(&after).unwrap()
+        );
     }
 }

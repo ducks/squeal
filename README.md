@@ -17,6 +17,9 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Native half-precision vectors](docs/HALFVEC.md): finite halfvec values,
+  dimension modifiers, text/binary codecs, defaults and COPY.
+
 - [Catalog-backed enums](docs/ENUMS.md): declared-order values, durable type
   identities, prepared parameters, defaults and COPY.
 

@@ -31,9 +31,12 @@ catalog-backed immutable enums, durable type identities, transaction-visible
 metadata and typed values. With the dump's two original CREATE TYPE prerequisites
 loaded, the table-declaration audit accepts 398/401. This is a prerequisite-aware
 audit, not the previous independent empty-catalog audit. The remaining three
-tables require pgvector halfvec. Next gate: qualify the captured extension's type
-semantics against an explicit version/source pin. Full import also needs catalog
-capacity, separate DDL and remaining data qualification. See docs/ENUMS.md.
+tables require pgvector halfvec. 011b38 implements native public.halfvec against
+pinned pgvector 0.8.7, including finite values, dimension checks, wire codecs and
+recovery. The prerequisite-aware declaration audit now accepts 401/401. Native
+halfvec is preprovided; this does not claim CREATE EXTENSION support or full
+pgvector functionality. Next gate: full catalog capacity, then faithful combined
+DDL/data import and measured remaining blockers. See docs/HALFVEC.md.
 Application boot remains unqualified.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge

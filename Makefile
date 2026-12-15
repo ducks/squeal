@@ -66,6 +66,15 @@ test-storage:
 	python3 tests/random_uuid_storage.py
 	python3 tests/int4range_storage.py
 	python3 tests/enum_storage.py
+	python3 tests/halfvec_storage.py
+
+.PHONY: build-pgvector-reference test-halfvec
+build-pgvector-reference:
+	python3 scripts/build-pgvector-reference.py
+
+test-halfvec: build-pgvector-reference
+	cargo build --bin squeal
+	python3 tests/halfvec_cases.py
 
 bench-storage:
 	cargo build --release --bin squeal

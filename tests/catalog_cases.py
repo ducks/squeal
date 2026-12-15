@@ -87,7 +87,7 @@ def check_protocol(reference_port, squeal_port):
 
         # This is an honest Squeal inventory assertion, not a comparison with
         # PostgreSQL's much larger pg_type/pg_range inventories.
-        squeal.send('Q', b'SELECT oid, typname FROM pg_type WHERE oid < 16384 ORDER BY oid\0')
+        squeal.send('Q', b'SELECT oid, typname FROM pg_type WHERE oid < 16384 AND oid <> 8000 ORDER BY oid\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] == 'E' for e in events), events
         rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]

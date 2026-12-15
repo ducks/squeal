@@ -325,6 +325,21 @@ impl Parser<'_> {
         Ok((ty, label))
     }
     fn named_datatype(&self, schema: Option<&str>, name: &str, quoted: bool) -> Result<Type> {
+        if let Some(schema) = schema.filter(|s| !matches!(*s, "public" | "pg_catalog")) {
+            return Err(SqlError::new(
+                "3F000",
+                format!("schema \"{schema}\" does not exist"),
+            ));
+        }
+        if name == "halfvec" {
+            if schema.is_none_or(|schema| schema == "public") {
+                return Ok(Type::Halfvec(None));
+            }
+            return Err(SqlError::new(
+                "42704",
+                format!("type \"{}.halfvec\" does not exist", schema.unwrap()),
+            ));
+        }
         let internal_char = name == "char" && (quoted || schema == Some("pg_catalog"));
         let builtin = if internal_char {
             Ok(Type::Char)
@@ -391,6 +406,52 @@ impl Parser<'_> {
             }
         }
         let ty = self.named_datatype(schema.as_deref(), &name, quoted)?;
+        if matches!(ty, Type::Halfvec(_)) && self.eat("(") {
+            let mut modifiers = Vec::new();
+            loop {
+                let negative = self.eat("-");
+                if !negative {
+                    self.eat("+");
+                }
+                let token = self
+                    .tokens
+                    .get(self.cursor)
+                    .cloned()
+                    .ok_or_else(|| self.fail("expected halfvec type modifier"))?;
+                let TokenKind::Number(value) = token.kind else {
+                    return Err(self.fail("expected halfvec type modifier"));
+                };
+                self.cursor += 1;
+                let signed = format!("{}{value}", if negative { "-" } else { "" });
+                let modifier = signed.parse::<i32>().map_err(|_| {
+                    SqlError::new(
+                        "22003",
+                        format!("value \"{signed}\" is out of range for type integer"),
+                    )
+                })?;
+                modifiers.push(modifier);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+            let [dimension] = modifiers.as_slice() else {
+                return Err(SqlError::new("22023", "invalid type modifier"));
+            };
+            if *dimension < 1 {
+                return Err(SqlError::new(
+                    "22023",
+                    "dimensions for type halfvec must be at least 1",
+                ));
+            }
+            if *dimension > 16000 {
+                return Err(SqlError::new(
+                    "22023",
+                    "dimensions for type halfvec cannot exceed 16000",
+                ));
+            }
+            return Ok(Type::Halfvec(Some(*dimension as u16)));
+        }
         if matches!(ty, Type::Enum(_)) && self.is("(") {
             return Err(SqlError::new(
                 "0A000",
@@ -685,7 +746,8 @@ impl Parser<'_> {
                     self.tokens.get(self.cursor).map(|t| &t.kind),
                     Some(TokenKind::String(_))
                 ) && s != "char"
-                    && (Type::named(&s).is_ok()
+                    && (s == "halfvec"
+                        || Type::named(&s).is_ok()
                         || self
                             .enums
                             .and_then(|enums| enums.resolve(None, &s))
@@ -805,7 +867,13 @@ impl Parser<'_> {
             let value = self.expr(7)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
-            if schema != "pg_catalog" {
+            if name == "halfvec_in" && schema != "public" {
+                return Err(SqlError::new(
+                    "42883",
+                    format!("function {schema}.{name} does not exist"),
+                ));
+            }
+            if schema != "pg_catalog" && !(schema == "public" && name == "halfvec_in") {
                 return Err(SqlError::new(
                     "0A000",
                     "function schemas other than pg_catalog are not supported",
@@ -1829,6 +1897,65 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
 mod enum_tests {
     use super::*;
 
+    #[test]
+    fn native_halfvec_has_public_namespace_and_bounded_dimensions() {
+        for name in [
+            "halfvec",
+            "public.halfvec",
+            "public.\"halfvec\"",
+            "\"halfvec\"",
+        ] {
+            assert_eq!(parse_type_name(name).unwrap(), Type::Halfvec(None));
+            assert_eq!(
+                parse_type_name(&format!("{name}(16000)")).unwrap(),
+                Type::Halfvec(Some(16000))
+            );
+        }
+        for name in ["pg_catalog.halfvec", "\"Halfvec\""] {
+            assert_eq!(parse_type_name(name).unwrap_err().code, "42704");
+        }
+        assert_eq!(
+            parse_type_name("missing.halfvec").unwrap_err().code,
+            "3F000"
+        );
+        for (name, message) in [
+            (
+                "halfvec(0)",
+                "dimensions for type halfvec must be at least 1",
+            ),
+            (
+                "halfvec(-1)",
+                "dimensions for type halfvec must be at least 1",
+            ),
+            (
+                "halfvec(16001)",
+                "dimensions for type halfvec cannot exceed 16000",
+            ),
+            ("halfvec(2,3)", "invalid type modifier"),
+        ] {
+            let error = parse_type_name(name).unwrap_err();
+            assert_eq!(error.code, "22023", "{name}");
+            assert_eq!(error.message, message, "{name}");
+        }
+        for sql in [
+            "SELECT halfvec_in('[1]',0,-1)",
+            "SELECT public.halfvec_in('[1]',0,-1)",
+            "SELECT public.halfvec '[1]'",
+            "SELECT halfvec '[1]'",
+            "CREATE TABLE embeddings(value public.halfvec(3))",
+        ] {
+            assert!(parse(sql).is_ok(), "{sql}");
+        }
+        assert_eq!(
+            parse("SELECT pg_catalog.halfvec_in('[1]',0,-1)")
+                .unwrap_err()
+                .code,
+            "42883"
+        );
+        assert!(parse("SELECT public.int4in('1')").is_err());
+        assert_eq!(parse_type_name("halfvec[]").unwrap_err().code, "0A000");
+    }
+
     fn registry() -> super::super::enums::Registry {
         let mut types = super::super::enums::Registry::default();
         types
@@ -1881,12 +2008,7 @@ mod enum_tests {
             parse_type_name_with_enums("public.\"Mixed.Type\"", &types).unwrap(),
             Type::Enum(16385)
         );
-        for spelling in [
-            "other.mood",
-            "pg_catalog.mood",
-            "\"Mood\"",
-            "public.integer",
-        ] {
+        for spelling in ["pg_catalog.mood", "\"Mood\"", "public.integer"] {
             assert_eq!(
                 parse_type_name_with_enums(spelling, &types)
                     .unwrap_err()
@@ -1895,6 +2017,12 @@ mod enum_tests {
                 "{spelling}"
             );
         }
+        assert_eq!(
+            parse_type_name_with_enums("other.mood", &types)
+                .unwrap_err()
+                .code,
+            "3F000"
+        );
         assert_eq!(
             parse_type_name_with_enums("mood[]", &types)
                 .unwrap_err()

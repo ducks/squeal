@@ -69,6 +69,7 @@ impl Registry {
         for (oid, definition) in &self.definitions {
             if *oid < 16384
                 || definition.name.is_empty()
+                || definition.name == "halfvec"
                 || definition.name.len() > MAX_NAME
                 || definition.name.contains('\0')
                 || !names.insert(&definition.name)
@@ -87,7 +88,7 @@ impl Registry {
     }
 
     pub fn insert(&mut self, oid: u32, name: String, labels: Vec<String>) -> Result<()> {
-        if self.resolve(Some("public"), &name).is_some() {
+        if name == "halfvec" || self.resolve(Some("public"), &name).is_some() {
             return Err(SqlError::new(
                 "42710",
                 format!("type \"{name}\" already exists"),
@@ -311,6 +312,17 @@ mod tests {
     fn registry_validation_and_insertion_are_atomic() {
         let mut registry = registry();
         let before = registry.clone();
+        assert_eq!(
+            registry
+                .insert(16385, "halfvec".into(), vec!["x".into()])
+                .unwrap_err()
+                .code,
+            "42710"
+        );
+        assert_eq!(registry, before);
+        let mut invalid = registry.clone();
+        invalid.definitions.get_mut(&16384).unwrap().name = "halfvec".into();
+        assert_eq!(invalid.validate().unwrap_err().code, "54000");
         assert_eq!(
             registry
                 .insert(16385, "new".into(), vec!["x".into(), "x".into()])

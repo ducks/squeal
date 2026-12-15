@@ -1,0 +1,6 @@
+[pgvector]
+version = "0.8.7"
+source_url = "https://github.com/pgvector/pgvector/archive/refs/tags/v0.8.7.tar.gz"
+source_sha256 = "cac0b10c360f05b2d521200105ba3697e773d4cd3731f5a915a7e37ebe0bea85"
+source_directory = "pgvector-0.8.7"
+git_tag = "v0.8.7"

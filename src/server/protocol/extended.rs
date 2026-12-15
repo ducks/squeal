@@ -106,6 +106,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
         2950 => Ok(Type::Uuid),
+        8000 => Ok(Type::Halfvec(None)),
         3904 => Ok(Type::Int4Range),
         3831 => Ok(Type::AnyRange),
         3500 => Ok(Type::AnyEnum),
@@ -132,7 +133,10 @@ fn text(bytes: &[u8]) -> Result<&str> {
     let value = std::str::from_utf8(bytes)
         .map_err(|_| SqlError::new("22021", "parameter is not valid UTF8"))?;
     if value.contains('\0') {
-        return Err(SqlError::new("22021", "parameter contains a zero byte"));
+        return Err(SqlError::new(
+            "22021",
+            "invalid byte sequence for encoding \"UTF8\": 0x00",
+        ));
     }
     Ok(value)
 }
@@ -231,6 +235,10 @@ fn decode_with_relations(
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
+        (Type::Halfvec(dim), _) => {
+            let v = sql::halfvec::decode_with_modifier(bytes, dim)?;
+            Ok(Value::Halfvec(v))
+        }
         (Type::Uuid, 16) => Ok(Value::Uuid(sql::uuid::Uuid::from_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -326,6 +334,7 @@ pub(super) fn encode(
         }
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
+        (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
         (Value::Int4Range(value), Type::Int4Range) => Some(value.binary()),
         (Value::Enum(value), Type::Enum(oid)) if value.oid == oid => {
             Some(value.label.as_bytes().to_vec())
@@ -606,7 +615,10 @@ impl State {
                             session.evaluation_context(),
                         )
                         .map_err(|mut error| {
-                            if *ty == Type::Uuid && format == 1 && error.code == "22P03" {
+                            if matches!(ty, Type::Uuid | Type::Halfvec(_))
+                                && format == 1
+                                && error.code == "22P03"
+                            {
                                 error.message = format!(
                                     "incorrect binary data format in bind parameter {}",
                                     values.len() + 1

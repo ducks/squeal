@@ -128,3 +128,9 @@ remain unsupported.
 [User-defined enums](ENUMS.md) support CREATE TYPE AS ENUM in public, typed
 comparison/casts, text/binary labels, prepared statements, defaults and COPY.
 ALTER/DROP TYPE, enum arrays/CHECKs, domains and composite types remain unsupported.
+## Native extension-compatible values
+
+`halfvec` and `public.halfvec` provide finite half-precision vectors with optional
+dimension modifiers, comparisons, string casts, defaults and COPY. This native
+type uses Squeal-local identities; CREATE EXTENSION vector and vector-search
+operators remain unsupported. See [halfvec scope](HALFVEC.md).

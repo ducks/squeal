@@ -15,6 +15,8 @@ pub(crate) mod enums;
 mod extended_transaction_tests;
 pub(crate) mod float8;
 mod functions;
+pub(crate) mod halfvec;
+mod halfvec_cast;
 mod in_list;
 pub(crate) mod inet;
 mod inference;
