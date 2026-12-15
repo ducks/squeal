@@ -113,6 +113,7 @@ fn prepare_bound(
     inference: Option<std::sync::Arc<inference::Context>>,
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
+    let binding = binding.with_enums(catalog.enum_types());
     require_writable(&name)?;
     let table = table(catalog, &name)?;
     if inputs.len() > MAX_ROWS {
@@ -450,11 +451,24 @@ impl PreparedInsert {
         if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
             return Err(limit("table row limit exceeded"));
         }
+        let relations = catalog.relation_names();
+        let context = context.with_relations(&relations);
         effects::preflight(&self.rows, values, context)?;
         self.execute_validated(catalog, values, context, allocate)
     }
 
     pub fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
+        for expr in self.rows.iter().flatten() {
+            bind::validate_enum_references(expr, catalog.enum_types())?;
+        }
+        for ty in &self.parameter_types {
+            if !catalog.enum_type_valid(*ty) {
+                return Err(SqlError::new(
+                    "42704",
+                    "prepared enum parameter type no longer exists",
+                ));
+            }
+        }
         super::super::regclass::validate_targets(
             &self.regclass_targets,
             &catalog.relation_names(),
@@ -489,6 +503,12 @@ impl PreparedInsert {
     ) -> Result<Output> {
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
+        for value in values {
+            if matches!(value,Value::Enum(v) if !super::super::enums::valid_value(v,&relations.enums))
+            {
+                return Err(SqlError::new("22P02", "invalid enum parameter identity"));
+            }
+        }
         let mut bytes: usize = catalog.metadata_bytes()
             + catalog.ownership_bytes()
             + catalog.relation_oid_bytes()
@@ -581,6 +601,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         };
     match statement {
         Statement::Create(..)
+        | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
         | Statement::AlterSequenceOwner(..)
         | Statement::Drop(..)

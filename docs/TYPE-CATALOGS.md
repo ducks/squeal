@@ -5,12 +5,13 @@ parser, binder, filters, IN expressions, joins, ordering and prepared execution
 operate on their rows. No query strings or adapter-specific OID lists select
 special responses.
 
-Pg_type is generated from the executable input-function inventory. Its 31 rows
+Pg_type is generated from the executable input-function inventory. Its 32 built-in rows
 cover the supported scalar types (including tsvector and uuid), five arrays,
-int4range, and the cstring/anyarray/anyrange pseudo types. Array entries share
+int4range, and the cstring/anyarray/anyrange/anyenum pseudo types. Array entries share
 array_in and carry actual element OIDs. int4range uses range_in and has a pg_range
-row mapping OID 3904 to int4 OID 23. Other arrays, ranges, enums, domains and
-composite row types are not advertised.
+row mapping OID 3904 to int4 OID 23. Other arrays, ranges, domains and composite row types are not advertised.
+[User-defined enums](ENUMS.md) add transaction-visible pg_type rows with their
+durable type OIDs, enum_in and typtype `e`.
 
 | Relation | Available columns and types |
 | --- | --- |
@@ -18,7 +19,7 @@ composite row types are not advertised.
 | pg_range | rngtypid: oid, rngsubtype: oid |
 
 Typinput identifies a real implemented input routine. Cstring is marked as a
-pseudo type, as are anyarray and anyrange. There are 27 base types and one range
+pseudo type, as are anyarray, anyrange and anyenum. There are 27 base types and one range
 type. PostgreSQL's
 name.typelem = 18 is preserved because name contains char bytes. The supported
 array entries do not imply subscripting support.
@@ -32,11 +33,10 @@ Creating, inserting into or dropping these reserved names fails with 0A000,
 including prepared operations and write revalidation. Quoted uppercase names
 remain distinct ordinary table names.
 
-The two tables are bounded, process-wide immutable values. SELECT snapshots
-resolve them through the same relation lookup without cloning their global rows
-into each portal. Ordinary user tables retain their existing per-portal snapshot
-charges, deduplication, leases and isolation. Mixed joins use both sources without
-weakening the user-table snapshot rules.
+Built-in rows are process-wide immutable values. Enum definitions add a bounded,
+transaction-visible pg_type view cached per catalog. Enum snapshots retain and
+charge registry metadata; built-in rows remain shared. Ordinary user tables retain
+their per-portal snapshot charges, deduplication, leases and isolation.
 
 Catalog tables are never serialized to WAL or checkpoints. Stored state containing
 a user table named pg_type or pg_range is rejected rather than silently hidden
@@ -54,7 +54,7 @@ fields.
 
 Reference comparisons filter PostgreSQL to the shared supported type inventory.
 Separate Squeal-only assertions check that the complete local inventory contains
-exactly 31 types and one range. Those assertions do not claim PostgreSQL's
+exactly 32 built-in types and one range, separately from dynamic enum rows. Those assertions do not claim PostgreSQL's
 larger catalog inventory is reproduced.
 
 ## Actual ActiveRecord result

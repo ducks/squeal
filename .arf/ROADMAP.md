@@ -26,13 +26,15 @@ numeric precision and signed scale, clearing all six numeric
 modifier declarations for 394/401. 011b35 adds secure runtime gen_random_uuid()
 and uuidv4(), with per-row volatile defaults, clearing the fourth UUID table for
 395/401. 011b36 adds canonical int4range values, clearing summary_sections for
-396/401 and qualifying its unchanged empty COPY through recovery. The remaining
-five declarations require two user-defined enum types (two tables) and pgvector's
-halfvec (three tables). Next gate: catalog-backed user-defined types, beginning
-with enums and their original CREATE TYPE declarations. Empty tables still require
-correct schemas. Full import also needs catalog capacity, separate DDL and
-remaining data qualification. See docs/INT4RANGE.md. Search execution and
-application boot are not qualified.
+396/401 and qualifying its unchanged empty COPY through recovery. 011b37 adds
+catalog-backed immutable enums, durable type identities, transaction-visible
+metadata and typed values. With the dump's two original CREATE TYPE prerequisites
+loaded, the table-declaration audit accepts 398/401. This is a prerequisite-aware
+audit, not the previous independent empty-catalog audit. The remaining three
+tables require pgvector halfvec. Next gate: qualify the captured extension's type
+semantics against an explicit version/source pin. Full import also needs catalog
+capacity, separate DDL and remaining data qualification. See docs/ENUMS.md.
+Application boot remains unqualified.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge
 for each completed slice. Future slices are gates, not promises that all their

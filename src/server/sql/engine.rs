@@ -6,6 +6,7 @@ mod checks;
 mod current_timestamp_tests;
 mod defaults;
 mod delta;
+mod enum_catalog;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -60,6 +61,10 @@ pub struct Catalog {
     relation_format: Option<u8>,
     next_relation_oid: Option<u64>,
     relation_oids: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enums: Option<super::enums::Registry>,
+    #[serde(skip)]
+    enum_type_catalog: std::sync::OnceLock<Box<Table>>,
 }
 
 impl Default for Catalog {
@@ -76,6 +81,8 @@ impl Default for Catalog {
             relation_format: Some(1),
             next_relation_oid: Some(relation_identity::FIRST_USER_OID),
             relation_oids: BTreeMap::new(),
+            enums: None,
+            enum_type_catalog: std::sync::OnceLock::new(),
         }
     }
 }
@@ -99,6 +106,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_format: Option<u8>,
             next_relation_oid: Option<u64>,
             relation_oids: Option<BTreeMap<String, u32>>,
+            enums: Option<super::enums::Registry>,
         }
         let stored = Stored::deserialize(deserializer)?;
         if stored.relation_format.is_some() != stored.next_relation_oid.is_some()
@@ -139,6 +147,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_format: stored.relation_format,
             next_relation_oid: stored.next_relation_oid,
             relation_oids: stored.relation_oids.unwrap_or_default(),
+            enums: stored.enums,
+            enum_type_catalog: std::sync::OnceLock::new(),
         })
     }
 }
@@ -275,6 +285,7 @@ impl Catalog {
                         std::mem::size_of::<Value>()
                             + match value {
                                 Value::Text(text) | Value::Json(text) => text.len(),
+                                Value::Enum(v) => v.label.len(),
                                 Value::Bytes(bytes) => bytes.len(),
                                 Value::Array(value) => super::array::heap_bytes(value),
                                 Value::Jsonb(value) => super::jsonb::heap_bytes(value),
@@ -308,7 +319,9 @@ impl Catalog {
                 }
             }
         }
+        charge(&mut bytes, self.enum_types().bytes() * 2, budget)?;
         let mut catalog = Catalog {
+            enums: self.enums.clone(),
             next_sequence_id: self.next_sequence_id,
             sequence_format: self.sequence_format,
             relation_format: self.relation_format,
@@ -356,6 +369,7 @@ impl Catalog {
             return Err(limit("too many stored relations"));
         }
         self.validate_sequence_ownership()?;
+        self.validate_enum_state()?;
         let mut bytes = self.metadata_bytes() + self.ownership_bytes() + self.relation_oid_bytes();
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -404,13 +418,18 @@ impl Catalog {
             }
             let mut names = BTreeSet::new();
             for column in &table.columns {
-                if !column.ty.valid_numeric_modifier()
+                if !self.enum_type_valid(column.ty)
+                    || !column.ty.valid_numeric_modifier()
                     || column.name.is_empty()
                     || column.name.contains('\0')
                     || !names.insert(&column.name)
                     || matches!(
                         column.ty,
-                        Type::Unknown | Type::Cstring | Type::AnyArray | Type::AnyRange
+                        Type::Unknown
+                            | Type::Cstring
+                            | Type::AnyArray
+                            | Type::AnyRange
+                            | Type::AnyEnum
                     )
                     || matches!(column.ty, Type::Array(super::array::Element::Varchar(Some(n))) if n == 0 || n > super::varchar::MAX_LENGTH)
                     || matches!(column.ty, Type::Varchar(Some(n)) if n == 0 || n > super::varchar::MAX_LENGTH)
@@ -425,6 +444,7 @@ impl Catalog {
                 if bytes > MAX_BYTES {
                     return Err(limit("stored catalog exceeds memory budget"));
                 }
+                default.validate_enums(self.enum_types())?;
                 default.bound(table.columns[*index].ty)?;
                 if default
                     .sequence_id()
@@ -433,9 +453,13 @@ impl Catalog {
                     return Err(limit("stored column default references missing sequence"));
                 }
             }
-            if table
-                .rows
-                .validation_matches(&table.columns, &table.not_null, &table.checks)
+            if !table
+                .columns
+                .iter()
+                .any(|column| matches!(column.ty, Type::Enum(_)))
+                && table
+                    .rows
+                    .validation_matches(&table.columns, &table.not_null, &table.checks)
             {
                 bytes = bytes
                     .checked_add(table.rows.bytes())
@@ -455,7 +479,8 @@ impl Catalog {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
-                    let valid = stored_value_valid(value, column.ty);
+                    let valid = stored_value_valid(value, column.ty)
+                        && (!matches!(value,Value::Enum(v) if !super::enums::valid_value(v,self.enum_types())));
                     if !valid {
                         return Err(limit("stored value does not match column type"));
                     }
@@ -490,6 +515,9 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,
+        (Value::Enum(value), Type::Enum(oid)) => {
+            value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
+        }
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
         (Value::TsVector(v), Type::TsVector) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
@@ -535,6 +563,11 @@ fn limit(message: &str) -> SqlError {
     SqlError::new("54000", message)
 }
 fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
+    if name.catalog_visible() && name.name == "pg_type" && catalog.enums.is_some() {
+        return Ok(catalog
+            .enum_type_catalog
+            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog.enum_types()))));
+    }
     if let Some(table) = name
         .catalog_visible()
         .then(|| system_catalogs::table(&name.name))
@@ -592,7 +625,12 @@ pub fn execute_with_context(
     catalog: &mut Catalog,
     context: EvaluationContext,
 ) -> Result<Output> {
+    super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     match statement {
+        Statement::CreateEnum(name, labels) => {
+            catalog.create_enum(name, labels)?;
+            Ok(Output::command("CREATE TYPE"))
+        }
         Statement::Begin | Statement::Commit | Statement::Rollback | Statement::Setting(_) => Err(
             SqlError::new("0A000", "transaction control requires a session"),
         ),
@@ -608,6 +646,16 @@ pub fn execute_with_context(
                 return Err(SqlError::new(
                     "42602",
                     "empty identifiers are not supported",
+                ));
+            }
+            if catalog
+                .enum_types()
+                .resolve(Some("public"), &name)
+                .is_some()
+            {
+                return Err(SqlError::new(
+                    "42710",
+                    format!("type \"{name}\" already exists"),
                 ));
             }
             if catalog.tables.contains_key(&name) || catalog.sequences.contains_key(&name) {
@@ -660,7 +708,10 @@ pub fn execute_with_context(
                 .filter(|bytes| *bytes <= MAX_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
-                if matches!(ty, Type::Cstring | Type::AnyArray | Type::AnyRange) {
+                if matches!(
+                    ty,
+                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum
+                ) {
                     return Err(SqlError::new(
                         "42P16",
                         format!("column \"{column}\" has pseudo-type {}", ty.name()),
@@ -776,6 +827,16 @@ pub fn execute_with_context(
         Statement::CreateSequence(name, options) => {
             let definition = super::sequence::Definition::new(options)?;
             require_writable(&name)?;
+            if catalog
+                .enum_types()
+                .resolve(Some("public"), &name.name)
+                .is_some()
+            {
+                return Err(SqlError::new(
+                    "42710",
+                    format!("type \"{}\" already exists", name.name),
+                ));
+            }
             if name.name.is_empty() {
                 return Err(SqlError::new(
                     "42602",
@@ -1078,7 +1139,12 @@ fn source_rows(
                 (Some(input), Some(datatype)) => cast_context(
                     Value::Text(input),
                     Type::Unknown,
-                    super::parser::parse_type_name(&datatype)?,
+                    super::parser::parse_type_name_with_enums(
+                        &datatype,
+                        context
+                            .enums
+                            .unwrap_or_else(|| super::enums::empty_registry()),
+                    )?,
                     false,
                     context,
                 )
@@ -1223,6 +1289,13 @@ fn prepare_select_bound<'a>(
     inference: Option<std::sync::Arc<super::inference::Context>>,
     binding: BindingContext,
 ) -> Result<PreparedSelect<'a>> {
+    super::parser::validate_select_enum_references(&select, catalog.enum_types())?;
+    for ty in parameter_types {
+        if !catalog.enum_type_valid(*ty) {
+            return Err(SqlError::new("42704", "parameter enum type does not exist"));
+        }
+    }
+    let binding = binding.with_enums(catalog.enum_types());
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
@@ -1462,6 +1535,11 @@ impl PreparedSelect<'_> {
         } = self;
         let relations = context.relations.cloned().unwrap_or(relations);
         let context = context.with_relations(&relations);
+        for value in parameters {
+            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
+                return Err(SqlError::new("22P02", "invalid enum parameter identity"));
+            }
+        }
         let deferred: Vec<_> = projections
             .iter()
             .enumerate()

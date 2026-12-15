@@ -97,7 +97,18 @@ impl Database {
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
             _ => None,
         };
+        let new_enum = if let Statement::CreateEnum(name, _) = &statement {
+            Some(name.name.clone())
+        } else {
+            None
+        };
         let output = engine::execute_with_context(statement, working, context)?;
+        if let Some(name) = new_enum {
+            let mut reserved = self.catalog.clone();
+            let oid = reserved.reserve_relation_oid()?;
+            self.publish(reserved)?;
+            working.remap_enum_oid(&name, oid)?;
+        }
         if let Some((name, sequence)) = new_relation {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
@@ -265,6 +276,23 @@ impl Session {
         })
     }
 
+    async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
+        if let Ok(statement) = parser::parse(sql) {
+            return Ok(statement);
+        }
+        let registry = self.enum_registry().await?;
+        parser::parse_with_enums(sql, &registry)
+    }
+    pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
+        match &self.ownership {
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                tx.committed.available()?;
+                Ok(tx.working.enum_types().clone())
+            }
+            Ownership::FailedExplicit => Ok(Default::default()),
+            Ownership::Idle => Ok(self.lock().await?.catalog.enum_types().clone()),
+        }
+    }
     pub async fn relation_names(&mut self) -> Result<super::regclass::RelationNames, SqlError> {
         match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
@@ -340,7 +368,7 @@ impl Session {
         initial_types: &[super::Type],
     ) -> Result<super::PreparedStatement, SqlError> {
         let result = async {
-            let statement = parser::parse(sql)?;
+            let statement = self.parse_statement(sql).await?;
             if matches!(statement, Statement::Commit | Statement::Rollback)
                 || (matches!(statement, Statement::Empty)
                     && matches!(self.ownership, Ownership::FailedExplicit))
@@ -616,7 +644,7 @@ impl Session {
         sql: &str,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let result = async {
-            let statement = parser::parse(sql)?;
+            let statement = self.parse_statement(sql).await?;
             // Failed blocks still permit transaction-exit commands.
             if !matches!(statement, Statement::Commit | Statement::Rollback) {
                 self.start_extended_command().await?;
@@ -637,7 +665,7 @@ impl Session {
                 "simple Query during an unsynchronized extended cycle is not supported",
             ))
         } else {
-            match parser::parse(sql) {
+            match self.parse_statement(sql).await {
                 Ok(statement) => self.execute_statement(statement).await,
                 Err(error) => Err(error),
             }
@@ -672,7 +700,8 @@ impl Session {
                 &[],
                 context.into(),
             )?;
-            plan.validate_copy_defaults(context)?;
+            let relations = catalog.relation_names();
+            plan.validate_copy_defaults(context.with_relations(&relations))?;
             Ok(plan)
         })
         .await

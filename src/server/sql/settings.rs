@@ -46,6 +46,7 @@ impl Settings {
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
             relations: None,
+            enums: None,
             statement_timestamp: None,
             transaction_timestamp: None,
             timezone: super::timezone::TimeZone::from_name(&self.timezone)

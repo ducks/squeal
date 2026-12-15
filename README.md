@@ -17,6 +17,9 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Catalog-backed enums](docs/ENUMS.md): declared-order values, durable type
+  identities, prepared parameters, defaults and COPY.
+
 - [Integer ranges](docs/INT4RANGE.md): canonical bounds, comparison, binary codecs,
   defaults, COPY and durable storage.
 

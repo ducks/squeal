@@ -124,3 +124,7 @@ Typed [int4range values](INT4RANGE.md) support canonicalization, comparison,
 text/binary parameters and results, input functions, defaults and COPY. Range
 constructors/accessors, containment/set operations, arrays and other range types
 remain unsupported.
+
+[User-defined enums](ENUMS.md) support CREATE TYPE AS ENUM in public, typed
+comparison/casts, text/binary labels, prepared statements, defaults and COPY.
+ALTER/DROP TYPE, enum arrays/CHECKs, domains and composite types remain unsupported.

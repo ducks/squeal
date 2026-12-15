@@ -62,7 +62,8 @@ fn type_catalog() -> Table {
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
-                    Type::Cstring | Type::AnyArray | Type::AnyRange => b'p',
+                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum => b'p',
+                    Type::Enum(_) => b'e',
                     Type::Int4Range => b'r',
                     Type::Bool
                     | Type::Json
@@ -113,6 +114,25 @@ fn type_catalog() -> Table {
     }
 }
 
+pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
+    let mut table = type_catalog();
+    let mut rows = table.rows.to_vec();
+    for (oid, definition) in &registry.definitions {
+        rows.push(vec![
+            Value::Integer(i64::from(*oid)),
+            Value::Text(definition.name.clone()),
+            Value::Integer(0),
+            Value::Byte(b','),
+            Value::Procedure(3506),
+            Value::Byte(b'e'),
+            Value::Integer(0),
+        ]);
+    }
+    rows.sort_by(|a, b| a[0].cmp(&b[0]));
+    table.rows = rows.into();
+    table
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,7 +140,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 31);
+        assert_eq!(types.rows.len(), 32);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -142,7 +162,8 @@ mod tests {
             seen,
             [
                 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 701, 869, 1007, 1009, 1015, 1016,
-                1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3614, 3802, 3831, 3904
+                1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3500, 3614, 3802, 3831,
+                3904
             ]
             .into_iter()
             .collect()
@@ -173,7 +194,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'p'))
                 .count(),
-            3
+            4
         );
         let jsonb = types
             .rows

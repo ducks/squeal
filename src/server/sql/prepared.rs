@@ -14,7 +14,7 @@ pub(super) enum Plan {
         syntax: Select,
         initial_types: Vec<Type>,
         regclass_targets: Vec<u32>,
-        binding: super::BindingContext,
+        binding: super::BindingContext<'static>,
     },
     Insert(engine::PreparedInsert),
     SequenceCall(super::sequence::call::Call),
@@ -73,6 +73,12 @@ impl PreparedStatement {
         initial: &[Type],
         binding: super::BindingContext,
     ) -> Result<Self, SqlError> {
+        super::parser::validate_enum_references(&statement, catalog.enum_types())?;
+        for ty in initial {
+            if !catalog.enum_type_valid(*ty) {
+                return Err(SqlError::new("42704", "parameter enum type does not exist"));
+            }
+        }
         match statement {
             Statement::Select(mut syntax) => {
                 let regclass_targets =
@@ -103,7 +109,7 @@ impl PreparedStatement {
                         syntax,
                         initial_types: initial.to_vec(),
                         regclass_targets,
-                        binding,
+                        binding: binding.without_enums(),
                     },
                 })
             }

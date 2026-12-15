@@ -1,0 +1,71 @@
+{
+  "scope": "Immutable catalog-backed CREATE TYPE AS ENUM, typed values, protocol and recovery",
+  "postgresql": "18.7",
+  "enums_qualified": true,
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 234,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "sql_differential_statements": 2074,
+  "focused_differential_statements": 19,
+  "enum_exact_protocol_conversations": 165,
+  "enum_catalog_relative_metadata_assertions": 70,
+  "enum_error_checks": 25,
+  "enum_aborted_identity_checks": 2,
+  "storage_tests": 118,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "specs_validated": 89,
+  "adapter_artifacts": "evidence/runs/1797360127384268420-3247925-activerecord",
+  "artifacts": "evidence/runs/20261214-enums",
+  "squeal_sha256": "513153e21dcca6527a74b865d4f7df7bf1096a7abac39625cbc39ff0d5e165df",
+  "artifact_sha256": {
+    "build-final.log": "c55f3fc01d7f7c1b5cbe5f7478c4033eefdf7ab755d2e5626ea9f95fcb22b3ef",
+    "build.log": "64970b033b94b637c2647a944515f23bc47adbe64cf35af4ebba6600dd31ce37",
+    "compile.log": "5f250f2287fc7f3a52498577d7f290edd914c84154ff4ccc73d4d7ebf1825ab4",
+    "enum-fixture-acceptance-only.json": "966751017ea7725dfa7968ab36648a9a72c961398016e4b57723729488c2e8dc",
+    "enum-fixture-acceptance-only.py": "869d57c36c63c17ee0d78456e75f487f7a6915d04b0e1047f7eeec8f4dad2c70",
+    "enum-fixture-probe-before-namespace-fix.json": "e0c75406b0fe1c8fdf64b34c9a386ad799232edf55b3b7edec5b2e0cb40a68f6",
+    "enum-fixture-probe.json": "c8ee42a7fae831b071534511b9e9dd4105b91852f5583c1d1d4947f8eb64e8bb",
+    "enum-fixture-probe.log": "e0c75406b0fe1c8fdf64b34c9a386ad799232edf55b3b7edec5b2e0cb40a68f6",
+    "enum-fixture-probe.py": "bfd85e9dc7ea72ce19ea7b5bc3596a54bf05f2484ae55c9243f6e181a2551f5e",
+    "final-namespace-check.log": "5737293fdf638153c6ab3939d3b4c5e4dc8c3c18e6a675172eac2312000238d6",
+    "final-qualification.log": "cde63a494a95fe9f02b02e662ebe4017be3fa12fca419905869a2abacf9aab8b",
+    "focused-protocol.log": "e9d1119dc3b78d7c60b33c4b0af0e1fe61bd49728cadde46b0effc21dd529628",
+    "focused-storage.log": "dc004a70738ba3d0844a42276743496f658a3df350efbf33e18ecace1db6aeea",
+    "namespace-reference.json": "987836e165c7152137d72046497f33eb2bba1f6f2565b907f035a28bda836ae7",
+    "record-milestone.py": "1a2de7fb5ecdaaae7d3d3767056a72e75340e4c7a135c40626162af7cafb823d",
+    "schema-create-probe-before-namespace-fix.json": "702a08307412b19b954f7bd69c86aea91861e95aa922e65cf8273b56f8683118",
+    "schema-create-probe-final.json": "2269229d75183ca921e8713270988e484d7a46f0b6285fc0815fff03b66aa089",
+    "schema-create-probe.log": "3b26d93ce4fd1b0c1b9c3504685e92f2f765018004f065e907cc3cad107351bb",
+    "schema-create-probe.py": "d796dc2801121c7ac2116198c39b7aad589b865ccf6cc38e38ca5d654bd5bad4"
+  },
+  "schema_audit": {
+    "accepted_create_declarations": 398,
+    "total_create_declarations": 401,
+    "scope": "Original two enum CREATE TYPE prerequisites loaded once, then each original CREATE TABLE independently created and dropped. Different prerequisite-aware scope from previous 396/401 empty-catalog audit. Not a full import.",
+    "newly_accepted": [
+      "ai_moderation_settings",
+      "post_hotlinked_media"
+    ],
+    "retained_rows_in_new_tables": 0,
+    "remaining_halfvec_tables": 3,
+    "fixture_matches_postgres_and_restart": true
+  },
+  "commands": [
+    "nix-shell --run 'export PYTHONUNBUFFERED=1; make lint test && cargo build --bin squeal && make test-sql test-storage test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && PYTHONUNBUFFERED=1 python3 tests/sql_differential.py --enums-only && python3 evidence/runs/20261214-enums/enum-fixture-probe.py && python3 evidence/runs/20261214-enums/schema-create-probe.py'"
+  ],
+  "qualification_note": "Full regression command passed. Final namespace validation ordering fix separately reran lint, unit/bootstrap tests, enum SQL/protocol and original fixture/audit checks. Full SQL run preceded this localized fix; later storage/wire/ActiveRecord builds included it. Dynamic enum OIDs are checked against each server catalog, not assumed identical. Error checks compare SQLSTATE/primary except cross-enum operators, which compare SQLSTATE only.",
+  "limits": [
+    "128 immutable public enum definitions, 128 labels per definition, 63 UTF-8 bytes per label/name; oversized identifiers explicitly rejected.",
+    "No ALTER/DROP TYPE, enum arrays, enum CHECK expressions, pg_enum or automatic array catalog entries.",
+    "Generic enum diagnostics and stale prepared plan rejection are not PostgreSQL automatic reparse parity.",
+    "Full catalog capacity, separate DDL/data import and application startup remain unqualified."
+  ],
+  "upstream_whole_files": "2/235 unchanged; not rerun"
+}

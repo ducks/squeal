@@ -37,6 +37,7 @@ pub enum Kind {
     NumericInput(Vec<Bound>),
     ArrayInput(Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
+    EnumInput(Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -49,6 +50,62 @@ impl PartialEq for Bound {
         // Output labels do not change expression identity during ORDER BY binding.
         self.ty == other.ty && self.kind == other.kind
     }
+}
+
+pub(super) fn validate_enum_references(
+    expr: &Bound,
+    registry: &super::enums::Registry,
+) -> Result<()> {
+    if matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
+        || matches!(&expr.kind,Kind::Literal(Value::Enum(value)) if !super::enums::valid_value(value,registry))
+    {
+        return Err(SqlError::new(
+            "42704",
+            "prepared enum type or value no longer exists",
+        ));
+    }
+    let child = |expr: &Bound| validate_enum_references(expr, registry);
+    match &expr.kind {
+        Kind::Cast(e, _)
+        | Kind::Input(_, e)
+        | Kind::UnaryPlus(e)
+        | Kind::UnaryMinus(e)
+        | Kind::Not(e)
+        | Kind::Is(e, ..) => child(e)?,
+        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
+            child(a)?;
+            child(b)?;
+        }
+        Kind::Coalesce(args)
+        | Kind::MinMax(_, args)
+        | Kind::VarcharInput(args)
+        | Kind::NumericInput(args)
+        | Kind::TimestampInput(args)
+        | Kind::ArrayInput(args)
+        | Kind::RangeInput(args, _)
+        | Kind::EnumInput(args) => {
+            for arg in args {
+                child(arg)?;
+            }
+        }
+        Kind::Case(branches, fallback) => {
+            for (a, b) in branches {
+                child(a)?;
+                child(b)?;
+            }
+            child(fallback)?;
+        }
+        Kind::In(plan) => {
+            child(&plan.left)?;
+            for group in &plan.groups {
+                for arg in &group.values {
+                    child(arg)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 // Volatile outputs can run after sorting unless sort keys or DISTINCT need
@@ -71,7 +128,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
-        | Kind::RangeInput(args, _) => args.iter().any(volatile),
+        | Kind::RangeInput(args, _)
+        | Kind::EnumInput(args) => args.iter().any(volatile),
         Kind::Case(branches, fallback) => {
             branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
         }
@@ -168,7 +226,13 @@ pub fn coerce_mode_with_context(
             }
             if let Kind::Literal(value) = &expr.kind {
                 return Ok(Bound {
-                    kind: Kind::Literal(cast_mode(value.clone(), expr.ty, target, explicit)?),
+                    kind: Kind::Literal(cast_context(
+                        value.clone(),
+                        expr.ty,
+                        target,
+                        explicit,
+                        context.evaluation(),
+                    )?),
                     ty: target,
                     label: expr.label,
                 });
@@ -184,6 +248,7 @@ pub fn coerce_mode_with_context(
         super::numeric::validate_cast(expr.ty, target)?;
     }
     super::uuid::validate_cast(expr.ty, target)?;
+    super::enums::validate_cast(expr.ty, target)?;
     super::int4range::validate_cast(expr.ty, target)?;
     super::tsvector::validate_cast(expr.ty, target)?;
     super::array_cast::validate(expr.ty, target)?;
@@ -213,7 +278,13 @@ pub fn coerce_mode_with_context(
         }
         if let Kind::Literal(value) = &expr.kind {
             return Ok(Bound {
-                kind: Kind::Literal(cast_mode(value.clone(), expr.ty, target, explicit)?),
+                kind: Kind::Literal(cast_context(
+                    value.clone(),
+                    expr.ty,
+                    target,
+                    explicit,
+                    context.evaluation(),
+                )?),
                 ty: target,
                 label: expr.label,
             });
@@ -665,8 +736,8 @@ fn bind_depth(
                     }
                 };
                 if !is_timezone_comparison(a.ty, b.ty) {
-                    a = coerce(a, target)?;
-                    b = coerce(b, target)?;
+                    a = coerce_with_context(a, target, context)?;
+                    b = coerce_with_context(b, target, context)?;
                 }
             }
             (
@@ -781,6 +852,28 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if named(name) == Some(Function::EnumIn) {
+                if args.len() != 2 {
+                    return Err(SqlError::new("42883", "enum_in requires cstring, oid"));
+                }
+                let mut values = Vec::new();
+                for (arg, target) in args.iter().zip([Type::Cstring, Type::Oid]) {
+                    let bound = child(arg)?;
+                    if bound.ty != Type::Unknown
+                        && bound.ty != target
+                        && !(target == Type::Oid
+                            && matches!(bound.ty, Type::Int2 | Type::Int4 | Type::Int8))
+                    {
+                        return Err(SqlError::new("42883", "enum_in requires cstring, oid"));
+                    }
+                    values.push(coerce_with_context(bound, target, context)?);
+                }
+                return Ok(Bound {
+                    kind: Kind::EnumInput(values),
+                    ty: Type::AnyEnum,
+                    label: name.clone(),
+                });
+            }
             if matches!(
                 named(name),
                 Some(
@@ -1044,6 +1137,25 @@ pub fn evaluate(
             // These are actual type input calls, not SQL casts from cstring.
             cast_context(value, Type::Unknown, *target, false, context)?
         }
+        Kind::EnumInput(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(label), Value::Integer(oid)] = values.as_slice() {
+                Value::Enum(super::enums::input(
+                    label,
+                    *oid as u32,
+                    context
+                        .enums
+                        .unwrap_or_else(|| super::enums::empty_registry()),
+                )?)
+            } else {
+                return Err(SqlError::new("XX000", "invalid enum input arguments"));
+            }
+        }
         Kind::RangeInput(args, pseudo) => {
             let values = args
                 .iter()
@@ -1189,7 +1301,12 @@ pub fn evaluate(
             (Value::Text(input), Value::Text(datatype)) => match cast_context(
                 Value::Text(input),
                 Type::Unknown,
-                super::parser::parse_type_name(&datatype)?,
+                super::parser::parse_type_name_with_enums(
+                    &datatype,
+                    context
+                        .enums
+                        .unwrap_or_else(|| super::enums::empty_registry()),
+                )?,
                 false,
                 context,
             ) {

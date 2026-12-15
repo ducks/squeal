@@ -1,9 +1,20 @@
 # Implementation status
 
-Updated 2026-12-14. Read-only Discourse is the next application milestone.
+Updated 2026-12-15. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b36 integer ranges](INT4RANGE.md) adds canonical int4range
+Latest slice: [011b37 catalog-backed enums](ENUMS.md) adds immutable definitions,
+durable type identities, declared-order values, wire labels and recovery checks.
+Both original enum CREATE TYPE statements and their dependent empty CREATE/COPY
+blocks match PostgreSQL through restart. The prerequisite-aware table audit is
+398/401; three halfvec declarations remain. This audit loads original type
+prerequisites and differs from the old independent empty-catalog audit. Full import
+and Discourse boot remain unqualified. Qualification passes 241 Rust/22 Python
+tests, 2,074 SQL comparisons, 118 storage tests and all wire, transaction and
+ActiveRecord suites. The final namespace regression passes separately; commands
+and hashes are in the milestone evidence.
+
+Previous slice: [011b36 integer ranges](INT4RANGE.md) adds canonical int4range
 values, comparison, text/binary codecs, executable input functions and recovery.
 The original summary_sections CREATE and empty COPY match PostgreSQL and survive
 restart. Independent CREATE acceptance is 396/401; the five remaining declarations

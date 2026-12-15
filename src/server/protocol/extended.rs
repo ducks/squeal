@@ -108,6 +108,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         2950 => Ok(Type::Uuid),
         3904 => Ok(Type::Int4Range),
         3831 => Ok(Type::AnyRange),
+        3500 => Ok(Type::AnyEnum),
         17 => Ok(Type::Bytea),
         114 => Ok(Type::Json),
         3802 => Ok(Type::Jsonb),
@@ -160,6 +161,12 @@ fn decode_with_relations(
             relations,
         )?));
     }
+    if let Type::Enum(oid) = ty {
+        let registry = relations
+            .map(|r| &r.enums)
+            .unwrap_or_else(|| sql::enums::empty_registry());
+        return Ok(Value::Enum(sql::enums::input(text(bytes)?, oid, registry)?));
+    }
     if format == 0 {
         return sql::decode_text_value(text(bytes)?, ty);
     }
@@ -167,9 +174,13 @@ fn decode_with_relations(
         (Type::Int4Range, _) => Ok(Value::Int4Range(sql::int4range::Int4Range::from_binary(
             bytes,
         )?)),
+        (Type::AnyEnum, _) => Err(SqlError::new(
+            "42883",
+            "no binary input function available for type anyenum",
+        )),
         (Type::AnyRange, _) => Err(SqlError::new(
             "42883",
-            "no binary input function available for type anyrange",
+            format!("no binary input function available for type {}", ty.name()),
         )),
         (Type::AnyArray, _) => Err(SqlError::new(
             "0A000",
@@ -285,10 +296,10 @@ pub(super) fn encode(
     if format == 0 {
         return Ok(value.wire_with_context(context).map(String::into_bytes));
     }
-    if ty == Type::AnyRange {
+    if matches!(ty, Type::AnyRange | Type::AnyEnum) {
         return Err(SqlError::new(
             "42883",
-            "no binary output function available for type anyrange",
+            format!("no binary output function available for type {}", ty.name()),
         ));
     }
     Ok(match (value, ty) {
@@ -316,6 +327,9 @@ pub(super) fn encode(
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Int4Range(value), Type::Int4Range) => Some(value.binary()),
+        (Value::Enum(value), Type::Enum(oid)) if value.oid == oid => {
+            Some(value.label.as_bytes().to_vec())
+        }
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
         (Value::Inet(value), Type::Inet) => Some(value.binary()),
@@ -493,9 +507,20 @@ impl State {
                     return Err(SqlError::new("54000", "parameter count limit exceeded"));
                 }
                 let mut types = Vec::with_capacity(count);
+                let registry = if count > 0 {
+                    session.enum_registry().await?
+                } else {
+                    Default::default()
+                };
                 for _ in 0..count {
-                    types.push(type_oid(reader.i32()?)?);
+                    let oid = reader.i32()?;
+                    types.push(if registry.definition(oid as u32).is_some() {
+                        Type::Enum(oid as u32)
+                    } else {
+                        type_oid(oid)?
+                    });
                 }
+
                 reader.finish()?;
                 let source_bytes = query.len() + types.len() * 4;
                 if self.statements.len() >= 64
@@ -549,17 +574,21 @@ impl State {
                     ));
                 }
                 let formats = expand_formats(&formats, count)?;
-                let relations = if statement.parameter_types().contains(&Type::Regclass) {
+                let relations = if statement
+                    .parameter_types()
+                    .iter()
+                    .any(|ty| matches!(ty, Type::Regclass | Type::Enum(_)))
+                {
                     session.relation_names().await?
                 } else {
                     Default::default()
                 };
                 let mut values = Vec::with_capacity(count);
                 for (ty, format) in statement.parameter_types().iter().zip(formats) {
-                    if *ty == Type::AnyRange && format == 1 {
+                    if matches!(ty, Type::AnyRange | Type::AnyEnum) && format == 1 {
                         return Err(SqlError::new(
                             "42883",
-                            "no binary input function available for type anyrange",
+                            format!("no binary input function available for type {}", ty.name()),
                         ));
                     }
                     let length = reader.i32()?;
@@ -724,11 +753,25 @@ impl State {
                         .columns
                         .iter()
                         .zip(&portal.formats)
-                        .any(|(column, format)| column.ty == Type::AnyRange && *format == 1)
+                        .any(|(column, format)| {
+                            matches!(column.ty, Type::AnyRange | Type::AnyEnum) && *format == 1
+                        })
                 {
                     return Err(SqlError::new(
                         "42883",
-                        "no binary output function available for type anyrange",
+                        format!(
+                            "no binary output function available for type {}",
+                            output
+                                .columns
+                                .iter()
+                                .zip(&portal.formats)
+                                .find(|(c, f)| matches!(c.ty, Type::AnyRange | Type::AnyEnum)
+                                    && **f == 1)
+                                .expect("checked output")
+                                .0
+                                .ty
+                                .name()
+                        ),
                     ));
                 }
                 portal.completed = Some(if output.tag.starts_with("SELECT ") {
