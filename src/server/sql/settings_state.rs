@@ -14,6 +14,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn lock_timeout_millis(&self) -> u32 {
+        self.current.lock_timeout_millis()
+    }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         self.current.evaluation_context()
     }

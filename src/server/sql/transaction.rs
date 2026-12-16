@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod lock_timeout_tests;
 use super::parser::Statement;
 use super::sequence::call::{Call as SequenceCall, Operation as SequenceOperation};
 #[cfg(test)]
@@ -508,10 +510,15 @@ impl Session {
     }
 
     async fn lock(&self) -> Result<OwnedMutexGuard<Database>, SqlError> {
-        let guard =
-            tokio::time::timeout(Duration::from_secs(30), self.catalog.clone().lock_owned())
+        let wait = self.catalog.clone().lock_owned();
+        let millis = self.settings.lock_timeout_millis();
+        let guard = if millis == 0 {
+            wait.await
+        } else {
+            tokio::time::timeout(Duration::from_millis(u64::from(millis)), wait)
                 .await
-                .map_err(|_| SqlError::new("55P03", "database lock timeout"))?;
+                .map_err(|_| SqlError::new("55P03", "canceling statement due to lock timeout"))?
+        };
         guard.available()?;
         Ok(guard)
     }

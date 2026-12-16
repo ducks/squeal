@@ -1,0 +1,165 @@
+{
+  "scope": "Configurable serialized database lock acquisition with disabled zero and real positive deadlines",
+  "postgresql": "18.7",
+  "source_base": "d358525",
+  "binary_sha256": "c418c9712538ce4c72849be5b6ae5ac5764f711dc816cd45821e0f70905144e4",
+  "lock_timeout_qualified": true,
+  "default_milliseconds": 0,
+  "former_fixed_30_second_guard_removed": true,
+  "maximum_milliseconds": 2147483647,
+  "settings_protocol_comparisons": 89,
+  "unsupported_forms": [
+    {
+      "value": "0.0",
+      "postgres": [
+        [
+          "C",
+          "53455400"
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "fractional and exponent timeout values are not supported"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "value": "1e3",
+      "postgres": [
+        [
+          "C",
+          "53455400"
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "fractional and exponent timeout values are not supported"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "value": ".5s",
+      "postgres": [
+        [
+          "C",
+          "53455400"
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "fractional and exponent timeout values are not supported"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    }
+  ],
+  "contention": [
+    {
+      "engine": "postgres",
+      "timeout_seconds": 0.05141072068363428,
+      "parse_timeout_seconds": 0.051484668627381325,
+      "no_timed_out_write": true,
+      "extended_recovery": true,
+      "disabled_wait_released": true
+    },
+    {
+      "engine": "squeal",
+      "timeout_seconds": 0.05407791305333376,
+      "parse_timeout_seconds": 0.051788087002933025,
+      "no_timed_out_write": true,
+      "extended_recovery": true,
+      "disabled_wait_released": true
+    }
+  ],
+  "paused_clock_tests": [
+    "Disabled wait exceeds former 30-second guard and completes after release",
+    "Timeout publishes no inserted rows and session recovers",
+    "Local/rollback settings and dropped waiter preserve usability"
+  ],
+  "strict_full_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:12: ERROR:  42704: unrecognized configuration parameter \"idle_in_transaction_session_timeout\"\n"
+  },
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 246,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "specs_validated": 94,
+  "baseline_sql_differential_statements": 2074,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "activerecord_artifacts": "evidence/runs/1797443133999876750-782028-activerecord",
+  "activerecord_qualified": true,
+  "storage_suite_rerun": false,
+  "storage_note": "No catalog/storage format changes. Prior 124-test storage qualification is recorded separately in 011b39.",
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "comparison_policy": "Successful frames exact; errors/notices compare SQLSTATE and primary message, excluding implementation source fields and hints. Unsupported fractional/exponent forms recorded separately.",
+  "limits": [
+    "Entire database is serialized; lock points/granularity differ from PostgreSQL",
+    "Zero waits do not monitor socket disconnect while acquisition is pending",
+    "Transport deadlines remain separate",
+    "Fractional/exponent timeout forms and startup options unsupported",
+    "Statement cancellation, remaining restore settings/objects and Discourse boot unqualified"
+  ],
+  "failed_attempts": [
+    "Initial build used an integer helper unavailable in the pinned Rust toolchain; replaced with modulo.",
+    "Initial reference check found missing millisecond labels in negative-value range errors; corrected primary message and reran full qualification."
+  ],
+  "commands": [
+    "nix-shell --run \"cargo fmt && make lint test && cargo build --bin squeal && python3 tests/lock_timeout.py\"",
+    "nix-shell --run \"make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord\"",
+    "nix-shell --run \"python3 evidence/runs/20261216-sequence-restore/strict-dump.py\""
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-lock-timeout/build.log": "dae43d1431868f5e07b2ffa93ea6fd7754d817de2d69a772455165f6fd1fe04f",
+    "evidence/runs/20261216-lock-timeout/focused.json": "9ae042d0cca0777fd60f7b04957eacbab03d37ed4d39c056ee79f8242c72307c",
+    "evidence/runs/20261216-lock-timeout/qualification-final.log": "cf498e1ba927a20b0dc9374c4e3db32e741dce46e4694ffe33ae9bcc7a70567f",
+    "evidence/runs/20261216-lock-timeout/qualification.log": "1f0ebf851a25ff2b59ab9e55bd65ce098fd73e041ca1bcb5d294c1e94ec56cb8",
+    "evidence/runs/20261216-lock-timeout/regressions.log": "829ab1363f5491415a65b65d34c19c077b926e2a4edf007e5d2c52f1ba29c502",
+    "evidence/runs/20261216-lock-timeout/strict-dump.json": "7e54f4f9467aa01e9f35cea12d489903940b549087c39b5be3161c035e00cb89"
+  },
+  "test_source_sha256": "dba6ca4a9a9ddd59df2f05a80c5c6a4ede4527a9a30b5b67e1b36ad9174f5906"
+}

@@ -1,3 +1,5 @@
+mod lock_timeout;
+
 use super::types::{Result, SqlError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +27,7 @@ pub struct Settings {
     search_path: String,
     extra_float_digits: String,
     bytea_output: String,
+    lock_timeout: lock_timeout::LockTimeout,
 }
 
 impl Default for Settings {
@@ -33,6 +36,7 @@ impl Default for Settings {
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
             bytea_output: "hex".into(),
+            lock_timeout: Default::default(),
             standard_conforming_strings: "on".into(),
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
@@ -43,6 +47,9 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn lock_timeout_millis(&self) -> u32 {
+        self.lock_timeout.millis
+    }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
             relations: None,
@@ -70,6 +77,7 @@ impl Settings {
             "extra_float_digits" => Ok("extra_float_digits"),
             "bytea_output" => Ok("bytea_output"),
             "statement_timeout" => Ok("statement_timeout"),
+            "lock_timeout" => Ok("lock_timeout"),
             _ => Err(SqlError::new(
                 "42704",
                 format!("unrecognized configuration parameter \"{name}\""),
@@ -89,6 +97,7 @@ impl Settings {
             "extra_float_digits" => &self.extra_float_digits,
             "bytea_output" => &self.bytea_output,
             "statement_timeout" => "0",
+            "lock_timeout" => &self.lock_timeout.display,
             _ => unreachable!("canonical settings name"),
         };
         Ok((canonical, value))
@@ -109,6 +118,7 @@ impl Settings {
             )
         };
         match name {
+            "lock_timeout" => self.lock_timeout = lock_timeout::LockTimeout::parse(value)?,
             "statement_timeout" => {
                 // There is no statement timer yet. Never acknowledge an enabled deadline.
                 let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
@@ -427,10 +437,6 @@ mod tests {
                 .parameter_status()
                 .iter()
                 .any(|(name, _)| *name == "statement_timeout")
-        );
-        assert_eq!(
-            settings.assign("lock_timeout", "0").unwrap_err().code,
-            "42704"
         );
     }
 

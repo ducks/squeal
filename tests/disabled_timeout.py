@@ -76,8 +76,8 @@ def qualify():
             query(clients[1], 'ROLLBACK')
             compare('SHOW statement_timeout')
             report['failed_transaction_recovers'] = True
-            assert error_code(query(clients[1], 'SET lock_timeout = 0')) == '42704'
-            report['lock_timeout_remains_unsupported'] = True
+            compare('SET lock_timeout = 0')
+            report['lock_timeout_disabled_supported'] = True
         finally:
             for client in clients:
                 client.close()
