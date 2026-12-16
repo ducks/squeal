@@ -82,7 +82,7 @@ and schema across process death. Restart restores the manifest's databases;
 adding databases to an existing store is not implemented. Old VOLATILE directories
 are rejected. See [storage contract and limits](STORAGE.md).
 
-Initial limits: 128 tables/sequences per database, 128 columns per table, 10,000
+Initial limits: 1,024 tables/sequences per database, 128 columns per table, 10,000
 rows per table or intermediate cross join, and 32 MiB budgets for stored column/
 constraint metadata and value payloads, and intermediate/result rows. These are execution limits, not a total process-RSS
 guarantee. Frames, connection counts and expression depth are separately bounded.

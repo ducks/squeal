@@ -35,8 +35,13 @@ tables require pgvector halfvec. 011b38 implements native public.halfvec against
 pinned pgvector 0.8.7, including finite values, dimension checks, wire codecs and
 recovery. The prerequisite-aware declaration audit now accepts 401/401. Native
 halfvec is preprovided; this does not claim CREATE EXTENSION support or full
-pgvector functionality. Next gate: full catalog capacity, then faithful combined
-DDL/data import and measured remaining blockers. See docs/HALFVEC.md.
+pgvector functionality. 011b39 qualifies 1,024 combined relations: all 768
+captured tables/sequences, 733 ownership/default statements and 6,302 rows from
+all 401 original COPY blocks coexist and match PostgreSQL through restart.
+See [catalog capacity](../docs/CATALOG-CAPACITY.md). Next are strict full-restore
+control statements, extensions/functions/views, indexes, added constraints,
+triggers and sequence-state restoration, followed by measured application query
+and boot gaps. Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge

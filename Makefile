@@ -67,6 +67,7 @@ test-storage:
 	python3 tests/int4range_storage.py
 	python3 tests/enum_storage.py
 	python3 tests/halfvec_storage.py
+	python3 tests/catalog_capacity_storage.py
 
 .PHONY: build-pgvector-reference test-halfvec
 build-pgvector-reference:

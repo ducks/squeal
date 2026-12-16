@@ -1,0 +1,17 @@
+what = "Qualify bounded catalogs containing 1024 tables and sequences"
+why = "The captured Discourse schema contains 401 tables and 367 sequences, exceeding the existing 128-relation limit despite individual declarations passing."
+how = "Centralize a 1024 combined relation limit, retain the 32 MiB memory budget, qualify atomic boundary failures and recovery, and load unchanged declarations together against PostgreSQL."
+backup = "Keep full import, extensions, separate constraints/indexes and application boot as explicit independent gates. Stop at unsupported DDL instead of ignoring it."
+
+[context]
+id = "011b39-catalog-capacity"
+status = "complete"
+branch = "feature/catalog-capacity"
+depends_on = ["011b38-halfvec-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/heap.c", "src/backend/commands/sequence.c", "src/backend/commands/tablecmds.c"]
+acceptance = ["1024 combined tables/sequences are accepted, while the next CREATE fails atomically for either kind.", "Existing memory, query, column and row limits remain enforced.", "Both WAL layouts and checkpoint policies preserve populated mixed catalogs and fail closed on excess stored relations.", "Original declarations load together with explicit prerequisites, with PostgreSQL/restart comparison and remaining DDL blockers recorded."]
+validation = ["General boundary, payload-budget and rollback tests; durable recovery/corruption tests; exact retained declaration probes and relevant regressions."]
+
+evidence = ["evidence/milestones/011b39-catalog-capacity.json", "docs/CATALOG-CAPACITY.md"]

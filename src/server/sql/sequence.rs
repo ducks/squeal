@@ -363,7 +363,7 @@ mod tests {
                 .code,
             "0A000"
         );
-        for n in 0..126 {
+        for n in 0..1022 {
             run(&format!("CREATE SEQUENCE seq_{n}"), &mut catalog).unwrap();
         }
         catalog.validate().unwrap();
