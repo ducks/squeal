@@ -2,8 +2,17 @@
 
 Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
+Latest slice: [011b45 UTF-8 client encoding](CLIENT-ENCODING.md) supports startup
+and SQL aliases with transactional reporting, including PostgreSQL's exact
+UNICODE exception. 63 settings/protocol comparisons and seven startup aliases
+pass, along with Unicode query/parameter/COPY round trips and malformed input
+rejection. Other encodings remain unsupported. The unchanged dump advances to
+line 16 on set_config with an empty search_path. Qualification passes 256 Rust/22
+Python tests, 2,074 SQL comparisons and all wire/transaction/ActiveRecord checks.
+Full restore and actual Discourse boot remain open.
 
-Latest slice: [011b44 transaction timeout contract](TRANSACTION-TIMEOUT.md)
+
+Previous slice: [011b44 transaction timeout contract](TRANSACTION-TIMEOUT.md)
 qualifies the actual disabled state through settings. Positive deadlines remain
 explicitly unsupported. 71 settings/protocol comparisons pass, while 11 separate
 PostgreSQL-only cases establish the enabled lifecycle and delayed COPY interrupt

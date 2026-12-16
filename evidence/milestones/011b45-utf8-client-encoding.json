@@ -1,0 +1,298 @@
+{
+  "scope": "UTF-8 client encoding startup and SQL settings, Unicode data and byte validation",
+  "postgresql": "18.7",
+  "source_base": "0a62f0a",
+  "binary_sha256": "cc05703b61e0c7b78566673dc28652ccfd7384d4ada6d5b7776f49c731401bc6",
+  "settings_protocol_comparisons": 63,
+  "focused": {
+    "comparisons": [
+      "SHOW client_encoding",
+      "SET client_encoding = 'UTF8'",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "SET client_encoding = 'utf-8'",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "SET client_encoding = 'UNICODE'",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "SET client_encoding = 'u_t_f_8'",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "SET client_encoding = ' Utf 8 '",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "SET client_encoding = 'u.n.i.c.o.d.e'",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "SET client_encoding = 'UTF8-----------------------------------------------------------'",
+      "SHOW client_encoding",
+      "SELECT 'caf\u00e9 \u6771\u4eac \ud834\udd1e' AS value",
+      "BEGIN",
+      "SET LOCAL client_encoding = 'UNICODE'",
+      "SHOW client_encoding",
+      "COMMIT",
+      "SHOW client_encoding",
+      "BEGIN",
+      "SET client_encoding = 'utf-8'",
+      "ROLLBACK",
+      "SHOW client_encoding",
+      "RESET client_encoding",
+      "SET client_encoding = DEFAULT",
+      "SET LOCAL client_encoding = 'UTF8'",
+      "RESET ALL",
+      "SHOW client_encoding",
+      "extended: SET client_encoding = 'UNICODE'",
+      "extended: SET client_encoding = 'UNICODE'",
+      "extended: SET client_encoding = 'UNICODE'",
+      "extended: SET client_encoding = 'UNICODE'",
+      "extended: SET client_encoding = 'UNICODE'",
+      "extended: SET client_encoding = 'UNICODE'",
+      "extended: SHOW client_encoding",
+      "extended: SHOW client_encoding",
+      "extended: SHOW client_encoding",
+      "extended: SHOW client_encoding",
+      "extended: SHOW client_encoding",
+      "extended: SHOW client_encoding",
+      "extended: RESET client_encoding",
+      "extended: RESET client_encoding",
+      "extended: RESET client_encoding",
+      "extended: RESET client_encoding",
+      "extended: RESET client_encoding",
+      "extended: RESET client_encoding",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "CREATE TABLE encoding_rows (value text)",
+      "DROP TABLE encoding_rows",
+      "SHOW client_encoding"
+    ],
+    "startup_aliases": [
+      "UTF8",
+      "utf-8",
+      "UNICODE",
+      "u_t_f_8",
+      " Utf 8 ",
+      "u.n.i.c.o.d.e",
+      "UTF8-----------------------------------------------------------"
+    ],
+    "unsupported": [
+      {
+        "alias": "LATIN1",
+        "postgres": [
+          [
+            "C",
+            "53455400"
+          ],
+          [
+            "S",
+            "636c69656e745f656e636f64696e67004c4154494e3100"
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "only UTF8 client encoding is supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      },
+      {
+        "alias": "SQL_ASCII",
+        "postgres": [
+          [
+            "C",
+            "53455400"
+          ],
+          [
+            "S",
+            "636c69656e745f656e636f64696e670053514c5f415343494900"
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "only UTF8 client encoding is supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      },
+      {
+        "alias": "WIN1252",
+        "postgres": [
+          [
+            "C",
+            "53455400"
+          ],
+          [
+            "S",
+            "636c69656e745f656e636f64696e670057494e3132353200"
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "only UTF8 client encoding is supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      },
+      {
+        "alias": "nonsense",
+        "postgres": [
+          [
+            "E",
+            {
+              "C": "22023",
+              "M": "invalid value for parameter \"client_encoding\": \"nonsense\""
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "only UTF8 client encoding is supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      },
+      {
+        "alias": "UTF8------------------------------------------------------------",
+        "postgres": [
+          [
+            "N",
+            {
+              "C": "42622",
+              "M": "identifier \"UTF8------------------------------------------------------------\" will be truncated to \"UTF8-----------------------------------------------------------\""
+            }
+          ],
+          [
+            "C",
+            "53455400"
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "only UTF8 client encoding is supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      }
+    ],
+    "invalid_input_checks": [
+      "simple query UTF8 rejection",
+      "Bind UTF8 rejection and Sync recovery",
+      "COPY UTF8 rejection"
+    ],
+    "unsupported_startup_encodings_rejected": true,
+    "unicode_parameter_roundtrip": true,
+    "unicode_copy_roundtrip_and_failed_copy_atomicity": true,
+    "unsupported_setting_transaction_recovers": true
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:16: ERROR:  42883: unsupported function signature: set_config\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "qualification": {
+    "rust_tests": 256,
+    "python_tests": 22,
+    "arf_specs": 97,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797459206103505974-3173133-activerecord"
+  },
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "Other client encodings and transcoding unsupported",
+    "Invalid encoding names return 0A000 rather than PostgreSQL 22023",
+    "Full restore stops at line 16 set_config with empty search_path; name resolution must honor settings",
+    "Remaining dump settings and DDL, actual Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "Initial probe assumed all UTF-8 aliases report UTF8. PostgreSQL source and test identified the exact UNICODE legacy JDBC exception; implementation now retains that state and passes differential reporting/scope checks."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/client_encoding.py'",
+    "nix-shell --run 'python3 tests/client_encoding.py'",
+    "nix-shell --run 'make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-utf8-client-encoding/focused.json": "785bdc6f844d92871aa049230d8e06cad9a48b9099ebe29581c5a43478d2e005",
+    "evidence/runs/20261216-utf8-client-encoding/verification.log": "ff850b77c8c87e0407bfad274c78ab9b8e03769adf8dbd645b3f79ffdf9a0c02",
+    "evidence/runs/20261216-utf8-client-encoding/regressions.log": "3085d1d87e64b81d67098d4a93162680668825f5178967024f4c4a86c9cafe9b",
+    "evidence/runs/20261216-utf8-client-encoding/strict-dump.json": "9c49957c0744be7a93a411e5fb1b7bbf608303f1f3fdcd47a79c5d47abe28abd"
+  },
+  "test_sources": {
+    "tests/client_encoding.py": "945e77571790e6b4862579d4b03899b06e56321cbaba44a6aacd67da7eb052e5"
+  }
+}
