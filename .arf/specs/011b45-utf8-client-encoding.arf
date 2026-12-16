@@ -1,0 +1,17 @@
+what = "Expose the actual UTF-8 client encoding through session settings"
+why = "Strict dump replay stops at SET client_encoding despite UTF-8 already being enforced on the wire and advertised at startup."
+how = "Share bounded PostgreSQL-style UTF8/UNICODE alias recognition between startup and SQL settings; qualify canonical reporting with PostgreSQL's exact UNICODE exception, resets, prepared execution, Unicode round trips and malformed input rejection."
+backup = "Reject other encodings explicitly. Do not pretend to transcode, relax byte validation, or claim full PostgreSQL encoding-name/error support."
+
+[context]
+id = "011b45-utf8-client-encoding"
+status = "complete"
+branch = "feature/utf8-client-encoding"
+depends_on = ["011b44-transaction-timeout-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/encnames.c", "src/backend/commands/variable.c", "src/backend/utils/mb/mbutils.c", "src/backend/utils/misc/guc_tables.c"]
+acceptance = ["Supported startup and SQL aliases report UTF8 or the preserved exact UNICODE spelling, with correct SHOW/RESET/LOCAL/extended behavior and no spurious status changes.", "Non-UTF8 encodings fail before acknowledgement and leave UTF-8 validation intact.", "Unicode query/parameter/COPY values round-trip; malformed UTF-8 is rejected with session recovery.", "Strict unchanged dump advances to the next unsupported statement."]
+validation = ["Alias boundary unit tests, real PostgreSQL differential startup/settings/data tests, malformed-input probes, SQL/wire/transaction/adapter regressions and strict dump audit."]
+
+evidence = ["evidence/milestones/011b45-utf8-client-encoding.json", "docs/CLIENT-ENCODING.md"]

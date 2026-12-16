@@ -64,6 +64,10 @@ cancellation/commit plan backed by eleven PostgreSQL-only lifecycle observations
 Positive deadlines remain unsupported; the COPY reference defers pending timeout
 delivery while input is stalled. Strict dump replay now stops at line 14 on
 client_encoding. See [transaction timeout contract](../docs/TRANSACTION-TIMEOUT.md).
+011b45 exposes UTF-8 client encoding through startup and SQL settings, preserving
+PostgreSQL's exact UNICODE alias, transaction scope and byte validation. The
+unchanged dump advances to line 16 on set_config with an empty search_path.
+See [client encoding](../docs/CLIENT-ENCODING.md).
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

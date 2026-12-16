@@ -19,6 +19,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    client_encoding: String,
     client_min_messages: String,
     standard_conforming_strings: String,
     interval_style: String,
@@ -34,6 +35,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            client_encoding: "UTF8".into(),
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
             bytea_output: "hex".into(),
@@ -49,6 +51,19 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn supports_client_encoding(value: &str) -> bool {
+        // pg_char_to_encoding bounds the original name before stripping punctuation.
+        if value.is_empty() || value.len() >= 64 || value.contains('\0') {
+            return false;
+        }
+        let alias: String = value
+            .bytes()
+            .filter(|byte| byte.is_ascii_alphanumeric())
+            .map(|byte| byte.to_ascii_lowercase() as char)
+            .collect();
+        matches!(alias.as_str(), "utf8" | "unicode")
+    }
+
     pub fn idle_transaction_timeout_millis(&self) -> u32 {
         self.idle_transaction_timeout.millis
     }
@@ -74,6 +89,7 @@ impl Settings {
     pub fn canonical_name(name: &str) -> Result<&'static str> {
         match name.to_ascii_lowercase().as_str() {
             "client_min_messages" => Ok("client_min_messages"),
+            "client_encoding" => Ok("client_encoding"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
@@ -96,6 +112,7 @@ impl Settings {
         let canonical = Self::canonical_name(name)?;
         let value = match canonical {
             "client_min_messages" => &self.client_min_messages,
+            "client_encoding" => &self.client_encoding,
             "standard_conforming_strings" => &self.standard_conforming_strings,
             "IntervalStyle" => &self.interval_style,
             "TimeZone" => &self.timezone,
@@ -126,6 +143,21 @@ impl Settings {
             )
         };
         match name {
+            "client_encoding" => {
+                if !Self::supports_client_encoding(value) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only UTF8 client encoding is supported",
+                    ));
+                }
+                // PostgreSQL preserves this exact alias for older JDBC clients.
+                self.client_encoding = if value == "UNICODE" {
+                    "UNICODE"
+                } else {
+                    "UTF8"
+                }
+                .into();
+            }
             "transaction_timeout" => {
                 if timeout::Timeout::parse(name, value)?.millis != 0 {
                     return Err(SqlError::new(
@@ -285,6 +317,7 @@ impl Settings {
 
     pub fn parameter_status(&self) -> Vec<(&'static str, &str)> {
         vec![
+            ("client_encoding", &self.client_encoding),
             ("DateStyle", &self.date_style),
             ("IntervalStyle", &self.interval_style),
             ("TimeZone", &self.timezone),
@@ -491,6 +524,56 @@ mod tests {
             .reset(Some("transaction_timeout"), &Settings::default())
             .unwrap();
         assert_eq!(settings, original);
+    }
+
+    #[test]
+    fn utf8_encoding_aliases_are_bounded_and_rejection_preserves_state() {
+        let mut settings = Settings::default();
+        for value in [
+            "UTF8",
+            "utf-8",
+            "UNICODE",
+            "u_t_f_8",
+            " Utf 8 ",
+            "u.n.i.c.o.d.e",
+        ] {
+            assert!(Settings::supports_client_encoding(value));
+            settings.assign("CLIENT_ENCODING", value).unwrap();
+            assert_eq!(
+                settings.get("client_encoding").unwrap().1,
+                if value == "UNICODE" {
+                    "UNICODE"
+                } else {
+                    "UTF8"
+                }
+            );
+        }
+        assert!(Settings::supports_client_encoding(&format!(
+            "UTF8{}",
+            "-".repeat(59)
+        )));
+        let before = settings.clone();
+        for value in ["LATIN1", "SQL_ASCII", "UTF16", "", "nonsense", "UTF8\0junk"] {
+            assert!(!Settings::supports_client_encoding(value));
+            assert_eq!(
+                settings.assign("client_encoding", value).unwrap_err().code,
+                "0A000"
+            );
+            assert_eq!(settings, before);
+        }
+        assert!(!Settings::supports_client_encoding(&format!(
+            "UTF8{}",
+            "-".repeat(60)
+        )));
+        settings
+            .reset(Some("client_encoding"), &Settings::default())
+            .unwrap();
+        assert_eq!(settings, before);
+        assert!(
+            settings
+                .parameter_status()
+                .contains(&("client_encoding", "UTF8"))
+        );
     }
 
     #[test]

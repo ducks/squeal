@@ -113,9 +113,7 @@ async fn startup(
                     value.split_whitespace().collect::<Vec<_>>().as_slice()
                         == ["-c", "intervalstyle=postgres_verbose"]
                 }
-                "client_encoding" => {
-                    value.eq_ignore_ascii_case("UTF8") || value.eq_ignore_ascii_case("UTF-8")
-                }
+                "client_encoding" => sql::Settings::supports_client_encoding(value),
                 _ => key.starts_with("_pq_."),
             };
             if !accepted {
@@ -132,6 +130,7 @@ async fn startup(
         let mut settings = sql::Settings::default();
         for (key, value) in &params {
             let setting = match key.as_str() {
+                "client_encoding" => Some(("client_encoding", value.as_str())),
                 "datestyle" => Some(("DateStyle", value.as_str())),
                 "timezone" => Some(("TimeZone", value.as_str())),
                 "options" => Some(("IntervalStyle", "postgres_verbose")),
@@ -143,11 +142,12 @@ async fn startup(
                     .map_err(|error| anyhow::anyhow!(error.message))?;
             }
         }
+        let client_encoding = settings.get("client_encoding").expect("known setting").1;
         send(stream, b'R', &0_i32.to_be_bytes()).await?;
         for (key, value) in [
             ("server_version", "18.7"),
             ("server_encoding", "UTF8"),
-            ("client_encoding", "UTF8"),
+            ("client_encoding", client_encoding.as_str()),
             (
                 "DateStyle",
                 params
