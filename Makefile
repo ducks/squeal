@@ -29,6 +29,7 @@ test-named-wire:
 test-settings-wire:
 	cargo build --bin squeal
 	python3 tests/settings_wire.py
+	python3 tests/disabled_timeout.py
 
 test-ruby-client:
 	cargo build --bin squeal
