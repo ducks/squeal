@@ -1,0 +1,17 @@
+what = "Implement configurable timeout for serialized database lock acquisition"
+why = "Strict dump restore stops at lock_timeout; the fixed 30-second lock guard cannot honestly represent a disabled timeout."
+how = "Store validated millisecond settings, apply a cancellable deadline to each mutex acquisition, and await without a timer when zero. Preserve settings transactions and session recovery; compare contention and settings against PostgreSQL."
+backup = "Keep database-wide serialization explicit rather than claiming PostgreSQL row/table lock granularity. Reject unsupported fractional numeric forms and startup options. Transport deadlines and statement cancellation remain separate."
+
+[context]
+id = "011b42-lock-timeout"
+status = "complete"
+branch = "feature/lock-timeout"
+depends_on = ["011b41-disabled-statement-timeout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc.c", "src/backend/utils/misc/guc_tables.c", "src/backend/storage/lmgr/proc.c"]
+acceptance = ["Zero disables the former 30-second acquisition guard; positive values produce 55P03 without acquiring or mutating the catalog.", "SHOW, reset, session and local settings preserve PostgreSQL scope and supported unit rendering.", "Timeout, successful release, extended Sync recovery and cancelled waiters leave the database usable.", "Strict original dump advances to the next unsupported statement."]
+validation = ["Settings parsing tests, deterministic paused-time real mutex tests, real-server differential contention tests and SQL/client regressions."]
+
+evidence = ["evidence/milestones/011b42-lock-timeout.json", "docs/LOCK-TIMEOUT.md"]

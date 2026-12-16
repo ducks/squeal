@@ -26,12 +26,17 @@ They cannot see the private working catalog. A waiting transaction takes its
 snapshot only after acquiring the lock. Different configured databases have
 separate mutexes and catalogs.
 
-Lock waits are bounded at 30 seconds. The existing 30-second frame deadline also
-ends idle sessions, including idle transactions. Disconnect, malformed/fatal
+Lock acquisition follows the session's `lock_timeout`: zero (the default) waits
+without a lock timer; a positive value bounds each acquisition. A timeout returns
+55P03 without publishing a mutation. See [lock timeouts](LOCK-TIMEOUT.md).
+The existing 30-second frame deadline still ends idle sessions, including idle
+transactions. Disconnect, malformed/fatal
 protocol messages, task cancellation and shutdown drop the transaction state and
 release its lock without publishing the private catalog. A disconnected session
-waiting for a lock holds no catalog lock; it is cleaned up when the bounded wait
-ends or a response detects disconnect. This is a coarse serialized model, not
+waiting for a lock holds no catalog lock; it is cleaned up when a configured wait
+times out, a response detects disconnect, or its task is cancelled. With zero,
+disconnect is not detected while acquisition is pending. Connection limits and
+shutdown cancellation remain in effect. This is a coarse serialized model, not
 PostgreSQL MVCC or table/row-level locking. SQL isolation-level declarations,
 read-only/deferrable modes, savepoints, transaction chaining and multi-statement
 query messages are explicitly unsupported.

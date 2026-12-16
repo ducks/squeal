@@ -49,6 +49,11 @@ See [sequence restoration](../docs/DISCOURSE-SEQUENCE-RESTORE.md).
 explicitly rejected. Strict restore now stops at line 11 on lock_timeout; real
 configurable lock acquisition must reconcile the existing 30-second guard.
 See [disabled timeout scope](../docs/STATEMENT-TIMEOUT.md).
+011b42 implements real configurable lock acquisition: default zero disables the
+former 30-second guard and positive values produce recoverable 55P03 timeouts.
+Settings and real contention match PostgreSQL within the documented integer-input
+and database-wide locking scope. Strict dump replay now stops at line 12 on
+idle_in_transaction_session_timeout. See [lock timeouts](../docs/LOCK-TIMEOUT.md).
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

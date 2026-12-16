@@ -3,7 +3,18 @@
 Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b41 disabled statement timeout](STATEMENT-TIMEOUT.md)
+Latest slice: [011b42 lock timeout](LOCK-TIMEOUT.md) replaces the fixed 30-second
+acquisition guard with a real session setting. Zero disables the timer; positive
+values bound each database-mutex wait and return 55P03 without a mutation.
+89 settings/protocol comparisons and real contention checks pass against PostgreSQL,
+including timed writes, fresh Parse deadlines, Sync recovery and release of disabled
+waits. Paused-clock tests cover waiting beyond the old guard and dropped waiters.
+Fractional/exponent inputs remain explicit gaps; database-wide serialization remains.
+The unchanged dump now stops at line 12 on idle_in_transaction_session_timeout.
+253 Rust/22 Python tests, 2,074 SQL comparisons and all wire/transaction/ActiveRecord
+checks pass. Full restore and application boot remain open.
+
+Previous slice: [011b41 disabled statement timeout](STATEMENT-TIMEOUT.md)
 exposes the actual disabled state through session settings. Only signed decimal
 integer zero is supported; enabled timers and other spellings fail explicitly.
 59 focused successful protocol comparisons pass, with six unsupported cases

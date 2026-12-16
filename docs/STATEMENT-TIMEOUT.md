@@ -16,11 +16,10 @@ its invalid-value error distinctions are not implemented here. These are recorde
 compatibility gaps, not successful comparisons. Nonzero startup settings remain
 unsupported by the existing startup parameter boundary.
 
-The existing transport deadlines and 30-second database-lock guard are unchanged.
-They are separate operational limits; `statement_timeout = 0` does not remove
-them. `lock_timeout` remains unsupported because accepting its disabled state
-would require reconciling the lock-wait contract. The other timeout settings have
-not been added by this slice.
+Transport deadlines remain separate operational limits; `statement_timeout = 0`
+does not remove them. Slice 011b42 now provides real configurable
+[lock timeouts](LOCK-TIMEOUT.md), replacing the former fixed 30-second acquisition
+guard. The other timeout settings have not been added by this slice.
 
 ## Qualification
 
