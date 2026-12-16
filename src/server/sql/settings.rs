@@ -69,6 +69,7 @@ impl Settings {
             "search_path" => Ok("search_path"),
             "extra_float_digits" => Ok("extra_float_digits"),
             "bytea_output" => Ok("bytea_output"),
+            "statement_timeout" => Ok("statement_timeout"),
             _ => Err(SqlError::new(
                 "42704",
                 format!("unrecognized configuration parameter \"{name}\""),
@@ -87,6 +88,7 @@ impl Settings {
             "search_path" => &self.search_path,
             "extra_float_digits" => &self.extra_float_digits,
             "bytea_output" => &self.bytea_output,
+            "statement_timeout" => "0",
             _ => unreachable!("canonical settings name"),
         };
         Ok((canonical, value))
@@ -107,6 +109,17 @@ impl Settings {
             )
         };
         match name {
+            "statement_timeout" => {
+                // There is no statement timer yet. Never acknowledge an enabled deadline.
+                let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
+                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+                if digits.is_empty() || !digits.bytes().all(|byte| byte == b'0') {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "statement_timeout supports only decimal integer zero (disabled)",
+                    ));
+                }
+            }
             "bytea_output" => {
                 if !["hex", "escape"].contains(&lower.as_str()) {
                     return Err(invalid().hint("Available values: escape, hex."));
@@ -374,6 +387,51 @@ mod tests {
         );
         current.reset(None, &defaults).unwrap();
         assert_eq!(current, defaults);
+    }
+
+    #[test]
+    fn disabled_statement_timeout_never_acknowledges_an_enabled_timer() {
+        let mut settings = Settings::default();
+        for value in ["0", "+0", "-0", "000", "  +000\t"] {
+            settings.assign("STATEMENT_TIMEOUT", value).unwrap();
+            assert_eq!(settings.get("statement_timeout").unwrap().1, "0");
+        }
+        let before = settings.clone();
+        for value in [
+            "1",
+            "-1",
+            "2147483647",
+            "0ms",
+            "0.0",
+            "",
+            "+",
+            "NaN",
+            "off",
+            "0; SELECT 1",
+        ] {
+            assert_eq!(
+                settings
+                    .assign("statement_timeout", value)
+                    .unwrap_err()
+                    .code,
+                "0A000"
+            );
+            assert_eq!(settings, before);
+        }
+        settings
+            .reset(Some("statement_timeout"), &Settings::default())
+            .unwrap();
+        assert_eq!(settings.get("statement_timeout").unwrap().1, "0");
+        assert!(
+            !settings
+                .parameter_status()
+                .iter()
+                .any(|(name, _)| *name == "statement_timeout")
+        );
+        assert_eq!(
+            settings.assign("lock_timeout", "0").unwrap_err().code,
+            "42704"
+        );
     }
 
     #[test]

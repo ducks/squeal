@@ -1,0 +1,17 @@
+what = "Expose the disabled statement-timeout state through session settings"
+why = "Strict pg_dump replay stops at SET statement_timeout = 0 even though Squeal does not run a statement-cancellation timer."
+how = "Recognize SHOW, SET, SET LOCAL and RESET for the disabled state; accept signed decimal integer zero and reject all other values explicitly until real cancellation is implemented. Qualify transactional and extended-protocol behavior against PostgreSQL."
+backup = "Do not acknowledge enabled timeouts. Keep lock_timeout unsupported because the engine still imposes a distinct 30-second lock guard. Unsupported numeric/unit spellings are reported as a bounded syntax gap."
+
+[context]
+id = "011b41-disabled-statement-timeout"
+status = "complete"
+branch = "feature/disabled-statement-timeout"
+depends_on = ["011b40-discourse-sequence-restore"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc.c", "src/backend/utils/misc/guc_tables.c", "src/backend/tcop/postgres.c"]
+acceptance = ["Default and reset SHOW report zero; supported zero assignments match PostgreSQL command and row results.", "SET LOCAL, commit, rollback and prepared execution use existing setting semantics.", "Unsupported values fail without acknowledging or enabling a timer, including in failed transactions.", "Strict original dump moves past statement_timeout and records the next blocker without filtering statements."]
+validation = ["Rust validation tests, real PostgreSQL differential protocol tests, wire/settings/transaction regressions and strict dump audit."]
+
+evidence = ["evidence/milestones/011b41-disabled-statement-timeout.json", "docs/STATEMENT-TIMEOUT.md"]

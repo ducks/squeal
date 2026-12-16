@@ -1,0 +1,220 @@
+{
+  "scope": "Disabled statement_timeout setting only; no enabled cancellation timer",
+  "postgresql": "18.7",
+  "binary_sha256": "364bf1b2fb47f97b4036b578aa4b2977ba80bdb3dc4b5e56f79bc745819acdd9",
+  "source_base": "6d672e7",
+  "supported_values": "Signed decimal integer zero with ASCII whitespace",
+  "successful_protocol_comparisons": 59,
+  "unsupported_cases": [
+    {
+      "sql": "SET statement_timeout = '10000'",
+      "postgres": [
+        [
+          "C",
+          "53455400"
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "statement_timeout supports only decimal integer zero (disabled)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "sql": "SET statement_timeout = '-1'",
+      "postgres": [
+        [
+          "E",
+          {
+            "C": "22023",
+            "M": "-1 ms is outside the valid range for parameter \"statement_timeout\" (0 ms .. 2147483647 ms)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "statement_timeout supports only decimal integer zero (disabled)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "sql": "SET statement_timeout = '0ms'",
+      "postgres": [
+        [
+          "C",
+          "53455400"
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "statement_timeout supports only decimal integer zero (disabled)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "sql": "SET statement_timeout = '0.0'",
+      "postgres": [
+        [
+          "C",
+          "53455400"
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "statement_timeout supports only decimal integer zero (disabled)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "sql": "SET statement_timeout = 'nonsense'",
+      "postgres": [
+        [
+          "E",
+          {
+            "C": "22023",
+            "M": "invalid value for parameter \"statement_timeout\": \"nonsense\""
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "statement_timeout supports only decimal integer zero (disabled)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    },
+    {
+      "sql": "SET statement_timeout = '2147483648'",
+      "postgres": [
+        [
+          "E",
+          {
+            "C": "22023",
+            "M": "invalid value for parameter \"statement_timeout\": \"2147483648\""
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ],
+      "squeal": [
+        [
+          "E",
+          {
+            "C": "0A000",
+            "M": "statement_timeout supports only decimal integer zero (disabled)"
+          }
+        ],
+        [
+          "Z",
+          "49"
+        ]
+      ]
+    }
+  ],
+  "failed_transaction_recovers": true,
+  "lock_timeout_remains_unsupported": true,
+  "strict_full_dump": {
+    "status": 3,
+    "stdout": "SET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:11: ERROR:  42704: unrecognized configuration parameter \"lock_timeout\"\n"
+  },
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 242,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "specs_validated": 93,
+  "baseline_sql_differential_statements": 2074,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "activerecord_artifacts": "evidence/runs/1797439695034384202-4190660-activerecord",
+  "activerecord_qualified": true,
+  "storage_suite_rerun": false,
+  "storage_note": "No storage changes; prior 124-test qualification is slice 011b39.",
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "comparison_policy": "Successful frames exact except notice source fields; notice SQLSTATE/primary message retained. Unsupported values recorded separately with no compatibility credit.",
+  "remaining_gates": [
+    "Enabled statement cancellation and full GUC numeric/unit parsing",
+    "Configurable lock waits; current independent 30-second guard unchanged",
+    "Other restore-session settings and complete dump objects",
+    "Actual Discourse boot and request replay"
+  ],
+  "commands": [
+    "nix-shell --run \"cargo fmt && make lint test && cargo build --bin squeal && python3 tests/disabled_timeout.py\"",
+    "nix-shell --run \"make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord\"",
+    "nix-shell --run \"python3 evidence/runs/20261216-sequence-restore/strict-dump.py\""
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-disabled-timeout/focused.json": "e30b075f6360e689a015de2cea1708cbd9bfca3a92b24f16cb15e8efa1f382f9",
+    "evidence/runs/20261216-disabled-timeout/qualification.log": "8349b01587be006a4baef5fdfa628a4390615f202a8ae230199a691f8242d658",
+    "evidence/runs/20261216-disabled-timeout/regressions.log": "5fc5df962bbd5f77b6d7c21244ac27e3b4db648f0a00c8d934f7a547b9261718",
+    "evidence/runs/20261216-disabled-timeout/strict-dump.json": "14d16c36819631e10d8d46294819b56beb3bf6b9034408ebaf32456d7a4957b7"
+  }
+}

@@ -45,6 +45,10 @@ original sequence position and 734 allocations across two restarts alongside the
 retained rows. The strict full dump first stops at line 10 on unsupported
 `SET statement_timeout = 0`; restore-session semantics are the next measured gate.
 See [sequence restoration](../docs/DISCOURSE-SEQUENCE-RESTORE.md).
+011b41 adds the actual disabled statement_timeout state, with enabled timers
+explicitly rejected. Strict restore now stops at line 11 on lock_timeout; real
+configurable lock acquisition must reconcile the existing 30-second guard.
+See [disabled timeout scope](../docs/STATEMENT-TIMEOUT.md).
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

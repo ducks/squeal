@@ -3,7 +3,16 @@
 Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b40 sequence restoration](DISCOURSE-SEQUENCE-RESTORE.md)
+Latest slice: [011b41 disabled statement timeout](STATEMENT-TIMEOUT.md)
+exposes the actual disabled state through session settings. Only signed decimal
+integer zero is supported; enabled timers and other spellings fail explicitly.
+59 focused successful protocol comparisons pass, with six unsupported cases
+recorded separately. The strict dump advances to line 11, `SET lock_timeout = 0`.
+The independent 30-second lock guard is unchanged; configurable waits are next.
+Qualification passes 249 Rust/22 Python tests, 2,074 SQL comparisons and all wire,
+transaction and ActiveRecord suites. Full restore and application boot remain open.
+
+Previous slice: [011b40 sequence restoration](DISCOURSE-SEQUENCE-RESTORE.md)
 qualifies all 367 captured setval calls alongside the selected schema/data import.
 All 734 nextval results match PostgreSQL across two restarts, with all 6,302 rows
 unchanged. No engine change was needed. Strict original dump replay stops at line
