@@ -82,6 +82,7 @@ impl Settings {
             "extra_float_digits" => Ok("extra_float_digits"),
             "bytea_output" => Ok("bytea_output"),
             "statement_timeout" => Ok("statement_timeout"),
+            "transaction_timeout" => Ok("transaction_timeout"),
             "lock_timeout" => Ok("lock_timeout"),
             "idle_in_transaction_session_timeout" => Ok("idle_in_transaction_session_timeout"),
             _ => Err(SqlError::new(
@@ -102,7 +103,7 @@ impl Settings {
             "search_path" => &self.search_path,
             "extra_float_digits" => &self.extra_float_digits,
             "bytea_output" => &self.bytea_output,
-            "statement_timeout" => "0",
+            "statement_timeout" | "transaction_timeout" => "0",
             "lock_timeout" => &self.lock_timeout.display,
             "idle_in_transaction_session_timeout" => &self.idle_transaction_timeout.display,
             _ => unreachable!("canonical settings name"),
@@ -125,6 +126,14 @@ impl Settings {
             )
         };
         match name {
+            "transaction_timeout" => {
+                if timeout::Timeout::parse(name, value)?.millis != 0 {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "enabled transaction_timeout is not supported",
+                    ));
+                }
+            }
             "lock_timeout" => self.lock_timeout = timeout::Timeout::parse(name, value)?,
             "idle_in_transaction_session_timeout" => {
                 self.idle_transaction_timeout = timeout::Timeout::parse(name, value)?
@@ -448,6 +457,40 @@ mod tests {
                 .iter()
                 .any(|(name, _)| *name == "statement_timeout")
         );
+    }
+
+    #[test]
+    fn transaction_timeout_rejects_enabled_values_without_changing_settings() {
+        let mut settings = Settings::default();
+        settings.assign("lock_timeout", "100ms").unwrap();
+        settings
+            .assign("idle_in_transaction_session_timeout", "200ms")
+            .unwrap();
+        let original = settings.clone();
+        for value in ["0", "+0", "0ms", "0s", "0x0", "500us", "-500us"] {
+            settings.assign("transaction_timeout", value).unwrap();
+            assert_eq!(settings.get("transaction_timeout").unwrap().1, "0");
+        }
+        for value in ["1", "1s", "501us", "2147483647"] {
+            assert_eq!(
+                settings
+                    .assign("transaction_timeout", value)
+                    .unwrap_err()
+                    .code,
+                "0A000"
+            );
+        }
+        assert_eq!(
+            settings
+                .assign("transaction_timeout", "-1")
+                .unwrap_err()
+                .code,
+            "22023"
+        );
+        settings
+            .reset(Some("transaction_timeout"), &Settings::default())
+            .unwrap();
+        assert_eq!(settings, original);
     }
 
     #[test]

@@ -1,0 +1,17 @@
+what = "Qualify the disabled transaction timeout and measure enabled timer contracts"
+why = "Strict dump replay needs transaction_timeout=0; accepting positive values requires cancellation during active execution and COPY, not only command-read timers."
+how = "Expose the actual disabled state through settings using validated integer/unit forms, reject positive deadlines, and record real PostgreSQL lifecycle observations and the required cancellation/commit design."
+backup = "Do not claim enabled transaction timeout or translate it into the existing idle timer. Keep active execution, abort, commit critical sections and timer precedence as explicit implementation gates."
+
+[context]
+id = "011b44-transaction-timeout-contract"
+status = "complete"
+branch = "feature/transaction-timeout-contract"
+depends_on = ["011b43-idle-transaction-timeout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/transam/xact.c", "src/backend/tcop/postgres.c", "src/backend/utils/misc/guc_tables.c"]
+acceptance = ["Supported values that normalize to zero match PostgreSQL SHOW/SET/LOCAL/RESET and prepared execution.", "Enabled deadlines fail explicitly without timer acknowledgement or settings mutation.", "Pinned PostgreSQL reference observations cover active SQL, cumulative lifetime, value changes, abort, COPY and idle timer precedence with no Squeal pass credit.", "Strict original dump advances to the next unsupported statement; remaining cancellation/commit work is documented."]
+validation = ["Real settings differential comparisons, engine state tests, pinned-reference lifecycle probes, SQL/protocol/transaction/adapter regressions and strict dump audit."]
+
+evidence = ["evidence/milestones/011b44-transaction-timeout-contract.json", "docs/TRANSACTION-TIMEOUT.md"]

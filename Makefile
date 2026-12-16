@@ -32,6 +32,7 @@ test-settings-wire:
 	python3 tests/disabled_timeout.py
 	python3 tests/lock_timeout.py
 	python3 tests/idle_transaction_timeout.py
+	python3 tests/transaction_timeout_contract.py
 
 test-ruby-client:
 	cargo build --bin squeal
@@ -108,3 +109,7 @@ install-hooks:
 release:
 	@echo 'No release target until an implementation slice defines a releasable artifact.' >&2
 	@exit 1
+
+.PHONY: test-transaction-timeout-reference
+test-transaction-timeout-reference:
+	python3 tests/transaction_timeout_reference.py
