@@ -59,6 +59,11 @@ readiness boundaries and restart-qualified rollback. Strict dump replay advances
 to line 13 on transaction_timeout. Separate transport deadlines and unsupported
 numeric forms remain documented. See
 [idle transaction timeout](../docs/IDLE-TRANSACTION-TIMEOUT.md).
+011b44 qualifies disabled transaction_timeout and records an enabled-timer
+cancellation/commit plan backed by eleven PostgreSQL-only lifecycle observations.
+Positive deadlines remain unsupported; the COPY reference defers pending timeout
+delivery while input is stalled. Strict dump replay now stops at line 14 on
+client_encoding. See [transaction timeout contract](../docs/TRANSACTION-TIMEOUT.md).
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

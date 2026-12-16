@@ -1,0 +1,360 @@
+{
+  "scope": "Disabled transaction_timeout settings and PostgreSQL-only enabled lifecycle contract",
+  "postgresql": "18.7",
+  "source_base": "9fbedcb",
+  "binary_sha256": "a7715de08b542285c642176da3f66a618ccc7337c915bc41d126b1f5a7efb128",
+  "disabled_transaction_timeout_qualified": true,
+  "enabled_transaction_timeout_supported": false,
+  "settings_protocol_comparisons": 71,
+  "focused": {
+    "comparisons": [
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '+0'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '-0'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0ms'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0s'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0min'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0h'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0d'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '0x0'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '000'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '500us'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '-500us'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '-1'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = '2147483648'",
+      "SHOW transaction_timeout",
+      "SET transaction_timeout = 'nonsense'",
+      "SHOW transaction_timeout",
+      "RESET transaction_timeout",
+      "SET transaction_timeout = DEFAULT",
+      "BEGIN",
+      "SET LOCAL transaction_timeout = 0",
+      "SHOW transaction_timeout",
+      "COMMIT",
+      "SHOW transaction_timeout",
+      "BEGIN",
+      "SET SESSION transaction_timeout = 0",
+      "ROLLBACK",
+      "SHOW transaction_timeout",
+      "SET LOCAL transaction_timeout = 0",
+      "RESET ALL",
+      "SHOW transaction_timeout",
+      "extended: SET transaction_timeout = 0",
+      "extended: SET transaction_timeout = 0",
+      "extended: SET transaction_timeout = 0",
+      "extended: SET transaction_timeout = 0",
+      "extended: SET transaction_timeout = 0",
+      "extended: SET transaction_timeout = 0",
+      "extended: SHOW transaction_timeout",
+      "extended: SHOW transaction_timeout",
+      "extended: SHOW transaction_timeout",
+      "extended: SHOW transaction_timeout",
+      "extended: SHOW transaction_timeout",
+      "extended: SHOW transaction_timeout",
+      "extended: RESET transaction_timeout",
+      "extended: RESET transaction_timeout",
+      "extended: RESET transaction_timeout",
+      "extended: RESET transaction_timeout",
+      "extended: RESET transaction_timeout",
+      "extended: RESET transaction_timeout",
+      "SHOW transaction_timeout",
+      "SHOW transaction_timeout",
+      "SHOW transaction_timeout",
+      "SHOW transaction_timeout",
+      "SHOW transaction_timeout",
+      "SHOW transaction_timeout",
+      "SHOW transaction_timeout",
+      "SELECT 1"
+    ],
+    "unsupported_enabled_values": [
+      "1",
+      "1s",
+      "501us",
+      "2147483647"
+    ],
+    "syntax_gaps": [
+      {
+        "value": "0.0",
+        "postgres": [
+          [
+            "C",
+            "53455400"
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "fractional and exponent timeout values are not supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      },
+      {
+        "value": "0e3",
+        "postgres": [
+          [
+            "C",
+            "53455400"
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "0A000",
+              "M": "fractional and exponent timeout values are not supported"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ]
+      }
+    ],
+    "unsupported_errors_recover": true
+  },
+  "reference_only": {
+    "engine": "PostgreSQL reference only",
+    "squeal_pass_credit": 0,
+    "cases": [
+      {
+        "case": "active_sql",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "SELECT pg_sleep(0.4)"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P04",
+          "M": "terminating connection due to transaction timeout"
+        },
+        "completed": true
+      },
+      {
+        "case": "cumulative",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "BEGIN",
+          "SELECT pg_sleep(0.1)",
+          "SELECT pg_sleep(0.2)"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P04",
+          "M": "terminating connection due to transaction timeout"
+        },
+        "completed": true
+      },
+      {
+        "case": "positive_change_keeps_deadline",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "BEGIN",
+          "SELECT pg_sleep(0.08)",
+          "SET transaction_timeout = 2000",
+          "SELECT pg_sleep(0.3)"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P04",
+          "M": "terminating connection due to transaction timeout"
+        },
+        "completed": true
+      },
+      {
+        "case": "positive_decrease_does_not_rearm",
+        "statements": [
+          "SET transaction_timeout = 700",
+          "BEGIN",
+          "SELECT pg_sleep(0.1)",
+          "SET transaction_timeout = 50",
+          "SELECT pg_sleep(0.2)",
+          "ROLLBACK"
+        ],
+        "fatal": null,
+        "completed": true
+      },
+      {
+        "case": "disable",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "BEGIN",
+          "SET transaction_timeout = 0",
+          "SELECT pg_sleep(0.3)",
+          "ROLLBACK"
+        ],
+        "fatal": null,
+        "completed": true
+      },
+      {
+        "case": "enable_mid_transaction",
+        "statements": [
+          "BEGIN",
+          "SELECT pg_sleep(0.15)",
+          "SET transaction_timeout = 200",
+          "SELECT pg_sleep(0.1)",
+          "SELECT pg_sleep(0.3)"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P04",
+          "M": "terminating connection due to transaction timeout"
+        },
+        "completed": true
+      },
+      {
+        "case": "aborted",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "BEGIN",
+          "SELECT missing_transaction_value",
+          "ROLLBACK"
+        ],
+        "fatal": null,
+        "completed": true
+      },
+      {
+        "case": "copy",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "BEGIN",
+          "CREATE TEMP TABLE transaction_copy (id int)",
+          "COPY transaction_copy FROM stdin (no input)",
+          "COPY input stalled past deadline without a response",
+          "COPY data resumes execution"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P04",
+          "M": "terminating connection due to transaction timeout"
+        },
+        "completed": true
+      },
+      {
+        "case": "commit",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "BEGIN",
+          "COMMIT",
+          "SELECT 1"
+        ],
+        "fatal": null,
+        "completed": true
+      },
+      {
+        "case": "transaction_beats_idle",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "SET idle_in_transaction_session_timeout = 400",
+          "BEGIN"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P04",
+          "M": "terminating connection due to transaction timeout"
+        },
+        "completed": true
+      },
+      {
+        "case": "idle_beats_transaction",
+        "statements": [
+          "SET transaction_timeout = 200",
+          "SET idle_in_transaction_session_timeout = 50",
+          "BEGIN"
+        ],
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        },
+        "completed": true
+      }
+    ]
+  },
+  "reference_lifecycle_cases": 11,
+  "reference_pass_credit": 0,
+  "strict_full_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:14: ERROR:  42704: unrecognized configuration parameter \"client_encoding\"\n"
+  },
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 248,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "specs_validated": 96,
+  "baseline_sql_differential_statements": 2074,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "activerecord_artifacts": "evidence/runs/1797452120680501076-2365358-activerecord",
+  "activerecord_qualified": true,
+  "storage_suite_rerun": false,
+  "storage_note": "No storage/publication changes. Prior complete storage qualification remains separate in 011b39.",
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "failed_attempts": [
+    "Initial PostgreSQL-only audit expected immediate FATAL during stalled COPY input and hit the client read timeout. Source audit and final probe qualify delayed delivery once COPY input resumes. No Squeal failure or pass credit from this reference-only result."
+  ],
+  "remaining_gates": [
+    "Enabled transaction lifetime requires cancellation across active execution, lock waits, COPY and protocol state",
+    "Monotonic active deadline separate from current setting; positive assignment does not rearm an active timer",
+    "Source-defined durable commit cancellation boundary needs explicit implementation and fault qualification",
+    "Fractional/exponent timeout input forms and startup options",
+    "Full restore now first stops on client_encoding at line 14; remaining settings and DDL still unqualified",
+    "Actual Discourse boot and request replay"
+  ],
+  "commands": [
+    "nix-shell --run \"cargo fmt && make lint test && cargo build --bin squeal && python3 tests/transaction_timeout_reference.py\"",
+    "nix-shell --run \"python3 tests/transaction_timeout_reference.py\"",
+    "nix-shell --run \"python3 tests/transaction_timeout_contract.py\"",
+    "nix-shell --run \"make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord\"",
+    "nix-shell --run \"python3 evidence/runs/20261216-sequence-restore/strict-dump.py\""
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-transaction-timeout-contract/focused.json": "3ca5daec1f9d0f77f16e82d0578e625c22558fd85dd1c0058b62f5386bfd5559",
+    "evidence/runs/20261216-transaction-timeout-contract/qualification.log": "993c625ebe6dd12083263e9bb823250ac02aff3a1c24deab9faa8285562f3e0a",
+    "evidence/runs/20261216-transaction-timeout-contract/reference.json": "c7ad2caa194bc2eea7e27de7062030c39a1f630e679f8f2c1efc20de315321cb",
+    "evidence/runs/20261216-transaction-timeout-contract/reference.log": "9db7fe89c4dfff07b2143ee690fee7b087c36c1d4c70088e1992a7fad22f15e5",
+    "evidence/runs/20261216-transaction-timeout-contract/regressions.log": "0801d085016d980ae145043b5500605e145fe318c50caaa26b006d9898e842f1",
+    "evidence/runs/20261216-transaction-timeout-contract/strict-dump.json": "6981c82f684376499e3d4fb1637e38b6396b1de37562cdaa27b3f83489aa09a8"
+  },
+  "test_sources": {
+    "tests/transaction_timeout_reference.py": "e7da1f1190357c560066294567aaa09d6bf4e91041ad75335189d7b7ba4b5a1b",
+    "tests/transaction_timeout_contract.py": "1caf49517ccc6691e8812bab4113b969256c8367b4890c2661152f03db780af8"
+  }
+}

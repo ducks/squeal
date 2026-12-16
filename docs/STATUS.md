@@ -3,7 +3,17 @@
 Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b43 idle transaction timeout](IDLE-TRANSACTION-TIMEOUT.md)
+Latest slice: [011b44 transaction timeout contract](TRANSACTION-TIMEOUT.md)
+qualifies the actual disabled state through settings. Positive deadlines remain
+explicitly unsupported. 71 settings/protocol comparisons pass, while 11 separate
+PostgreSQL-only cases establish the enabled lifecycle and delayed COPY interrupt
+boundary with no Squeal pass credit. The plan covers active cancellation, setting
+changes, abort and the durable commit boundary. The unchanged dump now stops at
+line 14 on client_encoding. Qualification passes 255 Rust/22 Python tests, 2,074 SQL
+comparisons and all wire/transaction/ActiveRecord checks. Full restore and actual
+Discourse boot remain open.
+
+Previous slice: [011b43 idle transaction timeout](IDLE-TRANSACTION-TIMEOUT.md)
 implements actual session expiration at ReadyForQuery/command-read boundaries.
 Positive settings send FATAL 25P03, drop private work and close the connection;
 zero disables this timer. Eight setting comparisons and 13 connection scenarios
