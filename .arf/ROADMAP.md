@@ -40,8 +40,12 @@ captured tables/sequences, 733 ownership/default statements and 6,302 rows from
 all 401 original COPY blocks coexist and match PostgreSQL through restart.
 See [catalog capacity](../docs/CATALOG-CAPACITY.md). Next are strict full-restore
 control statements, extensions/functions/views, indexes, added constraints,
-triggers and sequence-state restoration, followed by measured application query
-and boot gaps. Selected-schema/data success is not a complete dump restore.
+triggers and measured application query/boot gaps. 011b40 now qualifies every
+original sequence position and 734 allocations across two restarts alongside the
+retained rows. The strict full dump first stops at line 10 on unsupported
+`SET statement_timeout = 0`; restore-session semantics are the next measured gate.
+See [sequence restoration](../docs/DISCOURSE-SEQUENCE-RESTORE.md).
+Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
 Work in this order, using a fresh feature branch and a non-fast-forward merge
