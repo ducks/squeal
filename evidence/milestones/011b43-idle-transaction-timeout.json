@@ -1,0 +1,234 @@
+{
+  "scope": "Idle-in-transaction expiration at protocol ReadyForQuery/command-read boundaries",
+  "postgresql": "18.7",
+  "source_base": "81ed977",
+  "binary_sha256": "a58b9126e9051a6ceeeb6b097d41962baa96153844abce4ca30d319db814e5fd",
+  "idle_transaction_timeout_qualified": true,
+  "default_milliseconds": 0,
+  "fatal_sqlstate": "25P03",
+  "setting_comparisons": 8,
+  "scenarios_per_engine": 13,
+  "protocol_results": {
+    "settings": [
+      "SHOW idle_in_transaction_session_timeout",
+      "SET idle_in_transaction_session_timeout = '2s'",
+      "SHOW idle_in_transaction_session_timeout",
+      "SET idle_in_transaction_session_timeout = '-1'",
+      "SHOW idle_in_transaction_session_timeout",
+      "RESET idle_in_transaction_session_timeout",
+      "SET idle_in_transaction_session_timeout = DEFAULT",
+      "SHOW idle_in_transaction_session_timeout"
+    ],
+    "postgres": [
+      {
+        "case": "open_write",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "aborted",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "local",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "partial_frame",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "extended_gap",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "extended_error",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "activity_reset",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "disabled",
+        "survived": true
+      },
+      {
+        "case": "outside_transaction",
+        "survived": true
+      },
+      {
+        "case": "local_commit",
+        "survived": true
+      },
+      {
+        "case": "local_abort",
+        "survived": true
+      },
+      {
+        "case": "implicit_extended",
+        "survived": true
+      },
+      {
+        "case": "copy_active",
+        "survived": true
+      }
+    ],
+    "squeal": [
+      {
+        "case": "open_write",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "aborted",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "local",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "partial_frame",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "extended_gap",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "extended_error",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "activity_reset",
+        "fatal": {
+          "S": "FATAL",
+          "C": "25P03",
+          "M": "terminating connection due to idle-in-transaction timeout"
+        }
+      },
+      {
+        "case": "disabled",
+        "survived": true
+      },
+      {
+        "case": "outside_transaction",
+        "survived": true
+      },
+      {
+        "case": "local_commit",
+        "survived": true
+      },
+      {
+        "case": "local_abort",
+        "survived": true
+      },
+      {
+        "case": "implicit_extended",
+        "survived": true
+      },
+      {
+        "case": "copy_active",
+        "survived": true
+      }
+    ],
+    "rollback_survives_restart": true
+  },
+  "strict_full_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:13: ERROR:  42704: unrecognized configuration parameter \"transaction_timeout\"\n"
+  },
+  "discourse_import_qualified": false,
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 247,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "specs_validated": 95,
+  "baseline_sql_differential_statements": 2074,
+  "simple_wire_tests": 14,
+  "extended_wire_tests": 23,
+  "named_wire_tests": 18,
+  "settings_tests": 18,
+  "transaction_tests": 7,
+  "activerecord_artifacts": "evidence/runs/1797447420171415713-1868121-activerecord",
+  "activerecord_qualified": true,
+  "storage_suite_rerun": false,
+  "storage_note": "Focused fatal rollback and process restart qualify this path; prior complete 124-test storage suite remains recorded in 011b39. No storage format changes.",
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "limits": [
+    "Separate 30-second frame deadline can close zero/longer-idle-timeout sessions first",
+    "Idle expiration enforced during command reads, not by interrupting a blocked response write",
+    "Active execution/COPY and whole transaction lifetime are not measured by this timer",
+    "Fractional/exponent setting forms and startup options unsupported",
+    "Database-wide serialization unchanged; full dump restore and actual Discourse boot unqualified"
+  ],
+  "comparison_policy": "Fatal severity, SQLSTATE, primary message and EOF checked; successful settings frames exact; error/notice source fields excluded.",
+  "commands": [
+    "nix-shell --run \"cargo fmt && make lint test && cargo build --bin squeal\"",
+    "nix-shell --run \"python3 tests/idle_transaction_timeout.py\"",
+    "nix-shell --run \"make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord\"",
+    "nix-shell --run \"python3 evidence/runs/20261216-sequence-restore/strict-dump.py\""
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-idle-transaction-timeout/build.log": "46de96853e7ccf4581d4827e3ac72355ef1aa516937a11f1b4b8e102474268a2",
+    "evidence/runs/20261216-idle-transaction-timeout/focused.json": "48e4d4cbc4f8e3578d7174b7e7df51cd1c4efec4ea4160677179b468443a8fca",
+    "evidence/runs/20261216-idle-transaction-timeout/regressions.log": "c22fb1ed04bc54c6424716985e93f8dd876b96268196878977d808c307219df9",
+    "evidence/runs/20261216-idle-transaction-timeout/strict-dump.json": "93bbeb3e10bcdd8d291e8039d7cef336696d4d01738fbf0399088aceb13a2f06"
+  },
+  "test_source_sha256": "c3a881be9602aeb6b5e1c10629449574cc036eb79fba26eeb3f991d3eebf4e73"
+}

@@ -54,6 +54,11 @@ former 30-second guard and positive values produce recoverable 55P03 timeouts.
 Settings and real contention match PostgreSQL within the documented integer-input
 and database-wide locking scope. Strict dump replay now stops at line 12 on
 idle_in_transaction_session_timeout. See [lock timeouts](../docs/LOCK-TIMEOUT.md).
+011b43 implements idle transaction expiration with fatal cleanup, actual protocol
+readiness boundaries and restart-qualified rollback. Strict dump replay advances
+to line 13 on transaction_timeout. Separate transport deadlines and unsupported
+numeric forms remain documented. See
+[idle transaction timeout](../docs/IDLE-TRANSACTION-TIMEOUT.md).
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

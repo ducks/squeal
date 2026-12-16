@@ -29,8 +29,9 @@ separate mutexes and catalogs.
 Lock acquisition follows the session's `lock_timeout`: zero (the default) waits
 without a lock timer; a positive value bounds each acquisition. A timeout returns
 55P03 without publishing a mutation. See [lock timeouts](LOCK-TIMEOUT.md).
-The existing 30-second frame deadline still ends idle sessions, including idle
-transactions. Disconnect, malformed/fatal
+The [idle-in-transaction timeout](IDLE-TRANSACTION-TIMEOUT.md) can terminate idle
+open/aborted transactions with FATAL 25P03 and release their private state.
+The separate 30-second frame deadline still applies to all idle connections. Disconnect, malformed/fatal
 protocol messages, task cancellation and shutdown drop the transaction state and
 release its lock without publishing the private catalog. A disconnected session
 waiting for a lock holds no catalog lock; it is cleaned up when a configured wait

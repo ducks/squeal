@@ -1,4 +1,5 @@
 mod extended;
+mod idle;
 use crate::sql;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
@@ -306,7 +307,12 @@ async fn send_reply(
     }
 }
 
-async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) -> Result<()> {
+async fn query(
+    stream: &mut TcpStream,
+    data: &[u8],
+    session: &mut sql::Session,
+    idle: &mut idle::Timer,
+) -> Result<()> {
     ensure!(data.last() == Some(&0), "query missing terminator");
     ensure!(
         !data[..data.len() - 1].contains(&0),
@@ -318,7 +324,7 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
             session.fail();
             error(stream, false, "22021", "query is not valid UTF8").await?;
             report_settings(stream, session).await?;
-            return send(stream, b'Z', &[session.status()]).await;
+            return ready(stream, session, idle).await;
         }
     };
     let result = match session.start_copy(text).await {
@@ -346,6 +352,15 @@ async fn query(stream: &mut TcpStream, data: &[u8], session: &mut sql::Session) 
         Err(failure) => sql_error(stream, failure).await?,
     }
     report_settings(stream, session).await?;
+    ready(stream, session, idle).await
+}
+
+async fn ready(
+    stream: &mut TcpStream,
+    session: &sql::Session,
+    idle: &mut idle::Timer,
+) -> Result<()> {
+    idle.arm(session.idle_transaction_timeout_millis());
     send(stream, b'Z', &[session.status()]).await
 }
 
@@ -402,13 +417,33 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
     };
     let mut session = sql::Session::with_settings(catalog, settings);
     let mut extended = extended::State::default();
+    let mut idle = idle::Timer::default();
     loop {
-        let frame = timeout(DEADLINE, async {
+        let (deadline, idle_expiration) = idle.read_deadline(DEADLINE);
+        let frame = match tokio::time::timeout_at(deadline, async {
             let tag = stream.read_u8().await?;
             let data = body(&mut stream, MAX_FRAME).await?;
             Ok::<_, anyhow::Error>((tag, data))
         })
-        .await??;
+        .await
+        {
+            Ok(result) => result?,
+            Err(_) if idle_expiration => {
+                // Release private state and locks before attempting a potentially blocked write.
+                drop(extended);
+                drop(session);
+                error(
+                    &mut stream,
+                    true,
+                    "25P03",
+                    "terminating connection due to idle-in-transaction timeout",
+                )
+                .await?;
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        idle.clear();
         if extended.discard && !matches!(frame.0, b'S' | b'X') {
             continue;
         }
@@ -427,7 +462,7 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
             (b'X', data) if data.is_empty() => return Ok(()),
             (b'Q', data) => {
                 extended.simple_query();
-                query(&mut stream, &data, &mut session).await?;
+                query(&mut stream, &data, &mut session, &mut idle).await?;
                 extended.reap(&mut session);
                 if session.status() == b'I' {
                     extended.clear_portal();
@@ -450,7 +485,8 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
                 };
                 extended.reap(&mut session);
                 report_settings(&mut stream, &mut session).await?;
-                send(&mut stream, b'Z', &[status]).await?;
+                debug_assert_eq!(status, session.status());
+                ready(&mut stream, &session, &mut idle).await?;
             }
             (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {
                 match extended.handle(tag, &data, &mut session).await {

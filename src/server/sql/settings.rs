@@ -1,4 +1,4 @@
-mod lock_timeout;
+mod timeout;
 
 use super::types::{Result, SqlError};
 
@@ -27,7 +27,8 @@ pub struct Settings {
     search_path: String,
     extra_float_digits: String,
     bytea_output: String,
-    lock_timeout: lock_timeout::LockTimeout,
+    lock_timeout: timeout::Timeout,
+    idle_transaction_timeout: timeout::Timeout,
 }
 
 impl Default for Settings {
@@ -37,6 +38,7 @@ impl Default for Settings {
             extra_float_digits: "1".into(),
             bytea_output: "hex".into(),
             lock_timeout: Default::default(),
+            idle_transaction_timeout: Default::default(),
             standard_conforming_strings: "on".into(),
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
@@ -47,6 +49,9 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn idle_transaction_timeout_millis(&self) -> u32 {
+        self.idle_transaction_timeout.millis
+    }
     pub fn lock_timeout_millis(&self) -> u32 {
         self.lock_timeout.millis
     }
@@ -78,6 +83,7 @@ impl Settings {
             "bytea_output" => Ok("bytea_output"),
             "statement_timeout" => Ok("statement_timeout"),
             "lock_timeout" => Ok("lock_timeout"),
+            "idle_in_transaction_session_timeout" => Ok("idle_in_transaction_session_timeout"),
             _ => Err(SqlError::new(
                 "42704",
                 format!("unrecognized configuration parameter \"{name}\""),
@@ -98,6 +104,7 @@ impl Settings {
             "bytea_output" => &self.bytea_output,
             "statement_timeout" => "0",
             "lock_timeout" => &self.lock_timeout.display,
+            "idle_in_transaction_session_timeout" => &self.idle_transaction_timeout.display,
             _ => unreachable!("canonical settings name"),
         };
         Ok((canonical, value))
@@ -118,7 +125,10 @@ impl Settings {
             )
         };
         match name {
-            "lock_timeout" => self.lock_timeout = lock_timeout::LockTimeout::parse(value)?,
+            "lock_timeout" => self.lock_timeout = timeout::Timeout::parse(name, value)?,
+            "idle_in_transaction_session_timeout" => {
+                self.idle_transaction_timeout = timeout::Timeout::parse(name, value)?
+            }
             "statement_timeout" => {
                 // There is no statement timer yet. Never acknowledge an enabled deadline.
                 let value = value.trim_matches(|c: char| c.is_ascii_whitespace());

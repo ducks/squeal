@@ -3,7 +3,18 @@
 Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b42 lock timeout](LOCK-TIMEOUT.md) replaces the fixed 30-second
+Latest slice: [011b43 idle transaction timeout](IDLE-TRANSACTION-TIMEOUT.md)
+implements actual session expiration at ReadyForQuery/command-read boundaries.
+Positive settings send FATAL 25P03, drop private work and close the connection;
+zero disables this timer. Eight setting comparisons and 13 connection scenarios
+per engine match PostgreSQL, including partial frames, aborted transactions,
+extended gaps, COPY, activity reset and rollback through restart. Transport and
+write deadlines remain separate limits. The unchanged dump now stops at line 13
+on transaction_timeout. Qualification passes 254 Rust/22 Python tests, 2,074 SQL
+comparisons and all wire/transaction/ActiveRecord checks. Full restore and actual
+Discourse boot remain open.
+
+Previous slice: [011b42 lock timeout](LOCK-TIMEOUT.md) replaces the fixed 30-second
 acquisition guard with a real session setting. Zero disables the timer; positive
 values bound each database-mutex wait and return 55P03 without a mutation.
 89 settings/protocol comparisons and real contention checks pass against PostgreSQL,

@@ -31,6 +31,7 @@ test-settings-wire:
 	python3 tests/settings_wire.py
 	python3 tests/disabled_timeout.py
 	python3 tests/lock_timeout.py
+	python3 tests/idle_transaction_timeout.py
 
 test-ruby-client:
 	cargo build --bin squeal
