@@ -1,5 +1,7 @@
 mod alter_default;
 #[cfg(test)]
+mod capacity_tests;
+#[cfg(test)]
 mod catalog_tests;
 mod checks;
 #[cfg(test)]
@@ -40,6 +42,7 @@ pub(super) use write::{
 };
 
 const MAX_COLUMNS: usize = 128;
+const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
@@ -366,7 +369,7 @@ impl Catalog {
 
 impl Catalog {
     pub fn validate(&self) -> Result<()> {
-        if self.tables.len() + self.sequences.len() > 128 {
+        if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
         if self.tables.contains_key("halfvec") || self.sequences.contains_key("halfvec") {
@@ -679,7 +682,7 @@ pub fn execute_with_context(
                 ));
             }
             if definitions.len() > MAX_COLUMNS
-                || catalog.tables.len() + catalog.sequences.len() >= 128
+                || catalog.tables.len() + catalog.sequences.len() >= MAX_RELATIONS
             {
                 return Err(limit("catalog capacity exceeded"));
             }
@@ -861,7 +864,7 @@ pub fn execute_with_context(
                     format!("relation \"{}\" already exists", name.name),
                 ));
             }
-            if catalog.tables.len() + catalog.sequences.len() >= 128 {
+            if catalog.tables.len() + catalog.sequences.len() >= MAX_RELATIONS {
                 return Err(limit("catalog capacity exceeded"));
             }
             let bytes = catalog.metadata_bytes()

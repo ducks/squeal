@@ -409,7 +409,7 @@ class StorageTest(unittest.TestCase):
                             key, value = changes[case]
                             definition[key] = value
                         elif case == 'relation-limit':
-                            catalog['sequences'] = {f'seq_{i}': dict(definition) for i in range(129)}
+                            catalog['sequences'] = {f'seq_{i}': dict(definition) for i in range(1025)}
                         else:
                             sequences['' if case == 'empty-name' else 'ledger'] = sequences.pop('seq_metadata')
 

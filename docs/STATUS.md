@@ -1,9 +1,22 @@
 # Implementation status
 
-Updated 2026-12-15. Read-only Discourse is the next application milestone.
+Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b38 native halfvec](HALFVEC.md) adds finite half-precision
+Latest slice: [011b39 catalog capacity](CATALOG-CAPACITY.md) qualifies a general
+1,024 combined table/sequence limit while retaining the 32 MiB catalog budget.
+All 401 captured tables and 367 sequences coexist, with the two original enums,
+367 ownership declarations and 366 defaults. All 401 original COPY blocks load
+6,302 rows; their text-wire row multisets match PostgreSQL before and after
+restart. Native halfvec is preprovided. This is selected-schema/data qualification,
+not a full dump restore: extensions, functions, views, indexes, added constraints,
+triggers and sequence positions remain outside this probe. Discourse boot is next
+only after the remaining import and query gates. Autocommit DDL probes timed out;
+the passing combined probes use explicit transactions.
+Qualification passes 248 Rust/22 Python tests, 2,074 baseline SQL comparisons,
+124 storage tests and all wire, transaction and ActiveRecord suites.
+
+Previous slice: [011b38 native halfvec](HALFVEC.md) adds finite half-precision
 vectors, dimension modifiers, wire codecs and durable values against pinned
 pgvector 0.8.7. All 401 original table declarations now pass the prerequisite-aware
 audit, with native halfvec preprovided and original enum declarations loaded.

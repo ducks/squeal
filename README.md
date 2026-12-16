@@ -17,6 +17,10 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Bounded catalogs](docs/CATALOG-CAPACITY.md): all 768 captured Discourse
+  tables/sequences and 6,302 rows coexist and match PostgreSQL through restart.
+  Remaining dump objects and application boot are separate gates.
+
 - [Native half-precision vectors](docs/HALFVEC.md): finite halfvec values,
   dimension modifiers, text/binary codecs, defaults and COPY.
 
@@ -80,15 +84,15 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | --- | --- |
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
-| SQL differential comparisons | 1,725 statements matched PostgreSQL |
-| Rust / Python unit tests | 207 / 22 passed |
-| Storage and crash-recovery tests | 94 passed |
+| SQL differential comparisons | 2,074 statements matched PostgreSQL |
+| Rust / Python unit tests | 248 / 22 passed |
+| Storage and crash-recovery tests | 124 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/019-preallocated-wal.json),
+[latest engine evidence](evidence/milestones/011b39-catalog-capacity.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
