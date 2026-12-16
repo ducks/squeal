@@ -1,0 +1,59 @@
+{
+  "scope": "Original enum/table/sequence/ownership/default/COPY blocks in transaction batches. Native halfvec preprovided; not full dump restore: extensions, functions, views, indexes, added constraints, and triggers omitted explicitly; all original sequence setval statements included. Text row multisets compared without cross-server origin/type-OID parity claims.",
+  "binary_sha256": "4c6ca11dce0230ad684deee0e1fac03b8e6402b4470a659db96c707ab9033843",
+  "script_sha256": "ea5c0bb497fdb6f7bcb2e96a5a629aa3a67c27a2f274ab7ed8d6e57413eebb45",
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "manifest_sha256": "91c392dbf1e1f71f316deca1204f2632e1b0779409974f2fb0f8db4d5e7e18b5",
+  "checkpoint_every": 1000,
+  "expected_tables": 401,
+  "expected_rows": 6302,
+  "schema_elapsed_seconds": 10.328289430588484,
+  "copy_elapsed_seconds": 8.23108449485153,
+  "copy_matches": true,
+  "all_sequence_positions_match": true,
+  "all_rows_match": true,
+  "all_rows_match_after_restart": true,
+  "sequence_allocations_survive_two_restarts": true,
+  "all_rows_unchanged_after_sequence_allocations": true,
+  "full_dump_qualified": false,
+  "postgresql": "18.7",
+  "pgvector": "0.8.7",
+  "engine_changes": false,
+  "sequence_count": 367,
+  "called_true": 47,
+  "called_false": 320,
+  "allocations_compared": 734,
+  "strict_full_dump": {
+    "status": 3,
+    "stdout": "",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:10: ERROR:  42704: unrecognized configuration parameter \"statement_timeout\"\n"
+  },
+  "discourse_boot_qualified": false,
+  "rust_engine_tests": 241,
+  "rust_runner_tests": 7,
+  "python_tests": 22,
+  "specs_validated": 92,
+  "upstream_pass_credit": 0,
+  "upstream_schedule_rerun": false,
+  "source_base": "a691a71",
+  "committed_script_sha256": "b4784b7c342a863bd3460a20bfa47a3855cf0361aab148c5c3c61e74c97f75a2",
+  "script_formatting": "Executed source retained as probe-initial.py; committed script has the same AST after normalizing import grouping and excluding docstring/unused import. No qualification logic changed.",
+  "commands": [
+    "nix-shell --run \"python3 scripts/qualify-discourse-sequences.py --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --manifest evidence/runs/20261203-discourse-restore/manifest.json --output evidence/runs/20261216-sequence-restore/probe.json\"",
+    "nix-shell --run \"make lint test\""
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-sequence-restore/checks.log": "538720294f19fa0071aac2bd3c4f95e18738edc7d90fb112a69af30e99af99d5",
+    "evidence/runs/20261216-sequence-restore/probe-initial.py": "ea5c0bb497fdb6f7bcb2e96a5a629aa3a67c27a2f274ab7ed8d6e57413eebb45",
+    "evidence/runs/20261216-sequence-restore/probe.json": "04a2f00d0811fad0485d86e996998c98bf286c2d00ea0e0ab86ecb4ee95c0c7a",
+    "evidence/runs/20261216-sequence-restore/probe.log": "da3e200dc961b073420fb408b854ce6a3f40c87b1af3128ebe13737c03666b74",
+    "evidence/runs/20261216-sequence-restore/strict-dump.py": "45088aa6032a7c9d1b2b9c5a4b20b99df9a369122391c4e9db904844ba6c2db6"
+  },
+  "remaining_gates": [
+    "Full original restore first stops at line 10, SET statement_timeout = 0, SQLSTATE 42704",
+    "Remaining session settings, namespaces and extension objects",
+    "Functions, views, indexes, added constraints and triggers",
+    "Actual Discourse query replay and boot"
+  ],
+  "performance": "Sequence state publishes independently even inside transactions. No performance benchmark or improvement claimed."
+}

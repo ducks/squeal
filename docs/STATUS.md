@@ -3,7 +3,15 @@
 Updated 2026-12-16. Read-only Discourse is the next application milestone.
 
 
-Latest slice: [011b39 catalog capacity](CATALOG-CAPACITY.md) qualifies a general
+Latest slice: [011b40 sequence restoration](DISCOURSE-SEQUENCE-RESTORE.md)
+qualifies all 367 captured setval calls alongside the selected schema/data import.
+All 734 nextval results match PostgreSQL across two restarts, with all 6,302 rows
+unchanged. No engine change was needed. Strict original dump replay stops at line
+10, `SET statement_timeout = 0`, SQLSTATE 42704. Full restore and application boot
+remain unqualified. Lint, 248 Rust/22 Python tests and 92 specs pass; broader engine
+qualification remains in 011b39.
+
+Previous slice: [011b39 catalog capacity](CATALOG-CAPACITY.md) qualifies a general
 1,024 combined table/sequence limit while retaining the 32 MiB catalog budget.
 All 401 captured tables and 367 sequences coexist, with the two original enums,
 367 ownership declarations and 366 defaults. All 401 original COPY blocks load

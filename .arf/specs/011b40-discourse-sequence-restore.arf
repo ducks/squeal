@@ -1,0 +1,17 @@
+what = "Qualify captured Discourse sequence positions with the combined schema and data"
+why = "The combined import qualifies rows but deliberately excludes the dump's sequence setval statements, so restored ID allocation is not yet established."
+how = "Replay every original setval against PostgreSQL and Squeal, restart, compare first and subsequent nextval results, retain row comparisons, and record the strict full-dump failure separately."
+backup = "Do not skip unsupported full-dump statements or claim application boot from selected import qualification."
+
+[context]
+id = "011b40-discourse-sequence-restore"
+status = "complete"
+branch = "feature/discourse-sequence-restore"
+depends_on = ["011b39-catalog-capacity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/sequence.c", "src/bin/pg_dump/pg_dump.c"]
+acceptance = ["All original sequence positions match PostgreSQL alongside the retained tables and rows.", "First allocations after restore/restart and subsequent allocations after another restart match PostgreSQL.", "Strict original dump replay reports the first failure without filtering unsupported statements."]
+validation = ["Reproducible original-statement probe against both real servers, restart checks, retained row comparisons and strict full-dump audit."]
+
+evidence = ["evidence/milestones/011b40-discourse-sequence-restore.json", "docs/DISCOURSE-SEQUENCE-RESTORE.md"]
