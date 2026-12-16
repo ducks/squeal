@@ -14,6 +14,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn idle_transaction_timeout_millis(&self) -> u32 {
+        self.current.idle_transaction_timeout_millis()
+    }
     pub fn lock_timeout_millis(&self) -> u32 {
         self.current.lock_timeout_millis()
     }

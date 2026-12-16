@@ -1,12 +1,12 @@
 use super::{Result, SqlError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct LockTimeout {
+pub(super) struct Timeout {
     pub millis: u32,
     pub display: String,
 }
 
-impl Default for LockTimeout {
+impl Default for Timeout {
     fn default() -> Self {
         Self {
             millis: 0,
@@ -15,12 +15,12 @@ impl Default for LockTimeout {
     }
 }
 
-impl LockTimeout {
-    pub fn parse(input: &str) -> Result<Self> {
+impl Timeout {
+    pub fn parse(name: &str, input: &str) -> Result<Self> {
         let invalid = || {
             SqlError::new(
                 "22023",
-                format!("invalid value for parameter \"lock_timeout\": \"{input}\""),
+                format!("invalid value for parameter \"{name}\": \"{input}\""),
             )
         };
         let value = input.trim_matches(|c: char| c.is_ascii_whitespace());
@@ -80,7 +80,7 @@ impl LockTimeout {
             return Err(SqlError::new(
                 "22023",
                 format!(
-                    "{rounded} ms is outside the valid range for parameter \"lock_timeout\" (0 ms .. 2147483647 ms)"
+                    "{rounded} ms is outside the valid range for parameter \"{name}\" (0 ms .. 2147483647 ms)"
                 ),
             ));
         }
@@ -121,9 +121,12 @@ mod tests {
             ("24h", 86_400_000, "1d"),
             ("2147483647", 2_147_483_647, "2147483647ms"),
         ] {
-            let value = LockTimeout::parse(input).unwrap();
+            let value = Timeout::parse("lock_timeout", input).unwrap();
             assert_eq!((value.millis, value.display.as_str()), (millis, display));
-            assert_eq!(LockTimeout::parse(&value.display).unwrap(), value);
+            assert_eq!(
+                Timeout::parse("lock_timeout", &value.display).unwrap(),
+                value
+            );
         }
         for input in [
             "-1",
@@ -134,10 +137,16 @@ mod tests {
             "",
             "09",
         ] {
-            assert_eq!(LockTimeout::parse(input).unwrap_err().code, "22023");
+            assert_eq!(
+                Timeout::parse("lock_timeout", input).unwrap_err().code,
+                "22023"
+            );
         }
         for input in [".5", "1.0s", "1e3"] {
-            assert_eq!(LockTimeout::parse(input).unwrap_err().code, "0A000");
+            assert_eq!(
+                Timeout::parse("lock_timeout", input).unwrap_err().code,
+                "0A000"
+            );
         }
     }
 }

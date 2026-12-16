@@ -481,6 +481,14 @@ impl Session {
         self.settings.changes()
     }
 
+    pub fn idle_transaction_timeout_millis(&self) -> u32 {
+        if self.status() == b'I' {
+            0
+        } else {
+            self.settings.idle_transaction_timeout_millis()
+        }
+    }
+
     pub fn status(&self) -> u8 {
         match self.ownership {
             Ownership::Idle => b'I',

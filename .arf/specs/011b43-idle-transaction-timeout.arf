@@ -1,0 +1,17 @@
+what = "Terminate and roll back sessions idle inside a transaction"
+why = "Strict dump replay reaches idle_in_transaction_session_timeout; real idle expiration must respect protocol readiness and release transaction ownership."
+how = "Share validated timeout values, arm an absolute deadline before ReadyForQuery for open/aborted transactions, cancel after a complete frontend frame, and send fatal 25P03 after dropping transaction state. Compare actual wire timing and cleanup against PostgreSQL."
+backup = "Keep the separate transport deadline visible, do not treat COPY or extended-message gaps without ReadyForQuery as idle, and retain explicit unsupported numeric/startup forms."
+
+[context]
+id = "011b43-idle-transaction-timeout"
+status = "complete"
+branch = "feature/idle-transaction-timeout"
+depends_on = ["011b42-lock-timeout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/backend/utils/misc/guc.c", "src/backend/utils/misc/guc_tables.c"]
+acceptance = ["Enabled idle transaction timers send fatal 25P03 and close the connection, rolling back private rows and releasing locks.", "Zero disables this timer; nontransaction idle sessions and active COPY are not subject to it.", "Partial frontend frames do not reset the deadline; extended messages rearm only at ReadyForQuery.", "Failed transactions, LOCAL settings, commit/reset and durable restart preserve their defined semantics.", "Original strict dump replay advances to the next unsupported statement."]
+validation = ["Paused-time deadline tests, real PostgreSQL/Squeal settings and protocol comparisons, cleanup/restart checks, SQL/wire/transaction/adapter regressions."]
+
+evidence = ["evidence/milestones/011b43-idle-transaction-timeout.json", "docs/IDLE-TRANSACTION-TIMEOUT.md"]
