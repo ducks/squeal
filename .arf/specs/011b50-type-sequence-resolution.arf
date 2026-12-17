@@ -1,0 +1,17 @@
+what = "Honor lookup context in user type names and sequence expressions"
+why = "Enum/halfvec parsing, dynamic type validation and sequence defaults still assume public visibility."
+how = "Thread the path through parsing and type-name validation, and resolve sequence names with the binding path while retaining already-bound identities."
+backup = "Keep SQL empty paths rejected until prepared source reanalysis and remaining integration gates pass."
+
+[context]
+id = "011b50-type-sequence-resolution"
+status = "complete"
+branch = "feature/type-sequence-resolution"
+depends_on = ["011b49-relation-resolution-context"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_type.c", "src/backend/catalog/namespace.c", "src/backend/commands/sequence.c"]
+acceptance = ["Hidden unqualified enum and halfvec names fail while qualified public types and implicit catalog builtins resolve.", "Dynamic input-validation type names use the evaluation path.", "Sequence calls and defaults reject hidden names before effects, preserve explicit qualification, and retain bound identities.", "Standard SQL/client behavior remains qualified and SQL empty paths remain gated."]
+validation = ["Real parser/catalog/plan tests, full unit/SQL/wire/transaction/ActiveRecord regressions and unchanged dump guard."]
+
+evidence = ["evidence/milestones/011b50-type-sequence-resolution.json", "docs/TYPE-SEQUENCE-RESOLUTION.md"]

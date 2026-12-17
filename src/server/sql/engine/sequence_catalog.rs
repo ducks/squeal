@@ -119,7 +119,15 @@ impl Catalog {
     }
 
     pub(in super::super) fn sequence_id(&self, name: &RelationName) -> Result<u64> {
-        if name.public_visible() {
+        self.sequence_id_with_path(name, super::super::SearchPath::Public)
+    }
+
+    pub(in super::super) fn sequence_id_with_path(
+        &self,
+        name: &RelationName,
+        path: super::super::SearchPath,
+    ) -> Result<u64> {
+        if path.public_visible(name.schema.as_deref()) {
             if let Some(id) = self.sequence_ids.get(&name.name) {
                 return Ok(*id);
             }

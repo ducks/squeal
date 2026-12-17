@@ -56,6 +56,11 @@ replan and resource exhaustion need additional implementation qualification.
    reanalysis at Describe/Bind. Existing resolved regclass constants and enum
    identities are insufficient as a source for reanalysis. Preserve fixed result
    metadata rules and enforce the existing statement/source memory bounds.
+   PostgreSQL CompleteCachedPlan stores the final inferred parameter types;
+   reanalysis uses those fixed types. Squeal currently repeats inference from
+   original declarations during catalog validation to preserve unknown-parameter
+   occurrence ordering. Reanalysis needs explicit qualification of that distinction,
+   including inferred parameters, rather than treating fresh inference as equivalent.
 4. Give bound portals an immutable plan and retain their existing snapshot and
    resource accounting. Replacing a cached statement plan must not mutate older
    portal plans. Runtime casts and output formatting still need the applicable

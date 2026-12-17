@@ -150,7 +150,17 @@ impl EnumValue {
     }
 }
 
-pub fn input(label: &str, oid: u32, registry: &Registry) -> Result<EnumValue> {
+#[cfg(test)]
+fn input(label: &str, oid: u32, registry: &Registry) -> Result<EnumValue> {
+    input_with_path(label, oid, registry, super::SearchPath::Public)
+}
+
+pub fn input_with_path(
+    label: &str,
+    oid: u32,
+    registry: &Registry,
+    path: super::SearchPath,
+) -> Result<EnumValue> {
     let definition = registry.definition(oid).ok_or_else(|| {
         SqlError::new("42704", format!("enum type with OID {oid} does not exist"))
     })?;
@@ -163,7 +173,11 @@ pub fn input(label: &str, oid: u32, registry: &Registry) -> Result<EnumValue> {
                 "22P02",
                 format!(
                     "invalid input value for enum {}: \"{label}\"",
-                    quote_name(&definition.name)
+                    if path == super::SearchPath::Empty {
+                        format!("public.{}", quote_name(&definition.name))
+                    } else {
+                        quote_name(&definition.name)
+                    }
                 ),
             )
         })?;
@@ -251,7 +265,12 @@ pub fn cast(
             "0A000",
             "cannot accept a value of type anyenum",
         )),
-        (Value::Text(label), Type::Enum(oid)) => Ok(Value::Enum(input(&label, oid, registry)?)),
+        (Value::Text(label), Type::Enum(oid)) => Ok(Value::Enum(input_with_path(
+            &label,
+            oid,
+            registry,
+            context.search_path,
+        )?)),
         (Value::Enum(value), Type::Enum(oid))
             if value.oid == oid && valid_value(&value, registry) =>
         {

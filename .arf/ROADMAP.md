@@ -87,6 +87,10 @@ work; no additional dump progress is claimed.
 snapshots, write targets and creation namespaces. INSERT/COPY pin their resolved
 targets; hidden operations fail before mutation. SQL empty paths remain gated
 on enum/sequence expression lookup and prepared reanalysis.
+011b50 applies [type and sequence lookup context](../docs/TYPE-SEQUENCE-RESOLUTION.md)
+to enum/halfvec parsing, dynamic type validation and sequence expressions/defaults.
+Bound identities remain usable, and hidden-name errors precede catalog changes.
+Prepared source retention/reanalysis is the next gate before SQL empty paths.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

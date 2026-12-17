@@ -279,11 +279,12 @@ impl Session {
     }
 
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
-        if let Ok(statement) = parser::parse(sql) {
+        let path = self.evaluation_context().search_path;
+        if let Ok(statement) = parser::parse_with_path(sql, None, path) {
             return Ok(statement);
         }
         let registry = self.enum_registry().await?;
-        parser::parse_with_enums(sql, &registry)
+        parser::parse_with_path(sql, Some(&registry), path)
     }
     pub async fn enum_registry(&mut self) -> Result<super::enums::Registry, SqlError> {
         match &self.ownership {
@@ -864,10 +865,12 @@ impl Session {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;
                 let call = match &self.ownership {
-                    Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
-                        SequenceCall::prepare(select, &tx.working)?
-                            .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?
-                    }
+                    Ownership::Implicit(tx) | Ownership::Explicit(tx) => SequenceCall::prepare(
+                        select,
+                        &tx.working,
+                        self.evaluation_context().search_path,
+                    )?
+                    .ok_or_else(|| SqlError::new("XX000", "sequence call disappeared"))?,
                     _ => unreachable!(),
                 };
                 let output = self.execute_sequence_call(&call)?;

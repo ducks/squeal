@@ -282,8 +282,12 @@ impl StoredDefault {
                     limit: None,
                     offset: None,
                 };
-                let call = super::super::sequence::call::Call::prepare(&select, catalog)?
-                    .ok_or_else(|| SqlError::new("XX000", "default sequence call disappeared"))?;
+                let call = super::super::sequence::call::Call::prepare(
+                    &select,
+                    catalog,
+                    context.search_path,
+                )?
+                .ok_or_else(|| SqlError::new("XX000", "default sequence call disappeared"))?;
                 let kind = if call.null {
                     Kind::Literal(Value::Null)
                 } else {

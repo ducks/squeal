@@ -54,7 +54,11 @@ fn number(expr: &Expr) -> Result<Option<i64>> {
 }
 
 impl Call {
-    pub fn prepare(select: &Select, catalog: &Catalog) -> Result<Option<Self>> {
+    pub fn prepare(
+        select: &Select,
+        catalog: &Catalog,
+        path: crate::sql::SearchPath,
+    ) -> Result<Option<Self>> {
         let [
             Item::Expr(
                 Expr {
@@ -97,7 +101,10 @@ impl Call {
                     None
                 }
                 ExprKind::Literal(Value::Text(name), Type::Unknown) => {
-                    Some(catalog.sequence_id(&crate::sql::parser::parse_relation_name(name)?)?)
+                    Some(catalog.sequence_id_with_path(
+                        &crate::sql::parser::parse_relation_name(name)?,
+                        path,
+                    )?)
                 }
                 ExprKind::Literal(Value::Relation(oid), Type::Regclass) => {
                     Some(catalog.sequence_id_for_oid(*oid)?)
@@ -122,7 +129,11 @@ impl Call {
                         *source,
                         Type::Regclass,
                         true,
-                        EvaluationContext::default().with_relations(&catalog.relation_names()),
+                        EvaluationContext {
+                            search_path: path,
+                            ..Default::default()
+                        }
+                        .with_relations(&catalog.relation_names()),
                     )
                     .map_err(|error| error.at(inner.position))?;
                     match value {

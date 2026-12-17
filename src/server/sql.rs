@@ -56,6 +56,8 @@ pub(crate) mod timestamptz;
 pub(crate) mod timezone;
 mod transaction;
 pub(crate) mod tsvector;
+#[cfg(test)]
+mod type_namespace_tests;
 mod types;
 pub(crate) mod uuid;
 mod varchar;

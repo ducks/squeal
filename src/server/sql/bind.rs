@@ -1161,12 +1161,13 @@ pub fn evaluate(
             if values.contains(&Value::Null) {
                 Value::Null
             } else if let [Value::Text(label), Value::Integer(oid)] = values.as_slice() {
-                Value::Enum(super::enums::input(
+                Value::Enum(super::enums::input_with_path(
                     label,
                     *oid as u32,
                     context
                         .enums
                         .unwrap_or_else(|| super::enums::empty_registry()),
+                    context.search_path,
                 )?)
             } else {
                 return Err(SqlError::new("XX000", "invalid enum input arguments"));
@@ -1337,11 +1338,12 @@ pub fn evaluate(
             evaluate(datatype, row, parameters, context)?,
         ) {
             (Value::Text(input), Value::Text(datatype)) => {
-                let ty = super::parser::parse_type_name_with_enums(
+                let ty = super::parser::parse_type_name_with_path(
                     &datatype,
                     context
                         .enums
                         .unwrap_or_else(|| super::enums::empty_registry()),
+                    context.search_path,
                 )?;
                 match cast_context(Value::Text(input), Type::Unknown, ty, false, context) {
                     Err(error)

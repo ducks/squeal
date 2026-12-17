@@ -98,7 +98,9 @@ impl PreparedStatement {
                     &catalog.relation_names(),
                     binding.search_path,
                 )?;
-                if let Some(call) = super::sequence::call::Call::prepare(&syntax, catalog)? {
+                if let Some(call) =
+                    super::sequence::call::Call::prepare(&syntax, catalog, binding.search_path)?
+                {
                     if !initial.is_empty() {
                         return Err(SqlError::new(
                             "0A000",
