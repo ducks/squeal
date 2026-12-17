@@ -1,0 +1,17 @@
+what = "Execute bounded set_config calls through transactional session settings"
+why = "The strict dump now reaches set_config; session mutation must be real before extending search-path resolution."
+how = "Add a standalone SELECT call plan for literal and parameter arguments, with execution-time mutation, text results, NULL/reset semantics and transaction-local scope."
+backup = "Reject unsupported expressions and settings explicitly; empty search_path remains blocked until relation lookup is qualified."
+
+[context]
+id = "011b46-set-config"
+status = "complete"
+branch = "feature/set-config"
+depends_on = ["011b45-utf8-client-encoding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc_funcs.c", "src/backend/utils/misc/guc.c"]
+acceptance = ["Standalone simple and extended calls mutate settings only during execution and return the current text value.", "Session and transaction-local assignments, reset through NULL, abort recovery and independent sessions match PostgreSQL.", "Unsupported empty search_path and expression shapes fail without a fake acknowledgement."]
+validation = ["Real PostgreSQL differential settings and protocol probes, full SQL/wire/transaction/ActiveRecord regressions, strict dump replay."]
+
+evidence = ["evidence/milestones/011b46-set-config.json", "docs/SET-CONFIG.md"]

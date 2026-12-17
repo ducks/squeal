@@ -62,6 +62,29 @@ impl SettingsState {
         changes
     }
 
+    pub fn set_config(
+        &mut self,
+        call: &super::set_config::Call,
+        values: &[Value],
+    ) -> Result<Output, SqlError> {
+        let (name, value, local) = call.arguments(values)?;
+        // A function call has a command transaction, even outside BEGIN.
+        self.execute(
+            SettingsCommand::Set {
+                name: name.clone(),
+                value,
+                local,
+            },
+            true,
+        )?;
+        Ok(Output {
+            relations: Default::default(),
+            columns: call.columns(),
+            rows: vec![vec![Value::Text(self.current.get(&name)?.1)]],
+            tag: "SELECT 1".into(),
+        })
+    }
+
     pub fn execute(
         &mut self,
         command: SettingsCommand,

@@ -1,8 +1,20 @@
 # Implementation status
 
-Updated 2026-12-16. Read-only Discourse is the next application milestone.
+Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
-Latest slice: [011b45 UTF-8 client encoding](CLIENT-ENCODING.md) supports startup
+Latest slice: [011b46 set_config](SET-CONFIG.md) implements bounded standalone
+calls with literal/parameter arguments and real transactional settings effects.
+51 simple-query and 27 extended comparisons pass, including local scope through
+Sync, parameter inference, resets, rollback and connection isolation. Five error
+checks separately qualify SQLSTATE/message/recovery; runtime SELECT errors still
+omit PostgreSQL's preceding row description. General expressions and multiple
+statements per simple Query remain unsupported. The unchanged dump still stops
+at line 16, now explicitly on empty search_path. Name resolution and prepared-plan
+behavior must be qualified before accepting it. Full restore and application boot
+remain open. Qualification passes 256 Rust/22 Python tests, 98 specs, 2,074
+SQL comparisons and all wire/transaction/ActiveRecord checks.
+
+Previous slice: [011b45 UTF-8 client encoding](CLIENT-ENCODING.md) supports startup
 and SQL aliases with transactional reporting, including PostgreSQL's exact
 UNICODE exception. 63 settings/protocol comparisons and seven startup aliases
 pass, along with Unicode query/parameter/COPY round trips and malformed input

@@ -404,6 +404,18 @@ impl Session {
         self.execute_bound(statement, values, None).await
     }
 
+    fn execute_set_config(
+        &mut self,
+        call: &super::set_config::Call,
+        values: &[super::Value],
+    ) -> Result<Output, SqlError> {
+        let output = self.settings.set_config(call, values)?;
+        if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
+            tx.executed = true;
+        }
+        Ok(output)
+    }
+
     pub async fn execute_bound(
         &mut self,
         statement: &super::PreparedStatement,
@@ -423,6 +435,11 @@ impl Session {
                     .execute_prepared_insert(plan.clone(), values)
                     .await
                     .map(|output| (output, None)),
+                super::prepared::Plan::SetConfig(call) => {
+                    self.start_extended_command().await?;
+                    self.execute_set_config(call, values)
+                        .map(|output| (output, None))
+                }
                 super::prepared::Plan::SequenceCall(call) => {
                     self.start_extended_command().await?;
                     self.execute_sequence_call(call)
@@ -833,6 +850,15 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
+            if let Some(call) = super::set_config::Call::prepare(select, None)? {
+                let idle = matches!(self.ownership, Ownership::Idle);
+                self.start_extended_command().await?;
+                let output = self.execute_set_config(&call, &[])?;
+                if idle {
+                    self.sync().await?;
+                }
+                return Ok((output, None));
+            }
             let direct = matches!(select.items.as_slice(), [super::parser::Item::Expr(super::parser::Expr { kind: super::parser::ExprKind::Call(name, _), .. }, _)] if super::sequence::call::function(name).is_some());
             if direct {
                 let idle = matches!(self.ownership, Ownership::Idle);
