@@ -17,6 +17,9 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Transactional set_config](docs/SET-CONFIG.md): bounded standalone calls with
+  literal or parameter arguments, local scope and reset semantics.
+
 - [UTF-8 client encoding](docs/CLIENT-ENCODING.md): startup and SQL aliases,
   transactional reporting, Unicode round trips and malformed input rejection.
 
@@ -99,7 +102,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b45-utf8-client-encoding.json),
+[latest engine evidence](evidence/milestones/011b46-set-config.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

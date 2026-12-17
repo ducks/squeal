@@ -18,6 +18,7 @@ pub(super) enum Plan {
     },
     Insert(engine::PreparedInsert),
     SequenceCall(super::sequence::call::Call),
+    SetConfig(super::set_config::Call),
     Utility(Statement),
 }
 
@@ -81,6 +82,13 @@ impl PreparedStatement {
         }
         match statement {
             Statement::Select(mut syntax) => {
+                if let Some(call) = super::set_config::Call::prepare(&syntax, Some(initial))? {
+                    return Ok(Self {
+                        parameter_types: call.parameter_types().to_vec(),
+                        columns: call.columns(),
+                        plan: Plan::SetConfig(call),
+                    });
+                }
                 let regclass_targets =
                     super::regclass::resolve_select(&mut syntax, &catalog.relation_names())?;
                 if let Some(call) = super::sequence::call::Call::prepare(&syntax, catalog)? {
@@ -175,7 +183,7 @@ impl PreparedStatement {
             }
             Plan::Insert(plan) => plan.validate_schema(catalog),
             Plan::SequenceCall(call) => call.validate(catalog),
-            Plan::Utility(_) => Ok(()),
+            Plan::Utility(_) | Plan::SetConfig(_) => Ok(()),
         }
     }
 

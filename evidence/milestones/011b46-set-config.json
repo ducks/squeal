@@ -1,0 +1,320 @@
+{
+  "scope": "Standalone transactional set_config with literal and parameter arguments",
+  "qualified_on": "2026-12-17",
+  "postgresql": "18.7",
+  "source_base": "4741c88",
+  "binary_sha256": "5c2eaf67717e7c5c0506bb7c8b93d380e18d5554b2109d4f94061e811de64e99",
+  "simple_query_comparisons": 51,
+  "extended_protocol_comparisons": 27,
+  "focused": {
+    "comparisons": [
+      "SELECT pg_catalog.set_config('client_encoding', 'UNICODE', false)",
+      "SHOW client_encoding",
+      "SELECT set_config('CLIENT_ENCODING', 'utf-8', false) AS configured",
+      "SELECT set_config('client_encoding', NULL, false)",
+      "SELECT set_config('lock_timeout', '100ms', false)",
+      "SHOW lock_timeout",
+      "SELECT set_config('lock_timeout', NULL, NULL)",
+      "SELECT set_config('TimeZone', 'America/Los_Angeles', NULL)",
+      "SHOW TimeZone",
+      "SELECT set_config('TimeZone', NULL, false)",
+      "SELECT set_config('search_path', 'public', false)",
+      "SHOW search_path",
+      "SELECT set_config('search_path', NULL, false)",
+      "SELECT set_config('client_encoding', 'UNICODE', true)",
+      "SHOW client_encoding",
+      "BEGIN",
+      "SELECT set_config('client_encoding', 'UNICODE', false)",
+      "SELECT set_config('client_encoding', 'UTF8', true)",
+      "SHOW client_encoding",
+      "COMMIT",
+      "SHOW client_encoding",
+      "BEGIN",
+      "SELECT set_config('client_encoding', 'UTF8', false)",
+      "ROLLBACK",
+      "SHOW client_encoding",
+      "RESET client_encoding",
+      "BEGIN",
+      "SELECT set_config('lock_timeout', '3s', true)",
+      "SHOW lock_timeout",
+      "COMMIT",
+      "SHOW lock_timeout",
+      "BEGIN",
+      "SELECT set_config('lock_timeout', '3s', false)",
+      "SELECT set_config('lock_timeout', NULL, true)",
+      "COMMIT",
+      "SHOW lock_timeout",
+      "RESET lock_timeout",
+      "SHOW lock_timeout",
+      "RESET lock_timeout",
+      "BEGIN",
+      "SELECT set_config('client_encoding', 'UNICODE', false)",
+      "ROLLBACK",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW lock_timeout",
+      "SHOW client_encoding",
+      "SHOW client_encoding",
+      "SHOW search_path",
+      "SHOW client_encoding",
+      "SHOW lock_timeout"
+    ],
+    "extended_comparisons": 27,
+    "unsupported": [
+      {
+        "sql": "SELECT set_config('lock_timeout', '7s', false); SELECT 1",
+        "sqlstate": "0A000"
+      },
+      {
+        "sql": "SELECT set_config('search_path', '', false)",
+        "sqlstate": "0A000"
+      },
+      {
+        "sql": "SELECT set_config('client_encoding', 'LATIN1', false)",
+        "sqlstate": "0A000"
+      },
+      {
+        "sql": "SELECT set_config('lock_timeout', '0', false) WHERE false",
+        "sqlstate": "0A000"
+      },
+      {
+        "sql": "SELECT set_config('lock_timeout', '0', false), 1",
+        "sqlstate": "42883"
+      },
+      {
+        "sql": "SELECT set_config('lock_timeout', '0'::text, false)",
+        "sqlstate": "0A000"
+      }
+    ],
+    "error_checks": [
+      {
+        "sql": "SELECT set_config($2, 'x', false)",
+        "postgres": [
+          [
+            "E",
+            {
+              "C": "42P02",
+              "M": "there is no parameter $2"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "42P02",
+              "M": "there is no parameter $2"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "frames_match": true
+      },
+      {
+        "sql": "SELECT set_config(NULL, 'x', false)",
+        "postgres": [
+          [
+            "T",
+            "00017365745f636f6e6669670000000000000000000019ffffffffffff0000"
+          ],
+          [
+            "E",
+            {
+              "C": "22004",
+              "M": "SET requires parameter name"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "22004",
+              "M": "SET requires parameter name"
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "frames_match": false
+      },
+      {
+        "sql": "SELECT set_config('no_such_setting', 'x', false)",
+        "postgres": [
+          [
+            "T",
+            "00017365745f636f6e6669670000000000000000000019ffffffffffff0000"
+          ],
+          [
+            "E",
+            {
+              "C": "42704",
+              "M": "unrecognized configuration parameter \"no_such_setting\""
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "42704",
+              "M": "unrecognized configuration parameter \"no_such_setting\""
+            }
+          ],
+          [
+            "Z",
+            "49"
+          ]
+        ],
+        "frames_match": false
+      },
+      {
+        "sql": "SELECT set_config(NULL, NULL, NULL)",
+        "postgres": [
+          [
+            "T",
+            "00017365745f636f6e6669670000000000000000000019ffffffffffff0000"
+          ],
+          [
+            "E",
+            {
+              "C": "22004",
+              "M": "SET requires parameter name"
+            }
+          ],
+          [
+            "S",
+            "636c69656e745f656e636f64696e67005554463800"
+          ],
+          [
+            "Z",
+            "45"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "22004",
+              "M": "SET requires parameter name"
+            }
+          ],
+          [
+            "S",
+            "636c69656e745f656e636f64696e67005554463800"
+          ],
+          [
+            "Z",
+            "45"
+          ]
+        ],
+        "frames_match": false
+      },
+      {
+        "sql": "SELECT 1",
+        "postgres": [
+          [
+            "E",
+            {
+              "C": "25P02",
+              "M": "current transaction is aborted, commands ignored until end of transaction block"
+            }
+          ],
+          [
+            "Z",
+            "45"
+          ]
+        ],
+        "squeal": [
+          [
+            "E",
+            {
+              "C": "25P02",
+              "M": "current transaction is aborted, commands ignored until end of transaction block"
+            }
+          ],
+          [
+            "Z",
+            "45"
+          ]
+        ],
+        "frames_match": true
+      }
+    ],
+    "independent_sessions": true
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:16: ERROR:  0A000: only public and the default search_path are supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "qualification": {
+    "rust_tests": 256,
+    "python_tests": 22,
+    "arf_specs": 98,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797469566987753043-211319-activerecord"
+  },
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "Empty search_path still fails explicitly; dump remains blocked at line 16 with 0A000 rather than 42883",
+    "Actual namespace resolution across tables, sequences, regclass, enums and prepared plans",
+    "General function expressions and other SELECT shapes remain unsupported",
+    "Only text/text/boolean parameter type combinations qualified; other combinations fail explicitly",
+    "Runtime simple SELECT errors omit PostgreSQL RowDescription before ErrorResponse; five error checks compare SQLSTATE/message/status separately from frame equality",
+    "Multiple statements in one simple Query message remain unsupported",
+    "Remaining dump settings and DDL, actual Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "Initial probe assumed multiple statements in simple Query were supported; retained explicit unsupported coverage and qualified multi-command rollback via extended protocol instead.",
+    "Initial error comparison found the runtime RowDescription gap; complete traces retained without counting those errors as full-frame passes.",
+    "Prepared reuse probe initially issued a simple Query between Bind cycles, which correctly discarded the unnamed statement in both engines; corrected the probe sequence."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal'",
+    "nix-shell --run 'python3 tests/set_config.py'",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/set_config.py > evidence/runs/20261216-set-config/focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261216-set-config/strict-dump.json && make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261216-set-config/focused.json": "1f9494263c49909f9633cc5e19d6a8b1efae3c995e98a407ab72645c626bebac",
+    "evidence/runs/20261216-set-config/final-build.log": "230c9c527780867493d289ff3259ae7806b5a622a535076bc8545585457d7c26",
+    "evidence/runs/20261216-set-config/final-regressions.log": "7f534d6927a8f1fe7393cd34fccd087f162fc471bba68ba97f203582c1c5f5a0",
+    "evidence/runs/20261216-set-config/strict-dump.json": "81ba5ce76894b0d22af98a598eb3a873da943bcbd92a8284a564ed68164dcf0c"
+  },
+  "test_sources": {
+    "tests/set_config.py": "95fc87912f4f42531684edccb5ae4401ba7893dc7dedcb550c23926bb6199341"
+  }
+}

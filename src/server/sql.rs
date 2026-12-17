@@ -46,6 +46,7 @@ pub mod regclass;
 mod regproc;
 mod relation;
 mod sequence;
+mod set_config;
 mod settings;
 mod settings_state;
 #[cfg(test)]

@@ -68,6 +68,11 @@ client_encoding. See [transaction timeout contract](../docs/TRANSACTION-TIMEOUT.
 PostgreSQL's exact UNICODE alias, transaction scope and byte validation. The
 unchanged dump advances to line 16 on set_config with an empty search_path.
 See [client encoding](../docs/CLIENT-ENCODING.md).
+011b46 adds real standalone set_config calls with literal/parameter arguments,
+transaction-local scope, reset semantics and execution-time effects. The dump
+still stops at line 16, now on empty search_path rather than a missing function.
+The [set_config contract](../docs/SET-CONFIG.md) maps the remaining name-resolution
+and prepared-plan gates before empty paths can be accepted.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
