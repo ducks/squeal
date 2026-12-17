@@ -10,6 +10,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub search_path: super::SearchPath,
     pub timezone: super::timezone::TimeZone,
     pub statement_timestamp: Option<i64>,
     pub transaction_timestamp: Option<i64>,
@@ -22,6 +23,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            search_path: super::SearchPath::default(),
             timezone: super::timezone::TimeZone::default(),
             relations: None,
             enums: None,
@@ -39,6 +41,7 @@ impl EvaluationContext<'_> {
         relations: &super::regclass::RelationNames,
     ) -> EvaluationContext<'_> {
         EvaluationContext {
+            search_path: self.search_path,
             timezone: self.timezone,
             relations: Some(relations),
             enums: Some(&relations.enums),
@@ -53,6 +56,7 @@ impl EvaluationContext<'_> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub search_path: super::SearchPath,
     pub enums: Option<&'a super::enums::Registry>,
     pub timezone: super::timezone::TimeZone,
 }
@@ -61,17 +65,20 @@ impl<'a> BindingContext<'a> {
     pub fn with_enums(self, enums: &super::enums::Registry) -> BindingContext<'_> {
         BindingContext {
             enums: Some(enums),
+            search_path: self.search_path,
             timezone: self.timezone,
         }
     }
     pub fn without_enums(self) -> BindingContext<'static> {
         BindingContext {
+            search_path: self.search_path,
             timezone: self.timezone,
             enums: None,
         }
     }
     pub fn evaluation(self) -> EvaluationContext<'a> {
         EvaluationContext {
+            search_path: self.search_path,
             timezone: self.timezone,
             enums: self.enums,
             ..EvaluationContext::default()
@@ -82,6 +89,7 @@ impl<'a> BindingContext<'a> {
 impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
+            search_path: context.search_path,
             timezone: context.timezone,
             enums: context.enums,
         }
@@ -412,7 +420,11 @@ impl Value {
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output(*v)),
-            Self::Relation(v) => Some(super::regclass::output(*v, context.relations)),
+            Self::Relation(v) => Some(super::regclass::output_with_path(
+                *v,
+                context.relations,
+                context.search_path,
+            )),
             Self::Timestamp(v) => Some(super::timestamp::output(*v, context.postgres_date_style)),
             Self::Timestamptz(v) => Some(super::timestamptz::output(
                 *v,
@@ -629,7 +641,9 @@ pub fn cast_context(
                 Value::Int4Range(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output(value),
-                Value::Relation(value) => super::regclass::output(value, context.relations),
+                Value::Relation(value) => {
+                    super::regclass::output_with_path(value, context.relations, context.search_path)
+                }
                 Value::Timestamp(value) => {
                     super::timestamp::output(value, context.postgres_date_style)
                 }

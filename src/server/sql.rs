@@ -66,6 +66,7 @@ pub use bind::Column;
 pub(crate) use engine::CatalogDelta;
 pub use engine::{Catalog, Output, SelectSnapshot};
 pub use prepared::PreparedStatement;
+pub use relation::SearchPath;
 pub use settings::Settings;
 pub use transaction::{Database, Session};
 pub use types::{BindingContext, EvaluationContext, SqlError, Type, Value};

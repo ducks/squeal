@@ -44,7 +44,11 @@ pub(in super::super) fn prepare_insert_with_context(
     parameter_types: &[Type],
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
-    let targets = super::super::regclass::resolve_rows(&mut inputs, &catalog.relation_names())?;
+    let targets = super::super::regclass::resolve_rows(
+        &mut inputs,
+        &catalog.relation_names(),
+        binding.search_path,
+    )?;
     parameters::resolve_rows(&mut inputs, parameter_types)?;
     prepare_bound(
         name,
@@ -87,7 +91,11 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters_with_context(
     initial_types: &[Type],
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
-    let targets = super::super::regclass::resolve_rows(&mut inputs, &catalog.relation_names())?;
+    let targets = super::super::regclass::resolve_rows(
+        &mut inputs,
+        &catalog.relation_names(),
+        binding.search_path,
+    )?;
     let context = inference::attach_rows(&mut inputs, initial_types)?;
     prepare_bound(
         name,

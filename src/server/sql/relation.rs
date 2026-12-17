@@ -1,5 +1,19 @@
 use super::types::*;
 
+/// Supported lookup contexts; session settings still gate which can be selected.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SearchPath {
+    #[default]
+    Public,
+    Empty,
+}
+
+impl SearchPath {
+    pub fn public_visible(self, schema: Option<&str>) -> bool {
+        schema == Some("public") || (schema.is_none() && self == Self::Public)
+    }
+}
+
 /// Qualification is separate from identifiers, which may themselves contain dots.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct RelationName {

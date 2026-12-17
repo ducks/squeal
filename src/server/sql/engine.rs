@@ -1270,7 +1270,7 @@ pub(super) fn prepare_select_with_parameters_with_context<'a>(
     parameter_types: &[Type],
     binding: BindingContext,
 ) -> Result<PreparedSelect<'a>> {
-    super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
+    super::regclass::resolve_select(&mut select, &catalog.relation_names(), binding.search_path)?;
     super::parameters::resolve(&mut select, parameter_types)?;
     prepare_select_bound(select, catalog, parameter_types, None, binding)
 }
@@ -1295,7 +1295,7 @@ pub(super) fn prepare_select_with_inferred_parameters_with_context<'a>(
     initial_types: &[Type],
     binding: BindingContext,
 ) -> Result<PreparedSelect<'a>> {
-    super::regclass::resolve_select(&mut select, &catalog.relation_names())?;
+    super::regclass::resolve_select(&mut select, &catalog.relation_names(), binding.search_path)?;
     let context = super::inference::attach(&mut select, initial_types)?;
     prepare_select_bound(select, catalog, initial_types, Some(context), binding)
 }

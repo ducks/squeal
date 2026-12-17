@@ -89,8 +89,11 @@ impl PreparedStatement {
                         plan: Plan::SetConfig(call),
                     });
                 }
-                let regclass_targets =
-                    super::regclass::resolve_select(&mut syntax, &catalog.relation_names())?;
+                let regclass_targets = super::regclass::resolve_select(
+                    &mut syntax,
+                    &catalog.relation_names(),
+                    binding.search_path,
+                )?;
                 if let Some(call) = super::sequence::call::Call::prepare(&syntax, catalog)? {
                     if !initial.is_empty() {
                         return Err(SqlError::new(

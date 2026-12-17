@@ -160,9 +160,10 @@ fn decode_with_relations(
         )?));
     }
     if ty == Type::Regclass && format == 0 {
-        return Ok(Value::Relation(sql::regclass::input(
+        return Ok(Value::Relation(sql::regclass::input_with_path(
             text(bytes)?,
             relations,
+            context.search_path,
         )?));
     }
     if let Type::Enum(oid) = ty {
@@ -819,5 +820,56 @@ impl State {
             }
             _ => Err(SqlError::new("0A000", "unsupported frontend message")),
         }
+    }
+}
+
+#[cfg(test)]
+mod resolution_tests {
+    use super::*;
+
+    #[test]
+    fn regclass_text_parameters_use_session_resolution_context() {
+        let names = sql::regclass::RelationNames {
+            names: BTreeMap::from([("wire_target".into(), 16384)]),
+            ..Default::default()
+        };
+        let context = sql::EvaluationContext {
+            search_path: sql::SearchPath::Empty,
+            ..Default::default()
+        };
+        assert_eq!(
+            decode_with_relations(b"wire_target", Type::Regclass, 0, Some(&names), context)
+                .unwrap_err()
+                .code,
+            "42P01"
+        );
+        for input in [b"public.wire_target".as_slice(), b"16384"] {
+            assert_eq!(
+                decode_with_relations(input, Type::Regclass, 0, Some(&names), context).unwrap(),
+                Value::Relation(16384)
+            );
+        }
+        assert_eq!(
+            decode_with_relations(
+                &16384_u32.to_be_bytes(),
+                Type::Regclass,
+                1,
+                Some(&names),
+                context
+            )
+            .unwrap(),
+            Value::Relation(16384)
+        );
+        assert_eq!(
+            decode_with_relations(
+                b"wire_target",
+                Type::Regclass,
+                0,
+                Some(&names),
+                sql::EvaluationContext::default()
+            )
+            .unwrap(),
+            Value::Relation(16384)
+        );
     }
 }

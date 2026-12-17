@@ -2,6 +2,15 @@
 
 Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
+Latest engine slice: [011b48 regclass resolution context](REGCLASS-RESOLUTION.md)
+threads an explicit path through literal binding, runtime casts and wire
+conversion. Four new engine/codec tests exercise internal Empty context,
+qualification/quoting, numeric identities and context preservation without
+changing shared catalog state. SQL still rejects empty search_path. Ordinary
+relation targets, enum/sequence lookup and prepared reanalysis remain gates.
+260 Rust/22 Python tests, 100 specs, 2,074 SQL comparisons and all wire,
+transaction and ActiveRecord checks pass. Strict dump replay still stops at line 16.
+
 Latest investigation: [011b47 empty search path](EMPTY-SEARCH-PATH.md) qualifies
 54 reference query cases and 28 protocol phases on PostgreSQL only. Describe
 and Bind reanalyze after path changes; already-bound portals retain resolved
@@ -9,7 +18,7 @@ targets. The implementation plan covers namespace lookup, casts, enum parsing,
 prepared source retention and portal resource bounds. No engine change or Squeal
 pass credit. Empty search_path and full dump restore remain blocked.
 
-Latest engine slice: [011b46 set_config](SET-CONFIG.md) implements bounded standalone
+Previous engine slice: [011b46 set_config](SET-CONFIG.md) implements bounded standalone
 calls with literal/parameter arguments and real transactional settings effects.
 51 simple-query and 27 extended comparisons pass, including local scope through
 Sync, parameter inference, resets, rollback and connection isolation. Five error

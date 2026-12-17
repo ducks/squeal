@@ -1,0 +1,17 @@
+what = "Thread an explicit resolution context through regclass binding and conversion"
+why = "Empty search_path cannot be enabled while regclass input and output assume public visibility."
+how = "Add a bounded public/empty path context, preserve it through binding/evaluation conversions, and apply it to early-bound literals, runtime casts and text wire decoding/encoding."
+backup = "Keep empty search_path rejected through SQL. Relation targets, enum parsing and prepared reanalysis remain separate gates."
+
+[context]
+id = "011b48-regclass-resolution-context"
+status = "complete"
+branch = "feature/regclass-resolution-context"
+depends_on = ["011b47-empty-search-path-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regproc.c", "src/backend/catalog/namespace.c"]
+acceptance = ["Regclass lookup and display honor the supplied context without mutating catalog state.", "Quoted identifiers, explicit public qualification, implicit pg_catalog and numeric identities retain correct behavior.", "Binding and evaluation context transformations preserve resolution state.", "Existing SQL, wire and adapter behavior remains qualified; no claim that SQL empty paths work yet."]
+validation = ["Engine context/cast tests, full unit and SQL/wire/transaction/ActiveRecord regressions."]
+
+evidence = ["evidence/milestones/011b48-regclass-resolution-context.json", "docs/REGCLASS-RESOLUTION.md"]

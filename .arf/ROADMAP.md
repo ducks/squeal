@@ -78,6 +78,11 @@ Describe/Bind reanalyze after path changes, while already-bound portals keep the
 resolved targets. Table/sequence/enum lookup, creation errors, regclass display
 and transaction scope are observed on PostgreSQL only. No engine or pass credit;
 empty-path support remains the next implementation gate.
+011b48 implements [regclass resolution context](../docs/REGCLASS-RESOLUTION.md)
+through literal binding, runtime casts and wire conversion. Internal Empty context
+tests cover qualified names, implicit pg_catalog and identity/quoting behavior.
+SQL still rejects empty paths pending relation, enum, sequence and prepared-plan
+work; no additional dump progress is claimed.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
