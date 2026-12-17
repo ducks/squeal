@@ -1,0 +1,63 @@
+{
+  "scope": "Contextual relation reads, writes, snapshots and creation namespaces",
+  "date": "2026-12-17",
+  "postgresql": "18.7",
+  "source_base": "f2e23c7",
+  "binary_sha256": "92db3cbad5ede686a372c7f6fa8abf776ca718a9d3cb3f5eccf0686e9bee3a75",
+  "sql_empty_search_path_supported": false,
+  "new_context_tests": [
+    "hidden_relation_failures_leave_catalog_and_rows_unchanged",
+    "qualified_creation_reads_joins_and_ownership_work_without_public_lookup",
+    "snapshots_use_binding_path_and_reject_hidden_duplicate_spellings",
+    "prepared_insert_and_copy_keep_resolved_targets"
+  ],
+  "qualification": {
+    "rust_tests": 264,
+    "python_tests": 22,
+    "arf_specs": 101,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797532828459926116-1856815-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:16: ERROR:  0A000: only public and the default search_path are supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "Enum type parsing and sequence expression resolution under the supplied path",
+    "Prepared source retention/reanalysis at Describe and Bind while preserving older portal targets",
+    "Enable SQL empty search_path only after the remaining boundaries are qualified",
+    "Full dump restore and actual read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "Two initial join probes used implicit aliases, which the existing parser rejects. Corrected the probes to explicit AS without weakening namespace assertions.",
+    "Reference audit identified DROP-specific table/sequence primary messages. Fixed the hidden-target diagnostics and added exact message assertions before final qualification."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && cargo check --all-targets'",
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261217-relation-resolution/strict-dump.json'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261217-relation-resolution/verified.log": "ce7dc0a21fe19fea1e258f0812bc0ba62e16ac538989c92143dcb50506e35535",
+    "evidence/runs/20261217-relation-resolution/strict-dump.json": "81ba5ce76894b0d22af98a598eb3a873da943bcbd92a8284a564ed68164dcf0c"
+  },
+  "test_sources": {
+    "src/server/sql/engine/namespace_tests.rs": "20e9acf316cdef52dee8ca4560bc97d427e469c41623066bd0a62bd65dbad960"
+  }
+}

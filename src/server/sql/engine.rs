@@ -9,6 +9,8 @@ mod current_timestamp_tests;
 mod defaults;
 mod delta;
 mod enum_catalog;
+#[cfg(test)]
+mod namespace_tests;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -202,10 +204,20 @@ impl SelectSnapshot {
 }
 
 impl Catalog {
+    #[cfg(test)]
     pub(super) fn snapshot_for_select(
         &self,
         select: &Select,
         budget: usize,
+    ) -> Result<SelectSnapshot> {
+        self.snapshot_for_select_with_path(select, budget, super::SearchPath::Public)
+    }
+
+    pub(super) fn snapshot_for_select_with_path(
+        &self,
+        select: &Select,
+        budget: usize,
+        path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
         fn sources<'a>(
             source: &'a Source,
@@ -244,7 +256,7 @@ impl Catalog {
         // Resolve every spelling before deduplication: an invalid schema must
         // not disappear merely because another source has the same base name.
         for name in &names {
-            table(self, name)?;
+            table_with_path(self, name, path)?;
         }
         let mut public_names = BTreeSet::new();
         names.retain(|name| public_names.insert(name.name.as_str()));
@@ -260,7 +272,7 @@ impl Catalog {
         // overhead before retaining any table. Shared rows still pay the full
         // logical charge. Multiple aliases share one snapshot table.
         for name in &names {
-            let table = table(self, name)?;
+            let table = table_with_path(self, name, path)?;
             if self.relation_format.is_some() {
                 charge(
                     &mut bytes,
@@ -303,7 +315,7 @@ impl Catalog {
         let mut dependencies = BTreeSet::new();
         for name in &names {
             dependencies.extend(
-                table(self, name)?
+                table_with_path(self, name, path)?
                     .defaults
                     .values()
                     .filter_map(defaults::StoredDefault::sequence_id),
@@ -354,9 +366,10 @@ impl Catalog {
             if let Some(oid) = self.relation_oids.get(&name.name) {
                 catalog.relation_oids.insert(name.name.clone(), *oid);
             }
-            catalog
-                .tables
-                .insert(name.name.clone(), table(self, name)?.clone());
+            catalog.tables.insert(
+                name.name.clone(),
+                table_with_path(self, name, path)?.clone(),
+            );
         }
         Ok(SelectSnapshot {
             inner: std::sync::Arc::new(SnapshotData {
@@ -571,6 +584,14 @@ fn limit(message: &str) -> SqlError {
     SqlError::new("54000", message)
 }
 fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
+    table_with_path(catalog, name, super::SearchPath::Public)
+}
+
+fn table_with_path<'a>(
+    catalog: &'a Catalog,
+    name: &RelationName,
+    path: super::SearchPath,
+) -> Result<&'a Table> {
     if name.catalog_visible() && name.name == "pg_type" && catalog.enums.is_some() {
         return Ok(catalog
             .enum_type_catalog
@@ -583,13 +604,13 @@ fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
     {
         return Ok(table);
     }
-    if name.public_visible() && catalog.sequences.contains_key(&name.name) {
+    if path.public_visible(name.schema.as_deref()) && catalog.sequences.contains_key(&name.name) {
         return Err(SqlError::new(
             "0A000",
             "reading or modifying sequence values is not supported",
         ));
     }
-    name.public_visible()
+    path.public_visible(name.schema.as_deref())
         .then(|| catalog.tables.get(&name.name))
         .flatten()
         .ok_or_else(|| SqlError::new("42P01", format!("relation \"{name}\" does not exist")))
@@ -604,6 +625,23 @@ fn require_writable(name: &RelationName) -> Result<()> {
     }
     Ok(())
 }
+fn require_writable_with_path(
+    name: &RelationName,
+    path: super::SearchPath,
+    missing_kind: &str,
+) -> Result<()> {
+    if name.schema.is_none()
+        && path == super::SearchPath::Empty
+        && !system_catalogs::is_reserved(&name.name)
+    {
+        return Err(SqlError::new(
+            "42P01",
+            format!("{missing_kind} \"{name}\" does not exist"),
+        ));
+    }
+    require_writable(name)
+}
+
 fn bind_text_argument(expr: &Expr, context: BindingContext) -> Result<Bound> {
     let bound = bind::bind_with_context(expr, &[], context)?;
     if ![Type::Text, Type::Name, Type::Char, Type::Unknown].contains(&bound.ty.string_cast_type()) {
@@ -634,6 +672,14 @@ pub fn execute_with_context(
     context: EvaluationContext,
 ) -> Result<Output> {
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
+    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
+        if name.schema.is_none() && context.search_path == super::SearchPath::Empty)
+    {
+        return Err(SqlError::new(
+            "3F000",
+            "no schema has been selected to create in",
+        ));
+    }
     match statement {
         Statement::CreateEnum(name, labels) => {
             catalog.create_enum(name, labels)?;
@@ -646,7 +692,9 @@ pub fn execute_with_context(
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }
-        Statement::AlterSequenceOwner(name, owner) => catalog.alter_sequence_owner(name, owner),
+        Statement::AlterSequenceOwner(name, owner) => {
+            catalog.alter_sequence_owner(name, owner, context.search_path)
+        }
         Statement::Create(name, definitions, check_definitions) => {
             require_writable(&name)?;
             let name = name.name;
@@ -822,7 +870,7 @@ pub fn execute_with_context(
             Ok(Output::command("CREATE TABLE"))
         }
         Statement::Drop(name) => {
-            require_writable(&name)?;
+            require_writable_with_path(&name, context.search_path, "table")?;
             if catalog.sequences.contains_key(&name.name) {
                 return Err(
                     SqlError::new("42809", format!("\"{}\" is not a table", name.name))
@@ -899,7 +947,7 @@ pub fn execute_with_context(
             Ok(Output::command("CREATE SEQUENCE"))
         }
         Statement::DropSequence(name) => {
-            require_writable(&name)?;
+            require_writable_with_path(&name, context.search_path, "sequence")?;
             if let Ok(id) = catalog.sequence_id(&name) {
                 if catalog.tables.values().any(|table| {
                     table
@@ -1005,7 +1053,7 @@ fn bind_source<'a>(
     }
     match source {
         Source::Table(name, alias) => {
-            let table = table(catalog, &name)?;
+            let table = table_with_path(catalog, &name, context.search_path)?;
             let name = name.name;
             if !originals.insert(name.clone()) {
                 aliases.remove(&name);

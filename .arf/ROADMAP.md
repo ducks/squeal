@@ -83,6 +83,10 @@ through literal binding, runtime casts and wire conversion. Internal Empty conte
 tests cover qualified names, implicit pg_catalog and identity/quoting behavior.
 SQL still rejects empty paths pending relation, enum, sequence and prepared-plan
 work; no additional dump progress is claimed.
+011b49 applies [relation lookup context](../docs/RELATION-RESOLUTION.md) to reads,
+snapshots, write targets and creation namespaces. INSERT/COPY pin their resolved
+targets; hidden operations fail before mutation. SQL empty paths remain gated
+on enum/sequence expression lookup and prepared reanalysis.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

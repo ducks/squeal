@@ -42,8 +42,9 @@ impl Catalog {
         &mut self,
         name: RelationName,
         owner: Option<(RelationName, String)>,
+        path: super::super::SearchPath,
     ) -> Result<Output> {
-        require_writable(&name)?;
+        require_writable_with_path(&name, path, "relation")?;
         if self.tables.contains_key(&name.name) {
             return Err(SqlError::new(
                 "42809",
@@ -53,14 +54,16 @@ impl Catalog {
         let id = self.sequence_id(&name)?;
         let replacement = owner
             .map(|(name, column)| {
-                if name.public_visible() && self.sequences.contains_key(&name.name) {
+                if path.public_visible(name.schema.as_deref())
+                    && self.sequences.contains_key(&name.name)
+                {
                     return Err(SqlError::new(
                         "42809",
                         format!("sequence cannot be owned by relation \"{}\"", name.name),
                     ));
                 }
-                let target = table(self, &name)?;
-                require_writable(&name)?;
+                let target = table_with_path(self, &name, path)?;
+                require_writable_with_path(&name, path, "relation")?;
                 let column = target
                     .columns
                     .iter()
