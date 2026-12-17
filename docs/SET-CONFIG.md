@@ -39,6 +39,8 @@ Qualification command: `nix-shell --run 'python3 tests/set_config.py'`.
 
 ## Empty search path follow-up
 
+See the [qualified PostgreSQL contract and implementation plan](EMPTY-SEARCH-PATH.md).
+
 The present engine supports public objects and selected pg_catalog relations.
 `RelationName::public_visible` treats unqualified names as public. Accepting an
 empty path in settings alone would silently read or write objects PostgreSQL

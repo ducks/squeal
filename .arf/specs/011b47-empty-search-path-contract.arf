@@ -1,0 +1,17 @@
+what = "Qualify the empty search-path contract before changing namespace resolution"
+why = "Accepting the dump setting alone would leave public objects visible and prepared statements bound incorrectly."
+how = "Record asserted PostgreSQL reference behavior for tables, DDL, COPY, sequences, regclass, enums, prepared rebind and already-bound portals; map implementation boundaries."
+backup = "Reference observations earn no Squeal pass credit. Keep empty paths explicitly rejected until the whole lookup boundary is implemented."
+
+[context]
+id = "011b47-empty-search-path-contract"
+status = "complete"
+branch = "feature/empty-search-path-contract"
+depends_on = ["011b46-set-config"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c", "src/backend/utils/cache/plancache.c", "src/backend/tcop/postgres.c", "src/backend/utils/adt/regproc.c"]
+acceptance = ["Reference probes assert empty-path lookup and mutation errors, qualified operations and implicit pg_catalog visibility.", "Prepared statements are probed across path changes separately from already-bound portals.", "The implementation plan records lookup, casts, enum parsing, prepared reanalysis and resource bounds; no engine compatibility credit is claimed."]
+validation = ["Pinned PostgreSQL real TCP reference probe, repository spec validation and Python harness unit tests."]
+
+evidence = ["evidence/milestones/011b47-empty-search-path-contract.json", "docs/EMPTY-SEARCH-PATH.md"]

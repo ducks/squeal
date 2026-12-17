@@ -73,6 +73,11 @@ transaction-local scope, reset semantics and execution-time effects. The dump
 still stops at line 16, now on empty search_path rather than a missing function.
 The [set_config contract](../docs/SET-CONFIG.md) maps the remaining name-resolution
 and prepared-plan gates before empty paths can be accepted.
+011b47 qualifies the [empty-path reference contract](../docs/EMPTY-SEARCH-PATH.md):
+Describe/Bind reanalyze after path changes, while already-bound portals keep their
+resolved targets. Table/sequence/enum lookup, creation errors, regclass display
+and transaction scope are observed on PostgreSQL only. No engine or pass credit;
+empty-path support remains the next implementation gate.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
