@@ -18,7 +18,16 @@ impl RelationNames {
     }
 }
 
-pub fn input(value: &str, relations: Option<&RelationNames>) -> Result<u32> {
+#[cfg(test)]
+fn input(value: &str, relations: Option<&RelationNames>) -> Result<u32> {
+    input_with_path(value, relations, super::SearchPath::default())
+}
+
+pub fn input_with_path(
+    value: &str,
+    relations: Option<&RelationNames>,
+    path: super::SearchPath,
+) -> Result<u32> {
     if value == "-" {
         return Ok(0);
     }
@@ -55,7 +64,7 @@ pub fn input(value: &str, relations: Option<&RelationNames>) -> Result<u32> {
             "relation names require an explicit catalog-bound regclass cast",
         ));
     };
-    if name.public_visible() {
+    if path.public_visible(name.schema.as_deref()) {
         if let Some(oid) = relations.names.get(&name.name) {
             return Ok(*oid);
         }
@@ -78,7 +87,16 @@ fn quote(name: &str) -> String {
     }
 }
 
-pub fn output(oid: u32, relations: Option<&RelationNames>) -> String {
+#[cfg(test)]
+fn output(oid: u32, relations: Option<&RelationNames>) -> String {
+    output_with_path(oid, relations, super::SearchPath::default())
+}
+
+pub fn output_with_path(
+    oid: u32,
+    relations: Option<&RelationNames>,
+    path: super::SearchPath,
+) -> String {
     match oid {
         0 => return "-".into(),
         1247 => return "pg_type".into(),
@@ -87,7 +105,17 @@ pub fn output(oid: u32, relations: Option<&RelationNames>) -> String {
     }
     relations
         .and_then(|relations| relations.names.iter().find(|(_, id)| **id == oid))
-        .map_or_else(|| oid.to_string(), |(name, _)| quote(name))
+        .map_or_else(
+            || oid.to_string(),
+            |(name, _)| {
+                let name = quote(name);
+                if path == super::SearchPath::Empty {
+                    format!("public.{name}")
+                } else {
+                    name
+                }
+            },
+        )
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
@@ -137,9 +165,11 @@ pub fn cast(
         return Ok(value);
     }
     match (value, target_base) {
-        (Value::Text(value), Type::Regclass) => {
-            Ok(Value::Relation(input(&value, context.relations)?))
-        }
+        (Value::Text(value), Type::Regclass) => Ok(Value::Relation(input_with_path(
+            &value,
+            context.relations,
+            context.search_path,
+        )?)),
         (Value::Integer(value), Type::Regclass) => Ok(Value::Relation(
             if matches!(source, Type::Int2 | Type::Int4) {
                 value as u32
@@ -150,7 +180,11 @@ pub fn cast(
         (Value::Relation(value), Type::Int4) => Ok(Value::Integer(value as i32 as i64)),
         (Value::Relation(value), Type::Oid | Type::Int8) => Ok(Value::Integer(i64::from(value))),
         (Value::Relation(value), Type::Text | Type::Name) => {
-            let text = Value::Text(output(value, context.relations));
+            let text = Value::Text(output_with_path(
+                value,
+                context.relations,
+                context.search_path,
+            ));
             super::types::cast_context(text, Type::Text, target, explicit, context)
         }
         _ => Err(SqlError::new("XX000", "invalid regclass cast value")),
@@ -161,10 +195,11 @@ fn resolve_expr_collect(
     expr: &mut Expr,
     relations: &RelationNames,
     targets: &mut Vec<u32>,
+    path: super::SearchPath,
 ) -> Result<()> {
     match &mut expr.kind {
         ExprKind::Cast(inner, target, _, _) => {
-            resolve_expr_collect(inner, relations, targets)?;
+            resolve_expr_collect(inner, relations, targets, path)?;
             if *target == Type::Regclass {
                 if let ExprKind::Literal(value, Type::Unknown) = &inner.kind {
                     let value = cast(
@@ -172,7 +207,11 @@ fn resolve_expr_collect(
                         Type::Unknown,
                         Type::Regclass,
                         true,
-                        EvaluationContext::default().with_relations(relations),
+                        EvaluationContext {
+                            search_path: path,
+                            ..Default::default()
+                        }
+                        .with_relations(relations),
                     )
                     .map_err(|error| error.at(inner.position))?;
                     if let (ExprKind::Literal(Value::Text(text), _), Value::Relation(oid)) =
@@ -189,30 +228,30 @@ fn resolve_expr_collect(
         ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
-        | ExprKind::Is(inner, ..) => resolve_expr_collect(inner, relations, targets)?,
+        | ExprKind::Is(inner, ..) => resolve_expr_collect(inner, relations, targets, path)?,
         ExprKind::Binary(_, left, right) => {
-            resolve_expr_collect(left, relations, targets)?;
-            resolve_expr_collect(right, relations, targets)?;
+            resolve_expr_collect(left, relations, targets, path)?;
+            resolve_expr_collect(right, relations, targets, path)?;
         }
         ExprKind::Call(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {
             for arg in args {
-                resolve_expr_collect(arg, relations, targets)?;
+                resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
         ExprKind::Case(branches, other) => {
             for (condition, value) in branches {
-                resolve_expr_collect(condition, relations, targets)?;
-                resolve_expr_collect(value, relations, targets)?;
+                resolve_expr_collect(condition, relations, targets, path)?;
+                resolve_expr_collect(value, relations, targets, path)?;
             }
-            resolve_expr_collect(other, relations, targets)?;
+            resolve_expr_collect(other, relations, targets, path)?;
         }
         ExprKind::In(left, args, _) => {
-            resolve_expr_collect(left, relations, targets)?;
+            resolve_expr_collect(left, relations, targets, path)?;
             for arg in args {
-                resolve_expr_collect(arg, relations, targets)?;
+                resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
         _ => {}
@@ -220,50 +259,63 @@ fn resolve_expr_collect(
     Ok(())
 }
 
-fn source(source: &mut Source, relations: &RelationNames, targets: &mut Vec<u32>) -> Result<()> {
+fn source(
+    source: &mut Source,
+    relations: &RelationNames,
+    targets: &mut Vec<u32>,
+    path: super::SearchPath,
+) -> Result<()> {
     match source {
         Source::Table(..) => {}
         Source::Function(_, args) => {
             for arg in args {
-                resolve_expr_collect(arg, relations, targets)?;
+                resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
         Source::Join(left, right, condition, _) => {
-            self::source(left, relations, targets)?;
-            self::source(right, relations, targets)?;
-            resolve_expr_collect(condition, relations, targets)?;
+            self::source(left, relations, targets, path)?;
+            self::source(right, relations, targets, path)?;
+            resolve_expr_collect(condition, relations, targets, path)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn resolve_select(select: &mut Select, relations: &RelationNames) -> Result<Vec<u32>> {
+pub(crate) fn resolve_select(
+    select: &mut Select,
+    relations: &RelationNames,
+    path: super::SearchPath,
+) -> Result<Vec<u32>> {
     let mut targets = Vec::new();
     for item in &mut select.items {
         if let Item::Expr(expr, _) = item {
-            resolve_expr_collect(expr, relations, &mut targets)?;
+            resolve_expr_collect(expr, relations, &mut targets, path)?;
         }
     }
     for entry in &mut select.sources {
-        source(entry, relations, &mut targets)?;
+        source(entry, relations, &mut targets, path)?;
     }
     for expr in [&mut select.filter, &mut select.limit, &mut select.offset]
         .into_iter()
         .flatten()
     {
-        resolve_expr_collect(expr, relations, &mut targets)?;
+        resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
     for (expr, _) in &mut select.order {
-        resolve_expr_collect(expr, relations, &mut targets)?;
+        resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
     Ok(targets)
 }
 
-pub(crate) fn resolve_rows(rows: &mut [Vec<Expr>], relations: &RelationNames) -> Result<Vec<u32>> {
+pub(crate) fn resolve_rows(
+    rows: &mut [Vec<Expr>],
+    relations: &RelationNames,
+    path: super::SearchPath,
+) -> Result<Vec<u32>> {
     let mut targets = Vec::new();
     for row in rows {
         for expr in row {
-            resolve_expr_collect(expr, relations, &mut targets)?;
+            resolve_expr_collect(expr, relations, &mut targets, path)?;
         }
     }
     Ok(targets)
@@ -285,6 +337,154 @@ pub(crate) fn validate_targets(targets: &[u32], relations: &RelationNames) -> Re
 mod tests {
     use super::*;
     use crate::sql::{Catalog, run};
+
+    #[test]
+    fn empty_context_hides_public_input_and_qualifies_output() {
+        let names = RelationNames {
+            names: BTreeMap::from([
+                ("target".into(), 16384),
+                ("a.b".into(), 16385),
+                ("select".into(), 16386),
+            ]),
+            ..Default::default()
+        };
+        let empty = super::super::SearchPath::Empty;
+        for name in ["target", "\"a.b\"", "\"select\""] {
+            assert_eq!(
+                input_with_path(name, Some(&names), empty).unwrap_err().code,
+                "42P01"
+            );
+            let qualified = format!("public.{name}");
+            let oid = input_with_path(&qualified, Some(&names), empty).unwrap();
+            assert_eq!(output_with_path(oid, Some(&names), empty), qualified);
+            assert_eq!(input(name, Some(&names)).unwrap(), oid);
+        }
+        assert_eq!(
+            input_with_path("pg_type", Some(&names), empty).unwrap(),
+            1247
+        );
+        assert_eq!(output_with_path(1247, Some(&names), empty), "pg_type");
+        assert_eq!(
+            input_with_path("16384", Some(&names), empty).unwrap(),
+            16384
+        );
+        assert_eq!(input_with_path("-", Some(&names), empty).unwrap(), 0);
+        assert_eq!(
+            output_with_path(u32::MAX, Some(&names), empty),
+            "4294967295"
+        );
+    }
+
+    #[test]
+    fn context_conversions_keep_resolution_scope_and_catalog_unchanged() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE context_target (id int)", &mut catalog).unwrap();
+        let names = catalog.relation_names();
+        let original = names.names.clone();
+        let context = EvaluationContext {
+            search_path: super::super::SearchPath::Empty,
+            ..Default::default()
+        }
+        .with_relations(&names);
+        let binding: BindingContext = context.into();
+        let roundtrip = binding
+            .with_enums(&names.enums)
+            .without_enums()
+            .evaluation()
+            .with_relations(&names);
+        assert_eq!(roundtrip.search_path, context.search_path);
+        let oid = names.names["context_target"];
+        assert_eq!(
+            Value::Relation(oid).wire_with_context(roundtrip),
+            Some("public.context_target".into())
+        );
+        assert_eq!(
+            cast(
+                Value::Text("context_target".into()),
+                Type::Text,
+                Type::Regclass,
+                true,
+                roundtrip
+            )
+            .unwrap_err()
+            .code,
+            "42P01"
+        );
+        assert_eq!(
+            cast(
+                Value::Text("public.context_target".into()),
+                Type::Text,
+                Type::Regclass,
+                true,
+                roundtrip
+            )
+            .unwrap(),
+            Value::Relation(oid)
+        );
+        assert_eq!(names.names, original);
+        assert_eq!(catalog.relation_names().names, original);
+        assert_eq!(input("context_target", Some(&names)).unwrap(), oid);
+    }
+
+    #[test]
+    fn early_bound_literals_and_runtime_parameters_observe_empty_context() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE early_target (id int)", &mut catalog).unwrap();
+        let context = EvaluationContext {
+            search_path: super::super::SearchPath::Empty,
+            ..Default::default()
+        };
+        let statement = super::super::parser::parse("SELECT 'early_target'::regclass").unwrap();
+        assert_eq!(
+            super::super::PreparedStatement::prepare_with_context(
+                statement,
+                &catalog,
+                &[],
+                context.into()
+            )
+            .err()
+            .unwrap()
+            .code,
+            "42P01"
+        );
+        let statement =
+            super::super::parser::parse("SELECT 'public.early_target'::regclass").unwrap();
+        let plan = super::super::PreparedStatement::prepare_with_context(
+            statement,
+            &catalog,
+            &[],
+            context.into(),
+        )
+        .unwrap();
+        let result = plan.execute_select(&catalog, &[], context).unwrap();
+        assert_eq!(
+            result.rows[0][0].wire_with_context(context.with_relations(&result.relations)),
+            Some("public.early_target".into())
+        );
+        let statement = super::super::parser::parse("SELECT $1::text::regclass").unwrap();
+        let plan = super::super::PreparedStatement::prepare_with_context(
+            statement,
+            &catalog,
+            &[Type::Text],
+            context.into(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.execute_select(&catalog, &[Value::Text("early_target".into())], context)
+                .err()
+                .unwrap()
+                .code,
+            "42P01"
+        );
+        assert!(
+            plan.execute_select(
+                &catalog,
+                &[Value::Text("public.early_target".into())],
+                context
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn relation_input_and_output_preserve_identity_and_quote_names() {

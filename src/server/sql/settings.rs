@@ -72,6 +72,7 @@ impl Settings {
     }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
+            search_path: super::SearchPath::Public,
             relations: None,
             enums: None,
             statement_timestamp: None,

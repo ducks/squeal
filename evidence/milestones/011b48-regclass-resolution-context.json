@@ -1,0 +1,64 @@
+{
+  "scope": "Explicit internal regclass lookup context through binding, casts and wire conversion",
+  "date": "2026-12-17",
+  "postgresql": "18.7",
+  "source_base": "c0b60e5",
+  "binary_sha256": "6259c0ca560b9160597b72ba244949a660271097c697d5178809afbeff29a0d5",
+  "internal_empty_regclass_context_qualified": true,
+  "sql_empty_search_path_supported": false,
+  "new_context_tests": [
+    "empty_context_hides_public_input_and_qualifies_output",
+    "context_conversions_keep_resolution_scope_and_catalog_unchanged",
+    "early_bound_literals_and_runtime_parameters_observe_empty_context",
+    "regclass_text_parameters_use_session_resolution_context"
+  ],
+  "qualification": {
+    "rust_tests": 260,
+    "python_tests": 22,
+    "arf_specs": 100,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797531145654242698-1665202-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:16: ERROR:  0A000: only public and the default search_path are supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "Relation read/write targets and creation namespaces",
+    "Enum type parsing and sequence name resolution",
+    "Prepared source retention and reanalysis at Describe/Bind while keeping earlier portal plans immutable",
+    "SQL-level empty search_path remains explicitly rejected; dump still stops at line 16",
+    "Remaining dump settings/DDL and actual Discourse boot/request replay"
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal'",
+    "nix-shell --run 'cargo build --bin squeal && make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261217-regclass-resolution/qualification-final.log": "9aceafa2013c69c1c7fa8d53774e45af209f86c99ca2b631b1bb52a7b0d25d62",
+    "evidence/runs/20261217-regclass-resolution/regressions.log": "5837d7b6d7c139501115a5c24dad3d7f2bdbeb209815e5cb7d1532d8a5f957f7",
+    "evidence/runs/20261217-regclass-resolution/strict-dump.json": "81ba5ce76894b0d22af98a598eb3a873da943bcbd92a8284a564ed68164dcf0c"
+  },
+  "test_sources": {
+    "src/server/sql/regclass.rs": "ad258ffb8028ccddb61335831e6f90f09adab66e9519c15d04e6c3644a83a2dc",
+    "src/server/protocol/extended.rs": "3d79b70c8f967a6f2c157880882b305c469985cc78c5dc2d4725788a1f9c7126"
+  }
+}
