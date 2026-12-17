@@ -170,7 +170,12 @@ fn decode_with_relations(
         let registry = relations
             .map(|r| &r.enums)
             .unwrap_or_else(|| sql::enums::empty_registry());
-        return Ok(Value::Enum(sql::enums::input(text(bytes)?, oid, registry)?));
+        return Ok(Value::Enum(sql::enums::input_with_path(
+            text(bytes)?,
+            oid,
+            registry,
+            context.search_path,
+        )?));
     }
     if format == 0 {
         return sql::decode_text_value(text(bytes)?, ty);
@@ -826,6 +831,35 @@ impl State {
 #[cfg(test)]
 mod resolution_tests {
     use super::*;
+
+    #[test]
+    fn bound_enum_oid_remains_valid_and_errors_use_qualified_type_name() {
+        let mut names = sql::regclass::RelationNames::default();
+        names
+            .enums
+            .insert(16384, "wire.mood".into(), vec!["quiet".into()])
+            .unwrap();
+        let context = sql::EvaluationContext {
+            search_path: sql::SearchPath::Empty,
+            ..Default::default()
+        };
+        for format in [0, 1] {
+            let value =
+                decode_with_relations(b"quiet", Type::Enum(16384), format, Some(&names), context)
+                    .unwrap();
+            assert!(
+                matches!(value, Value::Enum(value) if value.oid == 16384 && value.label == "quiet")
+            );
+            let error =
+                decode_with_relations(b"bad", Type::Enum(16384), format, Some(&names), context)
+                    .unwrap_err();
+            assert_eq!(error.code, "22P02");
+            assert_eq!(
+                error.message,
+                "invalid input value for enum public.\"wire.mood\": \"bad\""
+            );
+        }
+    }
 
     #[test]
     fn regclass_text_parameters_use_session_resolution_context() {

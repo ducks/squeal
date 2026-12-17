@@ -237,6 +237,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
 }
 
 struct Parser<'a> {
+    search_path: super::SearchPath,
     enums: Option<&'a super::enums::Registry>,
     source: Vec<char>,
     tokens: Vec<Token>,
@@ -332,12 +333,15 @@ impl Parser<'_> {
             ));
         }
         if name == "halfvec" {
-            if schema.is_none_or(|schema| schema == "public") {
+            if self.search_path.public_visible(schema) {
                 return Ok(Type::Halfvec(None));
             }
             return Err(SqlError::new(
                 "42704",
-                format!("type \"{}.halfvec\" does not exist", schema.unwrap()),
+                format!(
+                    "type \"{}\" does not exist",
+                    schema.map_or_else(|| "halfvec".into(), |schema| format!("{schema}.halfvec"))
+                ),
             ));
         }
         let internal_char = name == "char" && (quoted || schema == Some("pg_catalog"));
@@ -357,7 +361,11 @@ impl Parser<'_> {
                 }
             }
         }
-        if let Some(oid) = self.enums.and_then(|enums| enums.resolve(schema, name)) {
+        if let Some(oid) = self
+            .enums
+            .filter(|_| self.search_path.public_visible(schema))
+            .and_then(|enums| enums.resolve(schema, name))
+        {
             return Ok(Type::Enum(oid));
         }
         let name = schema.map_or_else(|| name.to_owned(), |schema| format!("{schema}.{name}"));
@@ -1611,16 +1619,30 @@ impl Parser<'_> {
 
 #[cfg(test)]
 pub fn parse_type_name(name: &str) -> Result<Type> {
-    parse_type_name_inner(name, None)
+    parse_type_name_inner(name, None, super::SearchPath::Public)
 }
 
+#[cfg(test)]
 pub fn parse_type_name_with_enums(name: &str, enums: &super::enums::Registry) -> Result<Type> {
-    parse_type_name_inner(name, Some(enums))
+    parse_type_name_inner(name, Some(enums), super::SearchPath::Public)
 }
 
-fn parse_type_name_inner(name: &str, enums: Option<&super::enums::Registry>) -> Result<Type> {
+pub fn parse_type_name_with_path(
+    name: &str,
+    enums: &super::enums::Registry,
+    search_path: super::SearchPath,
+) -> Result<Type> {
+    parse_type_name_inner(name, Some(enums), search_path)
+}
+
+fn parse_type_name_inner(
+    name: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+) -> Result<Type> {
     let mut parser = Parser {
         enums,
+        search_path,
         source: name.chars().collect(),
         tokens: tokenize(name)?,
         cursor: 0,
@@ -1706,16 +1728,22 @@ pub fn parse_relation_name(name: &str) -> Result<RelationName> {
 }
 
 pub fn parse(sql: &str) -> Result<Statement> {
-    parse_inner(sql, None)
+    parse_with_path(sql, None, super::SearchPath::Public)
 }
 
+#[cfg(test)]
 pub fn parse_with_enums(sql: &str, enums: &super::enums::Registry) -> Result<Statement> {
-    parse_inner(sql, Some(enums))
+    parse_with_path(sql, Some(enums), super::SearchPath::Public)
 }
 
-fn parse_inner(sql: &str, enums: Option<&super::enums::Registry>) -> Result<Statement> {
+pub fn parse_with_path(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+) -> Result<Statement> {
     let mut parser = Parser {
         enums,
+        search_path,
         source: sql.chars().collect(),
         tokens: tokenize(sql)?,
         cursor: 0,
@@ -1736,6 +1764,7 @@ fn parse_inner(sql: &str, enums: Option<&super::enums::Registry>) -> Result<Stat
 pub(super) fn check_expression(sql: &str) -> Result<Expr> {
     let mut parser = Parser {
         enums: None,
+        search_path: super::SearchPath::Public,
         source: sql.chars().collect(),
         tokens: tokenize(sql)?,
         cursor: 0,

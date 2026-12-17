@@ -1,0 +1,167 @@
+{
+  "scope": "Contextual user type parsing, dynamic type validation and sequence expression/default resolution",
+  "date": "2026-12-17",
+  "postgresql": "18.7",
+  "source_base": "99d7f7d",
+  "binary_sha256": "36151e29fe9090070efe245b9263978fb735bdf568e5376dc125c26895a9b693",
+  "sql_empty_search_path_supported": false,
+  "qualification": {
+    "rust_tests": 269,
+    "python_tests": 22,
+    "arf_specs": 102,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797545804673115858-2339012-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:16: ERROR:  0A000: only public and the default search_path are supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "Prepared source retention/reanalysis at Describe and Bind while preserving older portal targets and fixed parameter/result contracts",
+    "Enable SQL empty search_path only after remaining boundaries and differential protocol cases pass",
+    "Full dump restore and actual read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "Initial compilation exposed an enum input caller with the new path argument before its callee was updated. Added path-aware enum input, verified qualified diagnostics against PostgreSQL, and added text/binary codec tests."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal'",
+    "nix-shell --run 'cargo build --bin squeal && make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261217-type-sequence-resolution/strict-dump.json'",
+    "nix-shell --run 'python3 evidence/runs/20261217-type-sequence-resolution/reference-probe.py'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261217-type-sequence-resolution/qualification.log": "9e6a92407189d8813f96e1d50893d1f4f6ac3a6797bde3263f7372a2e9da93c0",
+    "evidence/runs/20261217-type-sequence-resolution/regressions.log": "04802493ce963cc4321115674be990fd55c7b6d5244e0393eaafc4de893b08cc",
+    "evidence/runs/20261217-type-sequence-resolution/strict-dump.json": "81ba5ce76894b0d22af98a598eb3a873da943bcbd92a8284a564ed68164dcf0c",
+    "evidence/runs/20261217-type-sequence-resolution/reference.json": "9c2d8e831cc5d19b31a8c871d07797ee809c779e762f42f0e9daeee223fc6793",
+    "evidence/runs/20261217-type-sequence-resolution/reference-probe.py": "f7c2afc57f5013f2b74ceabb0a7810d40608a186efb2628f2a740f68b214dfe8"
+  },
+  "test_sources": {
+    "src/server/sql/type_namespace_tests.rs": "150b3b69c4732e57b7c71b673b3354f38eb22095a075f20098d576bd45022dcf",
+    "src/server/protocol/extended.rs": "93e0de8f49c228753d2cd3e149e6de4dae818f59728be50d19a05c2f206f4f6a"
+  },
+  "new_context_tests": [
+    "hidden_user_types_fail_in_casts_declarations_and_typed_literals",
+    "dynamic_input_validation_observes_namespace_and_enum_error_display",
+    "sequence_name_binding_honors_path_without_hiding_existing_identities",
+    "sequence_defaults_resolve_before_catalog_mutation",
+    "bound_enum_oid_remains_valid_and_errors_use_qualified_type_name"
+  ],
+  "reference_only": {
+    "postgresql": "18.7",
+    "queries": [
+      {
+        "sql": "CREATE TYPE public.mood AS ENUM ('quiet')",
+        "rows": [],
+        "errors": []
+      },
+      {
+        "sql": "SET search_path = ''",
+        "rows": [],
+        "errors": []
+      },
+      {
+        "sql": "SELECT 'quiet'::mood",
+        "rows": [],
+        "errors": [
+          {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "type \"mood\" does not exist",
+            "P": "17",
+            "F": "parse_type.c",
+            "L": "270",
+            "R": "typenameType"
+          }
+        ]
+      },
+      {
+        "sql": "SELECT mood 'quiet'",
+        "rows": [],
+        "errors": [
+          {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "type \"mood\" does not exist",
+            "P": "8",
+            "F": "parse_type.c",
+            "L": "270",
+            "R": "typenameType"
+          }
+        ]
+      },
+      {
+        "sql": "SELECT 'bad'::public.mood",
+        "rows": [],
+        "errors": [
+          {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "22P02",
+            "M": "invalid input value for enum public.mood: \"bad\"",
+            "P": "8",
+            "F": "enum.c",
+            "L": "129",
+            "R": "enum_in"
+          }
+        ]
+      },
+      {
+        "sql": "SELECT pg_input_is_valid('quiet', 'mood')",
+        "rows": [],
+        "errors": [
+          {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42704",
+            "M": "type \"mood\" does not exist",
+            "F": "parse_type.c",
+            "L": "799",
+            "R": "parseTypeString"
+          }
+        ]
+      },
+      {
+        "sql": "SELECT pg_input_is_valid('quiet', 'public.mood')",
+        "rows": [
+          [
+            "t"
+          ]
+        ],
+        "errors": []
+      },
+      {
+        "sql": "SELECT * FROM pg_input_error_info('bad', 'public.mood')",
+        "rows": [
+          [
+            "invalid input value for enum public.mood: \"bad\"",
+            null,
+            null,
+            "22P02"
+          ]
+        ],
+        "errors": []
+      }
+    ],
+    "squeal_pass_credit": 0
+  }
+}

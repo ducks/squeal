@@ -1199,11 +1199,12 @@ fn source_rows(
                 text_argument(&args[1], parameters, context)?,
             ) {
                 (Some(input), Some(datatype)) => {
-                    let ty = super::parser::parse_type_name_with_enums(
+                    let ty = super::parser::parse_type_name_with_path(
                         &datatype,
                         context
                             .enums
                             .unwrap_or_else(|| super::enums::empty_registry()),
+                        context.search_path,
                     )?;
                     let result =
                         cast_context(Value::Text(input), Type::Unknown, ty, false, context);
