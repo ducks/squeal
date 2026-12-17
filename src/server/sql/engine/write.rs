@@ -113,7 +113,7 @@ pub(in super::super) fn prepare_insert_with_inferred_parameters_with_context(
 }
 
 fn prepare_bound(
-    name: RelationName,
+    mut name: RelationName,
     columns: Option<Vec<String>>,
     inputs: Vec<Vec<Expr>>,
     catalog: &Catalog,
@@ -122,8 +122,12 @@ fn prepare_bound(
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
     let binding = binding.with_enums(catalog.enum_types());
-    require_writable(&name)?;
-    let table = table(catalog, &name)?;
+    require_writable_with_path(&name, binding.search_path, "relation")?;
+    let table = table_with_path(catalog, &name, binding.search_path)?;
+    // A prepared write targets the resolved relation, even after a path change.
+    if name.schema.is_none() {
+        name.schema = Some("public".into());
+    }
     if inputs.len() > MAX_ROWS {
         return Err(limit("table row limit exceeded"));
     }

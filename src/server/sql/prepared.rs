@@ -30,7 +30,11 @@ impl PreparedStatement {
     ) -> Result<Option<super::SelectSnapshot>, SqlError> {
         self.revalidate(catalog)?;
         match &self.plan {
-            Plan::Select { syntax, .. } => catalog.snapshot_for_select(syntax, budget).map(Some),
+            Plan::Select {
+                syntax, binding, ..
+            } => catalog
+                .snapshot_for_select_with_path(syntax, budget, binding.search_path)
+                .map(Some),
             _ => Ok(None),
         }
     }

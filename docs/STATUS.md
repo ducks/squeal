@@ -2,7 +2,17 @@
 
 Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b48 regclass resolution context](REGCLASS-RESOLUTION.md)
+Latest engine slice: [011b49 relation resolution context](RELATION-RESOLUTION.md)
+uses the supplied path for reads, snapshots, write targets and creation namespaces.
+Unqualified CREATE has its distinct missing-schema error; rejected hidden targets
+leave catalog/rows intact. INSERT/COPY retain resolved targets across context
+changes. Four new real catalog/plan tests pass. SQL empty search_path remains
+gated on enum/sequence expressions and prepared reanalysis. The Discourse demo
+and full dump restore remain unqualified. Qualification passes 264 Rust/22 Python
+tests, 101 specs, 2,074 SQL comparisons and all wire/transaction/ActiveRecord
+checks. The unchanged dump still stops at line 16 with explicit 0A000.
+
+Previous engine slice: [011b48 regclass resolution context](REGCLASS-RESOLUTION.md)
 threads an explicit path through literal binding, runtime casts and wire
 conversion. Four new engine/codec tests exercise internal Empty context,
 qualification/quoting, numeric identities and context preservation without

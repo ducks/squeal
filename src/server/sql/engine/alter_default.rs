@@ -7,14 +7,14 @@ pub(super) fn execute(
     expr: Option<Expr>,
     context: BindingContext,
 ) -> Result<Output> {
-    require_writable(&name)?;
+    require_writable_with_path(&name, context.search_path, "relation")?;
     if catalog.sequences.contains_key(&name.name) {
         return Err(SqlError::new(
             "42809",
             format!("\"{}\" is not a table", name.name),
         ));
     }
-    let target = table(catalog, &name)?;
+    let target = table_with_path(catalog, &name, context.search_path)?;
     let index = target
         .columns
         .iter()

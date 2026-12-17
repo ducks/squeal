@@ -1,0 +1,17 @@
+what = "Apply explicit namespace context to relation lookup and creation"
+why = "Unqualified user relations must disappear under empty search_path without breaking qualified operations or bound targets."
+how = "Use contextual reads and snapshot lookup, resolve INSERT/COPY targets at preparation, and distinguish absent creation namespace from unresolved read/write targets."
+backup = "Keep the SQL setting gated until enum/sequence expression lookup and prepared reanalysis are qualified. No fixture-specific names or synthetic missing-schema sentinels."
+
+[context]
+id = "011b49-relation-resolution-context"
+status = "complete"
+branch = "feature/relation-resolution-context"
+depends_on = ["011b48-regclass-resolution-context"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c", "src/backend/parser/parse_relation.c"]
+acceptance = ["Empty internal context rejects unqualified user relation targets and unqualified CREATE with their distinct SQLSTATEs.", "Explicit public names and implicit pg_catalog reads remain usable, including quoted identifiers and joins.", "Prepared INSERT/COPY targets and SELECT snapshots retain resolved targets while path context changes.", "Rejected operations leave catalog and row state intact; standard SQL and client behavior remains qualified."]
+validation = ["Real catalog/plan tests against recorded PostgreSQL namespace expectations; SQL/wire/transaction/ActiveRecord regressions."]
+
+evidence = ["evidence/milestones/011b49-relation-resolution-context.json", "docs/RELATION-RESOLUTION.md"]
