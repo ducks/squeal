@@ -115,3 +115,7 @@ release:
 .PHONY: test-transaction-timeout-reference
 test-transaction-timeout-reference:
 	python3 tests/transaction_timeout_reference.py
+
+.PHONY: test-search-path-reference
+test-search-path-reference:
+	python3 tests/search_path_reference.py
