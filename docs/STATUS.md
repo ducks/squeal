@@ -2,7 +2,14 @@
 
 Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b53 xmloption](XMLOPTION.md) stores content/document mode
+Latest engine slice: [011b54 row_security](ROW-SECURITY-SETTING.md) stores the
+boolean setting with transactional/reset semantics while rejecting policy DDL.
+Its 99 focused comparisons and six policy rejection checks pass; a separate
+PostgreSQL restricted-role probe confirms off raises an error rather than bypassing
+policies. All 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass. The unchanged dump clears the settings
+preamble and stops at line 26 on CREATE SCHEMA discourse_functions.
+
+Previous engine slice: [011b53 xmloption](XMLOPTION.md) stores content/document mode
 with canonical reporting and transactional/reset behavior. Its 59 focused
 comparisons and two unsupported-XML checks pass, as do 271 Rust/22 Python tests.
 All 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass. The unchanged dump advances to line 20

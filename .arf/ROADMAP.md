@@ -99,6 +99,9 @@ as real transactional session configuration, with routine creation still rejecte
 The unchanged dump advances to line 18 on xmloption.
 011b53 qualifies [xmloption](../docs/XMLOPTION.md) session mode, while XML
 values remain unsupported. The unchanged dump advances to line 20 on row_security.
+011b54 qualifies the [row_security setting](../docs/ROW-SECURITY-SETTING.md),
+with policy DDL still rejected. The unchanged dump clears the settings preamble
+and stops at line 26 on CREATE SCHEMA discourse_functions.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

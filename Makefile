@@ -38,6 +38,7 @@ test-settings-wire:
 	python3 tests/search_path.py
 	python3 tests/check_function_bodies.py
 	python3 tests/xmloption.py
+	python3 tests/row_security.py
 
 test-ruby-client:
 	cargo build --bin squeal

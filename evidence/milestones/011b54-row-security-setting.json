@@ -1,0 +1,349 @@
+{
+  "scope": "Transactional row_security configuration with explicit unsupported policy boundaries",
+  "date": "2026-12-18",
+  "postgresql": "18.7",
+  "source_base": "87b5979",
+  "binary_sha256": "e01560b74e95fad6be81fda7eedce0b4a7b8f0f352d59fb453873b0309a50033",
+  "sql_empty_search_path_supported": true,
+  "qualification": {
+    "rust_tests": 271,
+    "python_tests": 22,
+    "arf_specs": 106,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797611890677599827-1038685-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:26: ERROR:  42601: expected table\nLINE 1: CREATE SCHEMA discourse_functions;\n               ^\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "CREATE SCHEMA and subsequent dump objects",
+    "Routine, schema and extension support required by the unchanged dump",
+    "Full restore and real read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "The initial data-preservation probe used unsupported id + 0 arithmetic. Replaced it with supported COALESCE(id, NULL) while retaining the same row check."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/row_security.py > evidence/runs/20261218-row-security/focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261218-row-security/strict-dump.json'",
+    "nix-shell --run 'make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 tests/row_security.py > evidence/runs/20261218-row-security/focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261218-row-security/strict-dump.json'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261218-row-security/qualification.log": "a6ece8a531386709ca7b47391a29479cc863edc9273fd1586750c684225acce6",
+    "evidence/runs/20261218-row-security/focused.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "evidence/runs/20261218-row-security/regressions.log": "0be901d8df51884d04bf570f6a80b3a798ab411b4c04e53fe8f11d8269d3014c",
+    "evidence/runs/20261218-row-security/focused.json": "79c24703faf90128f74d954a3cdcccf84a56b02338da3898f1b5c10d8b03e4c0",
+    "evidence/runs/20261218-row-security/strict-dump.json": "89e50f12b6b8f8d5e02a1a64e6d47aa5bb2d56e919a2658ec066899e458bf869"
+  },
+  "test_sources": {
+    "tests/row_security.py": "a8859760aeddb584f5f0d5a1a8037807b8e021f5eb94aa6d3d518d086e43986e"
+  },
+  "new_context_tests": [],
+  "setting_probe": {
+    "comparisons": [
+      "SHOW row_security",
+      "SET row_security = 'true'",
+      "SHOW row_security",
+      "SET row_security = 't'",
+      "SHOW row_security",
+      "SET row_security = 'tr'",
+      "SHOW row_security",
+      "SET row_security = 'tru'",
+      "SHOW row_security",
+      "SET row_security = 'yes'",
+      "SHOW row_security",
+      "SET row_security = 'y'",
+      "SHOW row_security",
+      "SET row_security = 'ye'",
+      "SHOW row_security",
+      "SET row_security = 'on'",
+      "SHOW row_security",
+      "SET row_security = '1'",
+      "SHOW row_security",
+      "SET row_security = 'false'",
+      "SHOW row_security",
+      "SET row_security = 'f'",
+      "SHOW row_security",
+      "SET row_security = 'fa'",
+      "SHOW row_security",
+      "SET row_security = 'fal'",
+      "SHOW row_security",
+      "SET row_security = 'fals'",
+      "SHOW row_security",
+      "SET row_security = 'no'",
+      "SHOW row_security",
+      "SET row_security = 'n'",
+      "SHOW row_security",
+      "SET row_security = 'of'",
+      "SHOW row_security",
+      "SET row_security = 'off'",
+      "SHOW row_security",
+      "SET row_security = '0'",
+      "SHOW row_security",
+      "SET row_security = 'TRUE'",
+      "SHOW row_security",
+      "SET row_security = 'OFF'",
+      "SHOW row_security",
+      "SET row_security = ''",
+      "SHOW row_security",
+      "SET row_security = 'o'",
+      "SHOW row_security",
+      "SET row_security = '2'",
+      "SHOW row_security",
+      "SET row_security = '+1'",
+      "SHOW row_security",
+      "SET row_security = ' true'",
+      "SHOW row_security",
+      "SET row_security = 'false '",
+      "SHOW row_security",
+      "SET row_security = 'enabled'",
+      "SHOW row_security",
+      "SET row_security = 'trueish'",
+      "SHOW row_security",
+      "RESET row_security",
+      "BEGIN",
+      "SET LOCAL row_security = off",
+      "SHOW row_security",
+      "COMMIT",
+      "SHOW row_security",
+      "BEGIN",
+      "SET row_security = off",
+      "ROLLBACK",
+      "SHOW row_security",
+      "SELECT set_config('row_security', 'false', false)",
+      "SHOW row_security",
+      "RESET ALL",
+      "SHOW row_security",
+      "BEGIN",
+      "SET row_security = 'bad'",
+      "ROLLBACK",
+      "SHOW row_security",
+      "extended: SELECT set_config('row_security', $1, $2)",
+      "extended: SELECT set_config('row_security', $1, $2)",
+      "extended: SELECT set_config('row_security', $1, $2)",
+      "extended: SELECT set_config('row_security', $1, $2)",
+      "extended: SELECT set_config('row_security', $1, $2)",
+      "extended: SELECT set_config('row_security', $1, $2)",
+      "extended: SHOW row_security",
+      "extended: SHOW row_security",
+      "extended: SHOW row_security",
+      "extended: SHOW row_security",
+      "extended: SHOW row_security",
+      "extended: SHOW row_security",
+      "CREATE TABLE plain_rows (id integer)",
+      "INSERT INTO plain_rows VALUES (7)",
+      "SET row_security = on",
+      "SELECT COALESCE(id, NULL) AS id FROM plain_rows",
+      "SELECT COALESCE(id, NULL) AS id FROM plain_rows",
+      "SELECT COALESCE(id, NULL) AS id FROM plain_rows",
+      "SET row_security = off",
+      "SELECT COALESCE(id, NULL) AS id FROM plain_rows",
+      "SELECT COALESCE(id, NULL) AS id FROM plain_rows",
+      "SELECT COALESCE(id, NULL) AS id FROM plain_rows"
+    ],
+    "unsupported_policies": [
+      {
+        "value": "on",
+        "sql": "CREATE POLICY rejected_policy ON plain_rows USING (true)",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d6578706563746564207461626c650050380000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected table",
+              "P": "8"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "on",
+        "sql": "ALTER TABLE plain_rows ENABLE ROW LEVEL SECURITY",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d657870656374656420616c746572005032340000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected alter",
+              "P": "24"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "on",
+        "sql": "ALTER TABLE plain_rows FORCE ROW LEVEL SECURITY",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d657870656374656420616c746572005032340000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected alter",
+              "P": "24"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "off",
+        "sql": "CREATE POLICY rejected_policy ON plain_rows USING (true)",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d6578706563746564207461626c650050380000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected table",
+              "P": "8"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "off",
+        "sql": "ALTER TABLE plain_rows ENABLE ROW LEVEL SECURITY",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d657870656374656420616c746572005032340000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected alter",
+              "P": "24"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "off",
+        "sql": "ALTER TABLE plain_rows FORCE ROW LEVEL SECURITY",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d657870656374656420616c746572005032340000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected alter",
+              "P": "24"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      }
+    ],
+    "upstream_pass_credit": 0,
+    "independent_defaults": true,
+    "reference_only_policy": {
+      "on": [
+        {
+          "tag": "T",
+          "body_hex": "0001696400000040000001000000170004ffffffff0000",
+          "columns": [
+            {
+              "name": "id",
+              "table": 16384,
+              "attribute": 1,
+              "oid": 23,
+              "length": 4,
+              "modifier": -1,
+              "format": 0
+            }
+          ]
+        },
+        {
+          "tag": "C",
+          "body_hex": "53454c454354203000",
+          "command": "SELECT 0"
+        },
+        {
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "off": [
+        {
+          "tag": "E",
+          "body_hex": "534552524f5200564552524f5200433432353031004d717565727920776f756c6420626520616666656374656420627920726f772d6c6576656c20736563757269747920706f6c69637920666f72207461626c652022706c61696e5f726f7773220046726c732e63004c3132350052636865636b5f656e61626c655f726c730000",
+          "fields": {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "42501",
+            "M": "query would be affected by row-level security policy for table \"plain_rows\"",
+            "F": "rls.c",
+            "L": "125",
+            "R": "check_enable_rls"
+          }
+        },
+        {
+          "tag": "Z",
+          "body_hex": "49",
+          "status": "I"
+        }
+      ],
+      "squeal_pass_credit": 0
+    }
+  }
+}

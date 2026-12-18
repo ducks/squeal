@@ -1,0 +1,17 @@
+what = "Support transactional row_security configuration without accepting unsupported policies"
+why = "The unchanged Discourse dump stops at row_security on line 20."
+how = "Store the boolean setting, share PostgreSQL boolean parsing, qualify transaction/reset semantics and reject unsupported policy/RLS DDL without changing table data."
+backup = "Do not describe off as a policy bypass. Policy enforcement, roles and privileges remain separate gates."
+
+[context]
+id = "011b54-row-security-setting"
+status = "complete"
+branch = "feature/row-security-setting"
+depends_on = ["011b53-xmloption"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/rls.c", "src/backend/utils/misc/guc_tables.c", "src/backend/utils/adt/bool.c"]
+acceptance = ["Boolean aliases, canonical reporting, invalid values and transaction/reset behavior match PostgreSQL.", "Ordinary tables remain usable in both modes; policy creation and RLS enable/force commands remain rejected.", "Reference-only evidence distinguishes off from policy bypass.", "Unchanged dump replay reports the next actual blocker."]
+validation = ["PostgreSQL/Squeal settings/protocol comparisons and rejection checks, reference policy behavior, full regressions and strict dump replay."]
+
+evidence = ["evidence/milestones/011b54-row-security-setting.json", "docs/ROW-SECURITY-SETTING.md"]
