@@ -1,0 +1,1364 @@
+{
+  "scope": "Prepared source reanalysis and SQL empty search_path",
+  "date": "2026-12-17",
+  "postgresql": "18.7",
+  "source_base": "cfd87b2",
+  "binary_sha256": "5360197817ada73b157014f9af8abaffc9623c5c0c8b70c4c3b0549574a9ec11",
+  "sql_empty_search_path_supported": true,
+  "qualification": {
+    "rust_tests": 271,
+    "python_tests": 22,
+    "arf_specs": 103,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797566475390920036-240662-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:17: ERROR:  42704: unrecognized configuration parameter \"check_function_bodies\"\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "check_function_bodies and subsequent dump settings",
+    "Remaining schema and extension objects in the unchanged dump",
+    "Full restore and actual read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "Probe encountered existing zero RowDescription source metadata; exclusion explicitly documented without claiming metadata parity.",
+    "COPY regclass remains unsupported; tested explicit rejection separately from enum COPY.",
+    "PostgreSQL distinguishes SQL quoted empty identifier from empty set_config string; corrected parser/reporting.",
+    "Describe without result tuples does not reanalyze namespaces; corrected refresh boundary and retained Bind reanalysis."
+  ],
+  "commands": [
+    "nix-shell --run 'make lint test && cargo build --bin squeal && make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'cargo fmt && cargo build --bin squeal && python3 tests/search_path.py > evidence/runs/20261217-prepared-path-reanalysis/focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261217-prepared-path-reanalysis/strict-dump.json'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261217-prepared-path-reanalysis/qualification.log": "36ecf09de933ab59074d303477d141ccb75f5088ac8feac2651092a6690f92e9",
+    "evidence/runs/20261217-prepared-path-reanalysis/focused.json": "cbf873f1e5ae0e378f1ae7e33166cee389079e48580bc6098f761be11486451b",
+    "evidence/runs/20261217-prepared-path-reanalysis/strict-dump.json": "82cc40402d6288a1a275265432cd0297b93fde43a68337fa8264d224f8cc8981"
+  },
+  "test_sources": {
+    "tests/search_path.py": "e28a4e71ee790c8ab9fa475247fbe0f441deb597f3a9629e6f576a2d69ec52eb",
+    "src/server/protocol/extended/prepared_path_tests.rs": "cd940df39457578df78401e2c1124f9dbd9995b83d896173311ac207b50d6e7f"
+  },
+  "new_context_tests": [
+    "refresh_keeps_portal_plan_and_charges_each_retained_generation",
+    "refresh_limit_failure_preserves_cache_and_older_portals"
+  ],
+  "namespace_probe": {
+    "comparisons": [
+      "CREATE TABLE path_table (id integer)",
+      "INSERT INTO path_table VALUES (41)",
+      "CREATE SEQUENCE path_seq",
+      "CREATE TYPE path_mood AS ENUM ('quiet', 'loud')",
+      "SELECT set_config('search_path', '', false)",
+      "SHOW search_path",
+      "SELECT id FROM public.path_table",
+      "SELECT typname FROM pg_type WHERE oid = 23",
+      "SELECT 'public.path_table'::regclass",
+      "SELECT 'pg_type'::regclass",
+      "SELECT nextval('public.path_seq')",
+      "SELECT 'quiet'::public.path_mood",
+      "SELECT pg_input_is_valid('quiet', 'public.path_mood')",
+      "SELECT * FROM pg_input_error_info('bad', 'public.path_mood')",
+      "CREATE TABLE public.good_default (id bigint DEFAULT nextval('public.path_seq'::regclass))",
+      "INSERT INTO public.good_default DEFAULT VALUES",
+      "SELECT id FROM public.good_default",
+      "CREATE TABLE public.copied (mood public.path_mood)",
+      "COPY qualified enum",
+      "SELECT mood::text FROM public.copied",
+      "CREATE TABLE public.copy_ref (ref regclass)",
+      "SET search_path = public",
+      "Parse read_table",
+      "Sync",
+      "SET search_path = ''",
+      "Sync",
+      "Sync",
+      "SET search_path = public",
+      "Parse regclass",
+      "Sync",
+      "SET search_path = ''",
+      "Sync",
+      "Sync",
+      "SET search_path = public",
+      "Parse enum",
+      "Sync",
+      "SET search_path = ''",
+      "Sync",
+      "Sync",
+      "SET search_path = public",
+      "Parse seq",
+      "Sync",
+      "SET search_path = ''",
+      "Sync",
+      "Sync",
+      "SET search_path = public",
+      "Parse write",
+      "Sync",
+      "SET search_path = ''",
+      "Describe reanalyzes write",
+      "Sync",
+      "Sync",
+      "SET search_path = public",
+      "Bind read_table/",
+      "Execute ",
+      "Sync",
+      "Parse inferred",
+      "Sync",
+      "SET search_path = ''",
+      "Describe fixed inferred parameter",
+      "Bind inferred/",
+      "Execute ",
+      "Sync",
+      "SET search_path = public",
+      "BEGIN",
+      "Bind read_table/held",
+      "Bind write/write_held",
+      "Bind regclass/reg_held",
+      "Bind enum/enum_held",
+      "Bind seq/seq_held",
+      "Parse change",
+      "Bind change/change",
+      "Execute change",
+      "Execute held",
+      "Execute write_held",
+      "Execute reg_held",
+      "Execute enum_held",
+      "Execute seq_held",
+      "Sync",
+      "SHOW search_path",
+      "SELECT id FROM public.path_table ORDER BY id",
+      "ROLLBACK",
+      "SHOW search_path",
+      "SELECT id FROM path_table",
+      "BEGIN",
+      "SELECT set_config('search_path', '', true)",
+      "SELECT id FROM public.path_table",
+      "COMMIT",
+      "SHOW search_path",
+      "BEGIN",
+      "SET search_path = ''",
+      "ROLLBACK",
+      "SELECT id FROM path_table",
+      "SET search_path = ''",
+      "RESET search_path",
+      "SHOW search_path"
+    ],
+    "errors": [
+      {
+        "label": "SELECT id FROM path_table",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400503136004670617273655f72656c6174696f6e2e63004c3134393800527061727365724f70656e5461626c650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "16",
+                "F": "parse_relation.c",
+                "L": "1498",
+                "R": "parserOpenTable"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "CREATE TABLE bare_table (id integer)",
+        "diagnostics": [
+          [
+            "3F000",
+            "no schema has been selected to create in"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433346303030004d6e6f20736368656d6120686173206265656e2073656c656374656420746f2063726561746520696e0050313400466e616d6573706163652e63004c373032005252616e67655661724765744372656174696f6e4e616d6573706163650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "3F000",
+                "M": "no schema has been selected to create in",
+                "P": "14",
+                "F": "namespace.c",
+                "L": "702",
+                "R": "RangeVarGetCreationNamespace"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433346303030004d6e6f20736368656d6120686173206265656e2073656c656374656420746f2063726561746520696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "3F000",
+                "M": "no schema has been selected to create in"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "CREATE SEQUENCE bare_seq",
+        "diagnostics": [
+          [
+            "3F000",
+            "no schema has been selected to create in"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433346303030004d6e6f20736368656d6120686173206265656e2073656c656374656420746f2063726561746520696e00466e616d6573706163652e63004c373032005252616e67655661724765744372656174696f6e4e616d6573706163650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "3F000",
+                "M": "no schema has been selected to create in",
+                "F": "namespace.c",
+                "L": "702",
+                "R": "RangeVarGetCreationNamespace"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433346303030004d6e6f20736368656d6120686173206265656e2073656c656374656420746f2063726561746520696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "3F000",
+                "M": "no schema has been selected to create in"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "CREATE TYPE bare_enum AS ENUM ('x')",
+        "diagnostics": [
+          [
+            "3F000",
+            "no schema has been selected to create in"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433346303030004d6e6f20736368656d6120686173206265656e2073656c656374656420746f2063726561746520696e00466e616d6573706163652e63004c3335323300525175616c69666965644e616d654765744372656174696f6e4e616d6573706163650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "3F000",
+                "M": "no schema has been selected to create in",
+                "F": "namespace.c",
+                "L": "3523",
+                "R": "QualifiedNameGetCreationNamespace"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433346303030004d6e6f20736368656d6120686173206265656e2073656c656374656420746f2063726561746520696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "3F000",
+                "M": "no schema has been selected to create in"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "INSERT INTO path_table VALUES (42)",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400503133004670617273655f72656c6174696f6e2e63004c3134393800527061727365724f70656e5461626c650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "13",
+                "F": "parse_relation.c",
+                "L": "1498",
+                "R": "parserOpenTable"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "DROP TABLE path_table",
+        "diagnostics": [
+          [
+            "42P01",
+            "table \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d7461626c652022706174685f7461626c652220646f6573206e6f7420657869737400467461626c65636d64732e63004c31353133005244726f704572726f724d73674e6f6e4578697374656e740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "table \"path_table\" does not exist",
+                "F": "tablecmds.c",
+                "L": "1513",
+                "R": "DropErrorMsgNonExistent"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d7461626c652022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "table \"path_table\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "ALTER TABLE path_table ALTER COLUMN id SET DEFAULT 7",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400466e616d6573706163652e63004c363336005252616e676556617247657452656c6964457874656e6465640000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "F": "namespace.c",
+                "L": "636",
+                "R": "RangeVarGetRelidExtended"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "COPY path_table FROM STDIN",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400466e616d6573706163652e63004c363336005252616e676556617247657452656c6964457874656e6465640000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "F": "namespace.c",
+                "L": "636",
+                "R": "RangeVarGetRelidExtended"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "DROP SEQUENCE path_seq",
+        "diagnostics": [
+          [
+            "42P01",
+            "sequence \"path_seq\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d73657175656e63652022706174685f7365712220646f6573206e6f7420657869737400467461626c65636d64732e63004c31353133005244726f704572726f724d73674e6f6e4578697374656e740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "sequence \"path_seq\" does not exist",
+                "F": "tablecmds.c",
+                "L": "1513",
+                "R": "DropErrorMsgNonExistent"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d73657175656e63652022706174685f7365712220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "sequence \"path_seq\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "ALTER SEQUENCE path_seq OWNED BY public.path_table.id",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_seq\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f7420657869737400466e616d6573706163652e63004c363336005252616e676556617247657452656c6964457874656e6465640000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist",
+                "F": "namespace.c",
+                "L": "636",
+                "R": "RangeVarGetRelidExtended"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "SELECT 'path_table'::regclass",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f74206578697374005038004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "8",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740050380000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "8"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "SELECT nextval('path_seq')",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_seq\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f7420657869737400503136004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist",
+                "P": "16",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "SELECT 'quiet'::path_mood",
+        "diagnostics": [
+          [
+            "42704",
+            "type \"path_mood\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f7420657869737400503137004670617273655f747970652e63004c3237300052747970656e616d65547970650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist",
+                "P": "17",
+                "F": "parse_type.c",
+                "L": "270",
+                "R": "typenameType"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "SELECT pg_input_is_valid('quiet', 'path_mood')",
+        "diagnostics": [
+          [
+            "42704",
+            "type \"path_mood\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "T",
+              "body_hex": "000170675f696e7075745f69735f76616c696400000000000000000000100001ffffffff0000",
+              "columns": [
+                {
+                  "name": "pg_input_is_valid",
+                  "table": 0,
+                  "attribute": 0,
+                  "oid": 16,
+                  "length": 1,
+                  "modifier": -1,
+                  "format": 0
+                }
+              ]
+            },
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f74206578697374004670617273655f747970652e63004c3739390052706172736554797065537472696e670000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist",
+                "F": "parse_type.c",
+                "L": "799",
+                "R": "parseTypeString"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "CREATE TABLE public.bad_default (id bigint DEFAULT nextval('path_seq'::regclass))",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_seq\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f7420657869737400503630004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist",
+                "P": "60",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f74206578697374005036300000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist",
+                "P": "60"
+              }
+            },
+            {
+              "tag": "Z",
+              "body_hex": "49",
+              "status": "I"
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Describe reanalyzes read_table",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "t",
+              "body_hex": "0000",
+              "parameter_oids": []
+            },
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400503136004670617273655f72656c6174696f6e2e63004c3134393800527061727365724f70656e5461626c650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "16",
+                "F": "parse_relation.c",
+                "L": "1498",
+                "R": "parserOpenTable"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Bind read_table/",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400503136004670617273655f72656c6174696f6e2e63004c3134393800527061727365724f70656e5461626c650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "16",
+                "F": "parse_relation.c",
+                "L": "1498",
+                "R": "parserOpenTable"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Describe reanalyzes regclass",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "t",
+              "body_hex": "0000",
+              "parameter_oids": []
+            },
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f74206578697374005038004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "8",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740050380000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "8"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Bind regclass/",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f74206578697374005038004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "8",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740050380000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "8"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Describe reanalyzes enum",
+        "diagnostics": [
+          [
+            "42704",
+            "type \"path_mood\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "t",
+              "body_hex": "0000",
+              "parameter_oids": []
+            },
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f7420657869737400503137004670617273655f747970652e63004c3237300052747970656e616d65547970650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist",
+                "P": "17",
+                "F": "parse_type.c",
+                "L": "270",
+                "R": "typenameType"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Bind enum/",
+        "diagnostics": [
+          [
+            "42704",
+            "type \"path_mood\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f7420657869737400503137004670617273655f747970652e63004c3237300052747970656e616d65547970650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist",
+                "P": "17",
+                "F": "parse_type.c",
+                "L": "270",
+                "R": "typenameType"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432373034004d747970652022706174685f6d6f6f642220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42704",
+                "M": "type \"path_mood\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Describe reanalyzes seq",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_seq\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "t",
+              "body_hex": "0000",
+              "parameter_oids": []
+            },
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f7420657869737400503136004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist",
+                "P": "16",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Bind seq/",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_seq\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f7420657869737400503136004672656770726f632e63004c3931310052726567636c617373696e0000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist",
+                "P": "16",
+                "F": "regproc.c",
+                "L": "911",
+                "R": "regclassin"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7365712220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_seq\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "Bind write/",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400503133004670617273655f72656c6174696f6e2e63004c3134393800527061727365724f70656e5461626c650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "13",
+                "F": "parse_relation.c",
+                "L": "1498",
+                "R": "parserOpenTable"
+              }
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            }
+          ]
+        ]
+      },
+      {
+        "label": "SELECT id FROM path_table",
+        "diagnostics": [
+          [
+            "42P01",
+            "relation \"path_table\" does not exist"
+          ]
+        ],
+        "events": [
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f7420657869737400503136004670617273655f72656c6174696f6e2e63004c3134393800527061727365724f70656e5461626c650000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist",
+                "P": "16",
+                "F": "parse_relation.c",
+                "L": "1498",
+                "R": "parserOpenTable"
+              }
+            },
+            {
+              "tag": "S",
+              "body_hex": "7365617263685f70617468007075626c696300"
+            },
+            {
+              "tag": "Z",
+              "body_hex": "45",
+              "status": "E"
+            }
+          ],
+          [
+            {
+              "tag": "E",
+              "body_hex": "534552524f5200564552524f5200433432503031004d72656c6174696f6e2022706174685f7461626c652220646f6573206e6f742065786973740000",
+              "fields": {
+                "S": "ERROR",
+                "V": "ERROR",
+                "C": "42P01",
+                "M": "relation \"path_table\" does not exist"
+              }
+            },
+            {
+              "tag": "S",
+              "body_hex": "7365617263685f70617468007075626c696300"
+            },
+            {
+              "tag": "Z",
+              "body_hex": "45",
+              "status": "E"
+            }
+          ]
+        ]
+      }
+    ],
+    "upstream_pass_credit": 0,
+    "limits": [
+      "RowDescription source table/attribute metadata excluded: Squeal reports zero.",
+      "User enum OIDs compared by declared type identity, not server-local numeric allocation.",
+      "Error cases compare SQLSTATE/primary message, not full frame ordering."
+    ],
+    "unsupported_regclass_copy": [
+      {
+        "tag": "E",
+        "body_hex": "534552524f5200564552524f5200433041303030004d434f5059207769746820726567636c61737320636f6c756d6e73206973206e6f7420737570706f727465640000",
+        "fields": {
+          "S": "ERROR",
+          "V": "ERROR",
+          "C": "0A000",
+          "M": "COPY with regclass columns is not supported"
+        }
+      },
+      {
+        "tag": "Z",
+        "body_hex": "49",
+        "status": "I"
+      }
+    ],
+    "independent_sessions": true
+  }
+}

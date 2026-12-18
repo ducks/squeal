@@ -1,0 +1,17 @@
+what = "Reanalyze prepared sources after namespace changes and support empty search_path"
+why = "The unchanged Discourse dump requires an empty path, whose lookup semantics must extend to cached statements and existing portals."
+how = "Retain source and fixed parameter contracts, replace cached plans on path changes at Describe/Bind, preserve immutable portal plans and bound resource limits, then qualify the empty setting against PostgreSQL."
+backup = "Keep unsupported namespaces explicit and do not advance dump or demo claims beyond actual replay evidence."
+
+[context]
+id = "011b51-prepared-path-reanalysis"
+status = "complete"
+branch = "feature/prepared-path-reanalysis"
+depends_on = ["011b50-type-sequence-resolution"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/cache/plancache.c", "src/backend/tcop/postgres.c", "src/backend/catalog/namespace.c"]
+acceptance = ["Describe/Bind reanalyze retained source under changed paths, including types and regclass constants, without changing fixed parameter/result contracts.", "Already-bound portals keep immutable plans, and replacement plans preserve retained-source bounds.", "Empty settings honor transactional scope and namespace lookup across real SQL/protocol sessions.", "Replay the unchanged dump and report the actual next blocker; no full restore or demo claim without evidence."]
+validation = ["Pinned PostgreSQL differential probes, real engine/protocol resource tests, SQL/wire/transaction/ActiveRecord regressions and unchanged strict dump replay."]
+
+evidence = ["evidence/milestones/011b51-prepared-path-reanalysis.json", "docs/PREPARED-PATH-REANALYSIS.md"]

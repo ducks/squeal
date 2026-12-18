@@ -72,7 +72,11 @@ impl Settings {
     }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
-            search_path: super::SearchPath::Public,
+            search_path: if matches!(self.search_path.as_str(), "" | "\"\"") {
+                super::SearchPath::Empty
+            } else {
+                super::SearchPath::Public
+            },
             relations: None,
             enums: None,
             statement_timestamp: None,
@@ -293,10 +297,10 @@ impl Settings {
                     .map(str::trim)
                     .collect::<Vec<_>>()
                     .join(", ");
-                if !["public", "\"$user\", public"].contains(&normalized.as_str()) {
+                if !["", "\"\"", "public", "\"$user\", public"].contains(&normalized.as_str()) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only public and the default search_path are supported",
+                        "only empty, public and the default search_path are supported",
                     ));
                 }
                 self.search_path = normalized;

@@ -35,6 +35,7 @@ test-settings-wire:
 	python3 tests/transaction_timeout_contract.py
 	python3 tests/client_encoding.py
 	python3 tests/set_config.py
+	python3 tests/search_path.py
 
 test-ruby-client:
 	cargo build --bin squeal

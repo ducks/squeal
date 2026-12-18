@@ -1,5 +1,9 @@
 # Empty search path contract
 
+The original reference investigation below is retained as historical evidence.
+Implementation is now in [011b51 qualification](PREPARED-PATH-REANALYSIS.md);
+consult that document for current support and remaining gaps.
+
 This is a PostgreSQL 18.7 reference qualification, not implemented Squeal
 namespace support. Squeal still rejects an empty search_path. The captured
 Discourse dump remains blocked on line 16. No additional compatibility passes

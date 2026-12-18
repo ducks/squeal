@@ -1603,6 +1603,9 @@ impl Parser<'_> {
             return Ok(value);
         }
         let value = match self.tokens.get(self.cursor).map(|token| &token.kind) {
+            Some(TokenKind::String(value)) if quote_identifiers && value.is_empty() => {
+                "\"\"".into()
+            }
             Some(TokenKind::Word(value) | TokenKind::String(value) | TokenKind::Number(value)) => {
                 value.clone()
             }

@@ -2,7 +2,15 @@
 
 Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b50 type and sequence resolution](TYPE-SEQUENCE-RESOLUTION.md)
+Latest engine slice: [011b51 prepared path reanalysis](PREPARED-PATH-REANALYSIS.md)
+retains SQL source, fixed parameter contracts and immutable portal plans. Empty
+paths now reach real SQL/protocol tests: 96 successful comparisons and 25 error
+checks pass with explicit metadata exclusions. Two resource tests pass; all 271
+Rust and 22 Python unit tests pass. All 2,074 SQL comparisons and wire/transaction/ActiveRecord regressions pass.
+The unchanged dump advances to line 17 on check_function_bodies. Full restore
+and Discourse boot remain unqualified.
+
+Previous engine slice: [011b50 type and sequence resolution](TYPE-SEQUENCE-RESOLUTION.md)
 threads the lookup path through enum/halfvec parsing, dynamic type validation,
 sequence calls and defaults. Hidden names fail before mutation; existing bound
 identities remain usable. Five new engine/codec tests pass. SQL empty search_path
