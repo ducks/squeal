@@ -20,6 +20,7 @@ pub enum SettingsCommand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     xmloption: String,
+    row_security: bool,
     check_function_bodies: bool,
     client_encoding: String,
     client_min_messages: String,
@@ -38,6 +39,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             xmloption: "content".into(),
+            row_security: true,
             check_function_bodies: true,
             client_encoding: "UTF8".into(),
             client_min_messages: "notice".into(),
@@ -101,6 +103,7 @@ impl Settings {
             "client_encoding" => Ok("client_encoding"),
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
+            "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
@@ -125,6 +128,13 @@ impl Settings {
             "client_min_messages" => &self.client_min_messages,
             "client_encoding" => &self.client_encoding,
             "xmloption" => &self.xmloption,
+            "row_security" => {
+                if self.row_security {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "check_function_bodies" => {
                 if self.check_function_bodies {
                     "on"
@@ -169,8 +179,8 @@ impl Settings {
                 }
                 self.xmloption = mode;
             }
-            "check_function_bodies" => {
-                self.check_function_bodies = match value.to_ascii_lowercase().as_str() {
+            "check_function_bodies" | "row_security" => {
+                let parsed = match value.to_ascii_lowercase().as_str() {
                     "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,
                     "f" | "fa" | "fal" | "fals" | "false" | "n" | "no" | "of" | "off" | "0" => {
                         false
@@ -178,10 +188,15 @@ impl Settings {
                     _ => {
                         return Err(SqlError::new(
                             "22023",
-                            "parameter \"check_function_bodies\" requires a Boolean value",
+                            format!("parameter \"{name}\" requires a Boolean value"),
                         ));
                     }
                 };
+                if name == "row_security" {
+                    self.row_security = parsed;
+                } else {
+                    self.check_function_bodies = parsed;
+                }
             }
             "client_encoding" => {
                 if !Self::supports_client_encoding(value) {
