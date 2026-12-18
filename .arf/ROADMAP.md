@@ -91,6 +91,9 @@ on enum/sequence expression lookup and prepared reanalysis.
 to enum/halfvec parsing, dynamic type validation and sequence expressions/defaults.
 Bound identities remain usable, and hidden-name errors precede catalog changes.
 Prepared source retention/reanalysis is the next gate before SQL empty paths.
+011b51 qualifies [prepared path reanalysis](../docs/PREPARED-PATH-REANALYSIS.md)
+and empty SQL search_path. Portals retain old plans; source budgets remain bounded.
+The unchanged dump advances to line 17 on check_function_bodies.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

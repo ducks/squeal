@@ -129,7 +129,7 @@ def qualify():
             report['independent_sessions'] = True
             for sql in [
                 "SELECT set_config('lock_timeout', '7s', false); SELECT 1",
-                "SELECT set_config('search_path', '', false)",
+                "SELECT set_config('search_path', 'another_schema', false)",
                 "SELECT set_config('client_encoding', 'LATIN1', false)",
                 "SELECT set_config('lock_timeout', '0', false) WHERE false",
                 "SELECT set_config('lock_timeout', '0', false), 1",

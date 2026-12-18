@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod prepared_path_tests;
+
 use crate::sql::{self, Column, PreparedStatement, SqlError, Type, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -424,6 +427,8 @@ struct StoredStatement {
     plan: PreparedStatement,
     columns: Arc<[Column]>,
     source_bytes: usize,
+    source: Arc<str>,
+    search_path: sql::SearchPath,
 }
 
 struct Portal {
@@ -492,6 +497,60 @@ impl State {
             .map(|plan| plan.source_bytes)
             .sum()
     }
+    async fn refresh_statement(
+        &mut self,
+        name: &str,
+        session: &mut sql::Session,
+    ) -> Result<Arc<StoredStatement>> {
+        let old = self.statements.get(name).cloned().ok_or_else(|| {
+            SqlError::new(
+                "26000",
+                format!("prepared statement \"{name}\" does not exist"),
+            )
+        })?;
+        let search_path = session.evaluation_context().search_path;
+        if old.search_path == search_path {
+            return Ok(old);
+        }
+        let plan = session
+            .prepare_statement(&old.source, old.plan.parameter_types())
+            .await?;
+        let columns = plan.describe();
+        if plan.parameter_types() != old.plan.parameter_types()
+            || columns.len() != old.columns.len()
+            || columns
+                .iter()
+                .zip(old.columns.iter())
+                .any(|(a, b)| a.name != b.name || a.ty != b.ty || a.qualifier != b.qualifier)
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "cached plan must not change result type",
+            ));
+        }
+        let retained_by_portal = self.portals.values().any(|p| {
+            p.statement
+                .as_ref()
+                .is_some_and(|stored| Arc::ptr_eq(stored, &old))
+        });
+        let released = if retained_by_portal {
+            0
+        } else {
+            old.source_bytes
+        };
+        if self.retained_source_bytes() - released + old.source_bytes > 4 * 1024 * 1024 {
+            return Err(SqlError::new("54000", "retained statement limit exceeded"));
+        }
+        let replacement = Arc::new(StoredStatement {
+            plan,
+            columns: columns.into(),
+            source_bytes: old.source_bytes,
+            source: old.source.clone(),
+            search_path,
+        });
+        self.statements.insert(name.to_owned(), replacement.clone());
+        Ok(replacement)
+    }
     pub fn fail(&mut self, session: &mut sql::Session) {
         session.extended_error();
         self.end_transaction(session.status());
@@ -544,6 +603,10 @@ impl State {
                     return Err(SqlError::new("54000", "retained statement limit exceeded"));
                 }
                 let plan = session.prepare_statement(query, &types).await?;
+                let source_bytes = query.len() + plan.parameter_types().len() * 4;
+                if self.retained_source_bytes() + source_bytes > 4 * 1024 * 1024 {
+                    return Err(SqlError::new("54000", "retained statement limit exceeded"));
+                }
                 let columns = plan.describe().into();
                 self.statements.insert(
                     name.to_owned(),
@@ -551,6 +614,8 @@ impl State {
                         plan,
                         columns,
                         source_bytes,
+                        source: Arc::from(query),
+                        search_path: session.evaluation_context().search_path,
                     }),
                 );
                 Ok(Reply::Complete(b'1'))
@@ -560,12 +625,16 @@ impl State {
                 let statement_name = reader.string()?;
                 name_limit(portal_name)?;
                 name_limit(statement_name)?;
-                let stored = self.statements.get(statement_name).ok_or_else(|| {
-                    SqlError::new(
-                        "26000",
-                        format!("prepared statement \"{statement_name}\" does not exist"),
-                    )
-                })?;
+                let stored = self
+                    .statements
+                    .get(statement_name)
+                    .cloned()
+                    .ok_or_else(|| {
+                        SqlError::new(
+                            "26000",
+                            format!("prepared statement \"{statement_name}\" does not exist"),
+                        )
+                    })?;
                 let statement = &stored.plan;
                 if !statement.is_transaction_exit() {
                     session.start_extended_command().await?;
@@ -649,6 +718,8 @@ impl State {
                         "retained parameter payload limit exceeded",
                     ));
                 }
+                let stored = self.refresh_statement(statement_name, session).await?;
+                let statement = &stored.plan;
                 if !statement.is_transaction_exit() {
                     session.revalidate_statement(statement).await?;
                 }
@@ -684,17 +755,26 @@ impl State {
                 reader.finish()?;
                 match kind {
                     b'S' => {
-                        let stored = self.statements.get(name).ok_or_else(|| {
+                        let stored = self.statements.get(name).cloned().ok_or_else(|| {
                             SqlError::new(
                                 "26000",
                                 format!("prepared statement \"{name}\" does not exist"),
                             )
                         })?;
+                        let stored = if session.status() != b'E' || !stored.columns.is_empty() {
+                            // Describe without a result tuple does not request a new plan.
+                            let refreshed = if stored.columns.is_empty() {
+                                stored
+                            } else {
+                                self.refresh_statement(name, session).await?
+                            };
+                            session.revalidate_statement(&refreshed.plan).await?;
+                            refreshed
+                        } else {
+                            stored
+                        };
                         let statement = &stored.plan;
                         let columns = statement.describe();
-                        if session.status() != b'E' || !columns.is_empty() {
-                            session.revalidate_statement(statement).await?;
-                        }
                         Ok(Reply::Description {
                             parameters: Some(statement.parameter_types().to_vec()),
                             formats: vec![0; columns.len()],
