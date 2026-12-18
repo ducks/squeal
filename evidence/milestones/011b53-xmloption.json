@@ -1,0 +1,163 @@
+{
+  "scope": "Transactional xmloption configuration, without XML type support",
+  "date": "2026-12-18",
+  "postgresql": "18.7",
+  "source_base": "0293776",
+  "binary_sha256": "43a08cebd69194dfc4d5889339b2782cf4f29d5b3d548e3ab6253cf66803cd4d",
+  "sql_empty_search_path_supported": true,
+  "qualification": {
+    "rust_tests": 271,
+    "python_tests": 22,
+    "arf_specs": 105,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797609700637799786-785450-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:20: ERROR:  42704: unrecognized configuration parameter \"row_security\"\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "row_security and subsequent dump objects",
+    "Routine, schema and extension support required by the unchanged dump",
+    "Full restore and real read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/xmloption.py > evidence/runs/20261218-xmloption/focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261218-xmloption/strict-dump.json'",
+    "nix-shell --run 'make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261218-xmloption/qualification.log": "bf7abeb4d1d0c79cc5636b0fb99470e3457dc2a5609ec2406bb2b94c2bd0ca9e",
+    "evidence/runs/20261218-xmloption/regressions.log": "ef244891553113221cf03284cf2606be11c5ea8f01aa07df62010d3597ae1eb9",
+    "evidence/runs/20261218-xmloption/focused.json": "c10172c07dbc455916549d7417f33c48197a1b4e7d479d1c40345a7d75554144",
+    "evidence/runs/20261218-xmloption/strict-dump.json": "0824ab36e550411d94046aad3b242c1981d3b9bfab75b50573f59c4411265a9e"
+  },
+  "test_sources": {
+    "tests/xmloption.py": "50ec5238c7ad7bf4c39b34fe0085435a490d4efb26dffc95ecda8d43b45c4870"
+  },
+  "new_context_tests": [],
+  "setting_probe": {
+    "comparisons": [
+      "SHOW xmloption",
+      "SET xmloption = 'content'",
+      "SHOW xmloption",
+      "SET xmloption = 'document'",
+      "SHOW xmloption",
+      "SET xmloption = 'CONTENT'",
+      "SHOW xmloption",
+      "SET xmloption = 'DOCUMENT'",
+      "SHOW xmloption",
+      "SET xmloption = 'ConTent'",
+      "SHOW xmloption",
+      "SET xmloption = ''",
+      "SHOW xmloption",
+      "SET xmloption = 'c'",
+      "SHOW xmloption",
+      "SET xmloption = 'doc'",
+      "SHOW xmloption",
+      "SET xmloption = ' content'",
+      "SHOW xmloption",
+      "SET xmloption = 'document '",
+      "SHOW xmloption",
+      "SET xmloption = 'true'",
+      "SHOW xmloption",
+      "SET xmloption = '1'",
+      "SHOW xmloption",
+      "RESET xmloption",
+      "BEGIN",
+      "SET LOCAL xmloption = document",
+      "SHOW xmloption",
+      "COMMIT",
+      "SHOW xmloption",
+      "BEGIN",
+      "SET xmloption = document",
+      "ROLLBACK",
+      "SHOW xmloption",
+      "SELECT set_config('xmloption', 'document', false)",
+      "SHOW xmloption",
+      "RESET ALL",
+      "SHOW xmloption",
+      "BEGIN",
+      "SET xmloption = 'bad'",
+      "ROLLBACK",
+      "SHOW xmloption",
+      "extended: SELECT set_config('xmloption', $1, $2)",
+      "extended: SELECT set_config('xmloption', $1, $2)",
+      "extended: SELECT set_config('xmloption', $1, $2)",
+      "extended: SELECT set_config('xmloption', $1, $2)",
+      "extended: SELECT set_config('xmloption', $1, $2)",
+      "extended: SELECT set_config('xmloption', $1, $2)",
+      "extended: SHOW xmloption",
+      "extended: SHOW xmloption",
+      "extended: SHOW xmloption",
+      "extended: SHOW xmloption",
+      "extended: SHOW xmloption",
+      "extended: SHOW xmloption",
+      "SET xmloption = content",
+      "SELECT 1",
+      "SET xmloption = document",
+      "SELECT 1"
+    ],
+    "unsupported_xml": [
+      {
+        "value": "content",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432373034004d747970652022786d6c2220646f6573206e6f742065786973740000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42704",
+              "M": "type \"xml\" does not exist"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "document",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432373034004d747970652022786d6c2220646f6573206e6f742065786973740000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42704",
+              "M": "type \"xml\" does not exist"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      }
+    ],
+    "upstream_pass_credit": 0,
+    "independent_defaults": true
+  }
+}
