@@ -1,6 +1,11 @@
 # Implementation status
 
-Updated 2026-12-17. Read-only Discourse is the next application milestone.
+Updated 2026-12-18. Read-only Discourse is the next application milestone.
+
+Latest investigation: [schema contract](SCHEMA-CONTRACT.md) qualifies 50
+PostgreSQL-only lifecycle/lookup cases. No engine change or Squeal pass credit.
+Durable namespace state and schema-aware object lookup are next; the dump still
+stops at line 26.
 
 Latest engine slice: [011b54 row_security](ROW-SECURITY-SETTING.md) stores the
 boolean setting with transactional/reset semantics while rejecting policy DDL.

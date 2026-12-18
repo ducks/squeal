@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-18",
+  "scope": "PostgreSQL-only schema lifecycle contract",
+  "source_base": "43e587a",
+  "postgresql": "18.7",
+  "reference_cases": 50,
+  "squeal_pass_credit": 0,
+  "engine_changed": false,
+  "python_tests": 22,
+  "arf_specs": 107,
+  "upstream_rerun": false,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "commands": [
+    "nix-shell --run 'python3 tests/schema_reference.py > evidence/runs/20261218-schema-reference/reference.json && make check && python3 -m unittest discover -s tests -p \"test_*.py\"'"
+  ],
+  "artifacts": {
+    "evidence/runs/20261218-schema-reference/reference.json": "9dadb35ad0d598f441d980737cecba05ef3882bc99ba4aa979a34ed0559c04c1",
+    "evidence/runs/20261218-schema-reference/checks.log": "39255c95a3fef62ce1ef2f1a388141de398bb2a0a4bd9ceaa97a4c0d8a57174c",
+    "tests/schema_reference.py": "644e83cd854e6aaff4e19e758c98ec0923a375cbb4c54c95ee2a915986bd0465"
+  },
+  "next": "Implement durable namespace state, migration, bounded accounting and schema/object lookup per docs/SCHEMA-CONTRACT.md"
+}

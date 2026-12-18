@@ -1,0 +1,17 @@
+what = "Qualify schema lifecycle and lookup behavior on PostgreSQL"
+why = "CREATE SCHEMA is the next unchanged dump blocker and requires durable namespace semantics, not parser-only acceptance."
+how = "Probe catalog visibility, duplicate/reserved names, rollback, nonempty drops, qualified objects and search-path resolution on the pinned PostgreSQL server; map durable engine changes."
+backup = "Reference observations receive no Squeal compatibility credit; schema creation remains rejected until implemented and qualified."
+
+[context]
+id = "011b55-schema-reference-contract"
+status = "complete"
+branch = "feature/schema-reference-contract"
+depends_on = ["011b54-row-security-setting"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/schemacmds.c", "src/backend/catalog/pg_namespace.c", "src/backend/catalog/namespace.c"]
+acceptance = ["Assert catalog and query outcomes for schema lifecycle, errors, rollback and qualification on the reference server.", "Record implementation requirements for persistence, migration, resource bounds and object lookup without claiming engine passes."]
+validation = ["Run the reference probe, harness tests and spec validation; inspect the current catalog and storage boundaries."]
+
+evidence = ["evidence/milestones/011b55-schema-reference-contract.json", "docs/SCHEMA-CONTRACT.md"]
