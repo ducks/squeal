@@ -36,6 +36,7 @@ test-settings-wire:
 	python3 tests/client_encoding.py
 	python3 tests/set_config.py
 	python3 tests/search_path.py
+	python3 tests/check_function_bodies.py
 
 test-ruby-client:
 	cargo build --bin squeal

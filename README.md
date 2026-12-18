@@ -102,7 +102,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b51-prepared-path-reanalysis.json),
+[latest engine evidence](evidence/milestones/011b52-check-function-bodies.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

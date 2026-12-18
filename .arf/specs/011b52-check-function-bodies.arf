@@ -1,0 +1,17 @@
+what = "Support transactional check_function_bodies configuration"
+why = "The unchanged Discourse dump stops on the routine validation setting at line 17."
+how = "Store the boolean setting with PostgreSQL alias parsing, canonical reporting, transaction/reset semantics and explicit unsupported routine boundaries."
+backup = "Do not treat routine creation or execution as supported; preserve rejection regardless of this setting until the routine engine exists."
+
+[context]
+id = "011b52-check-function-bodies"
+status = "complete"
+branch = "feature/check-function-bodies"
+depends_on = ["011b51-prepared-path-reanalysis"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/bool.c", "src/backend/utils/misc/guc.c", "src/backend/catalog/pg_proc.c"]
+acceptance = ["Accepted boolean aliases and rejected values match PostgreSQL diagnostics.", "SET, SHOW, set_config, local scope and reset operate on actual session settings.", "Routine creation remains explicitly unsupported for both values.", "Unchanged dump replay records the next actual blocker."]
+validation = ["Real PostgreSQL/Squeal settings and protocol comparisons, standard regressions and unchanged dump replay."]
+
+evidence = ["evidence/milestones/011b52-check-function-bodies.json", "docs/CHECK-FUNCTION-BODIES.md"]

@@ -19,6 +19,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    check_function_bodies: bool,
     client_encoding: String,
     client_min_messages: String,
     standard_conforming_strings: String,
@@ -35,6 +36,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            check_function_bodies: true,
             client_encoding: "UTF8".into(),
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
@@ -95,6 +97,7 @@ impl Settings {
         match name.to_ascii_lowercase().as_str() {
             "client_min_messages" => Ok("client_min_messages"),
             "client_encoding" => Ok("client_encoding"),
+            "check_function_bodies" => Ok("check_function_bodies"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
@@ -118,6 +121,13 @@ impl Settings {
         let value = match canonical {
             "client_min_messages" => &self.client_min_messages,
             "client_encoding" => &self.client_encoding,
+            "check_function_bodies" => {
+                if self.check_function_bodies {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "standard_conforming_strings" => &self.standard_conforming_strings,
             "IntervalStyle" => &self.interval_style,
             "TimeZone" => &self.timezone,
@@ -148,6 +158,20 @@ impl Settings {
             )
         };
         match name {
+            "check_function_bodies" => {
+                self.check_function_bodies = match value.to_ascii_lowercase().as_str() {
+                    "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,
+                    "f" | "fa" | "fal" | "fals" | "false" | "n" | "no" | "of" | "off" | "0" => {
+                        false
+                    }
+                    _ => {
+                        return Err(SqlError::new(
+                            "22023",
+                            "parameter \"check_function_bodies\" requires a Boolean value",
+                        ));
+                    }
+                };
+            }
             "client_encoding" => {
                 if !Self::supports_client_encoding(value) {
                     return Err(SqlError::new(

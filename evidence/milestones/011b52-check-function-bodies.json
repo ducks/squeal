@@ -1,0 +1,199 @@
+{
+  "scope": "Transactional check_function_bodies configuration, without user-defined routine support",
+  "date": "2026-12-18",
+  "postgresql": "18.7",
+  "source_base": "bb8ddb2",
+  "binary_sha256": "013624bc7553a2a047f0cc2471b3802b599b22437d8d0cb01542d3cc182c2dc0",
+  "sql_empty_search_path_supported": true,
+  "qualification": {
+    "rust_tests": 271,
+    "python_tests": 22,
+    "arf_specs": 104,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797609073228393045-705934-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:18: ERROR:  42704: unrecognized configuration parameter \"xmloption\"\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": false,
+  "previous_storage_tests": 124,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "remaining_gates": [
+    "xmloption and subsequent dump settings",
+    "Routine, schema and extension support required by the unchanged dump",
+    "Full restore and real read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/check_function_bodies.py > evidence/runs/20261218-check-function-bodies/focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261218-check-function-bodies/strict-dump.json'",
+    "nix-shell --run 'make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261218-check-function-bodies/qualification.log": "12c0beca60601562e4ae4bc49e35862be784e66cba852a4a4e29f838ddcdd4d9",
+    "evidence/runs/20261218-check-function-bodies/regressions.log": "90d97ab498ab2d364629422a29a6c148b812c66ec8e8ef7663a41a64c369c4d5",
+    "evidence/runs/20261218-check-function-bodies/focused.json": "0ad7883af9f1e7315618f653e817433d43d4fc6805ec0753bd54eb29082825be",
+    "evidence/runs/20261218-check-function-bodies/strict-dump.json": "8933d2ad6effffb991c3f9aa784526be29be127971f32261c9c8e90168931b14"
+  },
+  "test_sources": {
+    "tests/check_function_bodies.py": "a17ac3509958f2d3592142eddd3fb02860d86d1cd908ab762877c044c9216c85"
+  },
+  "new_context_tests": [],
+  "setting_probe": {
+    "comparisons": [
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'true'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 't'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'tr'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'tru'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'yes'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'y'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'ye'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'on'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = '1'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'false'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'f'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'fa'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'fal'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'fals'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'no'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'n'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'of'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'off'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = '0'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'TRUE'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'OFF'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = ''",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'o'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = '2'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = '+1'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = ' true'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'false '",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'enabled'",
+      "SHOW check_function_bodies",
+      "SET check_function_bodies = 'trueish'",
+      "SHOW check_function_bodies",
+      "RESET check_function_bodies",
+      "BEGIN",
+      "SET LOCAL check_function_bodies = off",
+      "SHOW check_function_bodies",
+      "COMMIT",
+      "SHOW check_function_bodies",
+      "BEGIN",
+      "SET check_function_bodies = off",
+      "ROLLBACK",
+      "SHOW check_function_bodies",
+      "SELECT set_config('check_function_bodies', 'false', false)",
+      "SHOW check_function_bodies",
+      "RESET ALL",
+      "SHOW check_function_bodies",
+      "BEGIN",
+      "SET check_function_bodies = 'bad'",
+      "ROLLBACK",
+      "SHOW check_function_bodies",
+      "extended: SELECT set_config('check_function_bodies', $1, $2)",
+      "extended: SELECT set_config('check_function_bodies', $1, $2)",
+      "extended: SELECT set_config('check_function_bodies', $1, $2)",
+      "extended: SELECT set_config('check_function_bodies', $1, $2)",
+      "extended: SELECT set_config('check_function_bodies', $1, $2)",
+      "extended: SELECT set_config('check_function_bodies', $1, $2)",
+      "extended: SHOW check_function_bodies",
+      "extended: SHOW check_function_bodies",
+      "extended: SHOW check_function_bodies",
+      "extended: SHOW check_function_bodies",
+      "extended: SHOW check_function_bodies",
+      "extended: SHOW check_function_bodies",
+      "SET check_function_bodies = on",
+      "SELECT 1",
+      "SET check_function_bodies = off",
+      "SELECT 1"
+    ],
+    "unsupported_routines": [
+      {
+        "value": "on",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d6578706563746564207461626c650050380000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected table",
+              "P": "8"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "value": "off",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d6578706563746564207461626c650050380000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected table",
+              "P": "8"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      }
+    ],
+    "upstream_pass_credit": 0,
+    "independent_defaults": true
+  }
+}
