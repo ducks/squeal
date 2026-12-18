@@ -97,6 +97,8 @@ The unchanged dump advances to line 17 on check_function_bodies.
 011b52 qualifies [check_function_bodies](../docs/CHECK-FUNCTION-BODIES.md)
 as real transactional session configuration, with routine creation still rejected.
 The unchanged dump advances to line 18 on xmloption.
+011b53 qualifies [xmloption](../docs/XMLOPTION.md) session mode, while XML
+values remain unsupported. The unchanged dump advances to line 20 on row_security.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

@@ -19,6 +19,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    xmloption: String,
     check_function_bodies: bool,
     client_encoding: String,
     client_min_messages: String,
@@ -36,6 +37,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            xmloption: "content".into(),
             check_function_bodies: true,
             client_encoding: "UTF8".into(),
             client_min_messages: "notice".into(),
@@ -98,6 +100,7 @@ impl Settings {
             "client_min_messages" => Ok("client_min_messages"),
             "client_encoding" => Ok("client_encoding"),
             "check_function_bodies" => Ok("check_function_bodies"),
+            "xmloption" => Ok("xmloption"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
@@ -121,6 +124,7 @@ impl Settings {
         let value = match canonical {
             "client_min_messages" => &self.client_min_messages,
             "client_encoding" => &self.client_encoding,
+            "xmloption" => &self.xmloption,
             "check_function_bodies" => {
                 if self.check_function_bodies {
                     "on"
@@ -158,6 +162,13 @@ impl Settings {
             )
         };
         match name {
+            "xmloption" => {
+                let mode = value.to_ascii_lowercase();
+                if !matches!(mode.as_str(), "content" | "document") {
+                    return Err(invalid().hint("Available values: content, document."));
+                }
+                self.xmloption = mode;
+            }
             "check_function_bodies" => {
                 self.check_function_bodies = match value.to_ascii_lowercase().as_str() {
                     "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,

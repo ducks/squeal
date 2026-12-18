@@ -1,0 +1,17 @@
+what = "Support transactional xmloption configuration"
+why = "The unchanged Discourse dump stops at the XML mode setting on line 18."
+how = "Store content/document mode, validate PostgreSQL enum input and diagnostics, and use existing transaction/reset semantics while rejecting unsupported XML operations."
+backup = "Do not claim XML type, parser or serializer support from setting compatibility."
+
+[context]
+id = "011b53-xmloption"
+status = "complete"
+branch = "feature/xmloption"
+depends_on = ["011b52-check-function-bodies"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc_tables.c", "src/backend/utils/misc/guc.c", "src/backend/utils/adt/xml.c"]
+acceptance = ["content/document values, canonical reporting and invalid-value diagnostics match PostgreSQL.", "SET, SHOW, set_config, local scope, rollback and reset use real settings state.", "XML operations remain explicitly unsupported in both modes.", "Unchanged dump replay reports the next actual blocker."]
+validation = ["Real PostgreSQL/Squeal settings and protocol comparisons, standard regressions and strict dump replay."]
+
+evidence = ["evidence/milestones/011b53-xmloption.json", "docs/XMLOPTION.md"]

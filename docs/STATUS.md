@@ -2,7 +2,14 @@
 
 Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b52 check_function_bodies](CHECK-FUNCTION-BODIES.md)
+Latest engine slice: [011b53 xmloption](XMLOPTION.md) stores content/document mode
+with canonical reporting and transactional/reset behavior. Its 59 focused
+comparisons and two unsupported-XML checks pass, as do 271 Rust/22 Python tests.
+All 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass. The unchanged dump advances to line 20
+on row_security; XML values, full restore and actual Discourse boot remain
+unsupported or unqualified.
+
+Previous engine slice: [011b52 check_function_bodies](CHECK-FUNCTION-BODIES.md)
 adds actual boolean session storage, canonical reporting and transaction/reset
 semantics. The 93 focused comparisons and two unsupported-routine checks pass,
 as do all 271 Rust/22 Python tests. All 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass.
