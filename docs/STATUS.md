@@ -2,7 +2,14 @@
 
 Updated 2026-12-17. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b51 prepared path reanalysis](PREPARED-PATH-REANALYSIS.md)
+Latest engine slice: [011b52 check_function_bodies](CHECK-FUNCTION-BODIES.md)
+adds actual boolean session storage, canonical reporting and transaction/reset
+semantics. The 93 focused comparisons and two unsupported-routine checks pass,
+as do all 271 Rust/22 Python tests. All 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass.
+The unchanged dump advances to line 18 on xmloption. User-defined routines,
+full restore and actual Discourse boot remain unsupported or unqualified.
+
+Previous engine slice: [011b51 prepared path reanalysis](PREPARED-PATH-REANALYSIS.md)
 retains SQL source, fixed parameter contracts and immutable portal plans. Empty
 paths now reach real SQL/protocol tests: 96 successful comparisons and 25 error
 checks pass with explicit metadata exclusions. Two resource tests pass; all 271

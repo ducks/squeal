@@ -94,6 +94,9 @@ Prepared source retention/reanalysis is the next gate before SQL empty paths.
 011b51 qualifies [prepared path reanalysis](../docs/PREPARED-PATH-REANALYSIS.md)
 and empty SQL search_path. Portals retain old plans; source budgets remain bounded.
 The unchanged dump advances to line 17 on check_function_bodies.
+011b52 qualifies [check_function_bodies](../docs/CHECK-FUNCTION-BODIES.md)
+as real transactional session configuration, with routine creation still rejected.
+The unchanged dump advances to line 18 on xmloption.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
