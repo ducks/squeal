@@ -9,12 +9,12 @@ Focused comparisons and WAL/checkpoint recovery pass. The final binary passes
 The unchanged dump reaches line 33 on the hstore extension. Non-public object
 lookup and broader schema lifecycle remain unsupported.
 
-Latest investigation: [schema contract](SCHEMA-CONTRACT.md) qualifies 50
-PostgreSQL-only lifecycle/lookup cases. No engine change or Squeal pass credit.
-Durable namespace state and schema-aware object lookup are next; the dump still
-stops at line 26.
+Latest investigation: [hstore contract](HSTORE-CONTRACT.md) qualifies 44
+PostgreSQL-only extension lifecycle and value/operator cases. No engine change
+or Squeal pass credit. Native hstore values and extension semantics are next;
+the dump still stops at line 33.
 
-Latest engine slice: [011b54 row_security](ROW-SECURITY-SETTING.md) stores the
+Previous engine slice: [011b54 row_security](ROW-SECURITY-SETTING.md) stores the
 boolean setting with transactional/reset semantics while rejecting policy DDL.
 Its 99 focused comparisons and six policy rejection checks pass; a separate
 PostgreSQL restricted-role probe confirms off raises an error rather than bypassing

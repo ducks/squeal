@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-18",
+  "scope": "PostgreSQL-only hstore lifecycle and value contract",
+  "source_base": "e2f3be6",
+  "postgresql": "18.7",
+  "hstore_version": "1.8",
+  "reference_cases": 44,
+  "squeal_pass_credit": 0,
+  "engine_changed": false,
+  "python_tests": 22,
+  "arf_specs": 109,
+  "upstream_rerun": false,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "commands": [
+    "nix-shell --run 'make -C .cache/reference/build/contrib/hstore -j2 && make -C .cache/reference/build/contrib/hstore install'",
+    "nix-shell --run 'python3 tests/hstore_reference.py > evidence/runs/20261218-hstore-reference/reference.json && make check && python3 -m unittest discover -s tests -p \"test_*.py\"' > evidence/runs/20261218-hstore-reference/qualification.log 2>&1"
+  ],
+  "artifacts": {
+    "evidence/runs/20261218-hstore-reference/reference.json": "1df0e50411e4e700976e915bc669439a247d31931fd0b49bfb51d1058e5bfdf8",
+    "evidence/runs/20261218-hstore-reference/qualification.log": "ad557ad28e430c01d6130c438160cb831f689a6d8826e1b882a4652019cb9781",
+    "evidence/runs/20261218-hstore-reference/checks.log": "de7a2311c1677ebb690a2bafb09b6eb45d984687df39dfc84eb37355d0bcec1d",
+    "tests/hstore_reference.py": "c1d083093ec989b58c48da233ed4be0e01ec470779129f633e8b0c90ec4670e0",
+    "upstream.toml": "1529b957b8c3a47c68231672f14f579ddaff8d5aa67c8c11be8322954d8e8aea",
+    ".cache/reference/install/lib/postgresql/hstore.so": "9f2e495628ddb5e44af8383aee30c615dc1d7c5c0ddd1d5ebd3f11d321ded986",
+    ".cache/reference/build/contrib/hstore/hstore.control": "1df9f2b3059cd77e38920dd35235161b3ad336fc71198c66120d120262ad086d",
+    ".cache/reference/build/contrib/hstore/hstore--1.4.sql": "bcd0328004e985554dc3831cb0db92da3f45bec48b6501fce962187b7a2c2bbf",
+    ".cache/reference/build/contrib/hstore/hstore--1.4--1.5.sql": "045d0def508a248fd0049f1bf99bbbec9bccff523f31514ffa3f7daf46b11de6",
+    ".cache/reference/build/contrib/hstore/hstore--1.5--1.6.sql": "957ae4e39efc2841766c59e2ece1bc431d87a8cfe39e8433b70ba08cf3e3b8d5",
+    ".cache/reference/build/contrib/hstore/hstore--1.6--1.7.sql": "0d410440dc457b525626b0fd6f5a0262dd233ec6f299e5c3ca7b090d2f9576db",
+    ".cache/reference/build/contrib/hstore/hstore--1.7--1.8.sql": "49bbb159d5f67e86ddcb93d11a9d444f6dd70bcb03a8400ce8c3664fbb974dba",
+    ".cache/reference/build/contrib/hstore/hstore_io.c": "4f9e853ca79e1412d989e937749eeb2a251f7e8173d2732098e4c8a67a96b3d4",
+    ".cache/reference/build/contrib/hstore/hstore_op.c": "25df06aaa6c77de3ef00ed18b2f1528ea0efd10cc86a087cbb9d038e72911312"
+  },
+  "failed_attempts": [
+    "Initial deletion assertion used an unknown literal and selected the hstore overload. Retained its error and added explicit text overload.",
+    "Initial malformed-input assumption rejected a trailing comma that PostgreSQL accepts. Replaced with asserted canonical result."
+  ],
+  "limits": [
+    "Representative contract, not complete extension regression coverage",
+    "Binary send output only, binary receive unqualified",
+    "No Squeal extension implementation or import advancement"
+  ],
+  "next": "Implement bounded native hstore values/codecs, then type and extension integration per docs/HSTORE-CONTRACT.md"
+}

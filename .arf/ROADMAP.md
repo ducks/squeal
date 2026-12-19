@@ -109,6 +109,9 @@ No schema implementation or Squeal pass credit yet.
 CREATE SCHEMA and pg_namespace identity/name reads, with migration, bounds and
 WAL/checkpoint recovery. Non-public objects and broader schema lifecycle remain
 unsupported. The unchanged dump reaches the hstore extension at line 33.
+011b57 records the [hstore reference contract](../docs/HSTORE-CONTRACT.md),
+including extension dependencies, null values, operators and binary send output.
+Native values/codecs and transactional extension support remain unimplemented.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
