@@ -3,11 +3,11 @@
 //! directory. PostgreSQL's common/d2s.c supplies the interval and layout rules.
 
 #[path = "common.rs"]
-mod common;
+pub(in crate::sql) mod common;
 #[path = "d2s.rs"]
 mod d2s;
 #[path = "d2s_full_table.rs"]
-mod d2s_full_table;
+pub(in crate::sql) mod d2s_full_table;
 #[path = "d2s_intrinsics.rs"]
 mod d2s_intrinsics;
 

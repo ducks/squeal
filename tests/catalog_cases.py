@@ -93,7 +93,7 @@ def check_protocol(reference_port, squeal_port):
         rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]
                 for e in events if e['tag'] == 'D']
         assert rows == [['16', 'bool'], ['17', 'bytea'], ['18', 'char'], ['19', 'name'], ['20', 'int8'], ['21', 'int2'],
-                        ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['701', 'float8'],
+                        ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['700', 'float4'], ['701', 'float8'],
                         ['869', 'inet'], ['1007', '_int4'], ['1009', '_text'], ['1015', '_varchar'],
                         ['1016', '_int8'], ['1041', '_inet'], ['1043', 'varchar'], ['1082', 'date'],
                         ['1114', 'timestamp'], ['1184', 'timestamptz'], ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2277', 'anyarray'], ['2950', 'uuid'], ['3500', 'anyenum'], ['3614', 'tsvector'], ['3802', 'jsonb'], ['3831', 'anyrange'], ['3904', 'int4range']], rows

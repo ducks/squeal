@@ -14,6 +14,7 @@ pub(crate) mod enums;
 #[cfg(test)]
 mod extended_transaction_tests;
 pub(crate) mod extensions;
+pub(crate) mod float4;
 pub(crate) mod float8;
 mod functions;
 pub(crate) mod halfvec;

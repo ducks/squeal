@@ -1,0 +1,16 @@
+what = "Implement PostgreSQL real values for native trigram SQL results"
+why = "pg_trgm returns float4, and substituting float8 changes type identities, rounding and wire format."
+how = "Add a distinct IEEE binary32 value, checked casts, PostgreSQL text rendering, catalog/input function identities, wire codecs and durable validation."
+backup = "Reject unsupported conversions and retain the pg_trgm installation gate until integration is qualified."
+
+[context]
+id = "011b63-float4"
+status = "complete"
+branch = "feature/float4"
+depends_on = ["011b62-trigram-primitives"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c", "src/common/f2s.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Real values retain OID 700, four-byte binary format and PostgreSQL text/ordering semantics.", "Casts, prepared values, defaults, COPY and process recovery preserve actual float4 values.", "Reference differential tests and regression checks pass without claiming full pg_trgm integration."]
+validation = ["Focused live PostgreSQL comparisons, formatter sampling, storage/recovery tests, lint/unit and SQL/client regressions."]
+evidence = ["evidence/milestones/011b63-float4.json", "docs/FLOAT4.md"]

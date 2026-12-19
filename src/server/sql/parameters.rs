@@ -192,6 +192,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::TsVector, Value::TsVector(_))
             | (Type::Uuid, Value::Uuid(_))
             | (Type::Int4Range | Type::AnyRange, Value::Int4Range(_))
+            | (Type::Float4, Value::Float4(_))
             | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))

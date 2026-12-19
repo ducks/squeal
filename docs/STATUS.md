@@ -2,6 +2,14 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
+Latest engine slice: [011b63 real/float4](FLOAT4.md) adds OID 700, binary32
+storage and wire values, casts, PostgreSQL rendering and catalog identity.
+Qualification passes 64 SQL comparisons, 47 wire cases, 10,632 formatter
+samples, 290 Rust/22 Python tests, 131 storage tests and all SQL/client/ActiveRecord
+regressions. The milestone records the final formatter safety change and test
+boundary. Strict restore still stops at pg_trgm on line 47; extension integration
+and actual Discourse boot remain unqualified.
+
 Latest primitive slice: [011b62 native trigrams](TRIGRAM-PRIMITIVES.md) matches
 420 extraction arrays and exact float4 similarity/distance bits for 308 pairs
 against live PostgreSQL. All 288 Rust/22 Python tests and lint pass. The module
@@ -13,7 +21,7 @@ Latest reference slice: [011b61 pg_trgm contract](PG-TRGM-CONTRACT.md) records
 word similarity, settings, catalog lifecycle and index dependencies. It adds no
 Squeal compatibility credit. Native trigram execution and installation are next.
 
-Latest engine slice: [011b60 extension comments](EXTENSION-COMMENTS.md) implements
+Previous engine slice: [011b60 extension comments](EXTENSION-COMMENTS.md) implements
 transactional replacement/removal and real pg_description rows. Legacy loading,
 valid-checksum corruption rejection and WAL/checkpoint recovery are qualified.
 The unchanged Discourse dump passes the hstore comment and stops at line 47 on

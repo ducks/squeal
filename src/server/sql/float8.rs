@@ -1,7 +1,7 @@
 use super::types::*;
 use std::{cmp::Ordering, ffi::CString};
 
-mod output;
+pub(super) mod output;
 
 unsafe extern "C" {
     fn strtod_l(
@@ -179,8 +179,18 @@ pub fn integer(value: Float8, target: Type) -> Result<i64> {
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
-    let source = source.string_cast_type();
-    let target = target.string_cast_type();
+    let source_name = source.display_name();
+    let target_name = target.display_name();
+    let source = if source == Type::Float4 {
+        Type::Float8
+    } else {
+        source.string_cast_type()
+    };
+    let target = if target == Type::Float4 {
+        Type::Float8
+    } else {
+        target.string_cast_type()
+    };
     if source != Type::Float8 && target != Type::Float8 {
         return Ok(());
     }
@@ -210,11 +220,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     }
     Err(SqlError::new(
         "42846",
-        format!(
-            "cannot cast type {} to {}",
-            source.display_name(),
-            target.display_name()
-        ),
+        format!("cannot cast type {} to {}", source_name, target_name),
     ))
 }
 

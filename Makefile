@@ -21,6 +21,12 @@ test-trigram-primitives:
 	SQUEAL_TRIGRAM_REFERENCE=.cache/trigram-reference.json cargo test --bin squeal postgres_trigram_contract -- --ignored
 	cargo test --bin squeal trigram
 
+.PHONY: test-float4
+test-float4:
+	cargo build --bin squeal
+	python3 tests/float4_cases.py
+	python3 tests/float4_storage.py
+
 test-reference:
 	cargo build
 	python3 tests/reference_runner.py
@@ -80,6 +86,7 @@ test-storage:
 	python3 tests/preallocated_storage.py
 	python3 tests/current_timestamp_storage.py
 	python3 tests/numeric_storage.py
+	python3 tests/float4_storage.py
 	python3 tests/check_storage.py
 	python3 tests/wide_storage.py
 	python3 tests/tsvector_storage.py

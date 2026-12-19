@@ -105,6 +105,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         1043 => Ok(Type::Varchar(None)),
         1114 => Ok(Type::Timestamp(None)),
         1184 => Ok(Type::Timestamptz(None)),
+        700 => Ok(Type::Float4),
         701 => Ok(Type::Float8),
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
@@ -281,6 +282,9 @@ fn decode_with_relations(
             "0A000",
             "binary numeric parameters are not supported",
         )),
+        (Type::Float4, 4) => Ok(Value::Float4(sql::float4::Float4::from_bits(
+            u32::from_be_bytes(bytes.try_into().expect("four bytes")),
+        ))),
         (Type::Float8, 8) => Ok(Value::Float8(sql::float8::Float8::from_bits(
             u64::from_be_bytes(bytes.try_into().expect("checked width")),
         ))),
@@ -363,6 +367,7 @@ pub(super) fn encode(
         (Value::Enum(value), Type::Enum(oid)) if value.oid == oid => {
             Some(value.label.as_bytes().to_vec())
         }
+        (Value::Float4(value), Type::Float4) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Float8(value), Type::Float8) => Some(value.bits().to_be_bytes().to_vec()),
         (Value::Bytes(value), Type::Bytea) => Some(value.clone()),
         (Value::Inet(value), Type::Inet) => Some(value.binary()),

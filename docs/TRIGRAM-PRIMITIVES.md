@@ -39,8 +39,8 @@ words and 16,807 short strings for canonical ordering, uniqueness and self
 similarity. These checks award no complete upstream regression-file passes.
 
 Next is durable extension/function identity and actual SQL dispatch, including
-type and NULL semantics. The engine currently has float8 but lacks the float4
-SQL type, so integration also requires real OID 700 values and four-byte wire
-encoding. Returning float8 instead would break the PostgreSQL contract.
+type and NULL semantics. [Float4 SQL support](FLOAT4.md) now supplies real OID
+700 values and four-byte wire encoding. Durable pg_trgm registration and
+function dispatch still need integration.
 Threshold settings, word-similarity operators,
 non-C collations, and GIN/GiST support remain explicit gaps.
