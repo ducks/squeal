@@ -53,12 +53,15 @@ mod sequence;
 mod set_config;
 mod settings;
 mod settings_state;
+// Qualified independently before catalog-backed pg_trgm SQL integration.
 #[cfg(test)]
 mod tests;
 pub(crate) mod timestamp;
 pub(crate) mod timestamptz;
 pub(crate) mod timezone;
 mod transaction;
+#[cfg(test)]
+mod trigram;
 pub(crate) mod tsvector;
 #[cfg(test)]
 mod type_namespace_tests;

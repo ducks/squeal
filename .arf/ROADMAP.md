@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b62 implements [native trigram primitives](../docs/TRIGRAM-PRIMITIVES.md):
+420 extraction and 308 exact float4 pair comparisons pass. Integration needs
+the real float4 SQL type, durable extension identities and SQL dispatch.
+CREATE EXTENSION pg_trgm remains unsupported until that work is qualified.
+
 011b61 records the [pg_trgm reference contract](../docs/PG-TRGM-CONTRACT.md):
 239 PostgreSQL-only cases establish C-locale extraction, float4 results,
 threshold and lifecycle behavior. Next is bounded native extraction/similarity,
