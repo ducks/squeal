@@ -1,0 +1,16 @@
+what = "Qualify hstore installation and value semantics on pinned PostgreSQL"
+why = "The unchanged dump reaches CREATE EXTENSION hstore, which cannot be accepted without real type and operation semantics."
+how = "Build the pinned contrib module, exercise extension lifecycle and representative type/operator/binary behavior, and record native implementation requirements."
+backup = "Reference-only observations receive no Squeal credit and do not authorize no-op extension installation."
+
+[context]
+id = "011b57-hstore-reference-contract"
+status = "complete"
+branch = "feature/hstore-reference-contract"
+depends_on = ["011b56-durable-namespaces"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/hstore/hstore.control", "contrib/hstore/hstore--1.4.sql", "contrib/hstore/hstore_io.c", "contrib/hstore/hstore_op.c", "src/backend/commands/extension.c"]
+acceptance = ["Run asserted installation/lifecycle and value/operator observations against pinned PostgreSQL with real hstore installed.", "Record module/source provenance and required native semantics separately from Squeal compatibility."]
+validation = ["Reference contrib build, live TCP probes, harness tests and spec checks."]
+evidence = ["evidence/milestones/011b57-hstore-reference-contract.json", "docs/HSTORE-CONTRACT.md"]
