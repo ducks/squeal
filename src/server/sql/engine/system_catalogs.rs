@@ -2,14 +2,21 @@ use super::{Column, Table, Type, Value};
 use std::sync::OnceLock;
 
 pub(super) fn is_reserved(name: &str) -> bool {
-    matches!(name, "pg_type" | "pg_range" | "pg_namespace")
+    matches!(
+        name,
+        "pg_type" | "pg_range" | "pg_namespace" | "pg_extension"
+    )
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
     static TYPES: OnceLock<Table> = OnceLock::new();
     static RANGES: OnceLock<Table> = OnceLock::new();
+    static EXTENSIONS: OnceLock<Table> = OnceLock::new();
     match name {
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
+        "pg_extension" => {
+            Some(EXTENSIONS.get_or_init(|| extensions(super::super::enums::empty_registry())))
+        }
         "pg_range" => Some(RANGES.get_or_init(|| Table {
             checks: Default::default(),
             not_null: Default::default(),
@@ -81,6 +88,7 @@ fn type_catalog() -> Table {
                     | Type::NumericModified { .. }
                     | Type::TsVector
                     | Type::Halfvec(_)
+                    | Type::Hstore(_)
                     | Type::Uuid
                     | Type::Oid
                     | Type::Regproc
@@ -129,9 +137,52 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             Value::Integer(0),
         ]);
     }
+    if let Some(hstore) = &registry.hstore {
+        rows.push(vec![
+            Value::Integer(i64::from(hstore.type_oid)),
+            Value::Text("hstore".into()),
+            Value::Integer(0),
+            Value::Byte(b','),
+            Value::Procedure(hstore.functions["hstore_in"]),
+            Value::Byte(b'b'),
+            Value::Integer(0),
+        ]);
+    }
     rows.sort_by(|a, b| a[0].cmp(&b[0]));
     table.rows = rows.into();
     table
+}
+
+pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
+    Table {
+        checks: Default::default(),
+        not_null: Default::default(),
+        not_null_format: Some(1),
+        not_null_names: Some(Default::default()),
+        defaults: Default::default(),
+        columns: columns(
+            "pg_extension",
+            &[
+                ("oid", Type::Oid),
+                ("extname", Type::Name),
+                ("extnamespace", Type::Oid),
+                ("extversion", Type::Text),
+            ],
+        ),
+        rows: registry
+            .hstore
+            .iter()
+            .map(|h| {
+                vec![
+                    Value::Integer(i64::from(h.extension_oid)),
+                    Value::Text("hstore".into()),
+                    Value::Integer(2200),
+                    Value::Text("1.8".into()),
+                ]
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    }
 }
 
 #[cfg(test)]

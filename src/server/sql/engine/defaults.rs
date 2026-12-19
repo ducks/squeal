@@ -459,7 +459,11 @@ impl StoredDefault {
     }
 
     pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {
-        let valid_type = |ty| !matches!(ty,Type::Enum(oid) if registry.definition(oid).is_none());
+        let valid_type = |ty| match ty {
+            Type::Enum(oid) => registry.definition(oid).is_some(),
+            Type::Hstore(oid) => registry.hstore_oid() == Some(oid),
+            _ => true,
+        };
         if !valid_type(self.ty)
             || matches!(&self.value,Value::Enum(v) if !super::super::enums::valid_value(v,registry))
             || self

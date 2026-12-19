@@ -255,7 +255,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
-        | Kind::EnumInput(args) => {
+        | Kind::EnumInput(args)
+        | Kind::HstoreCall(_, _, _, args) => {
             for e in args {
                 finish(e)?;
             }

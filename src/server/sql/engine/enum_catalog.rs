@@ -7,10 +7,23 @@ impl Catalog {
             .unwrap_or_else(|| super::super::enums::empty_registry())
     }
     pub(in super::super) fn enum_type_valid(&self, ty: Type) -> bool {
-        !matches!(ty, Type::Enum(oid) if self.enum_types().definition(oid).is_none())
+        match ty {
+            Type::Enum(oid) => self.enum_types().definition(oid).is_some(),
+            Type::Hstore(oid) => self.enum_types().hstore_oid() == Some(oid),
+            _ => true,
+        }
     }
     pub(super) fn validate_enum_state(&self) -> Result<()> {
         self.enum_types().validate()?;
+        if let Some(hstore) = &self.enum_types().hstore {
+            if hstore.ids().any(|oid| {
+                u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
+                    || self.relation_oids.values().any(|value| *value == oid)
+            }) || self.tables.contains_key("hstore")
+            {
+                return Err(limit("invalid stored hstore identity"));
+            }
+        }
         for (oid, definition) in &self.enum_types().definitions {
             if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
                 || self.relation_oids.values().any(|value| value == oid)

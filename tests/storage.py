@@ -382,6 +382,66 @@ class StorageTest(unittest.TestCase):
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
 
+    def test_hstore_metadata_corruption_rejected_with_valid_checksums(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'hstore-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE EXTENSION hstore')
+            server.kill()
+            for case in ['format', 'duplicate', 'missing-function', 'foreign-function', 'type-collision', 'high-water']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'hstore-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+                    def mutate(catalog):
+                        registry = catalog.get('enums') or {}
+                        hstore = registry.get('hstore')
+                        if hstore is None:
+                            return
+                        if case == 'format':
+                            hstore['format'] = 99
+                        elif case == 'duplicate':
+                            hstore['functions']['hstore_in'] = hstore['type_oid']
+                        elif case == 'missing-function':
+                            del hstore['functions']['hstore_in']
+                        elif case == 'foreign-function':
+                            hstore['functions']['unimplemented'] = hstore['functions'].pop('hstore_in')
+                        elif case == 'type-collision':
+                            hstore['type_oid'] = catalog['relation_oids']['ledger']
+                        else:
+                            catalog['next_relation_oid'] = hstore['type_oid']
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, 'invalid stored hstore')
+
+    def test_hstore_stored_values_rejected_with_valid_checksums(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'hstore-values-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE EXTENSION hstore')
+            self.ok(server, 'CREATE TABLE hstore_values (data hstore)')
+            self.ok(server, "INSERT INTO hstore_values VALUES ('a=>1')")
+            server.kill()
+            for case in ['wrong-oid', 'duplicate-key', 'unsorted', 'nul']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'hstore-value-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+                    def mutate(catalog):
+                        table = catalog['tables'].get('hstore_values')
+                        if not table or not table['rows']:
+                            return
+                        value = table['rows'][0][0]['Hstore']
+                        if case == 'wrong-oid':
+                            value[0] += 1
+                        elif case == 'duplicate-key':
+                            value[1].append(['a', '2'])
+                        elif case == 'unsorted':
+                            value[1] = [['b', None], ['a', None]]
+                        else:
+                            value[1] = [['a', 'bad\0value']]
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, '')
+
     def test_namespace_metadata_corruption_rejected_with_valid_checksums(self):
         for checkpoint in [1, 1000]:
             filename = 'checkpoint' if checkpoint == 1 else 'wal'

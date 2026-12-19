@@ -156,6 +156,20 @@ fn decode_with_relations(
     relations: Option<&sql::regclass::RelationNames>,
     context: sql::EvaluationContext<'_>,
 ) -> Result<Value> {
+    if let Type::Hstore(oid) = ty {
+        if relations.and_then(|names| names.enums.hstore_oid()) != Some(oid) {
+            return Err(SqlError::new(
+                "42704",
+                format!("hstore type with OID {oid} does not exist"),
+            ));
+        }
+        let value = if format == 0 {
+            sql::hstore::input(text(bytes)?)?
+        } else {
+            sql::hstore::decode(bytes)?
+        };
+        return Ok(Value::Hstore(oid, value));
+    }
     if matches!(ty, Type::Timestamptz(_)) && format == 0 {
         return Ok(Value::Timestamptz(sql::timestamptz::input(
             text(bytes)?,
@@ -344,6 +358,7 @@ pub(super) fn encode(
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
+        (Value::Hstore(id, value), Type::Hstore(oid)) if *id == oid => Some(value.encode()),
         (Value::Int4Range(value), Type::Int4Range) => Some(value.binary()),
         (Value::Enum(value), Type::Enum(oid)) if value.oid == oid => {
             Some(value.label.as_bytes().to_vec())
@@ -588,7 +603,9 @@ impl State {
                 };
                 for _ in 0..count {
                     let oid = reader.i32()?;
-                    types.push(if registry.definition(oid as u32).is_some() {
+                    types.push(if registry.hstore_oid() == Some(oid as u32) {
+                        Type::Hstore(oid as u32)
+                    } else if registry.definition(oid as u32).is_some() {
                         Type::Enum(oid as u32)
                     } else {
                         type_oid(oid)?
@@ -661,7 +678,7 @@ impl State {
                 let relations = if statement
                     .parameter_types()
                     .iter()
-                    .any(|ty| matches!(ty, Type::Regclass | Type::Enum(_)))
+                    .any(|ty| matches!(ty, Type::Regclass | Type::Enum(_) | Type::Hstore(_)))
                 {
                     session.relation_names().await?
                 } else {
@@ -985,5 +1002,40 @@ mod resolution_tests {
             .unwrap(),
             Value::Relation(16384)
         );
+    }
+    #[test]
+    fn hstore_wire_values_require_the_registered_identity() {
+        let mut names = sql::regclass::RelationNames::default();
+        names.enums.hstore = Some(
+            sql::extensions::HstoreInstallation::new(
+                &(16384..16384 + sql::extensions::HSTORE_FUNCTIONS.len() as u32 + 2)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+        );
+        let context = sql::EvaluationContext::default().with_relations(&names);
+        let value = sql::hstore::input("a=>1,b=>NULL").unwrap();
+        for (format, bytes) in [(0, value.output().into_bytes()), (1, value.encode())] {
+            let decoded =
+                decode_with_relations(&bytes, Type::Hstore(16385), format, Some(&names), context)
+                    .unwrap();
+            assert_eq!(decoded, Value::Hstore(16385, value.clone()));
+            assert_eq!(
+                encode(&decoded, Type::Hstore(16385), format, context).unwrap(),
+                Some(bytes.clone())
+            );
+            assert_eq!(
+                decode_with_relations(&bytes, Type::Hstore(16386), format, Some(&names), context)
+                    .unwrap_err()
+                    .code,
+                "42704"
+            );
+            assert_eq!(
+                decode_with_relations(&bytes, Type::Hstore(16385), format, None, context)
+                    .unwrap_err()
+                    .code,
+                "42704"
+            );
+        }
     }
 }

@@ -17,6 +17,11 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Native hstore integration](docs/HSTORE.md): transactional public-schema
+  installation, catalog identities, typed values, functions/operators, COPY,
+  prepared parameters and tested WAL/checkpoint recovery. The unchanged dump
+  now reaches COMMENT ON EXTENSION; full restore remains unfinished.
+
 - [Transactional set_config](docs/SET-CONFIG.md): bounded standalone calls with
   literal or parameter arguments, local scope and reset semantics.
 
@@ -95,14 +100,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 276 / 22 passed |
-| Storage and crash-recovery tests | 126 passed |
+| Rust / Python unit tests | 284 / 22 passed |
+| Storage and crash-recovery tests | 128 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b56-durable-namespaces.json),
+[latest engine evidence](evidence/milestones/011b59-hstore-type-integration.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

@@ -159,6 +159,45 @@ pub(super) fn identifiers(value: &str) -> Result<Vec<String>> {
     }
 }
 
+pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32> {
+    if let Some(hstore) = context.enums.and_then(|r| r.hstore.as_ref()) {
+        let names = identifiers(value)?;
+        let (schema, name) = match names.as_slice() {
+            [name] => (None, Some(name)),
+            [schema, name] => (Some(schema.as_str()), Some(name)),
+            _ => (None, None),
+        };
+        if let Some(name) = name {
+            if context.search_path.public_visible(schema) {
+                if let Some(oid) = hstore.functions.get(name) {
+                    if matches!(name.as_str(), "hstore" | "delete") {
+                        return Err(SqlError::new(
+                            "42725",
+                            format!("more than one function named \"{value}\""),
+                        ));
+                    }
+                    return Ok(*oid);
+                }
+            }
+        }
+    }
+    input(value)
+}
+pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
+    if let Some(hstore) = context.enums.and_then(|r| r.hstore.as_ref()) {
+        if let Some((name, _)) = hstore.functions.iter().find(|(_, id)| **id == oid) {
+            return if context.search_path == super::SearchPath::Empty
+                || matches!(name.as_str(), "hstore" | "delete")
+            {
+                format!("public.{name}")
+            } else {
+                name.clone()
+            };
+        }
+    }
+    output(oid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

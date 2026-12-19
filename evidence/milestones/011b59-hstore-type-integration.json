@@ -1,0 +1,111 @@
+{
+  "date": "2026-12-19",
+  "scope": "Native public-schema hstore installation, types/functions/operators, wire and durable recovery",
+  "source_base": "9cea373",
+  "postgresql": "18.7",
+  "hstore_target_version": "1.8",
+  "binary_sha256": "4159e4b4cd37af5470f77ae5e1bf3704de676b6fff9ff8d8405cb212768b8602",
+  "qualification": {
+    "rust_unit_tests": 284,
+    "python_tests": 22,
+    "arf_specs": 111,
+    "storage_tests": 128,
+    "sql_differential_statements": 2074,
+    "hstore_sql_cases": 48,
+    "hstore_ordering_cases": 100,
+    "hstore_wire_cases": 4,
+    "hstore_recovery_modes": 2,
+    "codec_comparisons": 285,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_binary_sha256": "3424412a4af9c15f72a531e7d527bcc2de6b3a77a918c634976778476d90e325",
+    "activerecord_artifacts": "/home/ducks/dev/squeal/evidence/runs/1797709292218836183-3346769-activerecord"
+  },
+  "qualification_boundary": "The broad regression suite began before the final CREATE TABLE hstore name-collision guard; its ActiveRecord binary hash is recorded separately. Final lint/unit tests and 48 live SQL comparisons, 100 ordering cases, COPY/typed wire/stale identity checks and both recovery modes qualify the final guard and implementation. No storage algorithm changed after the full storage run.",
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\nCREATE SCHEMA\nCREATE EXTENSION\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:40: ERROR:  0A000: statement is not supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "upstream_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "Public-schema hstore 1.8 compatibility subset, not complete extension coverage",
+    "DROP/ALTER/COMMENT and extension upgrades remain unsupported",
+    "Arrays, record/array constructors, remaining overloads/functions, subtraction and index operator classes remain unsupported",
+    "pg_extension and pg_type expose bounded implemented columns; pg_proc/pg_operator/dependency catalogs remain gaps",
+    "1 MiB codec inputs/canonical binary payload, 16384 input pairs; explicit catalog/snapshot budget charges",
+    "Direct-column wire origin metadata remains separate; probes use expression projections",
+    "Focused errors compare SQLSTATE, not every diagnostic field"
+  ],
+  "recovery": [
+    {
+      "checkpoint": 1,
+      "oid": 16398,
+      "rolled_oid": 16385,
+      "rows": [
+        [
+          "1",
+          "\"a\"=>NULL"
+        ],
+        [
+          "2",
+          "\"a\"=>\"1\""
+        ]
+      ]
+    },
+    {
+      "checkpoint": 10000,
+      "oid": 16398,
+      "rolled_oid": 16385,
+      "rows": [
+        [
+          "1",
+          "\"a\"=>NULL"
+        ],
+        [
+          "2",
+          "\"a\"=>\"1\""
+        ]
+      ]
+    }
+  ],
+  "commands": [
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/hstore_integration.py > evidence/runs/20261219-hstore-type-integration/focused-final.json && SQUEAL_HSTORE_REFERENCE=.cache/hstore-codec-reference.json cargo test --bin squeal postgres_codec_contract -- --ignored && make test-storage test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261219-hstore-type-integration/strict-dump-final.json'",
+    "nix-shell --run 'cargo fmt && make lint test' > evidence/runs/20261219-hstore-type-integration/collision-final-units.log 2>&1",
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/hstore_integration.py > evidence/runs/20261219-hstore-type-integration/collision-final-focused.json && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261219-hstore-type-integration/collision-final-dump.json'"
+  ],
+  "artifacts": {
+    "evidence/runs/20261219-hstore-type-integration/final-regressions.log": "b7317589c6eee024ed3e9a491d003b5167f5716ab966d4cb6bcb7e4dbf790bd4",
+    "evidence/runs/20261219-hstore-type-integration/collision-final-units.log": "e0ec2321984fb8198d7746260c8c20a099d2e4561f7a6f598e820ba2a3c5b2b4",
+    "evidence/runs/20261219-hstore-type-integration/collision-final-focused.json": "4bf8493a9b65e4c922e12d947368a956fe53b40204b6c9ee4783460b2f256843",
+    "evidence/runs/20261219-hstore-type-integration/collision-final-focused.log": "05019de360afe44d85cdae8766d0438d6937d1de11d0c138c61225161244449e",
+    "evidence/runs/20261219-hstore-type-integration/collision-final-dump.json": "c6acd73009feaf85743df29371b06d0d351c3ae718a7cc6535e32e675149c562",
+    "src/server/sql/extensions.rs": "58a4d66a971a403177e4b521cbe2c6982790917925d2aea971abe0195bf8070f",
+    "src/server/sql/hstore.rs": "1674219910b3e026a4ad41659d815e24d7724200029b28284312ff80085753ff",
+    "src/server/sql/hstore_cast.rs": "8edc43026c7769c3eca7678de4252e6faab67ea11f943dc850626ec210d5ae69",
+    "src/server/sql/hstore_functions.rs": "8118b5c5c5eed1bafd862e97035f1403281a3dae4f48fbacefdc9768d1f62cbc",
+    "src/server/sql/engine/extensions.rs": "9f80e65715b0c159a0bfdaf267ad6ab0793c5f73af81275dec6fd1a7ed97e3eb",
+    "src/server/sql/engine/hstore_tests.rs": "f61b93c8a59d1fbccf4f019796e78c2fc42241e0c34930cf54b503918a15ad49",
+    "tests/hstore_integration.py": "d912ff1b9e7ede1f6d12175e89433d40b6fa928761f8df66d6340035b73c96c6",
+    "tests/storage.py": "0191b0e9ea313bb2cba93d7eb8d2435a656a1fe2bb178767377df3a9d57a8fc0"
+  },
+  "review_fixes": [
+    "Reject ordinary hstore inequality operators absent from PostgreSQL; qualify hstore_cmp ordering instead.",
+    "Preserve unknown delete overload as explicit unsupported rather than silently selecting text.",
+    "Charge generated catalog-cache overhead and prove charge covers retained table payload.",
+    "Reject CREATE TABLE hstore at the type-name boundary.",
+    "Mark enum-only utility transactions dirty; qualify standalone enum recovery."
+  ],
+  "next": "Implement durable extension comments for the unchanged dump line 40, then continue faithful import and real Discourse boot qualification."
+}

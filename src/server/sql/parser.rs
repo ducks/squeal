@@ -56,6 +56,7 @@ pub struct Select {
 #[derive(Clone, Debug)]
 pub enum Statement {
     CreateSchema(String),
+    CreateExtension(String, Option<String>, bool),
     Setting(super::settings::SettingsCommand),
     Begin,
     Commit,
@@ -221,7 +222,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             let mut symbol = chars[i].to_string();
             i += 1;
             if i < chars.len()
-                && ["::", "<=", ">=", "<>", "!="]
+                && ["::", "<=", ">=", "<>", "!=", "->", "@>", "<@", "||"]
                     .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
@@ -327,6 +328,11 @@ impl Parser<'_> {
         Ok((ty, label))
     }
     fn named_datatype(&self, schema: Option<&str>, name: &str, quoted: bool) -> Result<Type> {
+        if name == "hstore" && self.search_path.public_visible(schema) {
+            if let Some(oid) = self.enums.and_then(|registry| registry.hstore_oid()) {
+                return Ok(Type::Hstore(oid));
+            }
+        }
         if let Some(schema) = schema.filter(|s| !matches!(*s, "public" | "pg_catalog")) {
             return Err(SqlError::new(
                 "3F000",
@@ -756,6 +762,7 @@ impl Parser<'_> {
                     Some(TokenKind::String(_))
                 ) && s != "char"
                     && (s == "halfvec"
+                        || (s == "hstore" && self.enums.is_some_and(|r| r.hstore_oid().is_some()))
                         || Type::named(&s).is_ok()
                         || self
                             .enums
@@ -837,16 +844,19 @@ impl Parser<'_> {
                 };
                 continue;
             }
-            let operator = ["or", "and", "=", "<>", "!=", "<", ">", "<=", ">="]
-                .iter()
-                .find(|op| self.is(op))
-                .copied();
+            let operator = [
+                "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "?", "@>", "<@", "||",
+            ]
+            .iter()
+            .find(|op| self.is(op))
+            .copied();
             let Some(operator) = operator else {
                 break;
             };
             let precedence = match operator {
                 "or" => 1,
                 "and" => 2,
+                "->" | "?" | "@>" | "<@" | "||" => 5,
                 _ => 4,
             };
             if precedence < minimum {
@@ -876,6 +886,12 @@ impl Parser<'_> {
             let value = self.expr(7)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
+            if super::extensions::HSTORE_FUNCTIONS.contains(&name.as_str()) {
+                return Ok(ExprKind::Call(
+                    format!("{schema}.{name}"),
+                    self.arguments()?,
+                ));
+            }
             if name == "halfvec_in" && schema != "public" {
                 return Err(SqlError::new(
                     "42883",
@@ -1175,6 +1191,29 @@ impl Parser<'_> {
             return Ok(Statement::Select(self.select()?));
         }
         if self.eat("create") {
+            if self.eat("extension") {
+                let if_not_exists = if self.eat("if") {
+                    self.expect("not")?;
+                    self.expect("exists")?;
+                    true
+                } else {
+                    false
+                };
+                let name = self.identifier()?;
+                if self.eat("with") && !self.is("schema") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only extension SCHEMA options are supported",
+                    ));
+                }
+                let schema = if self.eat("schema") {
+                    Some(self.identifier()?)
+                } else {
+                    None
+                };
+                return Ok(Statement::CreateExtension(name, schema, if_not_exists));
+            }
+
             if self.eat("schema") {
                 if self.is("if") || self.is("authorization") {
                     return Err(SqlError::new("0A000", "schema options are not supported"));
@@ -1822,6 +1861,7 @@ pub(super) fn validate_enum_references(
         | Statement::AlterDefault(_, _, None)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::CreateSchema(_)
+        | Statement::CreateExtension(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
@@ -1857,6 +1897,14 @@ pub(super) fn validate_select_enum_references(
 }
 
 fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
+    if let Type::Hstore(oid) = ty {
+        if enums.hstore_oid() != Some(oid) {
+            return Err(SqlError::new(
+                "42704",
+                format!("hstore type with OID {oid} does not exist"),
+            ));
+        }
+    }
     if let Type::Enum(oid) = ty {
         if enums.definition(oid).is_none() {
             return Err(SqlError::new(

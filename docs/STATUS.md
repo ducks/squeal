@@ -2,22 +2,21 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
-Latest groundwork (2026-12-19): [011b58 native hstore codecs](HSTORE-CODECS.md)
-matches 285 live PostgreSQL text/binary cases. This module currently compiles
-only under tests; SQL type, catalog, extension and storage integration remain
-next. It advances no dump statements or whole upstream files.
+Latest engine slice: [011b59 native hstore integration](HSTORE.md) implements
+transactional installation, real type/function identities and catalog rows,
+casts, functions/operators, COPY, typed wire values and durable recovery.
+The unchanged dump passes CREATE EXTENSION and stops at line 40 on COMMENT ON
+EXTENSION. Full dump restore and actual Discourse boot remain unqualified.
 
-Latest engine slice: [011b56 durable namespaces](DURABLE-NAMESPACES.md) adds basic
-CREATE SCHEMA, bounded persisted identities and pg_namespace oid/nspname reads.
-Focused comparisons and WAL/checkpoint recovery pass. The final binary passes
-276 Rust/22 Python tests and 126 storage tests; all 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass.
-The unchanged dump reaches line 33 on the hstore extension. Non-public object
-lookup and broader schema lifecycle remain unsupported.
+Qualification includes 284 Rust/22 Python tests, 128 storage tests, 2,074 SQL
+comparisons and wire/transaction/ActiveRecord checks. Focused hstore probes
+separately exercise SQL, ordering, prepared identity lifetimes and two recovery
+modes. The final table-name collision guard received focused and unit checks
+after the broad suite began; the milestone records that qualification boundary.
 
-Latest investigation: [hstore contract](HSTORE-CONTRACT.md) qualifies 44
-PostgreSQL-only extension lifecycle and value/operator cases. No engine change
-or Squeal pass credit. Native hstore type and extension integration are next;
-the dump still stops at line 33.
+Earlier slices qualified [the reference contract](HSTORE-CONTRACT.md),
+[native codecs](HSTORE-CODECS.md) and [durable namespaces](DURABLE-NAMESPACES.md).
+Non-public object lookup and broader schema/extension lifecycle remain gaps.
 
 Previous engine slice: [011b54 row_security](ROW-SECURITY-SETTING.md) stores the
 boolean setting with transactional/reset semantics while rejecting policy DDL.

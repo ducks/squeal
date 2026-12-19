@@ -99,12 +99,22 @@ impl Database {
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
             _ => None,
         };
+        let new_hstore = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="hstore")
+            && working.enum_types().hstore.is_none();
         let new_enum = if let Statement::CreateEnum(name, _) = &statement {
             Some(name.name.clone())
         } else {
             None
         };
         let output = engine::execute_with_context(statement, working, context)?;
+        if new_hstore {
+            let mut reserved = self.catalog.clone();
+            let ids = (0..super::extensions::HSTORE_FUNCTIONS.len() + 2)
+                .map(|_| reserved.reserve_relation_oid())
+                .collect::<Result<Vec<_>, _>>()?;
+            self.publish(reserved)?;
+            working.remap_hstore(&ids)?;
+        }
         if let Some(name) = new_enum {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
@@ -937,6 +947,8 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::CreateSchema(..)
+                | Statement::CreateExtension(..)
+                | Statement::CreateEnum(..)
                 | Statement::AlterDefault(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Insert(..)
@@ -945,9 +957,23 @@ impl Session {
                 | Statement::DropSequence(..)
         );
         let context = self.command_context();
+        let notice_for = |catalog: &Catalog| {
+            if matches!(&statement,Statement::CreateExtension(name,_,true) if name=="hstore")
+                && catalog.enum_types().hstore.is_some()
+            {
+                Some(SqlError::new(
+                    "42710",
+                    "extension \"hstore\" already exists, skipping",
+                ))
+            } else {
+                None
+            }
+        };
+        let notice;
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
+                notice = notice_for(&tx.working);
                 let output = tx
                     .committed
                     .execute_working(&mut tx.working, statement, context)?;
@@ -957,6 +983,7 @@ impl Session {
             }
             Ownership::Idle => {
                 let mut catalog = self.lock().await?;
+                notice = notice_for(&catalog.catalog);
                 if write {
                     let mut working = catalog.catalog.clone();
                     let output = catalog.execute_working(&mut working, statement, context)?;
@@ -968,6 +995,6 @@ impl Session {
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),
         };
-        Ok((output, None))
+        Ok((output, notice))
     }
 }

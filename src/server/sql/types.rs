@@ -128,6 +128,7 @@ pub enum Type {
     AnyRange,
     AnyEnum,
     Enum(u32),
+    Hstore(u32),
     Int4Range,
     Halfvec(Option<u16>),
     Inet,
@@ -205,6 +206,7 @@ impl Type {
             Self::AnyRange => "anyrange",
             Self::AnyEnum => "anyenum",
             Self::Enum(_) => "enum",
+            Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
             Self::Halfvec(_) => "halfvec",
             Self::Json => "json",
@@ -239,6 +241,7 @@ impl Type {
             Self::AnyRange => "anyrange",
             Self::AnyEnum => "anyenum",
             Self::Enum(_) => "enum",
+            Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
             Self::Halfvec(_) => "halfvec",
             Self::Json => "json",
@@ -273,7 +276,7 @@ impl Type {
             Self::AnyArray => 2277,
             Self::AnyRange => 3831,
             Self::AnyEnum => 3500,
-            Self::Enum(oid) => oid as i32,
+            Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
             // Native extension-compatible type, not a PostgreSQL-wide identity.
             Self::Halfvec(_) => 8000,
@@ -388,6 +391,7 @@ pub enum Value {
     Uuid(super::uuid::Uuid),
     Halfvec(super::halfvec::HalfVec),
     Enum(super::enums::EnumValue),
+    Hstore(u32, super::hstore::Hstore),
     Int4Range(super::int4range::Int4Range),
     Bytes(Vec<u8>),
     Date(i32),
@@ -415,11 +419,12 @@ impl Value {
             Self::Uuid(v) => Some(v.output()),
             Self::Halfvec(v) => Some(v.output()),
             Self::Enum(v) => Some(v.output()),
+            Self::Hstore(_, v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
-            Self::Procedure(v) => Some(super::regproc::output(*v)),
+            Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
                 *v,
                 context.relations,
@@ -442,6 +447,7 @@ impl Value {
             Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
             Self::Enum(v) => v.bytes(),
+            Self::Hstore(_, v) => v.bytes(),
             Self::Numeric(v) => v.bytes(),
             Self::TsVector(v) => v.bytes(),
             Self::Halfvec(v) => v.bytes(),
@@ -511,6 +517,9 @@ pub fn cast_context(
         || matches!(target, Type::Enum(_) | Type::AnyEnum)
     {
         return super::enums::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Hstore(_)) || matches!(target, Type::Hstore(_)) {
+        return super::hstore_cast::cast(value, source, target, explicit, context);
     }
     if matches!(source, Type::Halfvec(_)) || matches!(target, Type::Halfvec(_)) {
         return super::halfvec_cast::cast(value, source, target, explicit, context);
@@ -605,7 +614,9 @@ pub fn cast_context(
         }
         (Value::Text(value), Type::Cstring) => Value::Text(value),
         (Value::Text(value), Type::Text) if source == Type::Cstring => Value::Text(value),
-        (Value::Text(value), Type::Regproc) => Value::Procedure(super::regproc::input(&value)?),
+        (Value::Text(value), Type::Regproc) => {
+            Value::Procedure(super::regproc::input_with_context(&value, context)?)
+        }
         (Value::Integer(value), Type::Regproc) => {
             Value::Procedure(if matches!(source, Type::Int2 | Type::Int4) {
                 value as i32 as u32
@@ -615,7 +626,9 @@ pub fn cast_context(
         }
         (Value::Procedure(value), Type::Int4) => Value::Integer(value as i32 as i64),
         (Value::Procedure(value), Type::Int8 | Type::Oid) => Value::Integer(value as i64),
-        (Value::Procedure(value), Type::Text) => Value::Text(super::regproc::output(value)),
+        (Value::Procedure(value), Type::Text) => {
+            Value::Text(super::regproc::output_with_context(value, context))
+        }
         (Value::Text(value), Type::Char) => Value::Byte(super::char_type::input(&value)),
         (Value::Integer(value), Type::Char) => Value::Byte(
             i8::try_from(value).map_err(|_| SqlError::new("22003", "\"char\" out of range"))? as u8,
@@ -638,9 +651,10 @@ pub fn cast_context(
                 Value::Uuid(value) => value.output(),
                 Value::Halfvec(value) => value.output(),
                 Value::Enum(value) => value.label,
+                Value::Hstore(_, value) => value.output(),
                 Value::Int4Range(value) => value.output(),
                 Value::Byte(value) => super::char_type::output(value),
-                Value::Procedure(value) => super::regproc::output(value),
+                Value::Procedure(value) => super::regproc::output_with_context(value, context),
                 Value::Relation(value) => {
                     super::regclass::output_with_path(value, context.relations, context.search_path)
                 }

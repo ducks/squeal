@@ -9,6 +9,27 @@ type Pairs = Vec<(String, Option<String>)>;
 #[serde(try_from = "Pairs", into = "Pairs")]
 pub struct Hstore(Pairs);
 
+impl PartialOrd for Hstore {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Hstore {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.0.is_empty() || other.0.is_empty() {
+            return self.0.len().cmp(&other.0.len());
+        }
+        let order = self
+            .payload()
+            .cmp(other.payload())
+            .then_with(|| self.0.len().cmp(&other.0.len()));
+        if order != Ordering::Equal {
+            return order;
+        }
+        self.entries().cmp(other.entries())
+    }
+}
+
 fn key_order(a: &str, b: &str) -> Ordering {
     a.len()
         .cmp(&b.len())
@@ -58,6 +79,66 @@ impl From<Hstore> for Pairs {
     }
 }
 impl Hstore {
+    pub fn get(&self, key: &str) -> Option<Option<&str>> {
+        self.0
+            .binary_search_by(|(k, _)| key_order(k, key))
+            .ok()
+            .map(|i| self.0[i].1.as_deref())
+    }
+    pub fn delete(&self, key: &str) -> Self {
+        Self(self.0.iter().filter(|(k, _)| k != key).cloned().collect())
+    }
+    pub fn contains(&self, other: &Self) -> bool {
+        other
+            .0
+            .iter()
+            .all(|(k, v)| self.get(k) == Some(v.as_deref()))
+    }
+    pub fn concat(&self, other: &Self) -> Result<Self> {
+        let mut pairs = other.0.clone();
+        pairs.extend(
+            self.0
+                .iter()
+                .filter(|(k, _)| other.get(k).is_none())
+                .cloned(),
+        );
+        Self::canonical(pairs)
+    }
+    pub fn pair(key: &str, value: Option<&str>) -> Result<Self> {
+        Self::canonical(vec![(key.into(), value.map(str::to_owned))])
+    }
+
+    fn payload(&self) -> impl Iterator<Item = u8> + '_ {
+        self.0
+            .iter()
+            .flat_map(|(key, value)| key.bytes().chain(value.iter().flat_map(|v| v.bytes())))
+    }
+    fn entries(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
+        self.0
+            .iter()
+            .scan(0, |end, (key, value)| {
+                *end += key.len();
+                let key_end = *end;
+                *end += value.as_ref().map_or(0, String::len);
+                Some([(key_end, false), (*end, value.is_none())])
+            })
+            .flatten()
+    }
+    pub fn valid(&self) -> bool {
+        check_pairs(&self.0).is_ok()
+            && self
+                .0
+                .windows(2)
+                .all(|p| key_order(&p[0].0, &p[1].0) == Ordering::Less)
+    }
+    pub fn bytes(&self) -> usize {
+        // Charge vector/string capacity and escaped output conservatively.
+        128 + self
+            .0
+            .iter()
+            .map(|(k, v)| 128 + 8 * (k.len() + v.as_ref().map_or(0, String::len)))
+            .sum::<usize>()
+    }
     fn canonical(mut pairs: Pairs) -> Result<Self> {
         check_pairs(&pairs)?;
         // Duplicate input keys retain the first value. PostgreSQL does not
