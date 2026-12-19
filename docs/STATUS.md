@@ -2,6 +2,12 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
+Latest primitive slice: [011b62 native trigrams](TRIGRAM-PRIMITIVES.md) matches
+420 extraction arrays and exact float4 similarity/distance bits for 308 pairs
+against live PostgreSQL. All 288 Rust/22 Python tests and lint pass. The module
+is test-compiled pending actual SQL integration; it does not enable pg_trgm
+installation. SQL float4 support and durable extension dispatch remain next.
+
 Latest reference slice: [011b61 pg_trgm contract](PG-TRGM-CONTRACT.md) records
 239 PostgreSQL-only observations for extraction, float4 similarity, directional
 word similarity, settings, catalog lifecycle and index dependencies. It adds no

@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-19",
+  "source_base": "e3a84da",
+  "scope": "Native C-locale trigram primitives, not SQL integration",
+  "reference": "PostgreSQL 18.7 pg_trgm 1.6",
+  "qualification": {
+    "extraction_comparisons": 420,
+    "float4_pair_comparisons": 308,
+    "float4_bit_comparisons": 616,
+    "exhaustive_short_inputs": 16807,
+    "rust_tests": 288,
+    "python_tests": 22,
+    "arf_specs": 114,
+    "lint_passed": true
+  },
+  "input_limit_bytes": 1048576,
+  "reference_sha256": "b491dd4c4d0ee699dc3efaba1f3660fd1c1f156f099e76a5e204d2d9e37353d2",
+  "rust_source_sha256": "0ba3fc66341368d0dc1cb3830b94d8f21fc067353eb4e65c2d5cddb4ff65b322",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make test-trigram-primitives && make lint test'"
+  ],
+  "raw_artifacts": "evidence/runs/20261219-trigram-primitives",
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "sql_integration": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "Module compiled only for tests pending catalog-backed SQL integration",
+    "Pinned libc C locale only, not arbitrary Unicode classification/collations",
+    "SQL float4 OID 700 and four-byte wire values still required",
+    "Threshold settings, word similarity and indexes remain unsupported"
+  ],
+  "next": "Implement real SQL float4 support and durable pg_trgm installation/function dispatch; retry unchanged dump"
+}

@@ -1,0 +1,16 @@
+what = "Implement bounded native C-locale trigram extraction and similarity"
+why = "Real pg_trgm integration requires independently qualified scalar behavior."
+how = "Extract canonical trigram sets in Rust and compare extraction plus float4 similarity/distance bits with generated live PostgreSQL observations."
+backup = "Keep CREATE EXTENSION pg_trgm unsupported until actual catalog and SQL integration is qualified."
+
+[context]
+id = "011b62-trigram-primitives"
+status = "complete"
+branch = "feature/trigram-primitives"
+depends_on = ["011b61-pg-trgm-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/pg_trgm/trgm_op.c", "contrib/pg_trgm/trgm.h"]
+acceptance = ["Bounded native extraction and exact float4 similarity/distance match pinned C-locale PostgreSQL observations.", "Limits and invalid NUL input fail explicitly; punctuation, duplicate words, case and Unicode separators are tested.", "No SQL extension or full-restore credit before integration."]
+validation = ["Live generated PostgreSQL comparisons, Rust unit tests, lint and harness/spec checks."]
+evidence = ["evidence/milestones/011b62-trigram-primitives.json", "docs/TRIGRAM-PRIMITIVES.md"]
