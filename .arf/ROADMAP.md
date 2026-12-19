@@ -112,6 +112,9 @@ unsupported. The unchanged dump reaches the hstore extension at line 33.
 011b57 records the [hstore reference contract](../docs/HSTORE-CONTRACT.md),
 including extension dependencies, null values, operators and binary send output.
 Native values/codecs and transactional extension support remain unimplemented.
+011b58 implements [native hstore codecs](../docs/HSTORE-CODECS.md) with
+bounded values, canonical serialization and live PostgreSQL comparisons.
+This is test-compiled groundwork; SQL type/extension integration is next.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 
