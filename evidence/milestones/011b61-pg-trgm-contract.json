@@ -1,0 +1,212 @@
+{
+  "date": "2026-12-19",
+  "source_base": "388c230",
+  "scope": "PostgreSQL-only pg_trgm behavioral contract",
+  "reference": "PostgreSQL 18.7 pg_trgm 1.6",
+  "reference_sql_cases": 239,
+  "locale": "C",
+  "encoding": "UTF8",
+  "python_tests": 22,
+  "arf_specs": 113,
+  "squeal_pass_credit": 0,
+  "upstream_pass_credit": 0,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "raw_artifacts": "evidence/runs/20261219-pg-trgm-contract",
+  "reference_sha256": "97a7a5b7ba9ba72939ec7ab2eca0c66390fa11b33447e72f03d41868b843919f",
+  "observations": [
+    {
+      "sql": "SELECT show_trgm('')::text, similarity('',''), '' <-> ''",
+      "rows": [
+        [
+          "{}",
+          "0",
+          "1"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm(NULL), similarity(NULL,'cat'), similarity('cat',NULL)",
+      "rows": [
+        [
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('')::text",
+      "rows": [
+        [
+          "{}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('a')::text",
+      "rows": [
+        [
+          "{\"  a\",\" a \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('ab')::text",
+      "rows": [
+        [
+          "{\"  a\",\" ab\",\"ab \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('abc')::text",
+      "rows": [
+        [
+          "{\"  a\",\" ab\",abc,\"bc \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('cat')::text",
+      "rows": [
+        [
+          "{\"  c\",\" ca\",\"at \",cat}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('cats')::text",
+      "rows": [
+        [
+          "{\"  c\",\" ca\",ats,cat,\"ts \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('CAT')::text",
+      "rows": [
+        [
+          "{\"  c\",\" ca\",\"at \",cat}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('cat cat')::text",
+      "rows": [
+        [
+          "{\"  c\",\" ca\",\"at \",cat}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('foo-bar')::text",
+      "rows": [
+        [
+          "{\"  b\",\"  f\",\" ba\",\" fo\",\"ar \",bar,foo,\"oo \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('foo_bar')::text",
+      "rows": [
+        [
+          "{\"  b\",\"  f\",\" ba\",\" fo\",\"ar \",bar,foo,\"oo \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('foo  bar')::text",
+      "rows": [
+        [
+          "{\"  b\",\"  f\",\" ba\",\" fo\",\"ar \",bar,foo,\"oo \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('123')::text",
+      "rows": [
+        [
+          "{\"  1\",\" 12\",123,\"23 \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('can''t')::text",
+      "rows": [
+        [
+          "{\"  c\",\"  t\",\" ca\",\" t \",\"an \",can}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('\tcat\n')::text",
+      "rows": [
+        [
+          "{\"  c\",\" ca\",\"at \",cat}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('!!!')::text",
+      "rows": [
+        [
+          "{}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('caf\u00e9')::text",
+      "rows": [
+        [
+          "{\"  c\",\" ca\",\"af \",caf}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('\u732b')::text",
+      "rows": [
+        [
+          "{}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('a\u732bb')::text",
+      "rows": [
+        [
+          "{\"  a\",\"  b\",\" a \",\" b \"}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('\u0130')::text",
+      "rows": [
+        [
+          "{}"
+        ]
+      ]
+    },
+    {
+      "sql": "SELECT show_trgm('\u00e9 e\u0301')::text",
+      "rows": [
+        [
+          "{\"  e\",\" e \"}"
+        ]
+      ]
+    }
+  ],
+  "commands": [
+    "nix-shell --run 'make -C .cache/reference/build/contrib/pg_trgm -j2 && make -C .cache/reference/build/contrib/pg_trgm install'",
+    "nix-shell --run 'python3 tests/pg_trgm_reference.py'",
+    "nix-shell --run 'make check && python3 -m unittest discover -s tests -p \"test_*.py\"'"
+  ],
+  "probe_adjustment": "Initial SHOW lc_ctype failed because it is not a PostgreSQL 18 setting. The successful probe verifies pg_database.datctype instead.",
+  "remaining": [
+    "Native trigram execution and real extension installation",
+    "Threshold settings and operators",
+    "Word similarity and strict word similarity",
+    "GIN/GiST access methods",
+    "Collation support beyond pinned C locale"
+  ]
+}
