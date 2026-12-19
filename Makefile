@@ -123,3 +123,8 @@ test-transaction-timeout-reference:
 .PHONY: test-search-path-reference
 test-search-path-reference:
 	python3 tests/search_path_reference.py
+
+.PHONY: test-schemas
+test-schemas:
+	cargo build --bin squeal
+	python3 tests/schemas.py

@@ -133,6 +133,14 @@ async fn bound_select_snapshot_preserves_bind_rows_without_evaluation() {
 #[tokio::test]
 async fn snapshot_budget_counts_only_referenced_tables_and_checks_before_retention() {
     let mut session = session();
+    let baseline = session.prepare_statement("SELECT 1", &[]).await.unwrap();
+    let empty_budget = session
+        .bind_snapshot(&baseline, 20000)
+        .await
+        .unwrap()
+        .unwrap()
+        .payload_bytes();
+    session.sync().await.unwrap();
     session.query("CREATE TABLE t (n text)").await.unwrap();
     let insert = session
         .prepare_statement("INSERT INTO t VALUES ($1)", &[])
@@ -144,7 +152,6 @@ async fn snapshot_budget_counts_only_referenced_tables_and_checks_before_retenti
         .unwrap();
     session.sync().await.unwrap();
     let constant = session.prepare_statement("SELECT 1", &[]).await.unwrap();
-    let empty_budget = std::mem::size_of::<super::Catalog>() + 64;
     let constant_snapshot = session
         .bind_snapshot(&constant, empty_budget)
         .await

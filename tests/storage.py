@@ -382,6 +382,53 @@ class StorageTest(unittest.TestCase):
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
 
+    def test_namespace_metadata_corruption_rejected_with_valid_checksums(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'namespace-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE SCHEMA durable')
+            server.kill()
+            for case in ['version', 'high-water', 'duplicate-oid', 'reserved', 'capacity']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'namespace-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+                    def mutate(catalog):
+                        state = catalog.get('namespaces')
+                        if not state or 'durable' not in state['entries']:
+                            return
+                        if case == 'version':
+                            state['version'] = 99
+                        elif case == 'high-water':
+                            state['next_oid'] = state['entries']['durable']
+                        elif case == 'duplicate-oid':
+                            state['entries']['alias'] = state['entries']['durable']
+                        elif case == 'reserved':
+                            state['entries']['pg_bad'] = state['entries'].pop('durable')
+                        else:
+                            state['entries'] = {f's{i}': 16384 + i for i in range(129)}
+                            state['next_oid'] = 16384 + 129
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, 'invalid stored namespace catalog')
+
+    def test_namespace_legacy_catalog_preserves_rows_and_survives_migration(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'namespace-legacy-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO ledger VALUES (2, NULL)')
+                server.kill()
+                self.rewrite_catalog_records(root, 'checkpoint' if checkpoint == 1 else 'wal',
+                                             lambda catalog: catalog.pop('namespaces', None))
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger ORDER BY n'), '1|seed\n2|\n')
+                self.ok(server, 'CREATE SCHEMA migrated')
+                before = self.ok(server, "SELECT oid FROM pg_namespace WHERE nspname = 'migrated'")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT oid FROM pg_namespace WHERE nspname = 'migrated'"), before)
+                self.assertEqual(self.ok(server, 'SELECT n, label FROM ledger ORDER BY n'), '1|seed\n2|\n')
+
     def test_sequence_catalog_corruption_rejected_with_valid_checksum(self):
         changes = {
             'type': ('ty', 'Text'), 'increment': ('increment', 0),

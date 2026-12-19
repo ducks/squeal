@@ -131,6 +131,7 @@ impl Catalog {
             .map(Table::metadata_bytes)
             .sum::<usize>()
             + self.enum_types().bytes() * 2
+            + self.namespaces.bytes() * 2
     }
 
     pub(in super::super) fn migrate_not_null_names(&mut self) -> Result<bool> {

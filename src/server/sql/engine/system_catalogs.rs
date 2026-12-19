@@ -2,7 +2,7 @@ use super::{Column, Table, Type, Value};
 use std::sync::OnceLock;
 
 pub(super) fn is_reserved(name: &str) -> bool {
-    matches!(name, "pg_type" | "pg_range")
+    matches!(name, "pg_type" | "pg_range" | "pg_namespace")
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
