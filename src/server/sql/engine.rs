@@ -79,6 +79,8 @@ pub struct Catalog {
     namespace_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     extension_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    description_catalog: std::sync::OnceLock<Box<Table>>,
 }
 
 impl Default for Catalog {
@@ -100,6 +102,7 @@ impl Default for Catalog {
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
+            description_catalog: std::sync::OnceLock::new(),
         }
     }
 }
@@ -171,6 +174,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
+            description_catalog: std::sync::OnceLock::new(),
         })
     }
 }
@@ -614,6 +618,14 @@ fn table_with_path<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if name.catalog_visible() && name.name == "pg_description" {
+        if catalog.enum_types().hstore.is_none() {
+            return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
+        }
+        return Ok(catalog
+            .description_catalog
+            .get_or_init(|| Box::new(system_catalogs::descriptions(catalog.enum_types()))));
+    }
     if name.catalog_visible() && name.name == "pg_extension" {
         if catalog.enum_types().hstore.is_none() {
             return Ok(system_catalogs::table("pg_extension").expect("registered static catalog"));
@@ -716,6 +728,10 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CommentExtension(name, comment) => {
+            catalog.comment_extension(&name, comment)?;
+            Ok(Output::command("COMMENT"))
+        }
         Statement::CreateExtension(name, schema, if_not_exists) => {
             catalog.create_extension(
                 &name,

@@ -1,0 +1,78 @@
+{
+  "date": "2026-12-19",
+  "scope": "Transactional extension comments and real pg_description rows",
+  "source_base": "430a3a2",
+  "postgresql": "18.7",
+  "binary_sha256": "4fa2313cb1fe6b5e8097fab51ef2e9b239f93952ac65be0bddd2e23a52f96ef2",
+  "qualification": {
+    "rust_unit_tests": 285,
+    "python_tests": 22,
+    "arf_specs": 112,
+    "storage_tests": 129,
+    "sql_differential_statements": 2074,
+    "extension_comment_comparisons": 38,
+    "recovery_modes": [
+      {
+        "checkpoint": 1,
+        "extension_oid": [
+          [
+            "16384"
+          ]
+        ],
+        "comment_recovered": true,
+        "deletion_recovered": true
+      },
+      {
+        "checkpoint": 10000,
+        "extension_oid": [
+          [
+            "16384"
+          ]
+        ],
+        "comment_recovered": true,
+        "deletion_recovered": true
+      }
+    ],
+    "bounds": [
+      {
+        "max_bytes": 65536,
+        "rejected_bytes": 65537,
+        "sqlstate": "54000"
+      }
+    ],
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "/home/ducks/dev/squeal/evidence/runs/1797710914859955505-3572160-activerecord"
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\nCREATE SCHEMA\nCREATE EXTENSION\nCOMMENT\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:47: ERROR:  0A000: extension pg_trgm is not supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "upstream_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "Only installed native hstore comments; other COMMENT targets remain unsupported",
+    "64 KiB UTF-8 comment limit, explicit 54000 rejection",
+    "pg_description contains actual implemented extension comments, not all PostgreSQL builtin comments",
+    "General ownership and privilege enforcement remains unsupported",
+    "Errors/notices compare SQLSTATE and primary message; other wire frames compare exactly"
+  ],
+  "probe_adjustment": "Initial focused probe used unsupported implicit table aliases. Rewritten using explicit AS, preserving query semantics. No upstream SQL or dump was changed.",
+  "commands": [
+    "nix-shell --run 'python3 tests/extension_comments.py'",
+    "nix-shell --run 'make lint test && make test-storage && python3 evidence/runs/20261216-sequence-restore/strict-dump.py'",
+    "nix-shell --run 'make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'"
+  ],
+  "raw_artifacts": "evidence/runs/20261219-extension-comments"
+}

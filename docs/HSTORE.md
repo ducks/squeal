@@ -40,7 +40,10 @@ have the supported format, the expected function set, unique in-range identities
 no relation/type collisions and a valid allocator high-water mark. Recovered
 values must be canonical and match their column identities.
 
-DROP/ALTER EXTENSION, COMMENT ON EXTENSION, relocation, version upgrades,
+[Extension comments](EXTENSION-COMMENTS.md) support transactional replacement,
+removal and real pg_description rows.
+
+DROP/ALTER EXTENSION, relocation, version upgrades,
 hstore arrays, array/record constructors, remaining conversion functions,
 subscripts, index operator classes, pg_proc/pg_operator/dependency catalog
 coverage and general role/privilege semantics remain unsupported. The hstore

@@ -616,6 +616,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         Statement::Create(..)
         | Statement::CreateSchema(..)
         | Statement::CreateExtension(..)
+        | Statement::CommentExtension(..)
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
         | Statement::AlterSequenceOwner(..)

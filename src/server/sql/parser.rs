@@ -57,6 +57,7 @@ pub struct Select {
 pub enum Statement {
     CreateSchema(String),
     CreateExtension(String, Option<String>, bool),
+    CommentExtension(String, Option<String>),
     Setting(super::settings::SettingsCommand),
     Begin,
     Commit,
@@ -1190,6 +1191,32 @@ impl Parser<'_> {
         if self.eat("select") {
             return Ok(Statement::Select(self.select()?));
         }
+        if self.eat("comment") {
+            self.expect("on")?;
+            if !self.eat("extension") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only extension comments are supported",
+                ));
+            }
+            let name = self.identifier()?;
+            self.expect("is")?;
+            let comment = if self.eat("null") {
+                None
+            } else {
+                let Some(Token {
+                    kind: TokenKind::String(text),
+                    ..
+                }) = self.tokens.get(self.cursor)
+                else {
+                    return Err(self.fail("expected comment string or NULL"));
+                };
+                let text = text.clone();
+                self.cursor += 1;
+                Some(text)
+            };
+            return Ok(Statement::CommentExtension(name, comment));
+        }
         if self.eat("create") {
             if self.eat("extension") {
                 let if_not_exists = if self.eat("if") {
@@ -1862,6 +1889,7 @@ pub(super) fn validate_enum_references(
         | Statement::AlterSequenceOwner(_, _)
         | Statement::CreateSchema(_)
         | Statement::CreateExtension(..)
+        | Statement::CommentExtension(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)

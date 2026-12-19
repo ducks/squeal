@@ -382,6 +382,41 @@ class StorageTest(unittest.TestCase):
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
 
+    def test_extension_comment_corruption_and_legacy_loading(self):
+        from extension_comments import DESCRIPTION
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'comment-base-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE EXTENSION hstore')
+            self.ok(server, "COMMENT ON EXTENSION hstore IS 'saved'")
+            server.kill()
+            for case, bad in [('empty', ''), ('nul', 'bad\0text'), ('oversized', 'x' * (65536 + 1))]:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'comment-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+                    def mutate(catalog):
+                        hstore = (catalog.get('enums') or {}).get('hstore')
+                        if hstore is not None:
+                            hstore['comment'] = bad
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, 'invalid stored extension comment')
+            root = self.path / f'comment-legacy-{checkpoint}'
+            shutil.copytree(base, root)
+            def legacy(catalog):
+                hstore = (catalog.get('enums') or {}).get('hstore')
+                if hstore is not None:
+                    hstore.pop('comment', None)
+            self.rewrite_catalog_records(root, filename, legacy)
+            server = self.start(root, checkpoint=checkpoint)
+            self.assertEqual(self.ok(server, DESCRIPTION), 'data type for storing sets of (key, value) pairs\n')
+            self.ok(server, 'COMMENT ON EXTENSION hstore IS NULL')
+            server.kill()
+            server = self.start(root, checkpoint=checkpoint)
+            self.assertEqual(self.ok(server, DESCRIPTION), '')
+            self.assertEqual(self.ok(server, 'SELECT n FROM ledger'), '1\n')
+            server.kill()
+
     def test_hstore_metadata_corruption_rejected_with_valid_checksums(self):
         for checkpoint in [1, 1000]:
             filename = 'checkpoint' if checkpoint == 1 else 'wal'

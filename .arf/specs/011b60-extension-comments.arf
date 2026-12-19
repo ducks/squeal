@@ -1,0 +1,16 @@
+what = "Persist extension comments and expose real pg_description rows"
+why = "The unchanged Discourse dump reaches COMMENT ON EXTENSION after hstore installation."
+how = "Parse extension comments into transactional catalog mutations with bounded validated storage and pg_description visibility; qualify against pinned PostgreSQL and real recovery."
+backup = "Reject unsupported comment targets and preserve current state on invalid input."
+
+[context]
+id = "011b60-extension-comments"
+status = "complete"
+branch = "feature/extension-comments"
+depends_on = ["011b59-hstore-type-integration"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/comment.c", "src/backend/commands/extension.c", "src/include/catalog/pg_description.h", "contrib/hstore/hstore.control"]
+acceptance = ["Comments on installed extensions replace/remove real metadata and appear with correct object/class identity.", "Rollback, WAL/checkpoint recovery, legacy loading and malformed metadata rejection preserve the contract.", "Replay the unchanged Discourse dump and record the next genuine blocker."]
+validation = ["Live PostgreSQL comparisons, focused storage/corruption/legacy checks, lint/unit and SQL/client regressions."]
+evidence = ["evidence/milestones/011b60-extension-comments.json", "docs/EXTENSION-COMMENTS.md"]

@@ -57,6 +57,7 @@ pub fn input_with_path(
             "pg_range" => return Ok(3541),
             "pg_namespace" => return Ok(2615),
             "pg_extension" => return Ok(3079),
+            "pg_description" => return Ok(2609),
             _ => {}
         }
     }
@@ -105,6 +106,7 @@ pub fn output_with_path(
         3541 => return "pg_range".into(),
         2615 => return "pg_namespace".into(),
         3079 => return "pg_extension".into(),
+        2609 => return "pg_description".into(),
         _ => {}
     }
     relations
@@ -327,7 +329,7 @@ pub(crate) fn resolve_rows(
 
 pub(crate) fn validate_targets(targets: &[u32], relations: &RelationNames) -> Result<()> {
     if targets.iter().any(|oid| {
-        !matches!(oid, 1247 | 3541 | 2615 | 3079)
+        !matches!(oid, 1247 | 3541 | 2615 | 3079 | 2609)
             && !relations.names.values().any(|value| value == oid)
     }) {
         return Err(SqlError::new(
