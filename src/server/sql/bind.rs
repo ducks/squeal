@@ -327,8 +327,12 @@ pub fn common_type(
             (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
             | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
             (Type::Unknown, t) => t,
-            (Type::Float8, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
-            | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => Type::Float8,
+            (Type::Float4, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float4) => Type::Float4,
+            (Type::Float8, Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+            | (Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => {
+                Type::Float8
+            }
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
             (Type::Timestamptz(_), Type::Timestamptz(_)) => target,
             (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
@@ -568,6 +572,7 @@ fn bind_depth(
                 Type::Int2
                     | Type::Int4
                     | Type::Int8
+                    | Type::Float4
                     | Type::Float8
                     | Type::Numeric
                     | Type::NumericModified { .. }
@@ -762,10 +767,18 @@ fn bind_depth(
                     }
                     (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
                     | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
-                    (Type::Float8, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
-                    | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => {
+                    (Type::Float4, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+                    | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float4) => {
                         Type::Float8
                     }
+                    (
+                        Type::Float8,
+                        Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8,
+                    )
+                    | (
+                        Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8,
+                        Type::Float8,
+                    ) => Type::Float8,
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Halfvec(_), Type::Halfvec(_)) => Type::Halfvec(None),
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
@@ -1126,6 +1139,7 @@ pub fn evaluate(
                 })?;
                 cast(Value::Integer(negated), Type::Int8, expr.ty)?
             }
+            Value::Float4(value) => Value::Float4(super::float4::Float4::new(-value.get())),
             Value::Float8(value) => Value::Float8(super::float8::Float8::new(-value.get())),
             Value::Numeric(value) => Value::Numeric(value.negate()),
             _ => return Err(SqlError::new("XX000", "invalid unary minus operand")),

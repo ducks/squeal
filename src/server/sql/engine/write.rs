@@ -208,6 +208,7 @@ fn prepare_bound(
                             target,
                             Type::Timestamp(_)
                                 | Type::Timestamptz(_)
+                                | Type::Float4
                                 | Type::Float8
                                 | Type::Bytea
                                 | Type::Date
@@ -301,10 +302,18 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
             (bound.ty.numeric_base(), target.numeric_base()),
             (
                 Type::Numeric,
-                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Numeric
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Float4 | Type::Float8 | Type::Numeric
             ) | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric)
-                | (Type::Float8, Type::Int2 | Type::Int4 | Type::Int8)
-                | (Type::Int2 | Type::Int4 | Type::Int8, Type::Float8)
+                | (
+                    Type::Float4 | Type::Float8,
+                    Type::Int2 | Type::Int4 | Type::Int8
+                )
+                | (
+                    Type::Int2 | Type::Int4 | Type::Int8,
+                    Type::Float4 | Type::Float8
+                )
+                | (Type::Float4, Type::Float8)
+                | (Type::Float8, Type::Float4)
                 | (Type::Timestamp(_), Type::Timestamp(_))
                 | (Type::Halfvec(_), Type::Halfvec(_))
                 | (

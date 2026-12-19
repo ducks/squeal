@@ -297,10 +297,10 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     if source != Type::Numeric && target != Type::Numeric {
         return Ok(());
     }
-    if source == Type::Float8 && target == Type::Numeric {
+    if matches!(source, Type::Float4 | Type::Float8) && target == Type::Numeric {
         return Err(SqlError::new(
             "0A000",
-            "float8 to numeric casts are not supported",
+            format!("{} to numeric casts are not supported", source.name()),
         ));
     }
     if matches!(
@@ -308,6 +308,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
         (
             Type::Numeric,
             Type::Numeric
+                | Type::Float4
                 | Type::Float8
                 | Type::Int2
                 | Type::Int4
@@ -356,6 +357,7 @@ pub fn cast(
     }
     match value {
         Value::Numeric(v) => match target {
+            Type::Float4 => Ok(Value::Float4(super::float4::input(&v.output())?)),
             Type::Float8 => Ok(Value::Float8(super::float8::input(&v.output())?)),
             Type::Int2 | Type::Int4 | Type::Int8 => Ok(Value::Integer(v.integer(target)?)),
             _ => cast_context(

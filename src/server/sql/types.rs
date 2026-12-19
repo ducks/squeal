@@ -140,6 +140,7 @@ pub enum Type {
     Int2,
     Int4,
     Int8,
+    Float4,
     Float8,
     Numeric,
     NumericModified { precision: u16, scale: i16 },
@@ -178,6 +179,7 @@ impl Type {
             "smallint" | "int2" => Ok(Self::Int2),
             "int" | "integer" | "int4" => Ok(Self::Int4),
             "bigint" | "int8" => Ok(Self::Int8),
+            "real" | "float4" => Ok(Self::Float4),
             "float8" => Ok(Self::Float8),
             "numeric" | "decimal" => Ok(Self::Numeric),
             "tsvector" => Ok(Self::TsVector),
@@ -218,6 +220,7 @@ impl Type {
             Self::Int2 => "int2",
             Self::Int4 => "int4",
             Self::Int8 => "int8",
+            Self::Float4 => "float4",
             Self::Float8 => "float8",
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
@@ -253,6 +256,7 @@ impl Type {
             Self::Int2 => "smallint",
             Self::Int4 => "integer",
             Self::Int8 => "bigint",
+            Self::Float4 => "real",
             Self::Float8 => "double precision",
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
@@ -289,6 +293,7 @@ impl Type {
             Self::Int2 => 21,
             Self::Int4 => 23,
             Self::Int8 => 20,
+            Self::Float4 => 700,
             Self::Float8 => 701,
             Self::Numeric | Self::NumericModified { .. } => 1700,
             Self::TsVector => 3614,
@@ -310,6 +315,7 @@ impl Type {
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4
+            | Self::Float4
             | Self::Oid
             | Self::Regproc
             | Self::Regclass
@@ -385,6 +391,7 @@ pub enum Value {
     Relation(u32),
     Timestamp(i64),
     Timestamptz(i64),
+    Float4(super::float4::Float4),
     Float8(super::float8::Float8),
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
@@ -421,6 +428,7 @@ impl Value {
             Self::Enum(v) => Some(v.output()),
             Self::Hstore(_, v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
+            Self::Float4(v) => Some(super::float4::render(*v, context.extra_float_digits)),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
@@ -593,6 +601,20 @@ pub fn cast_context(
         (Value::Bytes(value), Type::Text) => {
             Value::Text(super::bytea::output(&value, context.bytea_escape))
         }
+        (Value::Text(value), Type::Float4) => Value::Float4(super::float4::input(&value)?),
+        (Value::Integer(value), Type::Float4) => {
+            Value::Float4(super::float4::Float4::new(value as f32))
+        }
+        (Value::Float4(value), Type::Float8) => {
+            Value::Float8(super::float8::Float8::new(f64::from(value.get())))
+        }
+        (Value::Float8(value), Type::Float4) => Value::Float4(super::float4::narrow(value.get())?),
+        (Value::Float4(value), Type::Int2 | Type::Int4 | Type::Int8) => Value::Integer(
+            super::float8::integer(super::float8::Float8::new(f64::from(value.get())), target)?,
+        ),
+        (Value::Float4(value), Type::Text) => {
+            Value::Text(super::float4::render(value, context.extra_float_digits))
+        }
         (Value::Text(value), Type::Float8) => Value::Float8(super::float8::input(&value)?),
         (Value::Integer(value), Type::Float8) => {
             Value::Float8(super::float8::Float8::new(value as f64))
@@ -645,6 +667,7 @@ pub fn cast_context(
                 Value::Text(text) | Value::Json(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
+                Value::Float4(value) => super::float4::render(value, context.extra_float_digits),
                 Value::Float8(value) => super::float8::render(value, context.extra_float_digits),
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
@@ -774,6 +797,14 @@ pub fn compare_values(
 ) -> Result<Option<std::cmp::Ordering>> {
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
+    }
+    if matches!(
+        (left_type, right_type),
+        (Type::Float4, Type::Float8) | (Type::Float8, Type::Float4)
+    ) {
+        let left = cast_context(left.clone(), left_type, Type::Float8, false, context)?;
+        let right = cast_context(right.clone(), right_type, Type::Float8, false, context)?;
+        return Ok(Some(left.cmp(&right)));
     }
     if is_timezone_comparison(left_type, right_type) {
         let left = cast_context(

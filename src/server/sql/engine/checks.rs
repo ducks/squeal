@@ -19,6 +19,7 @@ fn scalar(ty: Type) -> bool {
             | Type::Int2
             | Type::Int4
             | Type::Int8
+            | Type::Float4
             | Type::Float8
             | Type::Numeric
             | Type::NumericModified { .. }
@@ -56,7 +57,7 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
             let source = bind::bind(inner, columns)?.ty;
             // Float text output depends on extra_float_digits; checks must be
             // reproducible during recovery without session settings.
-            if source == Type::Float8
+            if matches!(source, Type::Float4 | Type::Float8)
                 && matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
             {
                 return Err(unsupported());

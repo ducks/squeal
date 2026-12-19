@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b63 implements [real/float4](../docs/FLOAT4.md), the actual OID 700 binary32
+result type required by pg_trgm. Casts, formatting, wire values and durable
+recovery are qualified. Next is native extension registration and scalar SQL
+dispatch. Strict unchanged restore remains at pg_trgm line 47.
+
 011b62 implements [native trigram primitives](../docs/TRIGRAM-PRIMITIVES.md):
 420 extraction and 308 exact float4 pair comparisons pass. Integration needs
 the real float4 SQL type, durable extension identities and SQL dispatch.

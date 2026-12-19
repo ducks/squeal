@@ -29,6 +29,7 @@ enum RowChange {
 // signed zero, NaN payloads and JSONB numeric scales. WAL must preserve them.
 fn stored_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
+        (Value::Float4(a), Value::Float4(b)) => a.bits() == b.bits(),
         (Value::Float8(a), Value::Float8(b)) => a.bits() == b.bits(),
         (Value::Halfvec(a), Value::Halfvec(b)) => a.encode() == b.encode(),
         (Value::Numeric(a), Value::Numeric(b)) => a.output() == b.output(),
@@ -252,6 +253,18 @@ mod tests {
 
     #[test]
     fn delta_comparison_preserves_float_bits_halfvec_bits_and_jsonb_scale() {
+        let mut real_before = Catalog::default();
+        run("CREATE TABLE reals (n real)", &mut real_before).unwrap();
+        run("INSERT INTO reals VALUES ('-0')", &mut real_before).unwrap();
+        let mut real_after = real_before.clone();
+        real_after.tables.get_mut("reals").unwrap().rows = vec![vec![Value::Float4(
+            super::super::super::float4::Float4::new(0.0),
+        )]]
+        .into();
+        assert!(matches!(
+            real_after.delta_from(&real_before, 1).rows["reals"],
+            RowChange::Replace { .. }
+        ));
         let mut before = Catalog::default();
         run("CREATE TABLE payloads (n float8, j jsonb)", &mut before).unwrap();
         run("INSERT INTO payloads VALUES ('-0', '1.00')", &mut before).unwrap();

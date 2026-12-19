@@ -556,6 +556,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Procedure(_), Type::Regproc)
         | (Value::Relation(_), Type::Regclass)
         | (Value::Integer(_), Type::Int8)
+        | (Value::Float4(_), Type::Float4)
         | (Value::Float8(_), Type::Float8)
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)

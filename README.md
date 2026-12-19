@@ -17,6 +17,10 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Real / float4 values](docs/FLOAT4.md): distinct binary32 storage, OID 700,
+  four-byte wire values, checked casts and PostgreSQL text formatting. This is
+  a prerequisite for pg_trgm integration, which remains unfinished.
+
 - [Native hstore integration](docs/HSTORE.md): transactional public-schema
   installation, catalog identities, typed values, functions/operators, COPY,
   prepared parameters and tested WAL/checkpoint recovery. The unchanged dump
@@ -101,14 +105,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 288 / 22 passed |
-| Storage and crash-recovery tests | 129 passed |
+| Rust / Python unit tests | 290 / 22 passed |
+| Storage and crash-recovery tests | 131 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b60-extension-comments.json),
+[latest engine evidence](evidence/milestones/011b63-float4.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

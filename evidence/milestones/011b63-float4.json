@@ -1,0 +1,109 @@
+{
+  "date": "2026-12-19",
+  "source_base": "3c7268f",
+  "scope": "Real/float4 SQL type, codecs, casts, catalogs and durable recovery",
+  "postgresql": "18.7",
+  "binary_sha256": "5b5053c4325e5af724da814e8ddc7188baef2fa10254d10a5fb9b3629b9fe677",
+  "qualification": {
+    "rust_tests": 290,
+    "python_tests": 22,
+    "arf_specs": 115,
+    "storage_tests": 131,
+    "float4_sql_comparisons": 64,
+    "float4_wire_cases": 47,
+    "formatter_samples": 10632,
+    "focused_recovery_modes": [
+      {
+        "checkpoint": 1,
+        "rows": [
+          [
+            "-0"
+          ],
+          [
+            "-0"
+          ],
+          [
+            "1e-45"
+          ],
+          [
+            "Infinity"
+          ],
+          [
+            "NaN"
+          ]
+        ]
+      },
+      {
+        "checkpoint": 10000,
+        "rows": [
+          [
+            "-0"
+          ],
+          [
+            "-0"
+          ],
+          [
+            "1e-45"
+          ],
+          [
+            "Infinity"
+          ],
+          [
+            "NaN"
+          ]
+        ]
+      }
+    ],
+    "binary_payload_storage_layouts": [
+      "append",
+      "preallocated"
+    ],
+    "binary_payload_storage_checkpoints": [
+      1,
+      1000
+    ],
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "/home/ducks/dev/squeal/evidence/runs/1797715694206819496-4154028-activerecord"
+  },
+  "qualification_boundary": "Full storage suite ran before replacing unchecked Ryu table indexing with checked indexing. Final lint/unit, focused SQL/wire and 10632 formatter samples, all SQL/client regressions, ActiveRecord and both float4 storage tests qualify the final binary. No storage semantics changed after the full suite.",
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\nCREATE SCHEMA\nCREATE EXTENSION\nCOMMENT\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:47: ERROR:  0A000: extension pg_trgm is not supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "raw_artifacts": "evidence/runs/20261219-float4",
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "upstream_rerun": false,
+  "upstream_pass_credit": 0,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "commands": [
+    "nix-shell --run 'make lint test test-storage'",
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/float4_cases.py > /tmp/squeal-float4-final-focused.json && make test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py > /tmp/squeal-float4-strict-dump.json && python3 tests/float4_storage.py'"
+  ],
+  "failures_resolved": [
+    "Mixed real/integer comparison initially rounded integer operands to float4; now resolves comparison in float8 and preserves NULLIF first operand type",
+    "Local catalog inventory assertions updated for actual OID 700, without changing PostgreSQL expectations",
+    "Clippy duplicate-module rejection resolved by sharing Ryu common/tables through module imports"
+  ],
+  "probe_adjustments": [
+    "Named CHECK used because unnamed CHECK remains unsupported",
+    "coalesce(id,NULL) projection replaces unsupported id+0 in custom probe; no upstream fixture changed"
+  ],
+  "limits": [
+    "pg_trgm installation and SQL dispatch remain unsupported",
+    "Float4 arrays, float precision syntax, general floating arithmetic and float-to-numeric casts remain gaps",
+    "Existing parameter-to-text constant-folding timing differences between PostgreSQL Bind and Squeal Execute remain",
+    "No production-readiness or full PostgreSQL feature claim"
+  ]
+}
