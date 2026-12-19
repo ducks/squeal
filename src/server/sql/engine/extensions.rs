@@ -57,12 +57,35 @@ impl Catalog {
         candidate.enums = Some(registry);
         candidate.enum_type_catalog.take();
         candidate.extension_catalog.take();
+        candidate.description_catalog.take();
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+    pub(super) fn comment_extension(&mut self, name: &str, comment: Option<String>) -> Result<()> {
+        if name != "hstore" || self.enum_types().hstore.is_none() {
+            return Err(SqlError::new(
+                "42704",
+                format!("extension \"{name}\" does not exist"),
+            ));
+        }
+        let comment = comment.filter(|text| !text.is_empty());
+        let mut candidate = self.clone();
+        candidate
+            .enums
+            .as_mut()
+            .expect("installed registry")
+            .hstore
+            .as_mut()
+            .expect("installed extension")
+            .comment = comment;
+        candidate.description_catalog.take();
         candidate.validate()?;
         *self = candidate;
         Ok(())
     }
     pub(in super::super) fn remap_hstore(&mut self, ids: &[u32]) -> Result<()> {
-        let installation = HstoreInstallation::new(ids)?;
+        let mut installation = HstoreInstallation::new(ids)?;
         let registry = self
             .enums
             .as_mut()
@@ -70,6 +93,12 @@ impl Catalog {
         if registry.hstore.is_none() {
             return Err(limit("missing hstore installation"));
         }
+        installation.comment = registry
+            .hstore
+            .as_ref()
+            .expect("checked installation")
+            .comment
+            .clone();
         registry.hstore = Some(installation);
         self.next_relation_oid = Some(
             self.next_relation_oid
@@ -78,6 +107,7 @@ impl Catalog {
         );
         self.enum_type_catalog.take();
         self.extension_catalog.take();
+        self.description_catalog.take();
         self.validate()
     }
 }

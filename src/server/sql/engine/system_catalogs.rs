@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 pub(super) fn is_reserved(name: &str) -> bool {
     matches!(
         name,
-        "pg_type" | "pg_range" | "pg_namespace" | "pg_extension"
+        "pg_type" | "pg_range" | "pg_namespace" | "pg_extension" | "pg_description"
     )
 }
 
@@ -12,7 +12,11 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     static TYPES: OnceLock<Table> = OnceLock::new();
     static RANGES: OnceLock<Table> = OnceLock::new();
     static EXTENSIONS: OnceLock<Table> = OnceLock::new();
+    static DESCRIPTIONS: OnceLock<Table> = OnceLock::new();
     match name {
+        "pg_description" => {
+            Some(DESCRIPTIONS.get_or_init(|| descriptions(super::super::enums::empty_registry())))
+        }
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
         "pg_extension" => {
             Some(EXTENSIONS.get_or_init(|| extensions(super::super::enums::empty_registry())))
@@ -179,6 +183,40 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
                     Value::Integer(2200),
                     Value::Text("1.8".into()),
                 ]
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
+    Table {
+        checks: Default::default(),
+        not_null: Default::default(),
+        not_null_format: Some(1),
+        not_null_names: Some(Default::default()),
+        defaults: Default::default(),
+        columns: columns(
+            "pg_description",
+            &[
+                ("objoid", Type::Oid),
+                ("classoid", Type::Oid),
+                ("objsubid", Type::Int4),
+                ("description", Type::Text),
+            ],
+        ),
+        rows: registry
+            .hstore
+            .iter()
+            .filter_map(|h| {
+                h.comment.as_ref().map(|text| {
+                    vec![
+                        Value::Integer(i64::from(h.extension_oid)),
+                        Value::Integer(3079),
+                        Value::Integer(0),
+                        Value::Text(text.clone()),
+                    ]
+                })
             })
             .collect::<Vec<_>>()
             .into(),

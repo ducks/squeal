@@ -948,6 +948,7 @@ impl Session {
             Statement::Create(..)
                 | Statement::CreateSchema(..)
                 | Statement::CreateExtension(..)
+                | Statement::CommentExtension(..)
                 | Statement::CreateEnum(..)
                 | Statement::AlterDefault(..)
                 | Statement::AlterSequenceOwner(..)

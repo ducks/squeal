@@ -157,3 +157,106 @@ fn hstore_catalog_charge_covers_generated_caches() {
         assert!(value.bytes() >= value.output().len() + value.encode().len());
     }
 }
+
+#[test]
+fn extension_comments_are_real_bounded_metadata_and_legacy_defaults() {
+    let mut catalog = typed_catalog();
+    run(
+        "COMMENT ON EXTENSION hstore IS 'owner''s note 猫'",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        run(
+            "SELECT coalesce(description, NULL) FROM pg_description",
+            &mut catalog
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Value::Text("owner's note 猫".into())]]
+    );
+    let expected_oid = catalog.enum_types().hstore.as_ref().unwrap().extension_oid;
+    let table = system_catalogs::descriptions(catalog.enum_types());
+    assert_eq!(table.rows[0][0], Value::Integer(i64::from(expected_oid)));
+    assert_eq!(table.rows[0][1], Value::Integer(3079));
+    assert_eq!(table.rows[0][2], Value::Integer(0));
+    for statement in [
+        "COMMENT ON EXTENSION hstore IS NULL",
+        "COMMENT ON EXTENSION hstore IS ''",
+    ] {
+        run(statement, &mut catalog).unwrap();
+        assert!(
+            run("SELECT * FROM pg_description", &mut catalog)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        let encoded = serde_json::to_value(&catalog).unwrap();
+        assert!(encoded["enums"]["hstore"]["comment"].is_null());
+        let mut restored: Catalog = serde_json::from_value(encoded).unwrap();
+        assert!(
+            run("SELECT * FROM pg_description", &mut restored)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+    }
+    let before = serde_json::to_vec(&catalog).unwrap();
+    let too_long = "x".repeat(crate::sql::extensions::MAX_COMMENT_BYTES + 1);
+    assert_eq!(
+        catalog
+            .comment_extension("hstore", Some(too_long))
+            .unwrap_err()
+            .code,
+        "54000"
+    );
+    assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    assert_eq!(
+        run("COMMENT ON EXTENSION missing IS 'no'", &mut catalog)
+            .err()
+            .unwrap()
+            .code,
+        "42704"
+    );
+    assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    let maximum = "\\\"".repeat(crate::sql::extensions::MAX_COMMENT_BYTES / 2);
+    catalog.comment_extension("hstore", Some(maximum)).unwrap();
+    let types = system_catalogs::with_enums(catalog.enum_types());
+    let extensions = system_catalogs::extensions(catalog.enum_types());
+    let descriptions = system_catalogs::descriptions(catalog.enum_types());
+    assert!(
+        catalog.enum_types().bytes()
+            >= types.metadata_bytes()
+                + types.rows.bytes()
+                + extensions.metadata_bytes()
+                + extensions.rows.bytes()
+                + descriptions.metadata_bytes()
+                + descriptions.rows.bytes()
+    );
+    let mut encoded = serde_json::to_value(&catalog).unwrap();
+    encoded["enums"]["hstore"]
+        .as_object_mut()
+        .unwrap()
+        .remove("comment");
+    let restored: Catalog = serde_json::from_value(encoded.clone()).unwrap();
+    restored.validate().unwrap();
+    assert_eq!(
+        restored
+            .enum_types()
+            .hstore
+            .as_ref()
+            .unwrap()
+            .comment
+            .as_deref(),
+        Some("data type for storing sets of (key, value) pairs")
+    );
+    for bad in [
+        String::new(),
+        "a\0b".into(),
+        "x".repeat(crate::sql::extensions::MAX_COMMENT_BYTES + 1),
+    ] {
+        encoded["enums"]["hstore"]["comment"] = serde_json::Value::String(bad);
+        let restored: Catalog = serde_json::from_value(encoded.clone()).unwrap();
+        assert!(restored.validate().is_err());
+    }
+}

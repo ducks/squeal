@@ -1,6 +1,12 @@
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const MAX_COMMENT_BYTES: usize = 64 * 1024;
+
+fn default_hstore_comment() -> Option<String> {
+    Some("data type for storing sets of (key, value) pairs".into())
+}
+
 pub const HSTORE_FUNCTIONS: &[&str] = &[
     "hstore_cmp",
     "hstore_in",
@@ -22,6 +28,8 @@ pub struct HstoreInstallation {
     pub extension_oid: u32,
     pub type_oid: u32,
     pub functions: BTreeMap<String, u32>,
+    #[serde(default = "default_hstore_comment")]
+    pub comment: Option<String>,
 }
 impl HstoreInstallation {
     pub fn new(ids: &[u32]) -> Result<Self> {
@@ -35,6 +43,7 @@ impl HstoreInstallation {
             format: 1,
             extension_oid: ids[0],
             type_oid: ids[1],
+            comment: default_hstore_comment(),
             functions: HSTORE_FUNCTIONS
                 .iter()
                 .zip(&ids[2..])
@@ -51,6 +60,11 @@ impl HstoreInstallation {
     }
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored hstore installation");
+        if self.comment.as_ref().is_some_and(|text| {
+            text.is_empty() || text.len() > MAX_COMMENT_BYTES || text.contains('\0')
+        }) {
+            return Err(SqlError::new("54000", "invalid stored extension comment"));
+        }
         if self.format != 1
             || self.functions.len() != HSTORE_FUNCTIONS.len()
             || HSTORE_FUNCTIONS
@@ -68,6 +82,7 @@ impl HstoreInstallation {
     pub fn bytes(&self) -> usize {
         // Includes fixed metadata/rows of the generated type and extension caches.
         16384
+            + self.comment.as_ref().map_or(0, |text| 8 * text.len() + 128)
             + self
                 .functions
                 .keys()

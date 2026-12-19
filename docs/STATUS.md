@@ -2,7 +2,16 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b59 native hstore integration](HSTORE.md) implements
+Latest engine slice: [011b60 extension comments](EXTENSION-COMMENTS.md) implements
+transactional replacement/removal and real pg_description rows. Legacy loading,
+valid-checksum corruption rejection and WAL/checkpoint recovery are qualified.
+The unchanged Discourse dump passes the hstore comment and stops at line 47 on
+CREATE EXTENSION pg_trgm. Full restore and actual Discourse boot remain unqualified.
+All 285 Rust/22 Python tests, 129 storage tests, 2,074 SQL comparisons and
+wire/transaction/ActiveRecord checks pass. The recorded full upstream score
+remains 2/235; that schedule was not rerun for this slice.
+
+Previous engine slice: [011b59 native hstore integration](HSTORE.md) implements
 transactional installation, real type/function identities and catalog rows,
 casts, functions/operators, COPY, typed wire values and durable recovery.
 The unchanged dump passes CREATE EXTENSION and stops at line 40 on COMMENT ON

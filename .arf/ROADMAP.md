@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b60 completes [extension comments](../docs/EXTENSION-COMMENTS.md), including
+real pg_description rows, transactional removal, legacy loading and durable
+recovery. Strict unchanged restore now stops at line 47 on CREATE EXTENSION
+pg_trgm. Native trigram behavior is the next measured extension gap; full restore
+and actual Discourse boot/request replay remain unqualified.
+
 011b28 completes CURRENT_TIMESTAMP/now() and stored clock defaults. 011b29 adds
 exact finite numeric values; 011b30 implements named table CHECK enforcement.
 011b31 qualifies 128-column tables and the unchanged 85-column user_options
