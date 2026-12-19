@@ -2,6 +2,11 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
+Latest reference slice: [011b61 pg_trgm contract](PG-TRGM-CONTRACT.md) records
+239 PostgreSQL-only observations for extraction, float4 similarity, directional
+word similarity, settings, catalog lifecycle and index dependencies. It adds no
+Squeal compatibility credit. Native trigram execution and installation are next.
+
 Latest engine slice: [011b60 extension comments](EXTENSION-COMMENTS.md) implements
 transactional replacement/removal and real pg_description rows. Legacy loading,
 valid-checksum corruption rejection and WAL/checkpoint recovery are qualified.

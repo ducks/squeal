@@ -20,7 +20,8 @@ PostgreSQL or ready for production data.
 - [Native hstore integration](docs/HSTORE.md): transactional public-schema
   installation, catalog identities, typed values, functions/operators, COPY,
   prepared parameters and tested WAL/checkpoint recovery. The unchanged dump
-  now reaches COMMENT ON EXTENSION; full restore remains unfinished.
+  now passes the hstore extension comment and reaches pg_trgm; full restore
+  remains unfinished.
 
 - [Transactional set_config](docs/SET-CONFIG.md): bounded standalone calls with
   literal or parameter arguments, local scope and reset semantics.

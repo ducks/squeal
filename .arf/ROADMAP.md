@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b61 records the [pg_trgm reference contract](../docs/PG-TRGM-CONTRACT.md):
+239 PostgreSQL-only cases establish C-locale extraction, float4 results,
+threshold and lifecycle behavior. Next is bounded native extraction/similarity,
+then real extension installation and SQL integration. No Squeal pass is awarded
+by this reference-only slice.
+
 011b60 completes [extension comments](../docs/EXTENSION-COMMENTS.md), including
 real pg_description rows, transactional removal, legacy loading and durable
 recovery. Strict unchanged restore now stops at line 47 on CREATE EXTENSION

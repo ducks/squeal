@@ -1,0 +1,16 @@
+what = "Qualify the pinned PostgreSQL trigram extension contract"
+why = "Strict unchanged Discourse restore now stops on CREATE EXTENSION pg_trgm."
+how = "Exercise real installation, trigram extraction, float4 similarity, word similarity, thresholds, rollback and lookup on the pinned reference before native integration."
+backup = "Keep unsupported extension installation explicit and award no Squeal compatibility credit for reference probes."
+
+[context]
+id = "011b61-pg-trgm-contract"
+status = "complete"
+branch = "feature/pg-trgm-contract"
+depends_on = ["011b60-extension-comments"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/pg_trgm/trgm_op.c", "contrib/pg_trgm/trgm.h", "contrib/pg_trgm/pg_trgm.control", "contrib/pg_trgm/pg_trgm--1.3.sql"]
+acceptance = ["Record actual reference observations and invariants for trigram extraction, similarity and extension lifecycle.", "Document collation, float4, threshold and index boundaries for native implementation.", "Keep reference results separate from Squeal and unchanged upstream pass counts."]
+validation = ["Pinned reference probe, spec validation and Python harness tests."]
+evidence = ["evidence/milestones/011b61-pg-trgm-contract.json", "docs/PG-TRGM-CONTRACT.md"]
