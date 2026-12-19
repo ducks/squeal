@@ -55,6 +55,7 @@ pub struct Select {
 }
 #[derive(Clone, Debug)]
 pub enum Statement {
+    CreateSchema(String),
     Setting(super::settings::SettingsCommand),
     Begin,
     Commit,
@@ -1174,6 +1175,12 @@ impl Parser<'_> {
             return Ok(Statement::Select(self.select()?));
         }
         if self.eat("create") {
+            if self.eat("schema") {
+                if self.is("if") || self.is("authorization") {
+                    return Err(SqlError::new("0A000", "schema options are not supported"));
+                }
+                return Ok(Statement::CreateSchema(self.identifier()?));
+            }
             if self.eat("type") {
                 let name = self.relation_name()?;
                 self.expect("as")?;
@@ -1814,6 +1821,7 @@ pub(super) fn validate_enum_references(
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
         | Statement::AlterSequenceOwner(_, _)
+        | Statement::CreateSchema(_)
         | Statement::CreateSequence(_, _)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)

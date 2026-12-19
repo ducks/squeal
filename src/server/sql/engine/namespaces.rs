@@ -1,0 +1,246 @@
+use super::*;
+use std::collections::BTreeSet;
+
+const FIRST_USER_OID: u64 = 16384;
+const MAX_SCHEMAS: usize = 128;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Namespaces {
+    version: u8,
+    next_oid: u64,
+    entries: BTreeMap<String, u32>,
+}
+
+impl Default for Namespaces {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            next_oid: FIRST_USER_OID,
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+impl Namespaces {
+    pub(super) fn table(&self) -> Table {
+        let mut rows = vec![
+            vec![Value::Integer(11), Value::Text("pg_catalog".into())],
+            vec![Value::Integer(2200), Value::Text("public".into())],
+        ];
+        rows.extend(
+            self.entries.iter().map(|(name, oid)| {
+                vec![Value::Integer(i64::from(*oid)), Value::Text(name.clone())]
+            }),
+        );
+        Table {
+            columns: vec![
+                Column {
+                    qualifier: Some("pg_namespace".into()),
+                    name: "oid".into(),
+                    ty: Type::Oid,
+                },
+                Column {
+                    qualifier: Some("pg_namespace".into()),
+                    name: "nspname".into(),
+                    ty: Type::Name,
+                },
+            ],
+            rows: rows.into(),
+            checks: Default::default(),
+            not_null: Default::default(),
+            not_null_format: Some(1),
+            not_null_names: Some(Default::default()),
+            defaults: Default::default(),
+        }
+    }
+    pub(super) fn bytes(&self) -> usize {
+        self.entries
+            .keys()
+            .map(|name| name.len() + 256)
+            .sum::<usize>()
+            + 1024
+    }
+
+    pub(super) fn validate(&self) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        if self.version != 1
+            || !(FIRST_USER_OID..=u32::MAX as u64 + 1).contains(&self.next_oid)
+            || self.entries.len() > MAX_SCHEMAS
+            || self.entries.iter().any(|(name, oid)| {
+                name.is_empty()
+                    || name.len() > 63
+                    || name.contains('\0')
+                    || name.starts_with("pg_")
+                    || name == "public"
+                    || u64::from(*oid) < FIRST_USER_OID
+                    || u64::from(*oid) >= self.next_oid
+                    || !ids.insert(*oid)
+            })
+        {
+            return Err(limit("invalid stored namespace catalog"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn create(&mut self, name: String) -> Result<u32> {
+        if name.starts_with("pg_") {
+            return Err(
+                SqlError::new("42939", format!("unacceptable schema name \"{name}\""))
+                    .detail("The prefix \"pg_\" is reserved for system schemas."),
+            );
+        }
+        if name == "public" || self.entries.contains_key(&name) {
+            return Err(SqlError::new(
+                "42P06",
+                format!("schema \"{name}\" already exists"),
+            ));
+        }
+        if name.is_empty() || name.len() > 63 || name.contains('\0') {
+            return Err(SqlError::new("42602", "invalid schema name"));
+        }
+        if self.entries.len() == MAX_SCHEMAS || self.next_oid > u32::MAX as u64 {
+            return Err(limit("namespace catalog limit exceeded"));
+        }
+        let oid = self.next_oid as u32;
+        self.entries.insert(name, oid);
+        self.next_oid += 1;
+        Ok(oid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn namespace_charge_covers_generated_catalog_payload() {
+        let mut namespaces = Namespaces::default();
+        for n in 0..MAX_SCHEMAS {
+            namespaces.create(format!("s{n:060}")).unwrap();
+        }
+        let table = namespaces.table();
+        assert!(namespaces.bytes() >= table.metadata_bytes() + table.rows.bytes());
+        assert!(
+            Namespaces::default().bytes()
+                >= Namespaces::default().table().metadata_bytes()
+                    + Namespaces::default().table().rows.bytes()
+        );
+    }
+
+    #[test]
+    fn namespace_metadata_roundtrips_and_legacy_catalogs_load() {
+        let mut catalog = Catalog::default();
+        let oid = catalog.namespaces.create("Mixed.Dot".into()).unwrap();
+        let encoded = serde_json::to_vec(&catalog).unwrap();
+        let restored: Catalog = serde_json::from_slice(&encoded).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(restored.namespaces.entries["Mixed.Dot"], oid);
+        let mut old = serde_json::to_value(Catalog::default()).unwrap();
+        old.as_object_mut().unwrap().remove("namespaces");
+        let legacy: Catalog = serde_json::from_value(old).unwrap();
+        legacy.validate().unwrap();
+        assert!(legacy.namespaces.entries.is_empty());
+    }
+
+    #[test]
+    fn malformed_namespace_metadata_is_rejected() {
+        for state in [
+            r#"{"version":2,"next_oid":16384,"entries":{}}"#,
+            r#"{"version":1,"next_oid":16384,"entries":{"a":16384}}"#,
+            r#"{"version":1,"next_oid":16385,"entries":{"a":16384,"b":16384}}"#,
+            r#"{"version":1,"next_oid":16385,"entries":{"pg_bad":16384}}"#,
+            r#"{"version":1,"next_oid":16385,"entries":{"public":16384}}"#,
+            r#"{"version":1,"next_oid":4294967297,"entries":{}}"#,
+        ] {
+            let namespaces: Namespaces = serde_json::from_str(state).unwrap();
+            assert!(namespaces.validate().is_err(), "{state}");
+        }
+    }
+
+    #[test]
+    fn namespace_limits_and_duplicate_failures_are_atomic() {
+        let mut namespaces = Namespaces::default();
+        for n in 0..MAX_SCHEMAS {
+            namespaces.create(format!("s{n}")).unwrap();
+        }
+        let before = serde_json::to_vec(&namespaces).unwrap();
+        for name in ["overflow", "s0", "pg_bad", "public"] {
+            assert!(namespaces.create(name.into()).is_err());
+            assert_eq!(serde_json::to_vec(&namespaces).unwrap(), before);
+        }
+        let mut exhausted = Namespaces {
+            next_oid: u32::MAX as u64,
+            ..Default::default()
+        };
+        assert_eq!(exhausted.create("last".into()).unwrap(), u32::MAX);
+        assert!(exhausted.create("overflow".into()).is_err());
+        exhausted.validate().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod sql_tests {
+    use super::*;
+    use crate::sql::{Database, Session};
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    #[tokio::test]
+    async fn schema_creation_is_visible_transactional_and_rejects_unsupported_forms() {
+        let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+        session.query("SET search_path = ''").await.unwrap();
+        session.query("BEGIN").await.unwrap();
+        session.query("CREATE SCHEMA archive").await.unwrap();
+        let sql = "SELECT nspname FROM pg_namespace WHERE nspname = 'archive'";
+        assert_eq!(
+            session.query(sql).await.unwrap().0.rows,
+            [vec![Value::Text("archive".into())]]
+        );
+        session.query("ROLLBACK").await.unwrap();
+        assert!(session.query(sql).await.unwrap().0.rows.is_empty());
+        session.query("BEGIN").await.unwrap();
+        session.query("CREATE SCHEMA archive").await.unwrap();
+        session.query("COMMIT").await.unwrap();
+        assert_eq!(session.query(sql).await.unwrap().0.rows.len(), 1);
+        assert_eq!(
+            session
+                .query("CREATE SCHEMA archive")
+                .await
+                .err()
+                .unwrap()
+                .code,
+            "42P06"
+        );
+        assert_eq!(
+            session
+                .query("CREATE SCHEMA pg_reserved")
+                .await
+                .err()
+                .unwrap()
+                .code,
+            "42939"
+        );
+        assert!(
+            session
+                .query("CREATE SCHEMA IF NOT EXISTS archive")
+                .await
+                .is_err()
+        );
+        assert!(
+            session
+                .query("CREATE SCHEMA with_object CREATE TABLE t (id integer)")
+                .await
+                .is_err()
+        );
+        assert!(
+            session
+                .query("SELECT nspname FROM pg_namespace WHERE nspname = 'with_object'")
+                .await
+                .unwrap()
+                .0
+                .rows
+                .is_empty()
+        );
+    }
+}

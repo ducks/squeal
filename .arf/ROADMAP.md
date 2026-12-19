@@ -105,6 +105,10 @@ and stops at line 26 on CREATE SCHEMA discourse_functions.
 011b55 qualifies the [schema reference contract](../docs/SCHEMA-CONTRACT.md)
 and maps durable catalog, migration, resource and object-lookup requirements.
 No schema implementation or Squeal pass credit yet.
+011b56 implements [durable namespaces](../docs/DURABLE-NAMESPACES.md): basic
+CREATE SCHEMA and pg_namespace identity/name reads, with migration, bounds and
+WAL/checkpoint recovery. Non-public objects and broader schema lifecycle remain
+unsupported. The unchanged dump reaches the hstore extension at line 33.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

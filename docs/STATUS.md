@@ -2,6 +2,13 @@
 
 Updated 2026-12-18. Read-only Discourse is the next application milestone.
 
+Latest engine slice: [011b56 durable namespaces](DURABLE-NAMESPACES.md) adds basic
+CREATE SCHEMA, bounded persisted identities and pg_namespace oid/nspname reads.
+Focused comparisons and WAL/checkpoint recovery pass. The final binary passes
+276 Rust/22 Python tests and 126 storage tests; all 2,074 SQL comparisons and wire/transaction/ActiveRecord checks pass.
+The unchanged dump reaches line 33 on the hstore extension. Non-public object
+lookup and broader schema lifecycle remain unsupported.
+
 Latest investigation: [schema contract](SCHEMA-CONTRACT.md) qualifies 50
 PostgreSQL-only lifecycle/lookup cases. No engine change or Squeal pass credit.
 Durable namespace state and schema-aware object lookup are next; the dump still

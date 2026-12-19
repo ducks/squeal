@@ -1,0 +1,17 @@
+what = "Implement durable namespace state and schema creation"
+why = "The unchanged dump requires a real schema object before extensions and routines can be restored."
+how = "Add bounded namespace identities to the catalog with legacy migration and malformed-state rejection, wire schema creation and catalog visibility, then qualify transactions and recovery."
+backup = "Keep unsupported schema object operations explicit; never acknowledge unpersisted schema creation or claim full namespace parity."
+
+[context]
+id = "011b56-durable-namespaces"
+status = "complete"
+branch = "feature/durable-namespaces"
+depends_on = ["011b55-schema-reference-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/schemacmds.c", "src/backend/catalog/pg_namespace.c"]
+acceptance = ["Namespace metadata is bounded, validated and durable, with legacy catalogs retaining public objects.", "Schema creation and visibility have actual transactional effects, with duplicate/reserved names rejected correctly.", "Recovery and resource tests use real catalog/storage paths; unchanged dump replay records actual progress."]
+validation = ["Catalog corruption/migration/bounds tests, SQL differential lifecycle checks, storage recovery and standard regressions."]
+
+evidence = ["evidence/milestones/011b56-durable-namespaces.json", "docs/DURABLE-NAMESPACES.md"]

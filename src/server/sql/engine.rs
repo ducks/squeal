@@ -14,6 +14,7 @@ mod namespace_tests;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
+mod namespaces;
 mod not_null;
 #[cfg(test)]
 mod read_perf_tests;
@@ -50,6 +51,7 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    namespaces: namespaces::Namespaces,
     tables: BTreeMap<String, Table>,
     #[serde(default)]
     sequences: BTreeMap<String, super::sequence::Definition>,
@@ -70,11 +72,14 @@ pub struct Catalog {
     enums: Option<super::enums::Registry>,
     #[serde(skip)]
     enum_type_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    namespace_catalog: std::sync::OnceLock<Box<Table>>,
 }
 
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            namespaces: Default::default(),
             tables: BTreeMap::new(),
             sequences: BTreeMap::new(),
             sequence_format: Some(1),
@@ -88,6 +93,7 @@ impl Default for Catalog {
             relation_oids: BTreeMap::new(),
             enums: None,
             enum_type_catalog: std::sync::OnceLock::new(),
+            namespace_catalog: std::sync::OnceLock::new(),
         }
     }
 }
@@ -99,6 +105,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            namespaces: namespaces::Namespaces,
             tables: BTreeMap<String, Table>,
             #[serde(default)]
             sequences: BTreeMap<String, super::sequence::Definition>,
@@ -141,6 +149,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            namespaces: stored.namespaces,
             tables: stored.tables,
             sequences: stored.sequences,
             sequence_format: stored.sequence_format,
@@ -154,6 +163,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_oids: stored.relation_oids.unwrap_or_default(),
             enums: stored.enums,
             enum_type_catalog: std::sync::OnceLock::new(),
+            namespace_catalog: std::sync::OnceLock::new(),
         })
     }
 }
@@ -336,7 +346,9 @@ impl Catalog {
             }
         }
         charge(&mut bytes, self.enum_types().bytes() * 2, budget)?;
+        charge(&mut bytes, self.namespaces.bytes() * 2, budget)?;
         let mut catalog = Catalog {
+            namespaces: self.namespaces.clone(),
             enums: self.enums.clone(),
             next_sequence_id: self.next_sequence_id,
             sequence_format: self.sequence_format,
@@ -382,6 +394,7 @@ impl Catalog {
 
 impl Catalog {
     pub fn validate(&self) -> Result<()> {
+        self.namespaces.validate()?;
         if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
@@ -592,6 +605,11 @@ fn table_with_path<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if name.catalog_visible() && name.name == "pg_namespace" {
+        return Ok(catalog
+            .namespace_catalog
+            .get_or_init(|| Box::new(catalog.namespaces.table())));
+    }
     if name.catalog_visible() && name.name == "pg_type" && catalog.enums.is_some() {
         return Ok(catalog
             .enum_type_catalog
@@ -681,6 +699,14 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CreateSchema(name) => {
+            let mut candidate = catalog.clone();
+            candidate.namespaces.create(name)?;
+            candidate.validate()?;
+            catalog.namespaces = candidate.namespaces;
+            catalog.namespace_catalog.take();
+            Ok(Output::command("CREATE SCHEMA"))
+        }
         Statement::CreateEnum(name, labels) => {
             catalog.create_enum(name, labels)?;
             Ok(Output::command("CREATE TYPE"))

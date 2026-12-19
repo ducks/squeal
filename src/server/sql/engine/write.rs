@@ -614,6 +614,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         };
     match statement {
         Statement::Create(..)
+        | Statement::CreateSchema(..)
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
         | Statement::AlterSequenceOwner(..)

@@ -936,6 +936,7 @@ impl Session {
         let write = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateSchema(..)
                 | Statement::AlterDefault(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Insert(..)

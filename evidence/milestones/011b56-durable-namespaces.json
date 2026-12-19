@@ -1,0 +1,230 @@
+{
+  "date": "2026-12-18",
+  "scope": "Basic durable CREATE SCHEMA and bounded pg_namespace reads",
+  "source_base": "91fc031",
+  "postgresql": "18.7",
+  "binary_sha256": "dff20fb054fef6012cba31762bc53d95f13e21766f9450b6900d41b54996d3bc",
+  "qualification": {
+    "rust_tests": 276,
+    "python_tests": 22,
+    "arf_specs": 108,
+    "storage_tests": 126,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "evidence/runs/1797647197408225954-744880-activerecord"
+  },
+  "focused_schemas": {
+    "comparisons": [
+      "SELECT set_config('search_path', '', false)",
+      "CREATE SCHEMA archive",
+      "SHOW search_path",
+      "SELECT nspname::text FROM pg_namespace WHERE nspname = 'archive'",
+      "CREATE SCHEMA \"Mixed.Dot\"",
+      "SELECT nspname::text FROM pg_namespace WHERE nspname = 'Mixed.Dot'",
+      "BEGIN",
+      "CREATE SCHEMA rolled_back",
+      "ROLLBACK",
+      "SELECT nspname::text FROM pg_namespace WHERE nspname = 'rolled_back'",
+      "BEGIN",
+      "CREATE SCHEMA committed",
+      "COMMIT",
+      "SELECT nspname::text FROM pg_namespace WHERE nspname = 'committed'",
+      "CREATE SCHEMA archive",
+      "CREATE SCHEMA public",
+      "CREATE SCHEMA pg_reserved",
+      "SELECT 'pg_namespace'::regclass::text",
+      "SELECT nspname::text FROM pg_namespace WHERE nspname = 'embedded'"
+    ],
+    "recovery": [
+      {
+        "checkpoint_every": 1,
+        "rows": [
+          [
+            "16385",
+            "committed"
+          ],
+          [
+            "16384",
+            "durable"
+          ],
+          [
+            "11",
+            "pg_catalog"
+          ],
+          [
+            "2200",
+            "public"
+          ]
+        ],
+        "later": [
+          [
+            "16386"
+          ]
+        ]
+      },
+      {
+        "checkpoint_every": 10000,
+        "rows": [
+          [
+            "16385",
+            "committed"
+          ],
+          [
+            "16384",
+            "durable"
+          ],
+          [
+            "11",
+            "pg_catalog"
+          ],
+          [
+            "2200",
+            "public"
+          ]
+        ],
+        "later": [
+          [
+            "16386"
+          ]
+        ]
+      }
+    ],
+    "unsupported": [
+      {
+        "sql": "CREATE SCHEMA IF NOT EXISTS archive",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433041303030004d736368656d61206f7074696f6e7320617265206e6f7420737570706f727465640000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "0A000",
+              "M": "schema options are not supported"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "sql": "DROP SCHEMA archive",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433432363031004d6578706563746564207461626c650050360000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "42601",
+              "M": "expected table",
+              "P": "6"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "sql": "CREATE TABLE archive.items (id integer)",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433346303030004d736368656d612022617263686976652220646f6573206e6f742065786973740000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "3F000",
+              "M": "schema \"archive\" does not exist"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      },
+      {
+        "sql": "CREATE SCHEMA embedded CREATE TABLE items (id integer)",
+        "events": [
+          {
+            "tag": "E",
+            "body_hex": "534552524f5200564552524f5200433041303030004d747261696c696e6720636c6175736573206f72206d756c7469706c652073746174656d656e747320617265206e6f7420737570706f72746564005032340000",
+            "fields": {
+              "S": "ERROR",
+              "V": "ERROR",
+              "C": "0A000",
+              "M": "trailing clauses or multiple statements are not supported",
+              "P": "24"
+            }
+          },
+          {
+            "tag": "Z",
+            "body_hex": "49",
+            "status": "I"
+          }
+        ]
+      }
+    ],
+    "upstream_pass_credit": 0
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\nCREATE SCHEMA\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:33: ERROR:  42601: expected table\nLINE 1: CREATE EXTENSION IF NOT EXISTS hstore WITH SCHEMA public;\n               ^\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "storage_suite_rerun": true,
+  "upstream_schedule_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "128 user schemas; schema names bounded to 63 bytes without PostgreSQL truncation parity",
+    "pg_namespace exposes oid/nspname for public, pg_catalog and created schemas only",
+    "IF NOT EXISTS, authorization, embedded DDL, DROP/rename and non-public objects remain unsupported",
+    "Namespace object lookup, roles/ACLs, extension semantics and routine support remain separate requirements"
+  ],
+  "remaining_gates": [
+    "hstore extension at unchanged dump line 33",
+    "Schema-aware non-public object lookup and lifecycle",
+    "Full dump restore and actual read-only Discourse boot/request replay"
+  ],
+  "failed_attempts": [
+    "Corrected nonexistent parser/value APIs during initial integration.",
+    "Updated exact empty catalog expectation for explicit new metadata.",
+    "Replaced hardcoded snapshot overhead with measured constant-query baseline while preserving unrelated-table exclusion.",
+    "Review found namespace cache fixed overhead undercharged; increased charge and added generated-table payload assertion before final rerun."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/schemas.py > evidence/runs/20261218-durable-namespaces/focused-final.json'",
+    "nix-shell --run 'make test-storage test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > evidence/runs/20261218-durable-namespaces/strict-dump-final.json'"
+  ],
+  "raw_artifacts": {
+    "evidence/runs/20261218-durable-namespaces/final-units.log": "782766dd0560441150e2fa8abb1b104a9c5ea23aa0f5c51b5a0282978c0b471a",
+    "evidence/runs/20261218-durable-namespaces/focused-final.json": "a31ead95078ad54d7d830278a219ec206ce9e212ece1574b256c2e3d6015232b",
+    "evidence/runs/20261218-durable-namespaces/final-regressions.log": "8c80fef5a0082c65253e511cf33c414adcad3220049c869e96bc7dc434dcab29",
+    "evidence/runs/20261218-durable-namespaces/strict-dump-final.json": "02aec09d4a4c211d1798a4c7cb1f31fa0d27a03233eb3f1de77fc7cc193c2554"
+  },
+  "test_sources": {
+    "tests/schemas.py": "5bd0703314acebb1611e33549e7876da346773d8566d198973e58df3a771365a",
+    "tests/storage.py": "3480d4cddeb92a5461f1b3a750be983ee48bf6fcebd5a9117fd2acb7f23fbdcc",
+    "src/server/sql/engine/namespaces.rs": "6f41d05814a27c43c0d3f2270495424158e80d5e888a94718e1078354a37710e",
+    "src/server/sql/prepared_statement_tests.rs": "ecdd5c454e30acb84871d62fd8cc4516ed38017b4e58375125d9bd3e607a1595"
+  }
+}
