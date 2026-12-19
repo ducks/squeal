@@ -111,10 +111,15 @@ WAL/checkpoint recovery. Non-public objects and broader schema lifecycle remain
 unsupported. The unchanged dump reaches the hstore extension at line 33.
 011b57 records the [hstore reference contract](../docs/HSTORE-CONTRACT.md),
 including extension dependencies, null values, operators and binary send output.
-Native values/codecs and transactional extension support remain unimplemented.
+That reference-only slice added no native type or extension implementation.
 011b58 implements [native hstore codecs](../docs/HSTORE-CODECS.md) with
 bounded values, canonical serialization and live PostgreSQL comparisons.
-This is test-compiled groundwork; SQL type/extension integration is next.
+This was test-compiled groundwork before integration.
+011b59 integrates [native hstore](../docs/HSTORE.md) with transactional extension
+installation, catalog identities, functions/operators, COPY, wire values and
+WAL/checkpoint recovery. The unchanged dump reaches line 40 on COMMENT ON
+EXTENSION. Remaining extension operations, namespace lookup and application
+boot continue as separate requirements.
 Selected-schema/data success is not a complete dump restore.
 Application boot remains unqualified.
 

@@ -39,6 +39,7 @@ pub enum Kind {
     ArrayInput(Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
+    HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -57,7 +58,9 @@ pub(super) fn validate_enum_references(
     expr: &Bound,
     registry: &super::enums::Registry,
 ) -> Result<()> {
-    if matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
+    if matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
+        || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
+        || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
         || matches!(&expr.kind,Kind::Literal(Value::Enum(value)) if !super::enums::valid_value(value,registry))
     {
         return Err(SqlError::new(
@@ -85,7 +88,8 @@ pub(super) fn validate_enum_references(
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
-        | Kind::EnumInput(args) => {
+        | Kind::EnumInput(args)
+        | Kind::HstoreCall(_, _, _, args) => {
             for arg in args {
                 child(arg)?;
             }
@@ -132,7 +136,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
-        | Kind::EnumInput(args) => args.iter().any(volatile),
+        | Kind::EnumInput(args)
+        | Kind::HstoreCall(_, _, _, args) => args.iter().any(volatile),
         Kind::Case(branches, fallback) => {
             branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
         }
@@ -252,6 +257,7 @@ pub fn coerce_mode_with_context(
     }
     super::uuid::validate_cast(expr.ty, target)?;
     super::halfvec_cast::validate_cast(expr.ty, target)?;
+    super::hstore_cast::validate_cast(expr.ty, target)?;
     super::enums::validate_cast(expr.ty, target)?;
     super::int4range::validate_cast(expr.ty, target)?;
     super::tsvector::validate_cast(expr.ty, target)?;
@@ -677,6 +683,40 @@ fn bind_depth(
                 b = boolean_expr(child(b_expr)?)?;
             } else {
                 b = child(b_expr)?;
+                if matches!(op.as_str(), "->" | "?" | "@>" | "<@" | "||") {
+                    if !matches!(a.ty, Type::Hstore(_)) && !matches!(b.ty, Type::Hstore(_)) {
+                        return Err(SqlError::new(
+                            "42883",
+                            "operator does not exist for these types",
+                        )
+                        .at(expr.position));
+                    }
+                    let (function, args) = match op.as_str() {
+                        "->" => ("fetchval", vec![a, b]),
+                        "?" => ("exist", vec![a, b]),
+                        "@>" => ("hs_contains", vec![a, b]),
+                        "<@" => ("hs_contains", vec![b, a]),
+                        "||" => ("hs_concat", vec![a, b]),
+                        _ => unreachable!(),
+                    };
+                    let mut bound = super::hstore_functions::bind(function, args, context)?;
+                    bound.label = "?column?".into();
+                    return Ok(bound);
+                }
+                if (matches!(a.ty, Type::Hstore(_)) || matches!(b.ty, Type::Hstore(_)))
+                    && (!matches!(op.as_str(), "=" | "<>" | "!=")
+                        || context.search_path == super::SearchPath::Empty)
+                {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!(
+                            "operator does not exist: {} {op} {}",
+                            a.ty.display_name(),
+                            b.ty.display_name()
+                        ),
+                    )
+                    .at(expr.position));
+                }
                 super::array_cast::require_concrete(a.ty)?;
                 super::array_cast::require_concrete(b.ty)?;
                 super::json::no_operator(a.ty, b.ty, op, expr.position)?;
@@ -824,6 +864,15 @@ fn bind_depth(
             );
         }
         ExprKind::Call(name, args) => {
+            let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if super::extensions::HSTORE_FUNCTIONS.contains(&local) {
+                return super::hstore_functions::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
+            }
+
             if let Some(
                 function @ (super::functions::Function::GenRandomUuid
                 | super::functions::Function::UuidV4),
@@ -1152,6 +1201,13 @@ pub fn evaluate(
             let value = evaluate(input, row, parameters, context)?;
             // These are actual type input calls, not SQL casts from cstring.
             cast_context(value, Type::Unknown, *target, false, context)?
+        }
+        Kind::HstoreCall(op, oid, function_oid, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
         }
         Kind::EnumInput(args) => {
             let values = args

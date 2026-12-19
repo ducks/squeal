@@ -10,6 +10,8 @@ const MAX_NAME: usize = 63;
 #[serde(deny_unknown_fields)]
 pub struct Registry {
     pub definitions: BTreeMap<u32, Definition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hstore: Option<super::extensions::HstoreInstallation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -33,6 +35,11 @@ pub fn empty_registry() -> &'static Registry {
 }
 
 impl Registry {
+    pub fn hstore_oid(&self) -> Option<u32> {
+        self.hstore
+            .as_ref()
+            .map(|installation| installation.type_oid)
+    }
     pub fn resolve(&self, schema: Option<&str>, name: &str) -> Option<u32> {
         if schema.is_some_and(|schema| schema != "public") {
             return None;
@@ -47,21 +54,31 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        self.definitions
-            .values()
-            .map(|definition| {
-                192 + definition.name.len()
-                    + definition
-                        .labels
-                        .iter()
-                        .map(|label| label.len() + 48)
-                        .sum::<usize>()
-            })
-            .sum()
+        self.hstore.as_ref().map_or(0, |h| h.bytes())
+            + self
+                .definitions
+                .values()
+                .map(|definition| {
+                    192 + definition.name.len()
+                        + definition
+                            .labels
+                            .iter()
+                            .map(|label| label.len() + 48)
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
     }
 
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        if let Some(hstore) = &self.hstore {
+            hstore.validate()?;
+            if hstore.ids().any(|oid| self.definitions.contains_key(&oid))
+                || self.definitions.values().any(|d| d.name == "hstore")
+            {
+                return Err(invalid());
+            }
+        }
         if self.definitions.len() > MAX_TYPES {
             return Err(invalid());
         }
@@ -88,6 +105,15 @@ impl Registry {
     }
 
     pub fn insert(&mut self, oid: u32, name: String, labels: Vec<String>) -> Result<()> {
+        if self
+            .hstore_oid()
+            .is_some_and(|id| id == oid || name == "hstore")
+        {
+            return Err(SqlError::new(
+                "42710",
+                "hstore type identity already exists",
+            ));
+        }
         if name == "halfvec" || self.resolve(Some("public"), &name).is_some() {
             return Err(SqlError::new(
                 "42710",

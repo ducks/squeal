@@ -1,8 +1,9 @@
 # Hstore reference contract
 
-This is PostgreSQL-only evidence. Squeal still rejects CREATE EXTENSION hstore,
-the current blocker at line 33 of the unchanged Discourse dump. No engine or
-upstream pass credit is claimed.
+This records PostgreSQL-only reference evidence from before implementation,
+when CREATE EXTENSION hstore blocked the unchanged dump at line 33. No engine or
+upstream pass credit is claimed for these reference probes. Subsequent native
+implementation is documented in [hstore integration](HSTORE.md).
 
 Build the pinned PostgreSQL reference first, then install its contrib module
 into the same local prefix and run the probe:

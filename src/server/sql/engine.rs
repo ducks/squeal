@@ -9,6 +9,9 @@ mod current_timestamp_tests;
 mod defaults;
 mod delta;
 mod enum_catalog;
+mod extensions;
+#[cfg(test)]
+mod hstore_tests;
 #[cfg(test)]
 mod namespace_tests;
 pub(crate) use delta::CatalogDelta;
@@ -74,6 +77,8 @@ pub struct Catalog {
     enum_type_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     namespace_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    extension_catalog: std::sync::OnceLock<Box<Table>>,
 }
 
 impl Default for Catalog {
@@ -94,6 +99,7 @@ impl Default for Catalog {
             enums: None,
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
+            extension_catalog: std::sync::OnceLock::new(),
         }
     }
 }
@@ -164,6 +170,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             enums: stored.enums,
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
+            extension_catalog: std::sync::OnceLock::new(),
         })
     }
 }
@@ -312,6 +319,7 @@ impl Catalog {
                                 Value::Text(text) | Value::Json(text) => text.len(),
                                 Value::Enum(v) => v.label.len(),
                                 Value::Halfvec(v) => v.bytes(),
+                                Value::Hstore(_, v) => v.bytes(),
                                 Value::Bytes(bytes) => bytes.len(),
                                 Value::Array(value) => super::array::heap_bytes(value),
                                 Value::Jsonb(value) => super::jsonb::heap_bytes(value),
@@ -548,6 +556,7 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,
+        (Value::Hstore(id, value), Type::Hstore(oid)) => *id == oid && value.valid(),
         (Value::Enum(value), Type::Enum(oid)) => {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
@@ -605,6 +614,14 @@ fn table_with_path<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if name.catalog_visible() && name.name == "pg_extension" {
+        if catalog.enum_types().hstore.is_none() {
+            return Ok(system_catalogs::table("pg_extension").expect("registered static catalog"));
+        }
+        return Ok(catalog
+            .extension_catalog
+            .get_or_init(|| Box::new(system_catalogs::extensions(catalog.enum_types()))));
+    }
     if name.catalog_visible() && name.name == "pg_namespace" {
         return Ok(catalog
             .namespace_catalog
@@ -699,6 +716,15 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CreateExtension(name, schema, if_not_exists) => {
+            catalog.create_extension(
+                &name,
+                schema.as_deref(),
+                if_not_exists,
+                context.search_path,
+            )?;
+            Ok(Output::command("CREATE EXTENSION"))
+        }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;
@@ -730,8 +756,11 @@ pub fn execute_with_context(
                     "empty identifiers are not supported",
                 ));
             }
-            if name == "halfvec" {
-                return Err(SqlError::new("42710", "type \"halfvec\" already exists"));
+            if name == "halfvec" || (name == "hstore" && catalog.enum_types().hstore.is_some()) {
+                return Err(SqlError::new(
+                    "42710",
+                    format!("type \"{name}\" already exists"),
+                ));
             }
             if catalog
                 .enum_types()
@@ -1629,6 +1658,9 @@ impl PreparedSelect<'_> {
         let relations = context.relations.cloned().unwrap_or(relations);
         let context = context.with_relations(&relations);
         for value in parameters {
+            if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
+                return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
+            }
             if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
                 return Err(SqlError::new("22P02", "invalid enum parameter identity"));
             }

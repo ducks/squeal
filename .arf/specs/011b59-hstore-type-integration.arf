@@ -1,0 +1,16 @@
+what = "Integrate native hstore with catalog-backed SQL types and durable values"
+why = "The unchanged Discourse dump requires a real hstore extension, not just standalone codecs."
+how = "Add dynamic type identities, binding/casts, wire values, catalog validation and storage support before exposing transactional extension installation."
+backup = "Reject installation until installed objects have implemented semantics; preserve explicit unsupported extension operations."
+
+[context]
+id = "011b59-hstore-type-integration"
+status = "complete"
+branch = "feature/hstore-type-integration"
+depends_on = ["011b58-hstore-codecs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/hstore/hstore_io.c", "contrib/hstore/hstore_op.c", "src/backend/commands/extension.c", "src/backend/catalog/pg_type.c"]
+acceptance = ["Hstore values have checked catalog identities across SQL binding, wire parameters/results and storage.", "Transaction rollback and real process recovery preserve installed type state and values.", "Compare supported SQL behavior with pinned PostgreSQL and retain explicit integration gaps."]
+validation = ["Focused PostgreSQL comparisons, storage recovery/corruption tests, complete lint/unit and SQL/client regressions."]
+evidence = ["evidence/milestones/011b59-hstore-type-integration.json", "docs/HSTORE.md"]

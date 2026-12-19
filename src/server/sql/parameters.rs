@@ -196,6 +196,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
             | (Type::Char, Value::Byte(_)) => {}
+            (Type::Hstore(oid), Value::Hstore(id, value)) if oid == id && value.valid() => {}
             (Type::Halfvec(dim), Value::Halfvec(value)) => {
                 value.check_dimensions(*dim)?;
             }

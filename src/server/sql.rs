@@ -13,13 +13,14 @@ mod engine;
 pub(crate) mod enums;
 #[cfg(test)]
 mod extended_transaction_tests;
+pub(crate) mod extensions;
 pub(crate) mod float8;
 mod functions;
 pub(crate) mod halfvec;
 mod halfvec_cast;
-// Codec qualification precedes SQL type and extension integration.
-#[cfg(test)]
-mod hstore;
+pub(crate) mod hstore;
+mod hstore_cast;
+mod hstore_functions;
 mod in_list;
 pub(crate) mod inet;
 mod inference;

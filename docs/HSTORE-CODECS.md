@@ -1,11 +1,9 @@
 # Native hstore codecs
 
 The independent Rust codec implements hstore text input/output, binary
-receive/send, canonical key ordering and validated serialization. It currently
-compiles under tests only. SQL type binding, extension installation, catalog
-dependencies, wire integration and durable table storage are still pending.
-CREATE EXTENSION remains unsupported and the full Discourse dump stays blocked
-at line 33.
+receive/send, canonical key ordering and validated serialization. This document
+records the initial codec-only qualification. Subsequent SQL, extension, wire and
+storage integration is described in [native hstore integration](HSTORE.md).
 
 The codec keeps a sorted list of unique string keys with optional string values.
 Ordering uses UTF-8 byte length, then bytes. Text output quotes and escapes keys

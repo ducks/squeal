@@ -28,7 +28,7 @@ impl Catalog {
     }
 
     pub(in super::super) fn sequence_id_for_oid(&self, oid: u32) -> Result<u64> {
-        if matches!(oid, 1247 | 3541 | 2615) {
+        if matches!(oid, 1247 | 3541 | 2615 | 3079) {
             return Err(SqlError::new(
                 "42809",
                 format!(
@@ -36,6 +36,7 @@ impl Catalog {
                     match oid {
                         1247 => "pg_type",
                         3541 => "pg_range",
+                        3079 => "pg_extension",
                         _ => "pg_namespace",
                     }
                 ),
@@ -74,6 +75,7 @@ impl Catalog {
                 "pg_type" => Some(1247),
                 "pg_range" => Some(3541),
                 "pg_namespace" => Some(2615),
+                "pg_extension" => Some(3079),
                 _ => None,
             };
             if let Some(oid) = oid {
