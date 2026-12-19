@@ -1,6 +1,11 @@
 # Implementation status
 
-Updated 2026-12-18. Read-only Discourse is the next application milestone.
+Updated 2026-12-19. Read-only Discourse is the next application milestone.
+
+Latest groundwork (2026-12-19): [011b58 native hstore codecs](HSTORE-CODECS.md)
+matches 285 live PostgreSQL text/binary cases. This module currently compiles
+only under tests; SQL type, catalog, extension and storage integration remain
+next. It advances no dump statements or whole upstream files.
 
 Latest engine slice: [011b56 durable namespaces](DURABLE-NAMESPACES.md) adds basic
 CREATE SCHEMA, bounded persisted identities and pg_namespace oid/nspname reads.
@@ -11,7 +16,7 @@ lookup and broader schema lifecycle remain unsupported.
 
 Latest investigation: [hstore contract](HSTORE-CONTRACT.md) qualifies 44
 PostgreSQL-only extension lifecycle and value/operator cases. No engine change
-or Squeal pass credit. Native hstore values and extension semantics are next;
+or Squeal pass credit. Native hstore type and extension integration are next;
 the dump still stops at line 33.
 
 Previous engine slice: [011b54 row_security](ROW-SECURITY-SETTING.md) stores the

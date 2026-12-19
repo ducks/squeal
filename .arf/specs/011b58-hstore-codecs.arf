@@ -1,0 +1,16 @@
+what = "Implement bounded native hstore values and codecs"
+why = "Real hstore extension support requires independent value semantics before catalog and SQL integration."
+how = "Implement canonical values, text parsing/output, binary receive/send and validated serialization; compare codecs with live pinned PostgreSQL."
+backup = "Keep extension installation unsupported until type, catalog and execution integration is qualified."
+
+[context]
+id = "011b58-hstore-codecs"
+status = "complete"
+branch = "feature/hstore-codecs"
+depends_on = ["011b57-hstore-reference-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/hstore/hstore_io.c", "contrib/hstore/hstore.h", "src/backend/libpq/pqformat.c"]
+acceptance = ["Native codecs match live PostgreSQL text and binary observations within explicit limits.", "Malformed serialized values and resource exhaustion fail explicitly.", "No SQL extension or import credit before integration."]
+validation = ["Rust unit tests and generated PostgreSQL codec comparisons.", "Lint, harness tests and spec validation."]
+evidence = ["evidence/milestones/011b58-hstore-codecs.json", "docs/HSTORE-CODECS.md"]

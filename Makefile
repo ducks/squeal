@@ -9,6 +9,12 @@ fetch-upstream:
 build-reference: fetch-upstream
 	python3 scripts/build-reference.py
 
+.PHONY: test-hstore-codecs
+test-hstore-codecs:
+	python3 tests/hstore_codec_reference.py > .cache/hstore-codec-reference.json
+	SQUEAL_HSTORE_REFERENCE=.cache/hstore-codec-reference.json cargo test --bin squeal postgres_codec_contract -- --ignored
+	cargo test --bin squeal hstore
+
 test-reference:
 	cargo build
 	python3 tests/reference_runner.py

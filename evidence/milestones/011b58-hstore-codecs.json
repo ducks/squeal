@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-19",
+  "scope": "Bounded native hstore value/codecs, test compiled pending SQL integration",
+  "source_base": "32bff5f",
+  "postgresql": "18.7",
+  "hstore_version": "1.8",
+  "native_codec_comparisons": 285,
+  "text_cases": 235,
+  "binary_cases": 50,
+  "outcomes": {
+    "success": 124,
+    "42601": 115,
+    "54000": 1,
+    "22004": 1,
+    "22021": 4,
+    "08P01": 38,
+    "22P03": 2
+  },
+  "rust_unit_tests": 279,
+  "reference_backed_rust_tests": 1,
+  "python_tests": 22,
+  "arf_specs": 110,
+  "production_engine_changed": false,
+  "sql_type_integrated": false,
+  "storage_recovery_qualified": false,
+  "upstream_rerun": false,
+  "upstream_pass_credit": 0,
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "commands": [
+    "nix-shell --run 'make test-hstore-codecs' > evidence/runs/20261218-hstore-codecs/target.log 2>&1",
+    "nix-shell --run 'make lint test' > evidence/runs/20261218-hstore-codecs/final-checks.log 2>&1"
+  ],
+  "artifacts": {
+    "evidence/runs/20261218-hstore-codecs/target-reference.json": "0b903343d83ccfc113e7c413779176a8e7291f36a15f13ecff15241fcfdc51ee",
+    "evidence/runs/20261218-hstore-codecs/target.log": "950ab9521fa87a4674d82867637213654c6a16bfa3cd5660a25b03ebc295e20e",
+    "evidence/runs/20261218-hstore-codecs/final-checks.log": "fe8fb279df4060ec9505090cacd1a30987f151f39ddbd4b8efc2b787a8d3a34f",
+    "src/server/sql/hstore.rs": "d7da167681db1de982b24d699a212006542e66c753dd7ac2f538085edb33e2ed",
+    "tests/hstore_codec_reference.py": "f67b9f49a1db9c326d2c31512956c50be257cf155d493ac4d088d8ad0911bed8",
+    ".cache/reference/install/lib/postgresql/hstore.so": "9f2e495628ddb5e44af8383aee30c615dc1d7c5c0ddd1d5ebd3f11d321ded986",
+    "upstream.toml": "1529b957b8c3a47c68231672f14f579ddaff8d5aa67c8c11be8322954d8e8aea"
+  },
+  "limits": [
+    "1 MiB input/canonical binary representation; 16384 pairs before deduplication",
+    "Module compiles only under tests pending type/extension integration",
+    "SQLSTATE comparisons, not exact diagnostic text",
+    "Duplicate survival is not a portable PostgreSQL guarantee",
+    "No SQL, protocol integration, durable table storage or extension pass credit"
+  ],
+  "next": "Integrate native hstore with actual type identities, binding, values, wire/COPY/defaults/storage and transactional extension dependencies."
+}
