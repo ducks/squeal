@@ -2,6 +2,13 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
+011b65 qualifies native default unaccent transformation with 3,075 exact live
+PostgreSQL comparisons, including all 2,661 pinned rules. Lint, 294 Rust and
+22 Python tests pass. The primitive is test-only pending durable extension and
+SQL binding integration; strict restore remains at unaccent line 61. See
+[unaccent scope](UNACCENT.md).
+
+
 Latest engine slice: [011b64 native pg_trgm](PG-TRGM.md) installs durable
 extension/function identities and executes show_trgm, similarity and
 similarity_dist with real SQL types. Catalog comments, search-path lookup,

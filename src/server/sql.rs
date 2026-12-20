@@ -89,3 +89,6 @@ pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
     let statement = parser::parse_with_enums(query, catalog.enum_types())?;
     engine::execute(statement, catalog)
 }
+
+#[cfg(test)]
+mod unaccent;

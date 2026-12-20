@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-19",
+  "source_base": "98c1a10",
+  "scope": "Native default unaccent transformation, not SQL integration",
+  "reference": "PostgreSQL 18.7 unaccent 1.1",
+  "qualification": {
+    "comparisons": 3075,
+    "default_rules": 2661,
+    "rust_tests": 294,
+    "python_tests": 22,
+    "arf_specs": 117,
+    "lint_passed": true
+  },
+  "input_limit_bytes": 1048576,
+  "output_limit_bytes": 1048576,
+  "rules_sha256": "ecf4c41c0883dee17d02431e0a7f24a2611aadf8fe1da06e98c6ccb4acc4a981",
+  "reference_sha256": "6abcc80ec4ac8b9c201dffa8ccafc65dc16bdec3c12b68970447fded77c7dd94",
+  "rust_source_sha256": "9eec11c79336aa6147b05af877583956881a89905b2c994066ecf82c72a95636",
+  "commands": [
+    "nix-shell --run 'make -C .cache/reference/build/contrib/unaccent install && cargo fmt && make test-unaccent-primitives && make lint test'"
+  ],
+  "raw_artifacts": "evidence/runs/20261219-unaccent-primitives",
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "sql_integration": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "Compiled only for tests pending catalog-backed SQL integration",
+    "Only default pinned UTF-8 rules; no custom dictionaries or text-search API"
+  ],
+  "next": "Durable unaccent extension identities, SQL function binding and recovery qualification; retry unchanged dump"
+}

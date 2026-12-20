@@ -1,0 +1,16 @@
+what = "Implement native default unaccent text transformation"
+why = "The unchanged Discourse restore next requires unaccent and its executable behavior."
+how = "Pin the upstream rules and compare bounded Rust transformations against live PostgreSQL for every rule and mixed Unicode input."
+backup = "Keep extension installation unsupported until real SQL and catalog integration is qualified."
+
+[context]
+id = "011b65-unaccent-primitives"
+status = "complete"
+branch = "feature/unaccent-primitives"
+depends_on = ["011b64-pg-trgm-integration"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/unaccent/unaccent.c", "contrib/unaccent/unaccent.rules", "contrib/unaccent/sql/unaccent.sql"]
+acceptance = ["Every pinned default rule matches live PostgreSQL.", "Mixed Unicode text, deletion, expansion, quoting and unchanged text are qualified.", "Input/output bounds and NUL rejection are explicit; no SQL installation claim."]
+validation = ["Live reference comparison, Rust unit tests, lint and existing unit regressions."]
+evidence = ["evidence/milestones/011b65-unaccent-primitives.json", "docs/UNACCENT.md"]
