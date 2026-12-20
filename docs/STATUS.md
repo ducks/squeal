@@ -2,6 +2,15 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
+011b66 integrates native unaccent(text), with real extension/function identities,
+comments, rollback and recovery. 2,811 SQL and 16 wire comparisons pass, along
+with lint, 296 Rust/22 Python tests, 135 storage tests and the full SQL/client/
+ActiveRecord regression suites. Unchanged strict restore passes unaccent and
+stops at vector line 75. Dictionary APIs and general extension lifecycle remain
+unsupported; actual Discourse boot/request replay remain unqualified. See
+[unaccent](UNACCENT.md).
+
+
 011b65 qualifies native default unaccent transformation with 3,075 exact live
 PostgreSQL comparisons, including all 2,661 pinned rules. Lint, 294 Rust and
 22 Python tests pass. The primitive is test-only pending durable extension and

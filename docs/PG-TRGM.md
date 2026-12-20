@@ -65,5 +65,6 @@ and verify rollback and comment deletion. Valid-checksum mutations separately
 exercise metadata validation. These probes award no complete upstream test-file
 passes; full unchanged restore and actual Discourse boot remain separate gates.
 
-The qualified focused replay now passes the pg_trgm installation and comment
-and stops at line 61 on CREATE EXTENSION unaccent. The original dump is unchanged.
+The 011b64 replay passed the pg_trgm installation and comment, reaching
+unaccent at line 61. With 011b66 unaccent integration, the unchanged dump now
+reaches CREATE EXTENSION vector at line 75.

@@ -1,5 +1,6 @@
 use super::super::extensions::{
     HSTORE_FUNCTIONS, HstoreInstallation, TRIGRAM_FUNCTIONS, TrigramInstallation,
+    UNACCENT_FUNCTIONS, UnaccentInstallation,
 };
 use super::*;
 
@@ -11,7 +12,7 @@ impl Catalog {
         if_not_exists: bool,
         path: super::super::SearchPath,
     ) -> Result<()> {
-        if !matches!(name, "hstore" | "pg_trgm") {
+        if !matches!(name, "hstore" | "pg_trgm" | "unaccent") {
             return Err(SqlError::new(
                 "0A000",
                 format!("extension {name} is not supported"),
@@ -54,6 +55,8 @@ impl Catalog {
         let mut candidate = self.clone();
         let count = if name == "hstore" {
             HSTORE_FUNCTIONS.len() + 2
+        } else if name == "unaccent" {
+            UNACCENT_FUNCTIONS.len() + 1
         } else {
             TRIGRAM_FUNCTIONS.len() + 1
         };
@@ -63,6 +66,8 @@ impl Catalog {
         let mut registry = candidate.enum_types().clone();
         if name == "hstore" {
             registry.hstore = Some(HstoreInstallation::new(&ids)?);
+        } else if name == "unaccent" {
+            registry.unaccent = Some(UnaccentInstallation::new(&ids)?);
         } else {
             registry.pg_trgm = Some(TrigramInstallation::new(&ids)?);
         }
@@ -90,6 +95,12 @@ impl Catalog {
                 .as_mut()
                 .expect("installed extension")
                 .comment = comment;
+        } else if name == "unaccent" {
+            registry
+                .unaccent
+                .as_mut()
+                .expect("installed extension")
+                .comment = comment;
         } else {
             registry
                 .pg_trgm
@@ -101,6 +112,27 @@ impl Catalog {
         candidate.validate()?;
         *self = candidate;
         Ok(())
+    }
+    pub(in super::super) fn remap_unaccent(&mut self, ids: &[u32]) -> Result<()> {
+        let mut installation = UnaccentInstallation::new(ids)?;
+        let registry = self
+            .enums
+            .as_mut()
+            .ok_or_else(|| limit("missing unaccent registry"))?;
+        let previous = registry
+            .unaccent
+            .as_ref()
+            .ok_or_else(|| limit("missing unaccent installation"))?;
+        installation.comment = previous.comment.clone();
+        registry.unaccent = Some(installation);
+        self.next_relation_oid = Some(
+            self.next_relation_oid
+                .unwrap_or(0)
+                .max(u64::from(*ids.iter().max().expect("checked identities")) + 1),
+        );
+        self.extension_catalog.take();
+        self.description_catalog.take();
+        self.validate()
     }
     pub(in super::super) fn remap_trigram(&mut self, ids: &[u32]) -> Result<()> {
         let mut installation = TrigramInstallation::new(ids)?;

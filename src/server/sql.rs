@@ -90,5 +90,5 @@ pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
     engine::execute(statement, catalog)
 }
 
-#[cfg(test)]
 mod unaccent;
+mod unaccent_functions;

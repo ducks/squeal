@@ -15,6 +15,14 @@ impl Catalog {
     }
     pub(super) fn validate_enum_state(&self) -> Result<()> {
         self.enum_types().validate()?;
+        if let Some(unaccent) = &self.enum_types().unaccent {
+            if unaccent.ids().any(|oid| {
+                u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
+                    || self.relation_oids.values().any(|value| *value == oid)
+            }) {
+                return Err(limit("invalid stored unaccent identity"));
+            }
+        }
         if let Some(trigram) = &self.enum_types().pg_trgm {
             if trigram.ids().any(|oid| {
                 u64::from(oid) >= self.next_relation_oid.unwrap_or(0)

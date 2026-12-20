@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b66 integrates [native unaccent(text)](../docs/UNACCENT.md), durable
+extension/function identities, comments and recovery. The unchanged dump now
+passes unaccent and stops at CREATE EXTENSION vector, line 75. Next is real
+pgvector extension integration; full restore and actual Discourse boot remain
+unqualified.
+
 011b65 qualifies [native default unaccent transformation](../docs/UNACCENT.md):
 3,075 live PostgreSQL comparisons cover all 2,661 rules and mixed Unicode.
 Next are durable extension/function identities and SQL integration. Strict
