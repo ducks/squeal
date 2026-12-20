@@ -1,0 +1,17 @@
+what = "Implement finite dense-vector values and codecs in Rust"
+why = "Real vector extension installation needs executable native values and must preserve pgvector input semantics."
+how = "Implement bounded binary32 vectors, shortest output, lexicographic ordering and validated serialization; compare text and binary behavior against pinned pgvector."
+backup = "Keep the module test-only until catalog-owned type and extension integration is qualified."
+
+[context]
+id = "011b68-vector-primitives"
+status = "complete"
+branch = "feature/vector-primitives"
+depends_on = ["011b67-vector-extension-contract", "011b63-float4"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/f2s.c", "src/backend/utils/adt/float.c"]
+extension_sources = ["pgvector.toml", "pgvector/src/vector.c", "pgvector/test/sql/vector_type.sql"]
+acceptance = ["Finite binary32 components, signed zero, subnormals and direct rounding match pgvector.", "Text/binary bounds, dimensions and malformed serialized values fail explicitly.", "Ordering and exact encoded words are qualified against live reference observations."]
+validation = ["Live reference comparisons, Rust bounds/serialization tests, lint and unit regressions."]
+evidence = ["evidence/milestones/011b68-vector-primitives.json", "docs/VECTOR-PRIMITIVES.md"]

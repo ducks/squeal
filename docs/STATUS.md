@@ -2,6 +2,14 @@
 
 Updated 2026-12-20. Read-only Discourse is the next application milestone.
 
+011b68 qualifies [native dense-vector primitives](VECTOR-PRIMITIVES.md) against
+430 text cases, 1,024 binary cases and 203 ordering pairs from pinned pgvector.
+Lint, 297 Rust and 22 Python tests pass. Values preserve exact finite binary32
+words and signed underflow, with bounded decoding and serialization validation.
+The module remains test-only until catalog-owned type and extension integration;
+strict restore remains at vector line 75.
+
+
 011b67 qualifies the pinned [pgvector extension contract](VECTOR-EXTENSION-CONTRACT.md)
 with 113 SQL observations and 22 binary cases. These are reference-only results.
 Pre-existing halfvec conflicts, extension-owned arrays, rollback and signed

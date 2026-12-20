@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b68 implements [native dense-vector values](../docs/VECTOR-PRIMITIVES.md):
+430 text, 1,024 binary and 203 ordering comparisons match pinned pgvector.
+Next are catalog-owned vector/halfvec identities with explicit legacy recovery,
+then real extension installation. No SQL integration or restore advancement is
+claimed yet; the unchanged dump remains blocked at vector line 75.
+
 011b67 records the [vector extension contract](../docs/VECTOR-EXTENSION-CONTRACT.md):
 113 reference SQL observations and 22 binary cases establish type ownership,
 rollback/conflicts and dense-vector behavior. Existing bootstrap halfvec needs
