@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-20",
+  "source_base": "b4cd94f",
+  "scope": "Pinned pgvector installation, type ownership and dense-vector value contract; reference only",
+  "reference": "PostgreSQL 18.7 with pgvector 0.8.7",
+  "qualification": {
+    "reference_sql_observations": 113,
+    "reference_binary_cases": 22,
+    "unchanged_upstream_scalar_statements": 36,
+    "python_tests": 22,
+    "arf_specs": 119,
+    "lint_passed": true
+  },
+  "source_hashes": {
+    "vector.control": "9f7d0fcada5e68aa41adf9d5b3ab3fd43c83f2edd462c391a0f715d72a9941ec",
+    "sql/vector.sql": "a4ceca5931cb614b40bec09ce6994a57058513d9af612c15b1458a338134609d",
+    "src/vector.c": "d97ce73c3e3977be2b086e01d39352376f3b064f3eef30efe12b28042c7fd1f1",
+    "test/sql/vector_type.sql": "592f055f8d1940c0ac603883ad2f65700ef5629909af049d6a02bca041927f45"
+  },
+  "reference_manifest_sha256": "08983782f1f3a6026b10a7fe650eb5c1478b14080fa90ba967b6ec3049fab256",
+  "reference_sha256": "4672b0b48f8041d02990be503d1bd0ec70cd6aa89cbf85c9a66b81cda5c4f69b",
+  "raw_artifacts": "evidence/runs/20261220-vector-extension-contract",
+  "squeal_pass_credit": 0,
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "findings": [
+    "Pre-existing halfvec causes failed installation; no partial vector types or extension row remain",
+    "Base and array types have actual extension membership",
+    "Rollback removes installed types and reinstallation receives a different extension identity",
+    "Dependent columns block ordinary DROP and are removed transactionally with CASCADE",
+    "Namespace relocation retains stored typed values",
+    "Dense vector accepts signed underflow to zero and emits shortest float32 independent of extra_float_digits",
+    "Current Squeal bootstrap halfvec identities need explicit legacy compatibility and new catalog-owned type representation"
+  ],
+  "commands": [
+    "nix-shell --run 'python3 tests/vector_extension_reference.py > /tmp/squeal-vector-extension-reference.json && make lint && python3 -m unittest discover -s tests -p \"test_*.py\"'"
+  ],
+  "next": "Native dense-vector values, then catalog-aware type identities and legacy recovery before real vector installation"
+}
