@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b65 qualifies [native default unaccent transformation](../docs/UNACCENT.md):
+3,075 live PostgreSQL comparisons cover all 2,661 rules and mixed Unicode.
+Next are durable extension/function identities and SQL integration. Strict
+restore remains blocked at unaccent line 61 until that integration is real.
+
 011b64 adds [native pg_trgm scalar integration](../docs/PG-TRGM.md), including
 durable extension/function identities, real comments, SQL execution and recovery.
 Strict unchanged restore passes its installation/comment and stops at line 61

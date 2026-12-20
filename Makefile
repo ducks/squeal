@@ -15,6 +15,12 @@ test-hstore-codecs:
 	SQUEAL_HSTORE_REFERENCE=.cache/hstore-codec-reference.json cargo test --bin squeal postgres_codec_contract -- --ignored
 	cargo test --bin squeal hstore
 
+.PHONY: test-unaccent-primitives
+test-unaccent-primitives:
+	python3 tests/unaccent_reference.py > .cache/unaccent-reference.json
+	SQUEAL_UNACCENT_REFERENCE=.cache/unaccent-reference.json cargo test --bin squeal postgres_unaccent_contract -- --ignored
+	cargo test --bin squeal unaccent
+
 .PHONY: test-trigram-primitives
 test-trigram-primitives:
 	python3 tests/trigram_reference.py > .cache/trigram-reference.json
