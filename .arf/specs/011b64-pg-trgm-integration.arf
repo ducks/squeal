@@ -1,0 +1,16 @@
+what = "Install native pg_trgm and execute catalog-backed scalar functions"
+why = "Strict Discourse restore stops on pg_trgm, and similar-topic queries need its real scalar behavior."
+how = "Allocate durable extension/function identities, expose catalog comments, bind native extraction/similarity/distance and qualify rollback, stale plans, recovery and unchanged dump replay."
+backup = "Reject unsupported extension APIs, schemas, operators and index classes explicitly."
+
+[context]
+id = "011b64-pg-trgm-integration"
+status = "complete"
+branch = "feature/pg-trgm-integration"
+depends_on = ["011b63-float4"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/pg_trgm/trgm_op.c", "contrib/pg_trgm/pg_trgm.control", "src/backend/commands/extension.c"]
+acceptance = ["Installation creates real durable identities and executable scalar functions, not a no-op.", "Catalog comments, lookup, rollback and stale prepared identities follow actual state.", "Live PostgreSQL comparisons, process recovery and unchanged dump replay qualify the implementation."]
+validation = ["Focused comparisons, bounds/corruption/recovery tests, lint/unit and SQL/client regressions."]
+evidence = ["evidence/milestones/011b64-pg-trgm-integration.json", "docs/PG-TRGM.md"]

@@ -887,7 +887,9 @@ impl Parser<'_> {
             let value = self.expr(7)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
-            if super::extensions::HSTORE_FUNCTIONS.contains(&name.as_str()) {
+            if super::extensions::HSTORE_FUNCTIONS.contains(&name.as_str())
+                || super::extensions::TRIGRAM_FUNCTIONS.contains(&name.as_str())
+            {
                 return Ok(ExprKind::Call(
                     format!("{schema}.{name}"),
                     self.arguments()?,

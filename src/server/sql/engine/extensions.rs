@@ -1,4 +1,6 @@
-use super::super::extensions::{HSTORE_FUNCTIONS, HstoreInstallation};
+use super::super::extensions::{
+    HSTORE_FUNCTIONS, HstoreInstallation, TRIGRAM_FUNCTIONS, TrigramInstallation,
+};
 use super::*;
 
 impl Catalog {
@@ -9,19 +11,19 @@ impl Catalog {
         if_not_exists: bool,
         path: super::super::SearchPath,
     ) -> Result<()> {
-        if name != "hstore" {
+        if !matches!(name, "hstore" | "pg_trgm") {
             return Err(SqlError::new(
                 "0A000",
                 format!("extension {name} is not supported"),
             ));
         }
-        if self.enum_types().hstore.is_some() {
+        if self.enum_types().extension_installed(name) {
             if if_not_exists {
                 return Ok(());
             }
             return Err(SqlError::new(
                 "42710",
-                "extension \"hstore\" already exists",
+                format!("extension \"{name}\" already exists"),
             ));
         }
         let schema = match schema {
@@ -37,23 +39,33 @@ impl Catalog {
         if schema != "public" {
             return Err(SqlError::new(
                 "0A000",
-                "hstore installation outside public is not supported",
+                format!("{name} installation outside public is not supported"),
             ));
         }
-        if self.tables.contains_key("hstore")
-            || self
-                .enum_types()
-                .resolve(Some("public"), "hstore")
-                .is_some()
+        if name == "hstore"
+            && (self.tables.contains_key("hstore")
+                || self
+                    .enum_types()
+                    .resolve(Some("public"), "hstore")
+                    .is_some())
         {
             return Err(SqlError::new("42710", "type \"hstore\" already exists"));
         }
         let mut candidate = self.clone();
-        let ids = (0..HSTORE_FUNCTIONS.len() + 2)
+        let count = if name == "hstore" {
+            HSTORE_FUNCTIONS.len() + 2
+        } else {
+            TRIGRAM_FUNCTIONS.len() + 1
+        };
+        let ids = (0..count)
             .map(|_| candidate.reserve_relation_oid())
             .collect::<Result<Vec<_>>>()?;
         let mut registry = candidate.enum_types().clone();
-        registry.hstore = Some(HstoreInstallation::new(&ids)?);
+        if name == "hstore" {
+            registry.hstore = Some(HstoreInstallation::new(&ids)?);
+        } else {
+            registry.pg_trgm = Some(TrigramInstallation::new(&ids)?);
+        }
         candidate.enums = Some(registry);
         candidate.enum_type_catalog.take();
         candidate.extension_catalog.take();
@@ -63,7 +75,7 @@ impl Catalog {
         Ok(())
     }
     pub(super) fn comment_extension(&mut self, name: &str, comment: Option<String>) -> Result<()> {
-        if name != "hstore" || self.enum_types().hstore.is_none() {
+        if !self.enum_types().extension_installed(name) {
             return Err(SqlError::new(
                 "42704",
                 format!("extension \"{name}\" does not exist"),
@@ -71,18 +83,45 @@ impl Catalog {
         }
         let comment = comment.filter(|text| !text.is_empty());
         let mut candidate = self.clone();
-        candidate
-            .enums
-            .as_mut()
-            .expect("installed registry")
-            .hstore
-            .as_mut()
-            .expect("installed extension")
-            .comment = comment;
+        let registry = candidate.enums.as_mut().expect("installed registry");
+        if name == "hstore" {
+            registry
+                .hstore
+                .as_mut()
+                .expect("installed extension")
+                .comment = comment;
+        } else {
+            registry
+                .pg_trgm
+                .as_mut()
+                .expect("installed extension")
+                .comment = comment;
+        }
         candidate.description_catalog.take();
         candidate.validate()?;
         *self = candidate;
         Ok(())
+    }
+    pub(in super::super) fn remap_trigram(&mut self, ids: &[u32]) -> Result<()> {
+        let mut installation = TrigramInstallation::new(ids)?;
+        let registry = self
+            .enums
+            .as_mut()
+            .ok_or_else(|| limit("missing pg_trgm registry"))?;
+        let previous = registry
+            .pg_trgm
+            .as_ref()
+            .ok_or_else(|| limit("missing pg_trgm installation"))?;
+        installation.comment = previous.comment.clone();
+        registry.pg_trgm = Some(installation);
+        self.next_relation_oid = Some(
+            self.next_relation_oid
+                .unwrap_or(0)
+                .max(u64::from(*ids.iter().max().expect("checked identities")) + 1),
+        );
+        self.extension_catalog.take();
+        self.description_catalog.take();
+        self.validate()
     }
     pub(in super::super) fn remap_hstore(&mut self, ids: &[u32]) -> Result<()> {
         let mut installation = HstoreInstallation::new(ids)?;

@@ -27,6 +27,12 @@ test-float4:
 	python3 tests/float4_cases.py
 	python3 tests/float4_storage.py
 
+.PHONY: test-pg-trgm
+test-pg-trgm:
+	cargo build --bin squeal
+	python3 tests/pg_trgm_integration.py
+	python3 tests/pg_trgm_storage.py
+
 test-reference:
 	cargo build
 	python3 tests/reference_runner.py
@@ -97,6 +103,7 @@ test-storage:
 	python3 tests/enum_storage.py
 	python3 tests/halfvec_storage.py
 	python3 tests/catalog_capacity_storage.py
+	python3 tests/pg_trgm_storage.py
 
 .PHONY: build-pgvector-reference test-halfvec
 build-pgvector-reference:

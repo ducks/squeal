@@ -40,6 +40,7 @@ pub enum Kind {
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
     HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
+    TrigramCall(super::trigram_functions::Operation, u32, u32, Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -58,6 +59,14 @@ pub(super) fn validate_enum_references(
     expr: &Bound,
     registry: &super::enums::Registry,
 ) -> Result<()> {
+    if let Kind::TrigramCall(op, extension, function, _) = &expr.kind {
+        if !super::trigram_functions::identity_valid(*op, *extension, *function, registry) {
+            return Err(SqlError::new(
+                "42704",
+                "pg_trgm function identity no longer exists",
+            ));
+        }
+    }
     if matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
@@ -89,7 +98,8 @@ pub(super) fn validate_enum_references(
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
-        | Kind::HstoreCall(_, _, _, args) => {
+        | Kind::HstoreCall(_, _, _, args)
+        | Kind::TrigramCall(_, _, _, args) => {
             for arg in args {
                 child(arg)?;
             }
@@ -137,7 +147,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
-        | Kind::HstoreCall(_, _, _, args) => args.iter().any(volatile),
+        | Kind::HstoreCall(_, _, _, args)
+        | Kind::TrigramCall(_, _, _, args) => args.iter().any(volatile),
         Kind::Case(branches, fallback) => {
             branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
         }
@@ -878,6 +889,13 @@ fn bind_depth(
         }
         ExprKind::Call(name, args) => {
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if super::extensions::TRIGRAM_FUNCTIONS.contains(&local) {
+                return super::trigram_functions::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
+            }
             if super::extensions::HSTORE_FUNCTIONS.contains(&local) {
                 return super::hstore_functions::bind(
                     name,
@@ -1222,6 +1240,13 @@ pub fn evaluate(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
+        }
+        Kind::TrigramCall(op, extension, function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::trigram_functions::evaluate(*op, *extension, *function, &values, context)?
         }
         Kind::EnumInput(args) => {
             let values = args

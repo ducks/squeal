@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b64 adds [native pg_trgm scalar integration](../docs/PG-TRGM.md), including
+durable extension/function identities, real comments, SQL execution and recovery.
+Strict unchanged restore passes its installation/comment and stops at line 61
+on CREATE EXTENSION unaccent. Native unaccent is the next measured blocker;
+full restore and actual Discourse boot/request replay remain unqualified.
+
 011b63 implements [real/float4](../docs/FLOAT4.md), the actual OID 700 binary32
 result type required by pg_trgm. Casts, formatting, wire values and durable
 recovery are qualified. Next is native extension registration and scalar SQL

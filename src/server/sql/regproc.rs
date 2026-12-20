@@ -181,6 +181,21 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
             }
         }
     }
+    if let Some(trigram) = context.enums.and_then(|r| r.pg_trgm.as_ref()) {
+        let names = identifiers(value)?;
+        let (schema, name) = match names.as_slice() {
+            [name] => (None, Some(name)),
+            [schema, name] => (Some(schema.as_str()), Some(name)),
+            _ => (None, None),
+        };
+        if let Some(name) = name {
+            if context.search_path.public_visible(schema) {
+                if let Some(oid) = trigram.functions.get(name) {
+                    return Ok(*oid);
+                }
+            }
+        }
+    }
     input(value)
 }
 pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
@@ -189,6 +204,15 @@ pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
             return if context.search_path == super::SearchPath::Empty
                 || matches!(name.as_str(), "hstore" | "delete")
             {
+                format!("public.{name}")
+            } else {
+                name.clone()
+            };
+        }
+    }
+    if let Some(trigram) = context.enums.and_then(|r| r.pg_trgm.as_ref()) {
+        if let Some((name, _)) = trigram.functions.iter().find(|(_, id)| **id == oid) {
+            return if context.search_path == super::SearchPath::Empty {
                 format!("public.{name}")
             } else {
                 name.clone()

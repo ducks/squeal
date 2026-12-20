@@ -12,6 +12,8 @@ pub struct Registry {
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hstore: Option<super::extensions::HstoreInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pg_trgm: Option<super::extensions::TrigramInstallation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,6 +37,13 @@ pub fn empty_registry() -> &'static Registry {
 }
 
 impl Registry {
+    pub fn extension_installed(&self, name: &str) -> bool {
+        match name {
+            "hstore" => self.hstore.is_some(),
+            "pg_trgm" => self.pg_trgm.is_some(),
+            _ => false,
+        }
+    }
     pub fn hstore_oid(&self) -> Option<u32> {
         self.hstore
             .as_ref()
@@ -55,6 +64,7 @@ impl Registry {
 
     pub fn bytes(&self) -> usize {
         self.hstore.as_ref().map_or(0, |h| h.bytes())
+            + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
             + self
                 .definitions
                 .values()
@@ -71,6 +81,18 @@ impl Registry {
 
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        if let Some(trigram) = &self.pg_trgm {
+            trigram.validate()?;
+            if trigram.ids().any(|oid| {
+                self.definitions.contains_key(&oid)
+                    || self
+                        .hstore
+                        .as_ref()
+                        .is_some_and(|h| h.ids().any(|id| id == oid))
+            }) {
+                return Err(invalid());
+            }
+        }
         if let Some(hstore) = &self.hstore {
             hstore.validate()?;
             if hstore.ids().any(|oid| self.definitions.contains_key(&oid))
