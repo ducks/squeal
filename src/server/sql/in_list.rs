@@ -28,7 +28,7 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
         (Type::Regproc, Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => Ok(Type::Oid),
         (Type::Timestamp(_), Type::Timestamp(_)) => Ok(Type::Timestamp(None)),
-        (Type::Halfvec(_), Type::Halfvec(_)) => Ok(Type::Halfvec(None)),
+        (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => Ok(Type::Halfvec(a.with_dimensions(None))),
         (Type::Timestamptz(_), Type::Timestamptz(_))
         | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
         | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Ok(Type::Timestamptz(None)),

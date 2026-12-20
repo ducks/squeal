@@ -60,6 +60,12 @@ pub(super) fn validate_enum_references(
     expr: &Bound,
     registry: &super::enums::Registry,
 ) -> Result<()> {
+    if matches!(expr.ty, Type::Halfvec(identity) if !identity.registered()) {
+        return Err(SqlError::new(
+            "42704",
+            "halfvec type identity no longer exists",
+        ));
+    }
     if let Kind::UnaccentCall(extension, function, _) = &expr.kind {
         if !super::unaccent_functions::identity_valid(*extension, *function, registry) {
             return Err(SqlError::new(
@@ -345,7 +351,13 @@ pub fn common_type(
     let mut target = Type::Unknown;
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target.numeric_base(), bound.ty.numeric_base()) {
-            (Type::Halfvec(a), Type::Halfvec(b)) => Type::Halfvec(if a == b { a } else { None }),
+            (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
+                Type::Halfvec(a.with_dimensions(if a.dimensions == b.dimensions {
+                    a.dimensions
+                } else {
+                    None
+                }))
+            }
             (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
             | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
             (Type::Unknown, t) => t,
@@ -802,7 +814,9 @@ fn bind_depth(
                         Type::Float8,
                     ) => Type::Float8,
                     (Type::Unknown, Type::Unknown) => Type::Text,
-                    (Type::Halfvec(_), Type::Halfvec(_)) => Type::Halfvec(None),
+                    (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
+                        Type::Halfvec(a.with_dimensions(None))
+                    }
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
                     (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
@@ -1041,7 +1055,7 @@ fn bind_depth(
                     ty: if range {
                         Type::AnyRange
                     } else if halfvec {
-                        Type::Halfvec(None)
+                        Type::legacy_halfvec(None)
                     } else if numeric {
                         Type::Numeric
                     } else if array {

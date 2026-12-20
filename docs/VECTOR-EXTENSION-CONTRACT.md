@@ -56,7 +56,8 @@ vector_type.sql without editing them. This is not a complete upstream test run.
 
 ## Existing Squeal identity gap
 
-Current Type::Halfvec stores only a dimension modifier. Its OID is always 8000;
+The original Type::Halfvec stored only a dimension modifier. 011b70 now carries
+an explicit OID and modifier, but only legacy OID 8000 is registered;
 the native halfvec_in function is always 8001. Catalog rows and name resolution
 preprovide this type even without an extension. Existing durable data relies on
 those identities. Merely adding a pg_extension row would leave installation
@@ -67,8 +68,8 @@ The implementation sequence is:
 1. Completed in 011b68: [native dense vector values](VECTOR-PRIMITIVES.md) and their finite binary32 text/binary
    behavior. Reuse qualified formatting where semantics match; do not reuse the
    scalar float4 underflow rejection. Qualify values independently of SQL.
-2. Make vector/halfvec type resolution and retained typed expressions carry
-   catalog identities. Introduce an explicit catalog format distinction between
+2. Halfvec descriptor identity preservation is complete in 011b70. Finish
+   vector/halfvec registration and type resolution using actual catalog identities. Introduce an explicit catalog format distinction between
    legacy bootstrap halfvec and newly allocated extension-owned types. New empty
    databases must not expose halfvec before installation.
 3. Recover legacy catalogs with their original 8000/8001 identities and explicit

@@ -19,6 +19,7 @@ pub(crate) mod float8;
 mod functions;
 pub(crate) mod halfvec;
 mod halfvec_cast;
+mod halfvec_type;
 pub(crate) mod hstore;
 mod hstore_cast;
 mod hstore_functions;

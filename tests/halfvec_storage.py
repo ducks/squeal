@@ -18,6 +18,29 @@ class HalfvecStorageTest(unittest.TestCase):
     catalog_records = storage.StorageTest.catalog_records
     record = storage.StorageTest.record
 
+    def test_explicit_type_identity_corruption_fails_before_serving(self):
+        for checkpoint in [1, 1000]:
+            root = self.path / f'identity-{checkpoint}'
+            server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, "CREATE TABLE vectors(value halfvec(2) DEFAULT '[1,2]'::halfvec)")
+            self.ok(server, 'INSERT INTO vectors DEFAULT VALUES')
+            server.kill()
+            for target in ['column', 'default']:
+                with self.subTest(checkpoint=checkpoint, target=target):
+                    corrupt = self.path / f'bad-identity-{checkpoint}-{target}'
+                    shutil.copytree(root, corrupt)
+                    changed = []
+                    def mutate(catalog):
+                        table = catalog['tables'].get('vectors')
+                        if not table: return
+                        ty = table['columns'][0]['ty'] if target == 'column' else table['defaults']['0']['ty']
+                        self.assertEqual(ty['Halfvec']['oid'], 8000)
+                        ty['Halfvec']['oid'] = 16384
+                        changed.append(True)
+                    self.rewrite_catalog_records(corrupt, 'checkpoint' if checkpoint == 1 else 'wal', mutate)
+                    self.assertTrue(changed)
+                    self.fails_startup(corrupt, 'recover database')
+
     def test_rows_typed_defaults_copy_and_rollback_recover(self):
         for layout in ['append', 'preallocated']:
             for checkpoint in [1, 1000]:

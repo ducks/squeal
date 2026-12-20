@@ -1,0 +1,89 @@
+{
+  "date": "2026-12-20",
+  "source_base": "629e635",
+  "scope": "Identity-bearing halfvec type descriptors with legacy serde decoding and unregistered identity rejection",
+  "binary_sha256": "b120fbee724328d9c5a1534a03fcb9989aac304e314c8ca2710305a80f03ecf4",
+  "qualification": {
+    "rust_tests": 299,
+    "python_tests": 22,
+    "arf_specs": 122,
+    "storage_tests": 137,
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "halfvec_reference": {
+      "binary_vectors": 68,
+      "catalog_relative_conversations": 198,
+      "error_checks": 76,
+      "exact_conversations": 571,
+      "finite_binary_patterns": 63488,
+      "phase_gaps": 1,
+      "planned_metadata_gaps": [
+        {
+          "column_index": 0,
+          "postgres_modifier": 1,
+          "sql": "SELECT COALESCE(NULL::halfvec(2),'[1]'::halfvec(1))",
+          "squeal_modifier": -1
+        },
+        {
+          "column_index": 0,
+          "postgres_modifier": 1,
+          "sql": "SELECT COALESCE('[1]'::halfvec(1),NULL)",
+          "squeal_modifier": -1
+        },
+        {
+          "column_index": 0,
+          "postgres_modifier": 2,
+          "sql": "SELECT CASE WHEN false THEN '[1]'::halfvec(1) ELSE '[1,2]'::halfvec(2) END",
+          "squeal_modifier": -1
+        },
+        {
+          "column_index": 1,
+          "postgres_modifier": 2,
+          "sql": "SELECT COALESCE(id,NULL),COALESCE(value,NULL) FROM halfvec_rows ORDER BY value,id",
+          "squeal_modifier": -1
+        }
+      ],
+      "reference_oid": 16498,
+      "squeal_oid": 8000,
+      "typmod_error_phases": [
+        "Bind",
+        "Execute"
+      ]
+    },
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "/home/ducks/dev/squeal/evidence/runs/1797795151992847497-572405-activerecord",
+    "frozen_legacy_stores_recovered": 4,
+    "new_unknown_identity_corruption_cases": 4
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\nCREATE SCHEMA\nCREATE EXTENSION\nCOMMENT\nCREATE EXTENSION\nCOMMENT\nCREATE EXTENSION\nCOMMENT\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:75: ERROR:  0A000: extension vector is not supported\n"
+  },
+  "raw_artifacts": "evidence/runs/20261220-halfvec-type-identities",
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "compatibility": [
+    "Legacy null/integer halfvec descriptors decode as OID 8000",
+    "New serialized descriptors contain oid and dimensions; older binaries cannot decode them",
+    "Stored value words and legacy input function OID 8001 remain unchanged"
+  ],
+  "limits": [
+    "Only legacy halfvec OID 8000 remains registered; dynamic catalog registration is pending",
+    "Bootstrap halfvec remains preprovided; vector installation is still unsupported",
+    "Existing halfvec metadata simplification and Bind/Execute error-phase gaps remain separately recorded"
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/legacy_halfvec_storage.py && python3 tests/halfvec_storage.py'",
+    "nix-shell --run 'make test-storage test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && python3 tests/halfvec_cases.py && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py > /tmp/squeal-halfvec-identity-strict-dump.json'"
+  ],
+  "next": "Actual catalog registration/ownership, explicit legacy-bootstrap state, dynamic vector/halfvec identities and real vector extension installation"
+}

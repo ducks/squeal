@@ -78,3 +78,7 @@ counts, commands, exact scope and artifact hashes. Raw local evidence is in
 The [vector extension contract](VECTOR-EXTENSION-CONTRACT.md) records the next
 identity migration requirements. Legacy bootstrap identities must remain valid
 through recovery; newly installed extension types need actual catalog ownership.
+
+011b70 [makes type descriptors identity-bearing](HALFVEC-IDENTITIES.md). Legacy
+OID 8000 remains the only registered halfvec identity. New metadata writes the
+OID explicitly; legacy null/integer descriptor encodings remain readable.

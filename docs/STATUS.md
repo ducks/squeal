@@ -2,6 +2,14 @@
 
 Updated 2026-12-20. Read-only Discourse is the next application milestone.
 
+011b70 makes halfvec descriptors identity-bearing while preserving frozen legacy
+recovery. Lint, 299 Rust/22 Python tests, 137 storage tests, 2,074 SQL comparisons,
+client protocols, live halfvec probes and ActiveRecord pass. Only legacy OID 8000
+is registered so far; new writes use explicit descriptors that older binaries
+cannot decode. Dynamic catalog ownership/installation remains next, with strict
+restore still at vector line 75. See [halfvec identities](HALFVEC-IDENTITIES.md).
+
+
 011b69 captures four immutable pre-migration halfvec stores from 3c01f4c.
 Recovery qualifies both WAL layouts/checkpoint modes, old OIDs 8000/8001, typed
 defaults, exact signed-zero wire values, rollback and another restart after new

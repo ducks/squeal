@@ -580,7 +580,7 @@ fn halfvec_assignments_check_dimensions_and_default_bit_identity() {
     let typed = prepare(
         "INSERT INTO half_defaults VALUES ($1)",
         &catalog,
-        &[Type::Halfvec(None)],
+        &[Type::legacy_halfvec(None)],
     )
     .unwrap();
     typed

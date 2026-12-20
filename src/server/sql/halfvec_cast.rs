@@ -6,6 +6,12 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     if !matches!(source, Type::Halfvec(_)) && !matches!(target, Type::Halfvec(_)) {
         return Ok(());
     }
+    if matches!((source,target),(Type::Halfvec(a),Type::Halfvec(b)) if a.oid != b.oid) {
+        return Err(SqlError::new(
+            "42846",
+            "cannot cast between distinct halfvec type identities",
+        ));
+    }
     if matches!(
         (source, target),
         (Type::Halfvec(_), Type::Halfvec(_) | Type::Text | Type::Name)
@@ -31,15 +37,23 @@ pub fn cast(
     context: EvaluationContext,
 ) -> Result<Value> {
     validate_cast(source, target)?;
+    if matches!(source, Type::Halfvec(identity) if !identity.registered())
+        || matches!(target, Type::Halfvec(identity) if !identity.registered())
+    {
+        return Err(SqlError::new(
+            "42704",
+            "halfvec type identity no longer exists",
+        ));
+    }
     match (value, target) {
         (Value::Null, _) => Ok(Value::Null),
         (Value::Halfvec(v), Type::Halfvec(dim)) => {
-            v.check_dimensions(dim)?;
+            v.check_dimensions(dim.dimensions)?;
             Ok(Value::Halfvec(v))
         }
         (Value::Text(text), Type::Halfvec(dim)) => {
             let v = super::halfvec::input(&text)?;
-            v.check_dimensions(dim)?;
+            v.check_dimensions(dim.dimensions)?;
             Ok(Value::Halfvec(v))
         }
         (Value::Halfvec(v), _) => cast_context(
