@@ -1,0 +1,16 @@
+what = "Freeze real pre-migration halfvec storage and recovery expectations"
+why = "Catalog-owned vector identities must not reinterpret legacy halfvec rows, defaults or wire OIDs."
+how = "Capture four stores from the pinned current binary using both WAL layouts and checkpoint modes, then recover copies and verify values, identities, defaults and rollback."
+backup = "Keep immutable fixture hashes and producer provenance; never regenerate fixtures with a new implementation to hide migration failures."
+
+[context]
+id = "011b69-legacy-halfvec-fixtures"
+status = "complete"
+branch = "feature/legacy-halfvec-fixtures"
+depends_on = ["011b68-vector-primitives"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/pg_type.c", "src/backend/commands/extension.c"]
+acceptance = ["Fixtures are produced by actual SQL and SIGKILL against a pinned pre-migration binary, not hand-built snapshots.", "Both append/preallocated layouts and WAL/checkpoint recovery retain OIDs 8000/8001 and exact signed-zero values.", "Post-recovery inserts use the persisted typed default and survive another restart; uncommitted data stays absent.", "Archive and content hashes enforce immutable legacy evidence."]
+validation = ["Real-process fixture generation and recovery, binary wire assertions, lint/spec and Python regression tests."]
+evidence = ["evidence/milestones/011b69-legacy-halfvec-fixtures.json", "tests/fixtures/legacy-halfvec/manifest.json", "tests/fixtures/legacy-halfvec/README.md"]

@@ -2,6 +2,14 @@
 
 Updated 2026-12-20. Read-only Discourse is the next application milestone.
 
+011b69 captures four immutable pre-migration halfvec stores from 3c01f4c.
+Recovery qualifies both WAL layouts/checkpoint modes, old OIDs 8000/8001, typed
+defaults, exact signed-zero wire values, rollback and another restart after new
+writes. One real recovery test covers all four stores; lint, 121 specs and 22
+Python tests pass. Engine behavior is unchanged. The fixtures now guard the
+next catalog-owned type identity implementation.
+
+
 011b68 qualifies [native dense-vector primitives](VECTOR-PRIMITIVES.md) against
 430 text cases, 1,024 binary cases and 203 ordering pairs from pinned pgvector.
 Lint, 297 Rust and 22 Python tests pass. Values preserve exact finite binary32
