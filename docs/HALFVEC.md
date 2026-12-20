@@ -74,3 +74,7 @@ Execute; phase differences are likewise recorded separately.
 See [milestone evidence](../evidence/milestones/011b38-halfvec-values.json) for
 counts, commands, exact scope and artifact hashes. Raw local evidence is in
 `evidence/runs/20261215-halfvec`.
+
+The [vector extension contract](VECTOR-EXTENSION-CONTRACT.md) records the next
+identity migration requirements. Legacy bootstrap identities must remain valid
+through recovery; newly installed extension types need actual catalog ownership.

@@ -1,0 +1,17 @@
+what = "Qualify pgvector installation and type-ownership contract"
+why = "Strict Discourse restore reaches vector, but Squeal's existing halfvec uses bootstrap identities rather than extension ownership."
+how = "Run pinned PostgreSQL/pgvector lifecycle, catalog, value and wire probes and define a durable identity migration before implementing installation."
+backup = "Keep CREATE EXTENSION vector unsupported until real native types and ownership are implemented; award no Squeal pass credit for reference observations."
+
+[context]
+id = "011b67-vector-extension-contract"
+status = "complete"
+branch = "feature/vector-extension-contract"
+depends_on = ["011b66-unaccent-integration", "011b38-halfvec-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/extension.c", "src/backend/catalog/pg_depend.c", "src/backend/utils/adt/regproc.c"]
+extension_sources = ["pgvector.toml", "pgvector/vector.control", "pgvector/sql/vector.sql", "pgvector/src/vector.c"]
+acceptance = ["Installation/rollback/reinstallation, comments, namespace visibility and dependencies are observed on the pinned reference.", "Pre-existing halfvec conflicts and failed-install cleanup are qualified.", "Dense-vector text/binary representation and dimension bounds are recorded without Squeal credit.", "The implementation plan preserves legacy stored identities and rejects fake extension adoption."]
+validation = ["Pinned isolated pgvector reference, raw observations with hashes, spec validator and Python regression tests."]
+evidence = ["evidence/milestones/011b67-vector-extension-contract.json", "docs/VECTOR-EXTENSION-CONTRACT.md"]

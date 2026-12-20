@@ -13,6 +13,13 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b67 records the [vector extension contract](../docs/VECTOR-EXTENSION-CONTRACT.md):
+113 reference SQL observations and 22 binary cases establish type ownership,
+rollback/conflicts and dense-vector behavior. Existing bootstrap halfvec needs
+explicit legacy compatibility before catalog-owned installation. Next are native
+dense-vector values and type identity integration. No new Squeal pass credit;
+strict restore remains at vector line 75.
+
 011b66 integrates [native unaccent(text)](../docs/UNACCENT.md), durable
 extension/function identities, comments and recovery. The unchanged dump now
 passes unaccent and stops at CREATE EXTENSION vector, line 75. Next is real

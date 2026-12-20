@@ -1,6 +1,14 @@
 # Implementation status
 
-Updated 2026-12-19. Read-only Discourse is the next application milestone.
+Updated 2026-12-20. Read-only Discourse is the next application milestone.
+
+011b67 qualifies the pinned [pgvector extension contract](VECTOR-EXTENSION-CONTRACT.md)
+with 113 SQL observations and 22 binary cases. These are reference-only results.
+Pre-existing halfvec conflicts, extension-owned arrays, rollback and signed
+underflow semantics shape the next implementation. Bootstrap halfvec identities
+need explicit legacy recovery before new catalog-owned types; no engine
+compatibility or full-restore credit is added.
+
 
 011b66 integrates native unaccent(text), with real extension/function identities,
 comments, rollback and recovery. 2,811 SQL and 16 wire comparisons pass, along

@@ -23,7 +23,7 @@ PostgreSQL or ready for production data.
 
 - [Native pg_trgm scalars](docs/PG-TRGM.md): durable extension registration,
   show_trgm, similarity and similarity_dist, catalog comments and prepared
-  execution. The unchanged dump now reaches unaccent; full restore is unfinished.
+  execution. The unchanged dump passes this extension; full restore is unfinished.
 
 - [Real / float4 values](docs/FLOAT4.md): distinct binary32 storage, OID 700,
   four-byte wire values, checked casts and PostgreSQL text formatting. This is
