@@ -107,6 +107,11 @@ test-transactions:
 	cargo build --bin squeal
 	python3 tests/transactions.py
 
+.PHONY: test-legacy-halfvec
+test-legacy-halfvec:
+	cargo build --bin squeal
+	python3 tests/legacy_halfvec_storage.py
+
 test-storage:
 	cargo build --bin squeal
 	cargo build --bin squeal --features fault-injection --target-dir target/faults
@@ -124,6 +129,7 @@ test-storage:
 	python3 tests/int4range_storage.py
 	python3 tests/enum_storage.py
 	python3 tests/halfvec_storage.py
+	python3 tests/legacy_halfvec_storage.py
 	python3 tests/catalog_capacity_storage.py
 	python3 tests/pg_trgm_storage.py
 	python3 tests/unaccent_storage.py

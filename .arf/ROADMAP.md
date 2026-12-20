@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b69 freezes four [real legacy halfvec stores](../tests/fixtures/legacy-halfvec/README.md)
+from pre-migration 3c01f4c. Both WAL layouts and checkpoint modes preserve old
+identities, typed defaults, signed zero and rollback through recovery and new
+writes. These immutable fixtures guard the upcoming catalog-owned type migration.
+Engine behavior and the strict restore boundary at vector line 75 are unchanged.
+
 011b68 implements [native dense-vector values](../docs/VECTOR-PRIMITIVES.md):
 430 text, 1,024 binary and 203 ordering comparisons match pinned pgvector.
 Next are catalog-owned vector/halfvec identities with explicit legacy recovery,

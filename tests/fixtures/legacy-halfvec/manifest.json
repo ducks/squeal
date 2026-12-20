@@ -1,0 +1,150 @@
+{
+  "producer_revision": "3c01f4c9c4cbc8b009fb1d34f5f8a7deca110015",
+  "binary_sha256": "6ce39beaf8f994879c873338bd016bf89a6b8d63ceb151af37f7f2e0f6179fee",
+  "captures": [
+    {
+      "name": "append-1",
+      "layout": "append",
+      "checkpoint": 1,
+      "archive": "append-1.tar.gz",
+      "archive_sha256": "ae836abf53a676e8b79c4836040b0d4f35a30b14ff2c7049dc37525025fd4ea1",
+      "files": {
+        ".squeal.lock": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        "FORMAT": {
+          "sha256": "26409effcef25efe800952860cee62cfe3868b365a422a86962b22122f6890f9",
+          "size": 45
+        },
+        "db-a942b37ccfaf5a813b1432caa209a43b9d144e47ad0de1549c289c253e556cd5/checkpoint": {
+          "sha256": "7a473b640360e73f2420269ef9a8c072b3f4545a18d0613b3f4bf7005893cf83",
+          "size": 1545
+        },
+        "db-a942b37ccfaf5a813b1432caa209a43b9d144e47ad0de1549c289c253e556cd5/wal": {
+          "sha256": "a6cbcc792f0b61a72a2668cbd1af86954493e3656c992b70bc010427840fdf0a",
+          "size": 40
+        }
+      },
+      "statements": [
+        "CREATE EXTENSION hstore",
+        "CREATE EXTENSION pg_trgm",
+        "CREATE EXTENSION unaccent",
+        "CREATE TABLE vectors(id int,value halfvec(2) DEFAULT '[0,-0]'::halfvec)",
+        "INSERT INTO vectors(id) VALUES(1)",
+        "INSERT INTO vectors VALUES(2,'[65519,-65519]'),(3,NULL)",
+        "ALTER TABLE vectors ALTER value SET DEFAULT '[-0,0]'::halfvec",
+        "BEGIN",
+        "INSERT INTO vectors(id) VALUES(5)"
+      ],
+      "copy_hex": "34095b31652d3130302c2d31652d3130305d0a",
+      "termination": "SIGKILL with transaction open"
+    },
+    {
+      "name": "append-1000",
+      "layout": "append",
+      "checkpoint": 1000,
+      "archive": "append-1000.tar.gz",
+      "archive_sha256": "eefb2df43f41650362c5f9e6c4359eb7fed7cde768df9e9037f5a50927da6af8",
+      "files": {
+        ".squeal.lock": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        "FORMAT": {
+          "sha256": "26409effcef25efe800952860cee62cfe3868b365a422a86962b22122f6890f9",
+          "size": 45
+        },
+        "db-a942b37ccfaf5a813b1432caa209a43b9d144e47ad0de1549c289c253e556cd5/wal": {
+          "sha256": "0139f25d620bb07acb63838d25491ec2210798dc3f23b7a54ae723568fc98437",
+          "size": 13192
+        }
+      },
+      "statements": [
+        "CREATE EXTENSION hstore",
+        "CREATE EXTENSION pg_trgm",
+        "CREATE EXTENSION unaccent",
+        "CREATE TABLE vectors(id int,value halfvec(2) DEFAULT '[0,-0]'::halfvec)",
+        "INSERT INTO vectors(id) VALUES(1)",
+        "INSERT INTO vectors VALUES(2,'[65519,-65519]'),(3,NULL)",
+        "ALTER TABLE vectors ALTER value SET DEFAULT '[-0,0]'::halfvec",
+        "BEGIN",
+        "INSERT INTO vectors(id) VALUES(5)"
+      ],
+      "copy_hex": "34095b31652d3130302c2d31652d3130305d0a",
+      "termination": "SIGKILL with transaction open"
+    },
+    {
+      "name": "preallocated-1",
+      "layout": "preallocated",
+      "checkpoint": 1,
+      "archive": "preallocated-1.tar.gz",
+      "archive_sha256": "eb4a060517766de4ba08d420f1e5c7ea4b953d1b7d6236cfd56c81df88a5b67d",
+      "files": {
+        ".squeal.lock": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        "FORMAT": {
+          "sha256": "26409effcef25efe800952860cee62cfe3868b365a422a86962b22122f6890f9",
+          "size": 45
+        },
+        "db-a942b37ccfaf5a813b1432caa209a43b9d144e47ad0de1549c289c253e556cd5/checkpoint": {
+          "sha256": "7a473b640360e73f2420269ef9a8c072b3f4545a18d0613b3f4bf7005893cf83",
+          "size": 1545
+        },
+        "db-a942b37ccfaf5a813b1432caa209a43b9d144e47ad0de1549c289c253e556cd5/wal": {
+          "sha256": "252af1674e831533a425e31cd3b0af758a0f00adab6ff44978b401a8ace6337e",
+          "size": 1048576
+        }
+      },
+      "statements": [
+        "CREATE EXTENSION hstore",
+        "CREATE EXTENSION pg_trgm",
+        "CREATE EXTENSION unaccent",
+        "CREATE TABLE vectors(id int,value halfvec(2) DEFAULT '[0,-0]'::halfvec)",
+        "INSERT INTO vectors(id) VALUES(1)",
+        "INSERT INTO vectors VALUES(2,'[65519,-65519]'),(3,NULL)",
+        "ALTER TABLE vectors ALTER value SET DEFAULT '[-0,0]'::halfvec",
+        "BEGIN",
+        "INSERT INTO vectors(id) VALUES(5)"
+      ],
+      "copy_hex": "34095b31652d3130302c2d31652d3130305d0a",
+      "termination": "SIGKILL with transaction open"
+    },
+    {
+      "name": "preallocated-1000",
+      "layout": "preallocated",
+      "checkpoint": 1000,
+      "archive": "preallocated-1000.tar.gz",
+      "archive_sha256": "7e8f3027cbb59ff2172c6faece7e4d8eb38882020eb454065acc417da30dba71",
+      "files": {
+        ".squeal.lock": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        "FORMAT": {
+          "sha256": "26409effcef25efe800952860cee62cfe3868b365a422a86962b22122f6890f9",
+          "size": 45
+        },
+        "db-a942b37ccfaf5a813b1432caa209a43b9d144e47ad0de1549c289c253e556cd5/wal": {
+          "sha256": "585ecef209dde19c1d6374d79b6ca593588c184500810fd2bf92aada350b95e9",
+          "size": 1048576
+        }
+      },
+      "statements": [
+        "CREATE EXTENSION hstore",
+        "CREATE EXTENSION pg_trgm",
+        "CREATE EXTENSION unaccent",
+        "CREATE TABLE vectors(id int,value halfvec(2) DEFAULT '[0,-0]'::halfvec)",
+        "INSERT INTO vectors(id) VALUES(1)",
+        "INSERT INTO vectors VALUES(2,'[65519,-65519]'),(3,NULL)",
+        "ALTER TABLE vectors ALTER value SET DEFAULT '[-0,0]'::halfvec",
+        "BEGIN",
+        "INSERT INTO vectors(id) VALUES(5)"
+      ],
+      "copy_hex": "34095b31652d3130302c2d31652d3130305d0a",
+      "termination": "SIGKILL with transaction open"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-20",
+  "source_base": "3c01f4c",
+  "scope": "Frozen real pre-migration halfvec storage recovery baseline",
+  "producer_revision": "3c01f4c9c4cbc8b009fb1d34f5f8a7deca110015",
+  "producer_binary_sha256": "6ce39beaf8f994879c873338bd016bf89a6b8d63ceb151af37f7f2e0f6179fee",
+  "fixture_manifest_sha256": "9ea2316f230cbb309368568f3ccdb82948e8aee5d5e2e46ccc0a3cbba784d079",
+  "qualification": {
+    "real_stores": 4,
+    "storage_layouts": [
+      "append",
+      "preallocated"
+    ],
+    "checkpoint_intervals": [
+      1,
+      1000
+    ],
+    "recovery_test_methods": 1,
+    "recovery_starts": 8,
+    "python_tests": 22,
+    "arf_specs": 121,
+    "lint_passed": true
+  },
+  "compressed_fixture_bytes": 7895,
+  "raw_artifacts": "evidence/runs/20261220-legacy-halfvec-fixtures",
+  "fixtures": "tests/fixtures/legacy-halfvec",
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "engine_behavior_changed": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "probe_adjustments": [
+    "Initial extraction created 0755 parent directories; server correctly refused them. Helper now restores owner-only directories before startup without altering stored file contents."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo build --bin squeal && python3 tests/capture_legacy_halfvec.py && python3 tests/legacy_halfvec_storage.py && make lint && python3 -m unittest discover -s tests -p \"test_*.py\"' (capture passed; initial recovery rejected extraction permissions)",
+    "nix-shell --run 'python3 tests/legacy_halfvec_storage.py && make lint && python3 -m unittest discover -s tests -p \"test_*.py\"'"
+  ],
+  "next": "Implement catalog-owned vector/halfvec type identities while retaining these immutable legacy recovery expectations"
+}

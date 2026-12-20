@@ -100,3 +100,8 @@ The probe verifies the pinned source archive and isolated reference manifest,
 records source hashes, and retains SQL diagnostics and binary frames. Source
 and raw observations stay in ignored cache/evidence directories; the committed
 milestone records their hashes and qualification scope.
+
+The frozen [legacy halfvec fixtures](../tests/fixtures/legacy-halfvec/README.md)
+from 011b69 now supply actual pre-migration WAL/checkpoint bytes and stable
+recovery expectations for the identity transition. Ordinary test runs must not
+regenerate them with the new implementation.
