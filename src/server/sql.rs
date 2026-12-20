@@ -92,3 +92,6 @@ pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
 
 mod unaccent;
 mod unaccent_functions;
+
+#[cfg(test)]
+mod vector;

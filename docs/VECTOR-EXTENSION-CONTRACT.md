@@ -64,7 +64,7 @@ rollback and type ownership incorrect.
 
 The implementation sequence is:
 
-1. Implement native dense vector values and their finite binary32 text/binary
+1. Completed in 011b68: [native dense vector values](VECTOR-PRIMITIVES.md) and their finite binary32 text/binary
    behavior. Reuse qualified formatting where semantics match; do not reuse the
    scalar float4 underflow rejection. Qualify values independently of SQL.
 2. Make vector/halfvec type resolution and retained typed expressions carry

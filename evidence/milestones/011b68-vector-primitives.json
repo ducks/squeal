@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-20",
+  "source_base": "8def074",
+  "scope": "Native dense-vector value primitives, not SQL type integration",
+  "reference": "PostgreSQL 18.7 pgvector 0.8.7",
+  "qualification": {
+    "text_comparisons": 430,
+    "binary_comparisons": 1024,
+    "ordering_pairs": 203,
+    "rust_tests": 297,
+    "python_tests": 22,
+    "arf_specs": 120,
+    "lint_passed": true
+  },
+  "max_dimensions": 16000,
+  "max_text_input_bytes": 1048576,
+  "reference_sha256": "ca5c067fdb06b2288807b5f3fc7179f51d0a903104b56ea7a9314d2762960295",
+  "rust_source_sha256": "de60219b0234754af91cb2f217fb51ec8891b3cd334ed7fdb102c1ce94453e22",
+  "commands": [
+    "nix-shell --run 'cargo fmt && make test-vector-primitives && make lint test'"
+  ],
+  "raw_artifacts": "evidence/runs/20261220-vector-primitives",
+  "sql_integration": false,
+  "upstream_rerun": false,
+  "upstream_pass_credit": 0,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "Test-only module until real SQL type/catalog integration",
+    "No scalar SQL calls, type OIDs, arrays, sparse vectors, distance functions or index access methods",
+    "No extension registration or legacy halfvec identity migration yet"
+  ],
+  "next": "Catalog-owned vector/halfvec type identities and explicit legacy recovery, followed by real extension installation and typed SQL/wire qualification"
+}

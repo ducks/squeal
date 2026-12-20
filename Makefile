@@ -33,6 +33,12 @@ test-float4:
 	python3 tests/float4_cases.py
 	python3 tests/float4_storage.py
 
+.PHONY: test-vector-primitives
+test-vector-primitives:
+	python3 tests/vector_reference.py > .cache/vector-reference.json
+	SQUEAL_VECTOR_REFERENCE=.cache/vector-reference.json cargo test --bin squeal postgres_vector_primitives_contract -- --ignored
+	cargo test --bin squeal vector::tests
+
 .PHONY: test-vector-extension-reference
 test-vector-extension-reference:
 	python3 tests/vector_extension_reference.py
