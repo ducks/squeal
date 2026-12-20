@@ -101,12 +101,22 @@ impl Database {
         };
         let new_hstore = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="hstore")
             && working.enum_types().hstore.is_none();
+        let new_trigram = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="pg_trgm")
+            && working.enum_types().pg_trgm.is_none();
         let new_enum = if let Statement::CreateEnum(name, _) = &statement {
             Some(name.name.clone())
         } else {
             None
         };
         let output = engine::execute_with_context(statement, working, context)?;
+        if new_trigram {
+            let mut reserved = self.catalog.clone();
+            let ids = (0..super::extensions::TRIGRAM_FUNCTIONS.len() + 1)
+                .map(|_| reserved.reserve_relation_oid())
+                .collect::<Result<Vec<_>, _>>()?;
+            self.publish(reserved)?;
+            working.remap_trigram(&ids)?;
+        }
         if new_hstore {
             let mut reserved = self.catalog.clone();
             let ids = (0..super::extensions::HSTORE_FUNCTIONS.len() + 2)
@@ -959,16 +969,15 @@ impl Session {
         );
         let context = self.command_context();
         let notice_for = |catalog: &Catalog| {
-            if matches!(&statement,Statement::CreateExtension(name,_,true) if name=="hstore")
-                && catalog.enum_types().hstore.is_some()
-            {
-                Some(SqlError::new(
-                    "42710",
-                    "extension \"hstore\" already exists, skipping",
-                ))
-            } else {
-                None
+            if let Statement::CreateExtension(name, _, true) = &statement {
+                if catalog.enum_types().extension_installed(name) {
+                    return Some(SqlError::new(
+                        "42710",
+                        format!("extension \"{name}\" already exists, skipping"),
+                    ));
+                }
             }
+            None
         };
         let notice;
         let output = match &mut self.ownership {

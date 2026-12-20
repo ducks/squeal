@@ -2,7 +2,16 @@
 
 Updated 2026-12-19. Read-only Discourse is the next application milestone.
 
-Latest engine slice: [011b63 real/float4](FLOAT4.md) adds OID 700, binary32
+Latest engine slice: [011b64 native pg_trgm](PG-TRGM.md) installs durable
+extension/function identities and executes show_trgm, similarity and
+similarity_dist with real SQL types. Catalog comments, search-path lookup,
+fresh SELECT resolution and stale retained INSERT rejection are qualified.
+All 144 focused SQL cases, eight wire cases, 292 Rust/22 Python tests, 133 storage
+tests and SQL/client/ActiveRecord regressions pass. Existing hstore/comment
+probes also pass. The unchanged dump now reaches unaccent at line 61; full
+restore and actual Discourse boot remain unqualified.
+
+Previous engine slice: [011b63 real/float4](FLOAT4.md) adds OID 700, binary32
 storage and wire values, casts, PostgreSQL rendering and catalog identity.
 Qualification passes 64 SQL comparisons, 47 wire cases, 10,632 formatter
 samples, 290 Rust/22 Python tests, 131 storage tests and all SQL/client/ActiveRecord

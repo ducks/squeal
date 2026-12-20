@@ -14,6 +14,8 @@ mod extensions;
 mod hstore_tests;
 #[cfg(test)]
 mod namespace_tests;
+#[cfg(test)]
+mod trigram_tests;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -620,7 +622,7 @@ fn table_with_path<'a>(
     path: super::SearchPath,
 ) -> Result<&'a Table> {
     if name.catalog_visible() && name.name == "pg_description" {
-        if catalog.enum_types().hstore.is_none() {
+        if catalog.enum_types().hstore.is_none() && catalog.enum_types().pg_trgm.is_none() {
             return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
         }
         return Ok(catalog
@@ -628,7 +630,7 @@ fn table_with_path<'a>(
             .get_or_init(|| Box::new(system_catalogs::descriptions(catalog.enum_types()))));
     }
     if name.catalog_visible() && name.name == "pg_extension" {
-        if catalog.enum_types().hstore.is_none() {
+        if catalog.enum_types().hstore.is_none() && catalog.enum_types().pg_trgm.is_none() {
             return Ok(system_catalogs::table("pg_extension").expect("registered static catalog"));
         }
         return Ok(catalog
@@ -640,7 +642,10 @@ fn table_with_path<'a>(
             .namespace_catalog
             .get_or_init(|| Box::new(catalog.namespaces.table())));
     }
-    if name.catalog_visible() && name.name == "pg_type" && catalog.enums.is_some() {
+    if name.catalog_visible()
+        && name.name == "pg_type"
+        && (catalog.enum_types().hstore.is_some() || !catalog.enum_types().definitions.is_empty())
+    {
         return Ok(catalog
             .enum_type_catalog
             .get_or_init(|| Box::new(system_catalogs::with_enums(catalog.enum_types()))));

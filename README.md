@@ -17,15 +17,18 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Native pg_trgm scalars](docs/PG-TRGM.md): durable extension registration,
+  show_trgm, similarity and similarity_dist, catalog comments and prepared
+  execution. The unchanged dump now reaches unaccent; full restore is unfinished.
+
 - [Real / float4 values](docs/FLOAT4.md): distinct binary32 storage, OID 700,
   four-byte wire values, checked casts and PostgreSQL text formatting. This is
-  a prerequisite for pg_trgm integration, which remains unfinished.
+  the result type used by native pg_trgm similarity calls.
 
 - [Native hstore integration](docs/HSTORE.md): transactional public-schema
   installation, catalog identities, typed values, functions/operators, COPY,
   prepared parameters and tested WAL/checkpoint recovery. The unchanged dump
-  now passes the hstore extension comment and reaches pg_trgm; full restore
-  remains unfinished.
+  passes both hstore and pg_trgm; full restore remains unfinished.
 
 - [Transactional set_config](docs/SET-CONFIG.md): bounded standalone calls with
   literal or parameter arguments, local scope and reset semantics.
@@ -105,14 +108,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 290 / 22 passed |
-| Storage and crash-recovery tests | 131 passed |
+| Rust / Python unit tests | 292 / 22 passed |
+| Storage and crash-recovery tests | 133 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b63-float4.json),
+[latest engine evidence](evidence/milestones/011b64-pg-trgm-integration.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

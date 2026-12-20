@@ -1,9 +1,8 @@
 # Native trigram primitives
 
 The Rust implementation extracts canonical C-locale trigram sets and computes
-ordinary similarity and distance. It is qualified independently and compiled
-only in tests until catalog-backed SQL integration is implemented. It does not
-yet enable CREATE EXTENSION pg_trgm or advance the unchanged dump restore.
+ordinary similarity and distance. It was qualified independently in slice
+011b62 and is now used by [native pg_trgm SQL integration](PG-TRGM.md).
 
 Extraction splits on non-ASCII-alphanumeric bytes, folds ASCII case, pads each
 word with two leading spaces and one trailing space, and sorts/deduplicates
@@ -38,9 +37,9 @@ Separate unit tests cover the 1 MiB bound, NUL rejection, maximum-size repeated
 words and 16,807 short strings for canonical ordering, uniqueness and self
 similarity. These checks award no complete upstream regression-file passes.
 
-Next is durable extension/function identity and actual SQL dispatch, including
-type and NULL semantics. [Float4 SQL support](FLOAT4.md) now supplies real OID
-700 values and four-byte wire encoding. Durable pg_trgm registration and
-function dispatch still need integration.
+Native extension/function identity and SQL dispatch are covered by the
+[integration contract](PG-TRGM.md), including type and NULL semantics.
+[Float4 SQL support](FLOAT4.md) supplies real OID 700 values and four-byte wire
+encoding.
 Threshold settings, word-similarity operators,
 non-C collations, and GIN/GiST support remain explicit gaps.

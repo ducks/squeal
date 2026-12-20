@@ -2,8 +2,7 @@
 
 Squeal implements real/float4 as a distinct binary32 value, with PostgreSQL type
 OID 700, four-byte wire encoding and the executable float4in input identity.
-This supplies the result type required by pg_trgm. Extension installation and
-trigram SQL dispatch remain separate work.
+This supplies the result type used by [native pg_trgm SQL calls](PG-TRGM.md).
 
 Values store IEEE bits, preserving signed zero and NaN payloads through binary
 parameters, results and durable storage. SQL ordering makes all NaNs equal and

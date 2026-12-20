@@ -15,6 +15,14 @@ impl Catalog {
     }
     pub(super) fn validate_enum_state(&self) -> Result<()> {
         self.enum_types().validate()?;
+        if let Some(trigram) = &self.enum_types().pg_trgm {
+            if trigram.ids().any(|oid| {
+                u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
+                    || self.relation_oids.values().any(|value| *value == oid)
+            }) {
+                return Err(limit("invalid stored pg_trgm identity"));
+            }
+        }
         if let Some(hstore) = &self.enum_types().hstore {
             if hstore.ids().any(|oid| {
                 u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
