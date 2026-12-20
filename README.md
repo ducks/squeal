@@ -17,6 +17,10 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Native unaccent](docs/UNACCENT.md): executable default-dictionary text
+  transformation, durable extension/function identities, comments and recovery.
+  Unchanged strict restore now reaches the vector extension at line 75.
+
 - [Native pg_trgm scalars](docs/PG-TRGM.md): durable extension registration,
   show_trgm, similarity and similarity_dist, catalog comments and prepared
   execution. The unchanged dump now reaches unaccent; full restore is unfinished.
@@ -108,14 +112,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 294 / 22 passed |
-| Storage and crash-recovery tests | 133 passed |
+| Rust / Python unit tests | 296 / 22 passed |
+| Storage and crash-recovery tests | 135 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b64-pg-trgm-integration.json),
+[latest engine evidence](evidence/milestones/011b66-unaccent-integration.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

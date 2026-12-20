@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-19",
+  "source_base": "ab37cb5",
+  "scope": "Native default unaccent SQL execution with durable extension/function identities",
+  "postgresql": "18.7",
+  "unaccent_target_version": "1.1",
+  "binary_sha256": "6ce39beaf8f994879c873338bd016bf89a6b8d63ceb151af37f7f2e0f6179fee",
+  "qualification": {
+    "rust_tests": 296,
+    "python_tests": 22,
+    "arf_specs": 118,
+    "storage_tests": 135,
+    "focused_sql_cases": 2811,
+    "focused_wire_cases": 16,
+    "retained_insert_stale_identity_checks": 2,
+    "select_fresh_resolution_checks": 4,
+    "select_missing_function_checks": 4,
+    "recovery_modes": [
+      {
+        "checkpoint": 1,
+        "extension_oid": [
+          [
+            "16387"
+          ]
+        ],
+        "discarded_oid": [
+          [
+            "16385"
+          ]
+        ]
+      },
+      {
+        "checkpoint": 10000,
+        "extension_oid": [
+          [
+            "16387"
+          ]
+        ],
+        "discarded_oid": [
+          [
+            "16385"
+          ]
+        ]
+      }
+    ],
+    "sql_differential_statements": 2074,
+    "wire_tests": 14,
+    "extended_wire_tests": 23,
+    "named_wire_tests": 18,
+    "settings_wire_tests": 18,
+    "transaction_tests": 7,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "activerecord_artifacts": "/home/ducks/dev/squeal/evidence/runs/1797741860445714201-2996744-activerecord",
+    "hstore_trigram_comments_regressions_passed": true
+  },
+  "strict_dump": {
+    "status": 3,
+    "stdout": "SET\nSET\nSET\nSET\nSET\nSET\n\nSET\nSET\nSET\nSET\nCREATE SCHEMA\nCREATE EXTENSION\nCOMMENT\nCREATE EXTENSION\nCOMMENT\nCREATE EXTENSION\nCOMMENT\n",
+    "stderr": "psql:/home/ducks/dev/squeal/evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql:75: ERROR:  0A000: extension vector is not supported\n"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "raw_artifacts": "evidence/runs/20261219-unaccent-integration",
+  "upstream_passes": 2,
+  "upstream_total": 235,
+  "upstream_rerun": false,
+  "upstream_pass_credit": 0,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "limits": [
+    "Default immutable UTF-8 dictionary only; one-argument unaccent(text)",
+    "Input/output 1 MiB, extension comments 64 KiB",
+    "No explicit dictionary overload, regdictionary, custom rules or text-search dictionary/template APIs",
+    "No ALTER/DROP/relocation/upgrades or general privilege/dependency catalogs",
+    "Prepared SELECTs resolve current state; retained INSERT calls reject stale identities"
+  ],
+  "probe_adjustments": [
+    "Initial probe expected 0A000 for unsupported ALTER/DROP EXTENSION. Source inspection confirmed the existing parser returns 42601; corrected assertion, no engine behavior weakened. Final probe checks extension state and function still work after rejection."
+  ],
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test && cargo build --bin squeal && python3 tests/unaccent_integration.py > /tmp/squeal-unaccent-focused.json && python3 tests/unaccent_storage.py && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > /tmp/squeal-unaccent-strict-dump.json' (unit/build stages passed; focused probe expectation corrected afterward)",
+    "nix-shell --run 'python3 tests/unaccent_integration.py > /tmp/squeal-unaccent-focused.json && python3 tests/unaccent_storage.py && python3 evidence/runs/20261216-sequence-restore/strict-dump.py > /tmp/squeal-unaccent-strict-dump.json'",
+    "nix-shell --run 'cargo fmt && make lint test-storage test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 tests/pg_trgm_integration.py > /tmp/squeal-unaccent-trigram.json && python3 tests/hstore_integration.py > /tmp/squeal-unaccent-hstore.json && python3 tests/extension_comments.py > /tmp/squeal-unaccent-comments.json'"
+  ],
+  "next": "Native vector extension integration; retry unchanged dump and continue actual Discourse boot/replay qualification"
+}

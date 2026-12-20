@@ -41,6 +41,7 @@ pub enum Kind {
     EnumInput(Vec<Bound>),
     HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
     TrigramCall(super::trigram_functions::Operation, u32, u32, Vec<Bound>),
+    UnaccentCall(u32, u32, Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -59,6 +60,14 @@ pub(super) fn validate_enum_references(
     expr: &Bound,
     registry: &super::enums::Registry,
 ) -> Result<()> {
+    if let Kind::UnaccentCall(extension, function, _) = &expr.kind {
+        if !super::unaccent_functions::identity_valid(*extension, *function, registry) {
+            return Err(SqlError::new(
+                "42704",
+                "unaccent function identity no longer exists",
+            ));
+        }
+    }
     if let Kind::TrigramCall(op, extension, function, _) = &expr.kind {
         if !super::trigram_functions::identity_valid(*op, *extension, *function, registry) {
             return Err(SqlError::new(
@@ -99,6 +108,7 @@ pub(super) fn validate_enum_references(
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => {
             for arg in args {
                 child(arg)?;
@@ -148,6 +158,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => args.iter().any(volatile),
         Kind::Case(branches, fallback) => {
             branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
@@ -889,6 +900,13 @@ fn bind_depth(
         }
         ExprKind::Call(name, args) => {
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if local == "unaccent" {
+                return super::unaccent_functions::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
+            }
             if super::extensions::TRIGRAM_FUNCTIONS.contains(&local) {
                 return super::trigram_functions::bind(
                     name,
@@ -1240,6 +1258,13 @@ pub fn evaluate(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
+        }
+        Kind::UnaccentCall(extension, function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::unaccent_functions::evaluate(*extension, *function, &values, context)?
         }
         Kind::TrigramCall(op, extension, function, args) => {
             let values = args

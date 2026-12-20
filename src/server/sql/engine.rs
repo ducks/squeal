@@ -16,6 +16,8 @@ mod hstore_tests;
 mod namespace_tests;
 #[cfg(test)]
 mod trigram_tests;
+#[cfg(test)]
+mod unaccent_tests;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -622,7 +624,10 @@ fn table_with_path<'a>(
     path: super::SearchPath,
 ) -> Result<&'a Table> {
     if name.catalog_visible() && name.name == "pg_description" {
-        if catalog.enum_types().hstore.is_none() && catalog.enum_types().pg_trgm.is_none() {
+        if catalog.enum_types().hstore.is_none()
+            && catalog.enum_types().pg_trgm.is_none()
+            && catalog.enum_types().unaccent.is_none()
+        {
             return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
         }
         return Ok(catalog
@@ -630,7 +635,10 @@ fn table_with_path<'a>(
             .get_or_init(|| Box::new(system_catalogs::descriptions(catalog.enum_types()))));
     }
     if name.catalog_visible() && name.name == "pg_extension" {
-        if catalog.enum_types().hstore.is_none() && catalog.enum_types().pg_trgm.is_none() {
+        if catalog.enum_types().hstore.is_none()
+            && catalog.enum_types().pg_trgm.is_none()
+            && catalog.enum_types().unaccent.is_none()
+        {
             return Ok(system_catalogs::table("pg_extension").expect("registered static catalog"));
         }
         return Ok(catalog

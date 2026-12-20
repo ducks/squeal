@@ -889,6 +889,7 @@ impl Parser<'_> {
         } else if self.eat("(") {
             if super::extensions::HSTORE_FUNCTIONS.contains(&name.as_str())
                 || super::extensions::TRIGRAM_FUNCTIONS.contains(&name.as_str())
+                || name == "unaccent"
             {
                 return Ok(ExprKind::Call(
                     format!("{schema}.{name}"),

@@ -33,6 +33,12 @@ test-float4:
 	python3 tests/float4_cases.py
 	python3 tests/float4_storage.py
 
+.PHONY: test-unaccent
+test-unaccent:
+	cargo build --bin squeal
+	python3 tests/unaccent_integration.py
+	python3 tests/unaccent_storage.py
+
 .PHONY: test-pg-trgm
 test-pg-trgm:
 	cargo build --bin squeal
@@ -110,6 +116,7 @@ test-storage:
 	python3 tests/halfvec_storage.py
 	python3 tests/catalog_capacity_storage.py
 	python3 tests/pg_trgm_storage.py
+	python3 tests/unaccent_storage.py
 
 .PHONY: build-pgvector-reference test-halfvec
 build-pgvector-reference:

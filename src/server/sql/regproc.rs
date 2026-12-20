@@ -160,6 +160,23 @@ pub(super) fn identifiers(value: &str) -> Result<Vec<String>> {
 }
 
 pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32> {
+    if context.enums.is_some_and(|r| r.unaccent.is_some()) {
+        let names = identifiers(value)?;
+        let visible = match names.as_slice() {
+            [name] => name == "unaccent" && context.search_path.public_visible(None),
+            [schema, name] => {
+                name == "unaccent" && context.search_path.public_visible(Some(schema))
+            }
+            _ => false,
+        };
+        if visible {
+            // PostgreSQL has both text and regdictionary/text overloads.
+            return Err(SqlError::new(
+                "42725",
+                format!("more than one function named \"{value}\""),
+            ));
+        }
+    }
     if let Some(hstore) = context.enums.and_then(|r| r.hstore.as_ref()) {
         let names = identifiers(value)?;
         let (schema, name) = match names.as_slice() {
@@ -199,6 +216,13 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
     input(value)
 }
 pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
+    if context
+        .enums
+        .and_then(|r| r.unaccent.as_ref())
+        .is_some_and(|u| u.functions.get("unaccent") == Some(&oid))
+    {
+        return "public.unaccent".into();
+    }
     if let Some(hstore) = context.enums.and_then(|r| r.hstore.as_ref()) {
         if let Some((name, _)) = hstore.functions.iter().find(|(_, id)| **id == oid) {
             return if context.search_path == super::SearchPath::Empty

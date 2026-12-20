@@ -1,0 +1,16 @@
+what = "Install native unaccent with executable default-dictionary SQL calls"
+why = "The unchanged Discourse dump stops at unaccent and Discourse calls unaccent(text) for search and categories."
+how = "Store durable extension and function identities, bind the qualified default transformation, and compare SQL, wire, rollback and recovery against PostgreSQL."
+backup = "Reject unsupported dictionary overloads, text-search APIs, custom rules and extension relocation explicitly."
+
+[context]
+id = "011b66-unaccent-integration"
+status = "complete"
+branch = "feature/unaccent-integration"
+depends_on = ["011b65-unaccent-primitives"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["contrib/unaccent/unaccent.c", "contrib/unaccent/unaccent--1.1.sql", "contrib/unaccent/unaccent.control", "src/backend/commands/extension.c"]
+acceptance = ["Installation creates durable metadata and real unaccent(text) execution.", "Lookup, NULL behavior, extension comments, rollback and stale bound identities are qualified.", "Process recovery and malformed metadata checks pass, followed by unchanged dump replay."]
+validation = ["Live PostgreSQL SQL/wire comparisons, recovery and storage tests, lint/unit, SQL/client and ActiveRecord regressions."]
+evidence = ["evidence/milestones/011b66-unaccent-integration.json", "docs/UNACCENT.md"]

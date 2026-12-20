@@ -101,6 +101,8 @@ impl Database {
         };
         let new_hstore = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="hstore")
             && working.enum_types().hstore.is_none();
+        let new_unaccent = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="unaccent")
+            && working.enum_types().unaccent.is_none();
         let new_trigram = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="pg_trgm")
             && working.enum_types().pg_trgm.is_none();
         let new_enum = if let Statement::CreateEnum(name, _) = &statement {
@@ -109,6 +111,14 @@ impl Database {
             None
         };
         let output = engine::execute_with_context(statement, working, context)?;
+        if new_unaccent {
+            let mut reserved = self.catalog.clone();
+            let ids = (0..super::extensions::UNACCENT_FUNCTIONS.len() + 1)
+                .map(|_| reserved.reserve_relation_oid())
+                .collect::<Result<Vec<_>, _>>()?;
+            self.publish(reserved)?;
+            working.remap_unaccent(&ids)?;
+        }
         if new_trigram {
             let mut reserved = self.catalog.clone();
             let ids = (0..super::extensions::TRIGRAM_FUNCTIONS.len() + 1)

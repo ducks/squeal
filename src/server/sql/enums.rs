@@ -14,6 +14,8 @@ pub struct Registry {
     pub hstore: Option<super::extensions::HstoreInstallation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pg_trgm: Option<super::extensions::TrigramInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unaccent: Option<super::extensions::UnaccentInstallation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -41,6 +43,7 @@ impl Registry {
         match name {
             "hstore" => self.hstore.is_some(),
             "pg_trgm" => self.pg_trgm.is_some(),
+            "unaccent" => self.unaccent.is_some(),
             _ => false,
         }
     }
@@ -65,6 +68,7 @@ impl Registry {
     pub fn bytes(&self) -> usize {
         self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
+            + self.unaccent.as_ref().map_or(0, |u| u.bytes())
             + self
                 .definitions
                 .values()
@@ -81,6 +85,22 @@ impl Registry {
 
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        if let Some(unaccent) = &self.unaccent {
+            unaccent.validate()?;
+            if unaccent.ids().any(|oid| {
+                self.definitions.contains_key(&oid)
+                    || self
+                        .pg_trgm
+                        .as_ref()
+                        .is_some_and(|t| t.ids().any(|id| id == oid))
+                    || self
+                        .hstore
+                        .as_ref()
+                        .is_some_and(|h| h.ids().any(|id| id == oid))
+            }) {
+                return Err(invalid());
+            }
+        }
         if let Some(trigram) = &self.pg_trgm {
             trigram.validate()?;
             if trigram.ids().any(|oid| {
