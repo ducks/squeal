@@ -10,6 +10,7 @@ impl Catalog {
         match ty {
             Type::Enum(oid) => self.enum_types().definition(oid).is_some(),
             Type::Hstore(oid) => self.enum_types().hstore_oid() == Some(oid),
+            Type::Halfvec(identity) => identity.registered(),
             _ => true,
         }
     }

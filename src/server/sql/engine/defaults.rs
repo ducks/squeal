@@ -463,6 +463,7 @@ impl StoredDefault {
         let valid_type = |ty| match ty {
             Type::Enum(oid) => registry.definition(oid).is_some(),
             Type::Hstore(oid) => registry.hstore_oid() == Some(oid),
+            Type::Halfvec(identity) => identity.registered(),
             _ => true,
         };
         if !valid_type(self.ty)

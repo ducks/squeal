@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b70 introduces [identity-bearing halfvec descriptors](../docs/HALFVEC-IDENTITIES.md).
+Legacy stores recover as OID 8000; new metadata retains explicit identity and
+dimension independently. Cross-identity casts and unregistered stored/bound
+identities fail. Next is actual catalog ownership and dynamic vector registration;
+bootstrap halfvec remains preprovided and strict restore remains at vector line 75.
+
 011b69 freezes four [real legacy halfvec stores](../tests/fixtures/legacy-halfvec/README.md)
 from pre-migration 3c01f4c. Both WAL layouts and checkpoint modes preserve old
 identities, typed defaults, signed zero and rollback through recovery and new

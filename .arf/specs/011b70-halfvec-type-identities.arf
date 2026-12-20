@@ -1,0 +1,16 @@
+what = "Carry explicit halfvec identities through typed expressions and storage"
+why = "Fixed identity reconstruction loses the information needed for catalog-owned vector types and safe legacy recovery."
+how = "Introduce an identity-bearing type descriptor with legacy serde decoding, preserve identity across modifiers and coercions, and reject unregistered identities before execution or recovery."
+backup = "Retain legacy OID 8000 behavior and keep vector installation unsupported until actual catalog ownership exists."
+
+[context]
+id = "011b70-halfvec-type-identities"
+status = "complete"
+branch = "feature/halfvec-type-identities"
+depends_on = ["011b69-legacy-halfvec-fixtures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/pg_type.c", "src/backend/parser/parse_coerce.c"]
+acceptance = ["Typed halfvec descriptors retain OID and dimension independently.", "Legacy encoded types recover without changing OIDs or stored values.", "Cross-identity coercion and unregistered persisted/bound identities fail explicitly.", "Frozen real legacy stores and existing halfvec/client/storage qualification pass."]
+validation = ["Descriptor/coercion unit tests, frozen recovery fixtures, live halfvec reference checks and full storage/SQL/client regressions."]
+evidence = ["evidence/milestones/011b70-halfvec-type-identities.json", "docs/HALFVEC-IDENTITIES.md"]

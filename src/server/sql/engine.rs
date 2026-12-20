@@ -570,7 +570,9 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
-        (Value::Halfvec(v), Type::Halfvec(dim)) => v.valid() && v.check_dimensions(dim).is_ok(),
+        (Value::Halfvec(v), Type::Halfvec(dim)) => {
+            v.valid() && v.check_dimensions(dim.dimensions).is_ok()
+        }
         (Value::TsVector(v), Type::TsVector) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),

@@ -140,6 +140,12 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
     }
     let mut bytes = 0usize;
     for (index, (ty, value)) in types.iter().zip(values).enumerate() {
+        if matches!(ty, Type::Halfvec(identity) if !identity.registered()) {
+            return Err(SqlError::new(
+                "42704",
+                "halfvec type identity no longer exists",
+            ));
+        }
         if matches!(ty, Type::Timestamp(Some(precision)) | Type::Timestamptz(Some(precision)) if *precision > 6)
         {
             return Err(SqlError::new(
@@ -199,7 +205,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Hstore(oid), Value::Hstore(id, value)) if oid == id && value.valid() => {}
             (Type::Halfvec(dim), Value::Halfvec(value)) => {
-                value.check_dimensions(*dim)?;
+                value.check_dimensions(dim.dimensions)?;
             }
             (Type::Enum(oid), Value::Enum(value))
                 if *oid == value.oid && value.label.len() < 64 && !value.label.contains('\0') => {}

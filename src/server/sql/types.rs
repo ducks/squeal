@@ -130,7 +130,7 @@ pub enum Type {
     Enum(u32),
     Hstore(u32),
     Int4Range,
-    Halfvec(Option<u16>),
+    Halfvec(super::halfvec_type::HalfvecType),
     Inet,
     Json,
     Jsonb,
@@ -159,6 +159,9 @@ pub enum Type {
     Unknown,
 }
 impl Type {
+    pub const fn legacy_halfvec(dimensions: Option<u16>) -> Self {
+        Self::Halfvec(super::halfvec_type::HalfvecType::legacy(dimensions))
+    }
     pub fn named(name: &str) -> Result<Self> {
         match name {
             "anyarray" => Ok(Self::AnyArray),
@@ -283,7 +286,7 @@ impl Type {
             Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
             // Native extension-compatible type, not a PostgreSQL-wide identity.
-            Self::Halfvec(_) => 8000,
+            Self::Halfvec(identity) => identity.oid as i32,
             Self::Json => 114,
             Self::Jsonb => 3802,
             Self::Date => 1082,
@@ -340,7 +343,7 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
-        if matches!(self, Self::Halfvec(Some(dim)) if !(1..=16000).contains(&dim)) {
+        if matches!(self, Self::Halfvec(identity) if !identity.valid()) {
             return false;
         }
         !matches!(self, Self::NumericModified { precision, scale } if !(1..=1000).contains(&precision) || !(-1000..=1000).contains(&scale))
@@ -352,7 +355,7 @@ impl Type {
                 ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
             }
             Self::Varchar(Some(length)) => length as i32 + 4,
-            Self::Halfvec(Some(dim)) => i32::from(dim),
+            Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Timestamp(Some(precision)) | Self::Timestamptz(Some(precision)) => {
                 precision as i32
             }
@@ -364,7 +367,7 @@ impl Type {
             Self::Array(element) => Self::Array(element.base()),
             Self::NumericModified { .. } => Self::Numeric,
             Self::Varchar(_) => Self::Varchar(None),
-            Self::Halfvec(_) => Self::Halfvec(None),
+            Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
             Self::Timestamp(_) => Self::Timestamp(None),
             Self::Timestamptz(_) => Self::Timestamptz(None),
             _ => self,

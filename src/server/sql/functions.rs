@@ -108,7 +108,7 @@ impl Function {
             Self::NumericIn => Type::Numeric,
             Self::TsVectorIn => Type::TsVector,
             Self::UuidIn => Type::Uuid,
-            Self::HalfvecIn => Type::Halfvec(None),
+            Self::HalfvecIn => Type::legacy_halfvec(None),
             Self::OidIn => Type::Oid,
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),

@@ -110,7 +110,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
         2950 => Ok(Type::Uuid),
-        8000 => Ok(Type::Halfvec(None)),
+        8000 => Ok(Type::legacy_halfvec(None)),
         3904 => Ok(Type::Int4Range),
         3831 => Ok(Type::AnyRange),
         3500 => Ok(Type::AnyEnum),
@@ -260,7 +260,7 @@ fn decode_with_relations(
             bytes.try_into().expect("checked width"),
         ))),
         (Type::Halfvec(dim), _) => {
-            let v = sql::halfvec::decode_with_modifier(bytes, dim)?;
+            let v = sql::halfvec::decode_with_modifier(bytes, dim.dimensions)?;
             Ok(Value::Halfvec(v))
         }
         (Type::Uuid, 16) => Ok(Value::Uuid(sql::uuid::Uuid::from_bytes(
