@@ -94,6 +94,79 @@ def nested_cases():
             'frozen_wildcard': True, 'restart': True}
 
 
+def boundary_cases():
+    successful = 0
+    errors = 0
+    partial_row_gaps = []
+    statements = [
+        'CREATE TABLE items (id int)',
+        'INSERT INTO items VALUES (1),(2),(3)',
+        "CREATE VIEW limited AS SELECT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items LIMIT 3",
+        "CREATE VIEW ordered AS SELECT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items ORDER BY id LIMIT 3",
+        'CREATE VIEW nested AS SELECT id,value FROM limited',
+        'CREATE VIEW skipped AS SELECT id,value FROM limited OFFSET 1 LIMIT 1',
+        'SELECT value FROM limited LIMIT 1',
+        'SELECT value FROM ordered LIMIT 1',
+        'SELECT value FROM ordered WHERE id<3',
+        'SELECT id FROM ordered',
+        'SELECT id FROM nested',
+        'SELECT value FROM nested LIMIT 1',
+        'SELECT id FROM limited WHERE id<3',
+        'SELECT value FROM limited WHERE id<3',
+        'SELECT * FROM limited LIMIT 0',
+        'SELECT * FROM skipped',
+        'SELECT id FROM limited ORDER BY id DESC LIMIT 1',
+        'SELECT id FROM limited WHERE id=ANY(ARRAY[1,2]) ORDER BY id',
+        'SELECT value FROM limited OFFSET 2 LIMIT 1',
+        'CREATE VIEW empty_view AS SELECT id,value FROM limited LIMIT 0',
+        'SELECT * FROM empty_view',
+        'CREATE VIEW null_limit AS SELECT id,value FROM limited LIMIT NULL',
+        'SELECT value FROM null_limit LIMIT 1',
+        'CREATE VIEW zero_offset AS SELECT id,value FROM limited OFFSET 0',
+        'SELECT value FROM zero_offset LIMIT 1',
+        'CREATE VIEW sorted_value AS SELECT value FROM limited ORDER BY value LIMIT 1',
+        'SELECT 1 FROM sorted_value',
+        "CREATE VIEW direct_null AS SELECT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items LIMIT NULL",
+        'SELECT value FROM direct_null WHERE id<3',
+        "CREATE VIEW direct_offset AS SELECT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items OFFSET 0",
+        'SELECT value FROM direct_offset WHERE id<3',
+    ]
+    with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
+        base = Path(temporary)
+        pg = reference(base)
+        sq = Server(base / 'squeal', base)
+        clients = [NamedClient(pg.port), NamedClient(sq.port)]
+        try:
+            for sql in statements:
+                events = [query(client, sql) for client in clients]
+                outcomes = [(error_code(event), rows(event)) for event in events]
+                assert outcomes[0][0] == outcomes[1][0], (sql, outcomes)
+                if outcomes[0][0] is None:
+                    assert outcomes[0][1] == outcomes[1][1], (sql, outcomes)
+                    successful += 1
+                else:
+                    errors += 1
+                    if outcomes[0][1] != outcomes[1][1]:
+                        partial_row_gaps.append({'sql': sql, 'postgres_rows': outcomes[0][1],
+                                                 'squeal_rows': outcomes[1][1]})
+                if sql.startswith(('CREATE', 'INSERT')):
+                    assert outcomes[0][0] is None, (sql, outcomes)
+            for client in clients:
+                assert error_code(client.named_parse('SELECT value FROM limited LIMIT $1', 'page')) is None
+                assert error_code(client.named_bind('page', values=[b'1'])) is None
+                events = client.named_execute()
+                assert error_code(events) is None and rows(events) == [['10']], events
+                client.sync()
+        finally:
+            for client in clients:
+                client.close()
+            sq.kill()
+            pg.kill()
+    return {'successful_row_comparisons': successful, 'error_sqlstates': errors,
+            'prepared_outer_limit': 2, 'partial_rows_before_error_gaps': partial_row_gaps,
+            'full_wire_match': not partial_row_gaps}
+
+
 def portal_cases():
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
@@ -144,7 +217,7 @@ def portal_cases():
 def main():
     report = qualify(stored_view=True)
     observations = observe()
-    selected = [4, 5, 6, 7, 10, 11, 12]
+    selected = [4, 5, 6, 7, 8, 9, 10, 11, 12]
     for index in selected:
         case = observations['cases'][index]
         assert case['postgres'] == case['squeal'], case
@@ -152,7 +225,8 @@ def main():
     report['portals'] = portal_cases()
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
-    report['limitations'] = ['joined view sources', 'ordered/limited/distinct/volatile view bodies']
+    report['boundaries'] = boundary_cases()
+    report['limitations'] = ['joined view sources', 'unlimited ordered/distinct/volatile view bodies']
     print(json.dumps(report, indent=2))
 
 

@@ -21,6 +21,7 @@ mod trigram_tests;
 mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
+mod view_execution;
 mod view_projection;
 mod view_query;
 mod views;
@@ -1808,7 +1809,7 @@ impl PreparedSelect<'_> {
     }
 
     pub(super) fn execute_with_context(
-        self,
+        &self,
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
@@ -1840,7 +1841,10 @@ impl PreparedSelect<'_> {
             count,
             distinct,
         } = self;
-        let relations = context.relations.cloned().unwrap_or(relations);
+        let relations = context
+            .relations
+            .cloned()
+            .unwrap_or_else(|| relations.clone());
         let context = context.with_relations(&relations);
         for value in parameters {
             if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
@@ -1866,11 +1870,6 @@ impl PreparedSelect<'_> {
         let mut results = Vec::new();
         let offset = page_count(offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
         let count = page_count(count.as_ref(), "LIMIT", parameters, context)?;
-        let rows = if count == Some(0) {
-            Cow::Borrowed(&[][..])
-        } else {
-            scan_rows(&plans, parameters, context)?
-        };
         let mut bytes = relations.bytes();
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
@@ -1899,7 +1898,7 @@ impl PreparedSelect<'_> {
                 retain(&mut projected, value)?;
             }
             let mut keys = Vec::with_capacity(order.len());
-            for (key, _) in &order {
+            for (key, _) in order {
                 retain(
                     &mut keys,
                     key.evaluate(row, &projected, parameters, context)?,
@@ -1923,31 +1922,17 @@ impl PreparedSelect<'_> {
             }
             Ok(true)
         };
-        match rows {
-            Cow::Borrowed(rows) => {
-                for row in rows {
-                    if !visit(row)? {
-                        break;
-                    }
-                }
-            }
-            Cow::Owned(rows) => {
-                // Joined rows still release each consumed candidate promptly.
-                for row in rows {
-                    if !visit(&row)? {
-                        break;
-                    }
-                }
-            }
+        if count != Some(0) {
+            view_execution::scan(plans, parameters, context, &mut visit)?;
         }
-        if distinct {
+        if *distinct {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
         results.sort_by(|(_, a, _), (_, b, _)| {
-            for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {
+            for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                 let ordering = match (a, b) {
                     (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
                     (Value::Null, _) => std::cmp::Ordering::Greater,

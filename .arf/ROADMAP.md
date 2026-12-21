@@ -16,8 +16,9 @@ See [current evidence](../docs/STATUS.md).
 011b84 is in progress: real view definition DDL/comments and transactional
 identities advance unchanged restore to PRIMARY KEY at line 28985, after all
 401 tables and 6,302 rows. Plain and nested views now have bounded native reads,
-transitive snapshots and focused recovery qualification. Finish joined views,
-evaluation boundaries and storage fault checks before completing this slice. Primary-key
+transitive snapshots and focused recovery qualification. Limited views now preserve
+early stopping and sorting boundaries. Finish joined views, remaining evaluation
+boundaries and storage fault checks before completing this slice. Primary-key
 constraints are the observed subsequent restore blocker, not yet implemented.
 
 011b83 freezes source OIDs, typed attributes and output descriptors in a bounded

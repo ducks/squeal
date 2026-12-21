@@ -36,18 +36,28 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
             "joining view sources is not implemented",
         ));
     }
-    let SourceKind::View(inner) = plan.plans.remove(0).kind else {
+    let source = plan.plans.remove(0);
+    let SourceKind::View(inner) = source.kind else {
         unreachable!()
     };
-    if inner.distinct
-        || !inner.order.is_empty()
-        || inner.offset.is_some()
-        || inner.count.is_some()
-        || inner.projections.iter().any(bind::volatile)
-    {
+    if inner.distinct || inner.projections.iter().any(bind::volatile) {
         return Err(SqlError::new(
             "0A000",
             "view requires an execution boundary that is not implemented",
+        ));
+    }
+    if inner.offset.is_some() || inner.count.is_some() {
+        plan.plans.push(SourcePlan {
+            columns: source.columns,
+            kind: SourceKind::View(inner),
+        });
+        prune_inputs(&mut plan)?;
+        return Ok(plan);
+    }
+    if !inner.order.is_empty() {
+        return Err(SqlError::new(
+            "0A000",
+            "unlimited ordered views are not implemented",
         ));
     }
     let mut visited = 0;
@@ -101,7 +111,100 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     for source in &mut plan.plans {
         source_nodes(source, &mut visited)?;
     }
+    prune_inputs(&mut plan)?;
     Ok(plan)
+}
+
+fn prune_inputs(plan: &mut PreparedSelect<'_>) -> Result<()> {
+    let mut used = BTreeSet::new();
+    for expression in plan.projections.iter().chain(plan.filter.iter()) {
+        referenced_columns(expression, &mut used);
+    }
+    for (key, _) in &plan.order {
+        if let super::super::order::Key::Expression(expression) = key {
+            referenced_columns(expression, &mut used);
+        }
+    }
+    let [
+        SourcePlan {
+            kind: SourceKind::View(inner),
+            ..
+        },
+    ] = plan.plans.as_mut_slice()
+    else {
+        return Ok(());
+    };
+    for (key, _) in &inner.order {
+        if let super::super::order::Key::Output(index) = key {
+            used.insert(*index);
+        }
+    }
+    for (index, expression) in inner.projections.iter_mut().enumerate() {
+        if !used.contains(&index) && !bind::volatile(expression) && !inner.distinct {
+            expression.kind = Kind::Literal(Value::Null);
+        }
+    }
+    prune_inputs(inner)
+}
+
+fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
+    match &expression.kind {
+        Kind::Column(index) => {
+            used.insert(*index);
+        }
+        Kind::Nextval(_)
+        | Kind::TransactionTimestamp(_)
+        | Kind::RandomUuid(_)
+        | Kind::Parameter(_)
+        | Kind::InferredParameter(_)
+        | Kind::Literal(_) => {}
+        Kind::ScalarArray(plan) => {
+            referenced_columns(&plan.left, used);
+            referenced_columns(&plan.array, used);
+        }
+        Kind::In(plan) => {
+            referenced_columns(&plan.left, used);
+            for group in &plan.groups {
+                for value in &group.values {
+                    referenced_columns(value, used);
+                }
+            }
+        }
+        Kind::Cast(e, _)
+        | Kind::Input(_, e)
+        | Kind::UnaryPlus(e)
+        | Kind::UnaryMinus(e)
+        | Kind::Not(e)
+        | Kind::Is(e, ..) => referenced_columns(e, used),
+        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
+            referenced_columns(a, used);
+            referenced_columns(b, used);
+        }
+        Kind::ArrayConstructor(_, args, _)
+        | Kind::Coalesce(args)
+        | Kind::MinMax(_, args)
+        | Kind::VarcharInput(args)
+        | Kind::VectorInput(_, _, _, args)
+        | Kind::NumericInput(args)
+        | Kind::TimestampInput(args)
+        | Kind::ArrayInput(args)
+        | Kind::RangeInput(args, _)
+        | Kind::EnumInput(args)
+        | Kind::HstoreCall(_, _, _, args)
+        | Kind::UnaccentCall(_, _, args)
+        | Kind::TrigramCall(_, _, _, args) => {
+            for arg in args {
+                referenced_columns(arg, used);
+            }
+        }
+        Kind::Case(branches, fallback) => {
+            for (condition, value) in branches {
+                referenced_columns(condition, used);
+                referenced_columns(value, used);
+            }
+            referenced_columns(fallback, used);
+        }
+    }
 }
 
 fn rewrite(

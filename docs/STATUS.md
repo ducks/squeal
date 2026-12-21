@@ -10,7 +10,10 @@ nor actual Discourse requests are qualified. Plain views now have
 native reads and dependency snapshots: the captured view matches through prepared
 reads and restart, with Bind-time snapshot/result-shape checks. Nested plain views
 also retain transitive snapshots and freeze wildcard columns across replacement.
-Joins using views and ordered/limited/distinct/volatile view bodies remain open.
+Limited/offset nonvolatile views now preserve early stopping, sorting boundaries
+and unused-output pruning. Boundary probes match successful rows and SQLSTATEs;
+partial rows sent before errors differ and remain explicitly unqualified.
+Joins using views and unlimited ordered/distinct/volatile view bodies remain open.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
 replay; ten malformed-definition cases refuse startup. Lint and 351 Rust/22 Python
 tests pass. Storage fault boundaries remain unfinished.

@@ -340,13 +340,16 @@ mod tests {
             &mut catalog,
         )
         .unwrap();
+        assert_eq!(
+            run("SELECT * FROM limited", &mut catalog).unwrap().rows,
+            [vec![Value::Integer(0)]]
+        );
         run(
             "CREATE VIEW volatile_view AS SELECT gen_random_uuid() AS id",
             &mut catalog,
         )
         .unwrap();
         for sql in [
-            "SELECT * FROM limited",
             "SELECT * FROM volatile_view",
             "SELECT p.id FROM plain p JOIN inputs i ON p.id=i.id",
         ] {
