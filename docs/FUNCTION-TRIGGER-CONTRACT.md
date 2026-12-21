@@ -1,7 +1,7 @@
 # Function and trigger implementation contract
 
-The unchanged Discourse dump currently stops at its first CREATE FUNCTION,
-reported by psql at line 118. It contains eight PL/pgSQL trigger functions and
+At the reference audit, the unchanged Discourse dump stopped at its first CREATE
+FUNCTION, reported by psql at line 118. It contains eight PL/pgSQL trigger functions and
 five CREATE TRIGGER declarations. Seven functions raise a literal exception;
 one checks a NEW field and returns NULL or NEW. Three declared functions have no
 trigger attachment in this dump. Function definitions must remain independent
@@ -87,5 +87,7 @@ nix-shell --run 'make test-function-trigger-reference'
 
 The probe records 95 SQL/COPY observations with complete protocol events. The
 [milestone evidence](../evidence/milestones/011b72-function-trigger-contract.json)
-records source hashes and limitations. Squeal still rejects CREATE FUNCTION;
-the last measured upstream whole-file score remains 2/235.
+records source hashes and limitations. Subsequent
+[durable function support](TRIGGER-FUNCTIONS.md) now passes those declarations;
+trigger attachment and writer execution remain unfinished. The last measured
+upstream whole-file score remains 2/235.

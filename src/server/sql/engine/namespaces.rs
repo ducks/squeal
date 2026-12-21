@@ -23,6 +23,13 @@ impl Default for Namespaces {
 }
 
 impl Namespaces {
+    pub(super) fn oid(&self, name: &str) -> Option<u32> {
+        match name {
+            "public" => Some(2200),
+            "pg_catalog" => Some(11),
+            name => self.entries.get(name).copied(),
+        }
+    }
     pub(super) fn table(&self) -> Table {
         let mut rows = vec![
             vec![Value::Integer(11), Value::Text("pg_catalog".into())],

@@ -264,7 +264,8 @@ impl StoredDefault {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
-        let context = context.with_enums(catalog.enum_types());
+        let mut context = context.with_enums(catalog.enum_types());
+        context.routines = Some(catalog.routine_registry());
         if column.ty == Type::Regclass {
             return Err(SqlError::new(
                 "0A000",

@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b75 adds [durable trigger functions](../docs/TRIGGER-FUNCTIONS.md), following
+the 011b72 reference contract, 011b73 dollar-string lexer and 011b74 native body
+interpreter. The unchanged dump creates all eight functions and next stops at
+default_tablespace, line 216. Trigger attachment and writer execution are still
+required before claiming complete schema restore or application boot.
+
 011b70 introduces [identity-bearing halfvec descriptors](../docs/HALFVEC-IDENTITIES.md).
 Legacy stores recover as OID 8000; new metadata retains explicit identity and
 dimension independently. Cross-identity casts and unregistered stored/bound

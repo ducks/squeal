@@ -32,5 +32,6 @@ Unicode-prefixed literal also checks the exact error position. Three lexer unit
 tests cover opacity, positions, parameters and long delimiter/body combinations.
 These checks award no additional whole upstream regression-file passes.
 
-Routine declarations remain unsupported. This supplies their body-token syntax;
-durable definitions, body compilation and trigger execution are subsequent work.
+This supplies body-token syntax for the subsequent
+[durable function definitions](TRIGGER-FUNCTIONS.md) and native body compiler.
+Trigger attachment and row-writer execution remain unfinished.

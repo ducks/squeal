@@ -17,9 +17,13 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Durable trigger functions](docs/TRIGGER-FUNCTIONS.md): transactional native
+  definitions, replacement, allocated identities, deferred body validation and
+  recovery. Unchanged strict restore creates all eight functions and next stops
+  on default_tablespace at line 216. Trigger attachment remains unfinished.
+
 - [Native vector installation](docs/VECTOR.md): transactional vector/halfvec
   types and input functions, allocated identities, comments and recovery.
-  Unchanged strict restore now reaches the first CREATE FUNCTION at line 118.
 
 - [Native unaccent](docs/UNACCENT.md): executable default-dictionary text
   transformation, durable extension/function identities, comments and recovery.
@@ -115,14 +119,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 299 / 22 passed |
-| Storage and crash-recovery tests | 137 passed |
+| Rust / Python unit tests | 324 / 22 passed |
+| Storage and crash-recovery tests | 141 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b70-halfvec-type-identities.json),
+[latest engine evidence](evidence/milestones/011b75-durable-trigger-functions.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

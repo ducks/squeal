@@ -161,6 +161,21 @@ pub(super) fn identifiers(value: &str) -> Result<Vec<String>> {
 pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32> {
     if value != "-" && !value.bytes().all(|b| b.is_ascii_digit()) {
         let names = identifiers(value)?;
+        let target = match names.as_slice() {
+            [name] if context.search_path == super::SearchPath::Public => {
+                Some(("public", name.as_str()))
+            }
+            [schema, name] => Some((schema.as_str(), name.as_str())),
+            _ => None,
+        };
+        if let Some((schema, name)) = target {
+            if let Some(oid) = context.routines.and_then(|r| r.resolve(schema, name)) {
+                return Ok(oid);
+            }
+        }
+    }
+    if value != "-" && !value.bytes().all(|b| b.is_ascii_digit()) {
+        let names = identifiers(value)?;
         let (schema, name) = match names.as_slice() {
             [name] => (None, Some(name.as_str())),
             [schema, name] => (Some(schema.as_str()), Some(name.as_str())),
@@ -232,6 +247,15 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
     input(value)
 }
 pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
+    if let Some(definition) = context.routines.and_then(|r| r.definitions.get(&oid)) {
+        let quote = super::regclass::quote;
+        return if definition.schema == "public" && context.search_path == super::SearchPath::Public
+        {
+            quote(&definition.name)
+        } else {
+            format!("{}.{}", quote(&definition.schema), quote(&definition.name))
+        };
+    }
     if let Some(registry) = context.enums {
         for (kind, name) in [
             (super::vector_catalog::Kind::Dense, "vector_in"),

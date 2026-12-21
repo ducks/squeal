@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 pub struct RelationNames {
     pub(crate) names: BTreeMap<String, u32>,
     pub(crate) enums: super::enums::Registry,
+    pub(crate) routines: super::routines::Registry,
 }
 
 impl RelationNames {
@@ -15,6 +16,7 @@ impl RelationNames {
             .map(|name| name.len() + 160)
             .sum::<usize>()
             + self.enums.bytes()
+            + self.routines.bytes()
     }
 }
 
@@ -54,6 +56,7 @@ pub fn input_with_path(
     if name.catalog_visible() {
         match name.name.as_str() {
             "pg_type" => return Ok(1247),
+            "pg_proc" => return Ok(1255),
             "pg_range" => return Ok(3541),
             "pg_namespace" => return Ok(2615),
             "pg_extension" => return Ok(3079),
@@ -78,7 +81,7 @@ pub fn input_with_path(
     ))
 }
 
-fn quote(name: &str) -> String {
+pub(super) fn quote(name: &str) -> String {
     let simple = name
         .bytes()
         .enumerate()
@@ -107,6 +110,7 @@ pub fn output_with_path(
         2615 => return "pg_namespace".into(),
         3079 => return "pg_extension".into(),
         2609 => return "pg_description".into(),
+        1255 => return "pg_proc".into(),
         _ => {}
     }
     relations
@@ -240,6 +244,7 @@ fn resolve_expr_collect(
             resolve_expr_collect(right, relations, targets, path)?;
         }
         ExprKind::Call(_, args)
+        | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

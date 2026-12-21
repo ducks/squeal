@@ -112,7 +112,22 @@ impl Database {
         } else {
             None
         };
+        let new_function = if let Statement::CreateFunction(name, _, _) = &statement {
+            let schema = working.function_schema(name, context.search_path)?;
+            working
+                .function_oid(&schema, &name.name)
+                .is_none()
+                .then(|| (schema, name.name.clone()))
+        } else {
+            None
+        };
         let output = engine::execute_with_context(statement, working, context)?;
+        if let Some((schema, name)) = new_function {
+            let mut reserved = self.catalog.clone();
+            let oid = reserved.reserve_relation_oid()?;
+            self.publish(reserved)?;
+            working.remap_function(&schema, &name, oid)?;
+        }
         if new_vector {
             let mut reserved = self.catalog.clone();
             let ids = (0..super::vector_catalog::ID_COUNT)
@@ -977,6 +992,8 @@ impl Session {
             statement,
             Statement::Create(..)
                 | Statement::CreateSchema(..)
+                | Statement::CreateFunction(..)
+                | Statement::DropFunction(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
                 | Statement::CreateEnum(..)

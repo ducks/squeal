@@ -1,0 +1,411 @@
+use super::*;
+
+fn conflicts_with_public_function(name: &str) -> bool {
+    super::super::functions::named(name).is_some()
+        || super::super::extensions::HSTORE_FUNCTIONS.contains(&name)
+        || super::super::extensions::TRIGRAM_FUNCTIONS.contains(&name)
+        || super::super::keywords::QUOTED.contains(&name)
+        || matches!(
+            name,
+            "unaccent" | "nextval" | "currval" | "lastval" | "setval" | "set_config"
+        )
+        || super::super::vector_functions::named(name).is_some()
+}
+
+impl Catalog {
+    pub(in super::super) fn routine_registry(&self) -> &super::super::routines::Registry {
+        &self.routines
+    }
+    pub(in super::super) fn function_schema(
+        &self,
+        name: &RelationName,
+        path: super::super::SearchPath,
+    ) -> Result<String> {
+        let schema = match &name.schema {
+            Some(schema) => schema.clone(),
+            None if path == super::super::SearchPath::Public => "public".into(),
+            None => {
+                return Err(SqlError::new(
+                    "3F000",
+                    "no schema has been selected to create in",
+                ));
+            }
+        };
+        if self.namespaces.oid(&schema).is_none() {
+            return Err(SqlError::new(
+                "3F000",
+                format!("schema \"{schema}\" does not exist"),
+            ));
+        }
+        if schema == "pg_catalog" {
+            return Err(SqlError::new(
+                "0A000",
+                "functions in pg_catalog are not supported",
+            ));
+        }
+        Ok(schema)
+    }
+
+    pub(in super::super) fn function_oid(&self, schema: &str, name: &str) -> Option<u32> {
+        self.routines.resolve(schema, name)
+    }
+
+    pub(super) fn validate_routines(&self) -> Result<()> {
+        self.routines.validate()?;
+        let registry = self.enum_types();
+        for (oid, definition) in &self.routines.definitions {
+            if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
+                || definition.schema == "pg_catalog"
+                || definition.schema == "public" && conflicts_with_public_function(&definition.name)
+                || self.namespaces.oid(&definition.schema) != Some(definition.namespace)
+                || self.relation_oids.values().any(|id| id == oid)
+                || registry.definitions.contains_key(oid)
+                || registry
+                    .hstore
+                    .as_ref()
+                    .is_some_and(|r| r.ids().any(|id| id == *oid))
+                || registry
+                    .pg_trgm
+                    .as_ref()
+                    .is_some_and(|r| r.ids().any(|id| id == *oid))
+                || registry
+                    .unaccent
+                    .as_ref()
+                    .is_some_and(|r| r.ids().any(|id| id == *oid))
+                || registry
+                    .vector
+                    .installation()
+                    .is_some_and(|r| r.ids().contains(oid))
+            {
+                return Err(limit("invalid stored function identity or namespace"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn create_function(
+        &mut self,
+        name: RelationName,
+        body: String,
+        replace: bool,
+        context: EvaluationContext<'_>,
+    ) -> Result<()> {
+        let schema = self.function_schema(&name, context.search_path)?;
+        // Overloading existing built-ins/extensions is outside this zero-argument subset.
+        if schema == "public" && conflicts_with_public_function(&name.name) {
+            return Err(SqlError::new(
+                "0A000",
+                "function name conflicts with a built-in or extension signature",
+            ));
+        }
+        let old = self.routines.resolve(&schema, &name.name);
+        if old.is_some() && !replace {
+            return Err(SqlError::new(
+                "42723",
+                format!(
+                    "function \"{}\" already exists with same argument types",
+                    name.name
+                ),
+            ));
+        }
+        if body.len() > super::super::plpgsql::MAX_BODY_BYTES || body.contains('\0') {
+            return Err(limit("invalid or oversized function body"));
+        }
+        if context.check_function_bodies {
+            super::super::plpgsql::Program::compile(&body)?;
+        }
+        let mut candidate = self.clone();
+        let oid = match old {
+            Some(oid) => oid,
+            None => candidate.reserve_relation_oid()?,
+        };
+        candidate.routines.definitions.insert(
+            oid,
+            super::super::routines::Definition {
+                namespace: self.namespaces.oid(&schema).expect("validated namespace"),
+                schema,
+                name: name.name,
+                body,
+            },
+        );
+        candidate.routine_catalog.take();
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub(in super::super) fn remap_function(
+        &mut self,
+        schema: &str,
+        name: &str,
+        oid: u32,
+    ) -> Result<()> {
+        let old = self
+            .routines
+            .resolve(schema, name)
+            .ok_or_else(|| limit("created function missing"))?;
+        if old != oid {
+            if self.routines.definitions.contains_key(&oid) {
+                return Err(limit("function identity collision"));
+            }
+            let definition = self
+                .routines
+                .definitions
+                .remove(&old)
+                .expect("resolved function");
+            self.routines.definitions.insert(oid, definition);
+        }
+        self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
+        self.routine_catalog.take();
+        self.validate_routines()
+    }
+
+    pub(super) fn drop_function(
+        &mut self,
+        name: RelationName,
+        path: super::super::SearchPath,
+    ) -> Result<()> {
+        if name.schema.is_none() && path == super::super::SearchPath::Empty {
+            return Err(SqlError::new(
+                "42883",
+                format!("function {}() does not exist", name),
+            ));
+        }
+        let schema = self.function_schema(&name, path)?;
+        let oid = self
+            .routines
+            .resolve(&schema, &name.name)
+            .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        self.routines.definitions.remove(&oid);
+        self.routine_catalog.take();
+        Ok(())
+    }
+
+    pub(super) fn routine_table(&self) -> Table {
+        let fields = [
+            ("oid", Type::Oid),
+            ("proname", Type::Name),
+            ("pronamespace", Type::Oid),
+            ("prorettype", Type::Oid),
+            ("pronargs", Type::Int2),
+            ("prosrc", Type::Text),
+            ("provolatile", Type::Char),
+            ("proisstrict", Type::Bool),
+            ("prosecdef", Type::Bool),
+            ("proparallel", Type::Char),
+            ("prokind", Type::Char),
+            ("proretset", Type::Bool),
+        ];
+        Table {
+            columns: fields
+                .iter()
+                .map(|(name, ty)| Column {
+                    qualifier: Some("pg_proc".into()),
+                    name: (*name).into(),
+                    ty: *ty,
+                })
+                .collect(),
+            rows: self
+                .routines
+                .definitions
+                .iter()
+                .map(|(oid, d)| {
+                    vec![
+                        Value::Integer(i64::from(*oid)),
+                        Value::Text(d.name.clone()),
+                        Value::Integer(i64::from(d.namespace)),
+                        Value::Integer(2279),
+                        Value::Integer(0),
+                        Value::Text(d.body.clone()),
+                        Value::Byte(b'v'),
+                        Value::Bool(false),
+                        Value::Bool(false),
+                        Value::Byte(b'u'),
+                        Value::Byte(b'f'),
+                        Value::Bool(false),
+                    ]
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            checks: Default::default(),
+            not_null: Default::default(),
+            not_null_format: Some(1),
+            not_null_names: Some(Default::default()),
+            defaults: Default::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{Database, Session, run};
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    #[test]
+    fn count_limits_and_failed_replacement_leave_catalog_intact() {
+        let mut catalog = Catalog::default();
+        for n in 0..super::super::super::routines::MAX_ROUTINES {
+            run(&format!("CREATE FUNCTION f{n}() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$"), &mut catalog).unwrap();
+        }
+        let before = serde_json::to_vec(&catalog).unwrap();
+        assert_eq!(run("CREATE FUNCTION overflow() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$", &mut catalog).err().unwrap().code, "54000");
+        assert_eq!(run("CREATE OR REPLACE FUNCTION f0() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW;$$", &mut catalog).err().unwrap().code, "42601");
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+        let oid = catalog.function_oid("public", "f0");
+        run("CREATE OR REPLACE FUNCTION f0() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$", &mut catalog).unwrap();
+        assert_eq!(catalog.function_oid("public", "f0"), oid);
+        catalog.validate().unwrap();
+    }
+
+    #[test]
+    fn stored_bodies_execute_replace_and_roundtrip() {
+        let mut catalog = Catalog::default();
+        run("CREATE SCHEMA routines", &mut catalog).unwrap();
+        run("CREATE FUNCTION routines.guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$", &mut catalog).unwrap();
+        let oid = catalog.function_oid("routines", "guard").unwrap();
+        let invoke = |c: &Catalog| {
+            c.routines
+                .invoke(oid, &[], &[], EvaluationContext::default())
+        };
+        assert_eq!(
+            invoke(&catalog).unwrap(),
+            super::super::super::plpgsql::Action::Keep
+        );
+        run("CREATE OR REPLACE FUNCTION routines.guard() RETURNS trigger AS $$BEGIN RAISE EXCEPTION 'blocked'; END$$ LANGUAGE plpgsql", &mut catalog).unwrap();
+        assert_eq!(catalog.function_oid("routines", "guard"), Some(oid));
+        let recovered: Catalog =
+            serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        recovered.validate().unwrap();
+        assert_eq!(invoke(&recovered).unwrap_err().message, "blocked");
+        run("DROP FUNCTION routines.guard()", &mut catalog).unwrap();
+        assert_eq!(invoke(&catalog).unwrap_err().code, "42704");
+    }
+
+    #[test]
+    fn deferred_validation_survives_recovery_without_becoming_noop() {
+        let mut catalog = Catalog::default();
+        let sql =
+            "CREATE FUNCTION invalid() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW;$$";
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42601");
+        assert!(catalog.routines.definitions.is_empty());
+        let statement = super::super::super::parser::parse(sql).unwrap();
+        execute_with_context(
+            statement,
+            &mut catalog,
+            EvaluationContext {
+                check_function_bodies: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let restored: Catalog =
+            serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        restored.validate().unwrap();
+        let oid = restored.function_oid("public", "invalid").unwrap();
+        assert_eq!(
+            restored
+                .routines
+                .invoke(oid, &[], &[], EvaluationContext::default())
+                .unwrap_err()
+                .code,
+            "42601"
+        );
+    }
+
+    #[test]
+    fn registry_bounds_corruption_and_legacy_catalogs() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE identity_collision (n int)", &mut catalog).unwrap();
+        run(
+            "CREATE FUNCTION guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$",
+            &mut catalog,
+        )
+        .unwrap();
+        let oid = catalog.function_oid("public", "guard").unwrap();
+        let base = serde_json::to_value(&catalog).unwrap();
+        for field in ["schema", "namespace", "body", "name"] {
+            let mut bad = base.clone();
+            bad["routines"]["definitions"][oid.to_string()][field] = match field {
+                "namespace" => serde_json::json!(999),
+                "body" => serde_json::json!("bad\0body"),
+                "name" => serde_json::json!("now"),
+                _ => serde_json::json!("missing"),
+            };
+            let bad: Catalog = serde_json::from_value(bad).unwrap();
+            assert!(bad.validate().is_err());
+        }
+        let mut bad = catalog.clone();
+        let definition = bad.routines.definitions.remove(&oid).unwrap();
+        bad.routines
+            .definitions
+            .insert(bad.relation_oids["identity_collision"], definition);
+        assert!(bad.validate().is_err());
+        let mut legacy = serde_json::to_value(Catalog::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("routines");
+        let legacy: Catalog = serde_json::from_value(legacy).unwrap();
+        legacy.validate().unwrap();
+        assert!(legacy.routines.definitions.is_empty());
+        let table = catalog.routine_table();
+        assert!(catalog.routines.bytes() >= table.metadata_bytes() + table.rows.bytes());
+    }
+
+    #[tokio::test]
+    async fn rollback_reserves_identity_and_replacement_is_atomic() {
+        let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+        let create =
+            "CREATE FUNCTION guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$";
+        session.query("BEGIN").await.unwrap();
+        session.query(create).await.unwrap();
+        let first = session
+            .query("SELECT oid FROM pg_proc WHERE proname='guard'")
+            .await
+            .unwrap()
+            .0
+            .rows;
+        session.query("ROLLBACK").await.unwrap();
+        session.query(create).await.unwrap();
+        let second = session
+            .query("SELECT oid FROM pg_proc WHERE proname='guard'")
+            .await
+            .unwrap()
+            .0
+            .rows;
+        assert_ne!(first, second);
+        session.query("BEGIN").await.unwrap();
+        session.query("CREATE OR REPLACE FUNCTION guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$").await.unwrap();
+        assert_eq!(
+            second,
+            session
+                .query("SELECT oid FROM pg_proc WHERE proname='guard'")
+                .await
+                .unwrap()
+                .0
+                .rows
+        );
+        session.query("ROLLBACK").await.unwrap();
+        assert_eq!(
+            session
+                .query("SELECT prosrc FROM pg_proc WHERE proname='guard'")
+                .await
+                .unwrap()
+                .0
+                .rows,
+            vec![vec![Value::Text("BEGIN RETURN NEW; END".into())]]
+        );
+        assert_eq!(
+            session.query("SELECT guard()").await.err().unwrap().code,
+            "0A000"
+        );
+        assert_eq!(
+            session
+                .query("SELECT 'guard'::regproc::text")
+                .await
+                .unwrap()
+                .0
+                .rows,
+            vec![vec![Value::Text("guard".into())]]
+        );
+    }
+}

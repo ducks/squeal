@@ -1,6 +1,19 @@
 # Implementation status
 
-Updated 2026-12-20. Read-only Discourse is the next application milestone.
+Updated 2026-12-21. Read-only Discourse is the next application milestone.
+
+011b75 integrates [durable trigger functions](TRIGGER-FUNCTIONS.md). The unchanged
+dump now creates all eight functions and stops on default_tablespace at line 216.
+Creation, replacement, drop, rollback-safe identities and deferred validation are
+real; trigger attachment and writer execution remain unfinished. Native body
+compilation follows the 011b72 reference audit, 011b73 dollar-string lexer and
+011b74 interpreter qualification. Function lifecycle and final ActiveRecord
+comparisons pass. Complete schema restore and actual Discourse boot/request
+replay are still unqualified; the last upstream whole-file result remains 2/235.
+
+011b71 previously integrated actual vector/halfvec extension ownership and
+recovery, moving strict restore beyond vector to the first function declaration.
+The entries below record their historical slice results.
 
 011b70 makes halfvec descriptors identity-bearing while preserving frozen legacy
 recovery. Lint, 299 Rust/22 Python tests, 137 storage tests, 2,074 SQL comparisons,
