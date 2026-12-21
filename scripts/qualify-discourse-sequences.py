@@ -43,7 +43,7 @@ assert {m[1] for m in copies} == {m[1] for m in tables} == expected.keys()
 assert len(sequences) == 367 and len(enums) == 2 and (len(ownership) == 367) and (len(defaults) == 366)
 schema = enums + sorted(tables + sequences, key=lambda m: m.start()) + sorted(ownership + defaults, key=lambda m: m.start())
 report = {
-    'scope': 'Original enum/table/sequence/ownership/default/COPY blocks in transaction batches. Native halfvec preprovided; not full dump restore: extensions, functions, views, indexes, added constraints, and triggers omitted explicitly; all original sequence setval statements included. Text row multisets compared without cross-server origin/type-OID parity claims.',
+    'scope': 'Original enum/table/sequence/ownership/default/COPY blocks in transaction batches. Native vector extension installed as a prerequisite; not full dump restore: original extension declarations, functions, views, indexes, added constraints, and triggers omitted explicitly; all original sequence setval statements included. Text row multisets compared without cross-server origin/type-OID parity claims.',
     'binary_sha256': sha((ROOT / 'target/debug/squeal').read_bytes()),
     'script_sha256': sha(Path(__file__).read_bytes()),
     'dump_sha256': sha(source.read_bytes()),
@@ -123,6 +123,8 @@ with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         return records
     try:
         sq = Server(base / 'squeal', base, checkpoint=1000)
+        installed = psql(sq.port, 'CREATE EXTENSION vector;')
+        assert installed['status'] == 0, installed
         print('Loading original schema blocks in one transaction', flush=True)
         started = time.monotonic()
         sql = 'BEGIN;\n' + '\n'.join((m[0] for m in schema)) + '\nCOMMIT;\n'

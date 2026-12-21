@@ -12,7 +12,7 @@ impl Catalog {
         if_not_exists: bool,
         path: super::super::SearchPath,
     ) -> Result<()> {
-        if !matches!(name, "hstore" | "pg_trgm" | "unaccent") {
+        if !matches!(name, "hstore" | "pg_trgm" | "unaccent" | "vector") {
             return Err(SqlError::new(
                 "0A000",
                 format!("extension {name} is not supported"),
@@ -53,8 +53,24 @@ impl Catalog {
             return Err(SqlError::new("42710", "type \"hstore\" already exists"));
         }
         let mut candidate = self.clone();
+        if name == "vector" {
+            self.enum_types().vector.can_install()?;
+            for ty in ["vector", "halfvec"] {
+                if self.tables.contains_key(ty)
+                    || self.sequences.contains_key(ty)
+                    || self.enum_types().resolve(Some("public"), ty).is_some()
+                {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("type \"{ty}\" already exists"),
+                    ));
+                }
+            }
+        }
         let count = if name == "hstore" {
             HSTORE_FUNCTIONS.len() + 2
+        } else if name == "vector" {
+            super::super::vector_catalog::ID_COUNT
         } else if name == "unaccent" {
             UNACCENT_FUNCTIONS.len() + 1
         } else {
@@ -66,6 +82,10 @@ impl Catalog {
         let mut registry = candidate.enum_types().clone();
         if name == "hstore" {
             registry.hstore = Some(HstoreInstallation::new(&ids)?);
+        } else if name == "vector" {
+            registry.vector = super::super::vector_catalog::State::Installed(
+                super::super::vector_catalog::Installation::new(&ids)?,
+            );
         } else if name == "unaccent" {
             registry.unaccent = Some(UnaccentInstallation::new(&ids)?);
         } else {
@@ -89,7 +109,13 @@ impl Catalog {
         let comment = comment.filter(|text| !text.is_empty());
         let mut candidate = self.clone();
         let registry = candidate.enums.as_mut().expect("installed registry");
-        if name == "hstore" {
+        if name == "vector" {
+            let super::super::vector_catalog::State::Installed(installation) = &mut registry.vector
+            else {
+                return Err(limit("missing vector installation"));
+            };
+            installation.comment = comment;
+        } else if name == "hstore" {
             registry
                 .hstore
                 .as_mut()
@@ -112,6 +138,29 @@ impl Catalog {
         candidate.validate()?;
         *self = candidate;
         Ok(())
+    }
+    pub(in super::super) fn remap_vector(&mut self, ids: &[u32]) -> Result<()> {
+        let mut installation = super::super::vector_catalog::Installation::new(ids)?;
+        let registry = self
+            .enums
+            .as_mut()
+            .ok_or_else(|| limit("missing vector registry"))?;
+        installation.comment = registry
+            .vector
+            .installation()
+            .ok_or_else(|| limit("missing vector installation"))?
+            .comment
+            .clone();
+        registry.vector = super::super::vector_catalog::State::Installed(installation);
+        self.next_relation_oid = Some(
+            self.next_relation_oid
+                .unwrap_or(0)
+                .max(u64::from(*ids.iter().max().expect("checked identities")) + 1),
+        );
+        self.enum_type_catalog.take();
+        self.extension_catalog.take();
+        self.description_catalog.take();
+        self.validate()
     }
     pub(in super::super) fn remap_unaccent(&mut self, ids: &[u32]) -> Result<()> {
         let mut installation = UnaccentInstallation::new(ids)?;

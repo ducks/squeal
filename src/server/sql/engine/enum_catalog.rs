@@ -10,12 +10,23 @@ impl Catalog {
         match ty {
             Type::Enum(oid) => self.enum_types().definition(oid).is_some(),
             Type::Hstore(oid) => self.enum_types().hstore_oid() == Some(oid),
-            Type::Halfvec(identity) => identity.registered(),
+            Type::Halfvec(identity) => identity.registered(self.enum_types()),
+            Type::Vector(identity) => identity.registered(self.enum_types()),
             _ => true,
         }
     }
     pub(super) fn validate_enum_state(&self) -> Result<()> {
         self.enum_types().validate()?;
+        if let Some(vector) = self.enum_types().vector.installation() {
+            if vector.ids().into_iter().any(|oid| {
+                u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
+                    || self.relation_oids.values().any(|value| *value == oid)
+            }) || self.tables.contains_key("vector")
+                || self.tables.contains_key("halfvec")
+            {
+                return Err(limit("invalid stored vector identity"));
+            }
+        }
         if let Some(unaccent) = &self.enum_types().unaccent {
             if unaccent.ids().any(|oid| {
                 u64::from(oid) >= self.next_relation_oid.unwrap_or(0)
@@ -91,5 +102,37 @@ impl Catalog {
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
         self.enum_type_catalog.take();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod vector_ownership_tests {
+    use super::*;
+    use crate::sql::vector_catalog::{Installation, State};
+
+    #[test]
+    fn missing_legacy_registry_is_distinct_from_new_catalog() {
+        let fresh = Catalog::default();
+        assert_eq!(fresh.enum_types().vector, State::Absent);
+        let encoded = serde_json::to_value(&fresh).unwrap();
+        let restored: Catalog = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(restored.enum_types().vector, State::Absent);
+        let mut legacy = encoded;
+        legacy.as_object_mut().unwrap().remove("enums");
+        let restored: Catalog = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored.enum_types().vector, State::LegacyBootstrap);
+        restored.validate_enum_state().unwrap();
+    }
+
+    #[test]
+    fn vector_ids_require_allocator_reservation_and_no_relation_collision() {
+        let mut catalog = Catalog::default();
+        catalog.enums.as_mut().unwrap().vector =
+            State::Installed(Installation::new(&[16384, 16385, 16386, 16387, 16388]).unwrap());
+        assert!(catalog.validate_enum_state().is_err());
+        catalog.next_relation_oid = Some(16389);
+        catalog.validate_enum_state().unwrap();
+        catalog.relation_oids.insert("occupied".into(), 16385);
+        assert!(catalog.validate_enum_state().is_err());
     }
 }

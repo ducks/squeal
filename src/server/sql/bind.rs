@@ -35,7 +35,7 @@ pub enum Kind {
     VarcharInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
-    HalfvecInput(Vec<Bound>),
+    VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
     ArrayInput(Vec<Bound>),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
@@ -60,11 +60,25 @@ pub(super) fn validate_enum_references(
     expr: &Bound,
     registry: &super::enums::Registry,
 ) -> Result<()> {
-    if matches!(expr.ty, Type::Halfvec(identity) if !identity.registered()) {
+    if matches!(expr.ty, Type::Vector(identity) if !identity.registered(registry)) {
+        return Err(SqlError::new(
+            "42704",
+            "vector type identity no longer exists",
+        ));
+    }
+    if matches!(expr.ty, Type::Halfvec(identity) if !identity.registered(registry)) {
         return Err(SqlError::new(
             "42704",
             "halfvec type identity no longer exists",
         ));
+    }
+    if let Kind::VectorInput(kind, ty, function, _) = &expr.kind {
+        if !super::vector_functions::identity_valid(*kind, *ty, *function, registry) {
+            return Err(SqlError::new(
+                "42704",
+                "vector input function identity no longer exists",
+            ));
+        }
     }
     if let Kind::UnaccentCall(extension, function, _) = &expr.kind {
         if !super::unaccent_functions::identity_valid(*extension, *function, registry) {
@@ -107,7 +121,7 @@ pub(super) fn validate_enum_references(
         Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
-        | Kind::HalfvecInput(args)
+        | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
@@ -157,7 +171,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
-        | Kind::HalfvecInput(args)
+        | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
@@ -285,6 +299,7 @@ pub fn coerce_mode_with_context(
     }
     super::uuid::validate_cast(expr.ty, target)?;
     super::halfvec_cast::validate_cast(expr.ty, target)?;
+    super::vector_cast::validate_cast(expr.ty, target)?;
     super::hstore_cast::validate_cast(expr.ty, target)?;
     super::enums::validate_cast(expr.ty, target)?;
     super::int4range::validate_cast(expr.ty, target)?;
@@ -351,6 +366,13 @@ pub fn common_type(
     let mut target = Type::Unknown;
     for (position, bound) in positions.iter().zip(&args) {
         target = match (target.numeric_base(), bound.ty.numeric_base()) {
+            (Type::Vector(a), Type::Vector(b)) if a.oid == b.oid => {
+                Type::Vector(a.with_dimensions(if a.dimensions == b.dimensions {
+                    a.dimensions
+                } else {
+                    None
+                }))
+            }
             (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
                 Type::Halfvec(a.with_dimensions(if a.dimensions == b.dimensions {
                     a.dimensions
@@ -427,6 +449,7 @@ pub fn common_type(
             | Type::Timestamptz(_)
             | Type::Array(_)
             | Type::Halfvec(_)
+            | Type::Vector(_)
     ) && args.iter().any(|arg| arg.ty != target)
     {
         target = target.base_type();
@@ -817,6 +840,9 @@ fn bind_depth(
                     (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
                         Type::Halfvec(a.with_dimensions(None))
                     }
+                    (Type::Vector(a), Type::Vector(b)) if a.oid == b.oid => {
+                        Type::Vector(a.with_dimensions(None))
+                    }
                     (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
                     (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
                     (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
@@ -914,6 +940,13 @@ fn bind_depth(
         }
         ExprKind::Call(name, args) => {
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if super::vector_functions::named(local).is_some() {
+                return super::vector_functions::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
+            }
             if local == "unaccent" {
                 return super::unaccent_functions::bind(
                     name,
@@ -1000,7 +1033,6 @@ fn bind_depth(
                 named(name),
                 Some(
                     Function::NumericIn
-                        | Function::HalfvecIn
                         | Function::VarcharIn
                         | Function::TimestampIn
                         | Function::TimestamptzIn
@@ -1010,7 +1042,6 @@ fn bind_depth(
                 )
             ) {
                 let numeric = named(name) == Some(Function::NumericIn);
-                let halfvec = named(name) == Some(Function::HalfvecIn);
                 let timestamptz = named(name) == Some(Function::TimestamptzIn);
                 let timestamp = named(name) == Some(Function::TimestampIn) || timestamptz;
                 let array = named(name) == Some(Function::ArrayIn);
@@ -1041,8 +1072,6 @@ fn bind_depth(
                 return Ok(Bound {
                     kind: if range {
                         Kind::RangeInput(values, named(name) == Some(Function::AnyRangeIn))
-                    } else if halfvec {
-                        Kind::HalfvecInput(values)
                     } else if numeric {
                         Kind::NumericInput(values)
                     } else if array {
@@ -1054,8 +1083,6 @@ fn bind_depth(
                     },
                     ty: if range {
                         Type::AnyRange
-                    } else if halfvec {
-                        Type::legacy_halfvec(None)
                     } else if numeric {
                         Type::Numeric
                     } else if array {
@@ -1386,27 +1413,12 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid varchar input arguments"));
             }
         }
-        Kind::HalfvecInput(args) => {
+        Kind::VectorInput(kind, oid, function, args) => {
             let values = args
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            if values.contains(&Value::Null) {
-                Value::Null
-            } else if let [Value::Text(text), Value::Integer(_), Value::Integer(dim)] =
-                values.as_slice()
-            {
-                let value = super::halfvec::input(text)?;
-                if *dim != -1 && *dim != value.dimensions() as i64 {
-                    return Err(SqlError::new(
-                        "22000",
-                        format!("expected {dim} dimensions, not {}", value.dimensions()),
-                    ));
-                }
-                Value::Halfvec(value)
-            } else {
-                unreachable!("typed halfvec input arguments")
-            }
+            super::vector_functions::evaluate(*kind, *oid, *function, &values, context)?
         }
         Kind::NumericInput(args) => {
             let values = args
@@ -1481,7 +1493,7 @@ pub fn evaluate(
                 )?;
                 match cast_context(Value::Text(input), Type::Unknown, ty, false, context) {
                     Err(error)
-                        if matches!(ty, Type::Halfvec(_))
+                        if matches!(ty, Type::Halfvec(_) | Type::Vector(_))
                             || matches!(error.code, "0A000" | "54001") =>
                     {
                         return Err(error);

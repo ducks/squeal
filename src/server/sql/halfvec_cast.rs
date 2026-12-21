@@ -37,8 +37,11 @@ pub fn cast(
     context: EvaluationContext,
 ) -> Result<Value> {
     validate_cast(source, target)?;
-    if matches!(source, Type::Halfvec(identity) if !identity.registered())
-        || matches!(target, Type::Halfvec(identity) if !identity.registered())
+    let registry = context
+        .enums
+        .unwrap_or_else(|| super::enums::empty_registry());
+    if matches!(source, Type::Halfvec(identity) if !identity.registered(registry))
+        || matches!(target, Type::Halfvec(identity) if !identity.registered(registry))
     {
         return Err(SqlError::new(
             "42704",

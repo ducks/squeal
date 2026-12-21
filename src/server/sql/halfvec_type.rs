@@ -23,9 +23,9 @@ impl HalfvecType {
         (self.oid == LEGACY_OID || self.oid >= 16384)
             && self.dimensions.is_none_or(|d| (1..=16000).contains(&d))
     }
-    pub fn registered(self) -> bool {
-        // Catalog-owned vector installation is the next integration step.
-        self.valid() && self.oid == LEGACY_OID
+    pub fn registered(self, registry: &super::enums::Registry) -> bool {
+        self.valid()
+            && registry.vector.type_oid(super::vector_catalog::Kind::Half) == Some(self.oid)
     }
 }
 
@@ -90,7 +90,7 @@ mod tests {
             serde_json::from_slice::<Type>(&serde_json::to_vec(&ty).unwrap()).unwrap(),
             ty
         );
-        assert!(!identity.registered());
+        assert!(!identity.registered(crate::sql::enums::empty_registry()));
         for raw in [
             r#"{"Halfvec":0}"#,
             r#"{"Halfvec":16001}"#,
@@ -115,9 +115,15 @@ mod tests {
             "42846"
         );
         assert_eq!(
-            crate::sql::parameters::validate(&[missing], &[Value::Null])
-                .unwrap_err()
-                .code,
+            crate::sql::parameters::validate(
+                &[Type::Halfvec(HalfvecType {
+                    oid: 25,
+                    dimensions: None
+                })],
+                &[Value::Null]
+            )
+            .unwrap_err()
+            .code,
             "42704"
         );
         let expr = |ty| Bound {

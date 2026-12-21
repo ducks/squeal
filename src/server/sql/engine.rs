@@ -18,6 +18,8 @@ mod namespace_tests;
 mod trigram_tests;
 #[cfg(test)]
 mod unaccent_tests;
+#[cfg(test)]
+mod vector_tests;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -102,7 +104,7 @@ impl Default for Catalog {
             relation_format: Some(1),
             next_relation_oid: Some(relation_identity::FIRST_USER_OID),
             relation_oids: BTreeMap::new(),
-            enums: None,
+            enums: Some(super::enums::Registry::default()),
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
@@ -174,7 +176,10 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_format: stored.relation_format,
             next_relation_oid: stored.next_relation_oid,
             relation_oids: stored.relation_oids.unwrap_or_default(),
-            enums: stored.enums,
+            enums: Some(stored.enums.unwrap_or_else(|| super::enums::Registry {
+                vector: super::vector_catalog::State::LegacyBootstrap,
+                ..Default::default()
+            })),
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
@@ -327,6 +332,7 @@ impl Catalog {
                                 Value::Text(text) | Value::Json(text) => text.len(),
                                 Value::Enum(v) => v.label.len(),
                                 Value::Halfvec(v) => v.bytes(),
+                                Value::Vector(v) => v.bytes(),
                                 Value::Hstore(_, v) => v.bytes(),
                                 Value::Bytes(bytes) => bytes.len(),
                                 Value::Array(value) => super::array::heap_bytes(value),
@@ -414,8 +420,15 @@ impl Catalog {
         if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
-        if self.tables.contains_key("halfvec") || self.sequences.contains_key("halfvec") {
-            return Err(limit("stored relation conflicts with native halfvec type"));
+        if self
+            .tables
+            .keys()
+            .chain(self.sequences.keys())
+            .any(|name| self.enum_types().vector.owns_name(name))
+        {
+            return Err(limit(
+                "stored relation conflicts with vector extension type",
+            ));
         }
         self.validate_sequence_ownership()?;
         self.validate_enum_state()?;
@@ -573,6 +586,9 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Halfvec(v), Type::Halfvec(dim)) => {
             v.valid() && v.check_dimensions(dim.dimensions).is_ok()
         }
+        (Value::Vector(v), Type::Vector(dim)) => {
+            v.valid() && v.check_dimensions(dim.dimensions).is_ok()
+        }
         (Value::TsVector(v), Type::TsVector) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
@@ -629,6 +645,7 @@ fn table_with_path<'a>(
         if catalog.enum_types().hstore.is_none()
             && catalog.enum_types().pg_trgm.is_none()
             && catalog.enum_types().unaccent.is_none()
+            && catalog.enum_types().vector.installation().is_none()
         {
             return Ok(system_catalogs::table("pg_description").expect("registered static catalog"));
         }
@@ -640,6 +657,7 @@ fn table_with_path<'a>(
         if catalog.enum_types().hstore.is_none()
             && catalog.enum_types().pg_trgm.is_none()
             && catalog.enum_types().unaccent.is_none()
+            && catalog.enum_types().vector.installation().is_none()
         {
             return Ok(system_catalogs::table("pg_extension").expect("registered static catalog"));
         }
@@ -654,7 +672,9 @@ fn table_with_path<'a>(
     }
     if name.catalog_visible()
         && name.name == "pg_type"
-        && (catalog.enum_types().hstore.is_some() || !catalog.enum_types().definitions.is_empty())
+        && (catalog.enum_types().hstore.is_some()
+            || !catalog.enum_types().definitions.is_empty()
+            || catalog.enum_types().vector != super::vector_catalog::State::Absent)
     {
         return Ok(catalog
             .enum_type_catalog
@@ -788,7 +808,9 @@ pub fn execute_with_context(
                     "empty identifiers are not supported",
                 ));
             }
-            if name == "halfvec" || (name == "hstore" && catalog.enum_types().hstore.is_some()) {
+            if catalog.enum_types().vector.owns_name(&name)
+                || (name == "hstore" && catalog.enum_types().hstore.is_some())
+            {
                 return Err(SqlError::new(
                     "42710",
                     format!("type \"{name}\" already exists"),
@@ -973,8 +995,11 @@ pub fn execute_with_context(
         Statement::CreateSequence(name, options) => {
             let definition = super::sequence::Definition::new(options)?;
             require_writable(&name)?;
-            if name.name == "halfvec" {
-                return Err(SqlError::new("42710", "type \"halfvec\" already exists"));
+            if catalog.enum_types().vector.owns_name(&name.name) {
+                return Err(SqlError::new(
+                    "42710",
+                    format!("type \"{}\" already exists", name.name),
+                ));
             }
             if catalog
                 .enum_types()
@@ -1296,7 +1321,7 @@ fn source_rows(
                     let result =
                         cast_context(Value::Text(input), Type::Unknown, ty, false, context);
                     // pgvector input raises hard errors instead of using ErrorSaveContext.
-                    if matches!(ty, Type::Halfvec(_)) {
+                    if matches!(ty, Type::Halfvec(_) | Type::Vector(_)) {
                         result?;
                         None
                     } else {
@@ -1675,6 +1700,21 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
     ) -> Result<Output> {
         super::parameters::validate(self.parameter_types(), parameters)?;
+        let registry = context.enums.unwrap_or(&self.relations.enums);
+        for ty in self.parameter_types() {
+            if matches!(ty, Type::Halfvec(identity) if !identity.registered(registry)) {
+                return Err(SqlError::new(
+                    "42704",
+                    "halfvec type identity no longer exists",
+                ));
+            }
+            if matches!(ty, Type::Vector(identity) if !identity.registered(registry)) {
+                return Err(SqlError::new(
+                    "42704",
+                    "vector type identity no longer exists",
+                ));
+            }
+        }
         let columns = self.describe();
         let Self {
             relations,

@@ -6,10 +6,10 @@ identity, and CASE/common-type resolution, comparisons and IN only combine
 halfvec descriptors with matching OIDs. Casts between distinct halfvec identities
 fail rather than silently rebuilding the bootstrap type.
 
-This is the representation step toward catalog-owned vector types. OID 8000
-is still the only registered halfvec type, and halfvec_in remains OID 8001.
-New dynamic identities are not installed or exposed by this change. The existing
-bootstrap type remains available; CREATE EXTENSION vector is still unsupported.
+This was the representation step toward catalog-owned vector types.
+[Native vector installation](VECTOR.md) now allocates real type/function
+identities in fresh databases. OIDs 8000/8001 remain registered only when
+recovering an explicitly identified legacy-bootstrap store.
 
 ## Persistent compatibility
 
@@ -46,7 +46,7 @@ layouts and checkpoint modes. Separate valid-checksum mutations test unknown
 column/default OIDs in new records. Existing halfvec reference and broader
 storage/SQL/client qualification cover unchanged observable behavior.
 
-Next is actual catalog registration and ownership: explicit legacy-bootstrap
-state, dynamic vector/halfvec identities, installation rollback and namespace
-lookup. This descriptor does not yet satisfy those requirements or advance the
-unchanged Discourse restore beyond vector at line 75.
+Catalog registration now adds explicit legacy-bootstrap state, dynamic
+vector/halfvec identities, installation rollback and namespace lookup. The
+unchanged Discourse restore passes vector and stops at CREATE FUNCTION line 118.
+See [current vector scope](VECTOR.md) for integration limits.

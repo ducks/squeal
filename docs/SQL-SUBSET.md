@@ -130,7 +130,9 @@ comparison/casts, text/binary labels, prepared statements, defaults and COPY.
 ALTER/DROP TYPE, enum arrays/CHECKs, domains and composite types remain unsupported.
 ## Native extension-compatible values
 
-`halfvec` and `public.halfvec` provide finite half-precision vectors with optional
-dimension modifiers, comparisons, string casts, defaults and COPY. This native
-type uses Squeal-local identities; CREATE EXTENSION vector and vector-search
-operators remain unsupported. See [halfvec scope](HALFVEC.md).
+`CREATE EXTENSION vector` installs native `public.vector` and `public.halfvec`
+types with allocated input-function identities, bounded dimension modifiers,
+comparisons, string casts, defaults, COPY and prepared text/binary parameters.
+Legacy stores retain bootstrap halfvec identities. Vector-search operators,
+ANN indexes and the rest of pgvector remain unsupported. See
+[vector scope](VECTOR.md) and [halfvec scope](HALFVEC.md).

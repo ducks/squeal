@@ -66,7 +66,7 @@ impl DenseVector {
     }
     pub fn check_dimensions(&self, expected: Option<u16>) -> Result<()> {
         if let Some(expected) = expected {
-            if usize::from(expected) != self.0.len() {
+            if usize::from(expected) != self.dimensions() {
                 return Err(SqlError::new(
                     "22000",
                     format!("expected {expected} dimensions, not {}", self.0.len()),

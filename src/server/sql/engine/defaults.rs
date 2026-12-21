@@ -79,6 +79,7 @@ impl PartialEq for StoredDefault {
                 (Value::Float4(left), Value::Float4(right)) => left.bits() == right.bits(),
                 (Value::Float8(left), Value::Float8(right)) => left.bits() == right.bits(),
                 (Value::Halfvec(left), Value::Halfvec(right)) => left.encode() == right.encode(),
+                (Value::Vector(left), Value::Vector(right)) => left.encode() == right.encode(),
                 (Value::Numeric(left), Value::Numeric(right)) => left.output() == right.output(),
                 _ => self.value == other.value,
             }
@@ -463,7 +464,8 @@ impl StoredDefault {
         let valid_type = |ty| match ty {
             Type::Enum(oid) => registry.definition(oid).is_some(),
             Type::Hstore(oid) => registry.hstore_oid() == Some(oid),
-            Type::Halfvec(identity) => identity.registered(),
+            Type::Halfvec(identity) => identity.registered(registry),
+            Type::Vector(identity) => identity.registered(registry),
             _ => true,
         };
         if !valid_type(self.ty)
@@ -694,6 +696,7 @@ mod tests {
         supplied
             .validate_copy_defaults(EvaluationContext::default())
             .unwrap();
+        run("CREATE EXTENSION vector", &mut catalog).unwrap();
         for (ty, first, second) in [
             ("jsonb", "'1.0'::jsonb", "'1'::jsonb"),
             ("float4", "'-0'::float4", "'0'::float4"),

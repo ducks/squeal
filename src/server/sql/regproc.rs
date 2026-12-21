@@ -12,8 +12,7 @@ pub fn input(value: &str) -> Result<u32> {
     let names = identifiers(value)?;
     let name = match names.as_slice() {
         [name] => Some(name),
-        [schema, name] if schema == "pg_catalog" && name != "halfvec_in" => Some(name),
-        [schema, name] if schema == "public" && name == "halfvec_in" => Some(name),
+        [schema, name] if schema == "pg_catalog" => Some(name),
         [_, _] => None,
         [_, _, _] => {
             return Err(SqlError::new(
@@ -160,6 +159,23 @@ pub(super) fn identifiers(value: &str) -> Result<Vec<String>> {
 }
 
 pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32> {
+    if value != "-" && !value.bytes().all(|b| b.is_ascii_digit()) {
+        let names = identifiers(value)?;
+        let (schema, name) = match names.as_slice() {
+            [name] => (None, Some(name.as_str())),
+            [schema, name] => (Some(schema.as_str()), Some(name.as_str())),
+            _ => (None, None),
+        };
+        if let Some(kind) = name.and_then(super::vector_functions::named) {
+            return context
+                .enums
+                .filter(|_| context.search_path.public_visible(schema))
+                .and_then(|r| r.vector.input_oid(kind))
+                .ok_or_else(|| {
+                    SqlError::new("42883", format!("function \"{value}\" does not exist"))
+                });
+        }
+    }
     if context.enums.is_some_and(|r| r.unaccent.is_some()) {
         let names = identifiers(value)?;
         let visible = match names.as_slice() {
@@ -216,6 +232,20 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
     input(value)
 }
 pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
+    if let Some(registry) = context.enums {
+        for (kind, name) in [
+            (super::vector_catalog::Kind::Dense, "vector_in"),
+            (super::vector_catalog::Kind::Half, "halfvec_in"),
+        ] {
+            if registry.vector.input_oid(kind) == Some(oid) {
+                return if context.search_path.public_visible(None) {
+                    name.into()
+                } else {
+                    format!("public.{name}")
+                };
+            }
+        }
+    }
     if context
         .enums
         .and_then(|r| r.unaccent.as_ref())

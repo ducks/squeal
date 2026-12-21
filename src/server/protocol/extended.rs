@@ -110,7 +110,6 @@ fn type_oid(oid: i32) -> Result<Type> {
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
         2950 => Ok(Type::Uuid),
-        8000 => Ok(Type::legacy_halfvec(None)),
         3904 => Ok(Type::Int4Range),
         3831 => Ok(Type::AnyRange),
         3500 => Ok(Type::AnyEnum),
@@ -157,6 +156,38 @@ fn decode_with_relations(
     relations: Option<&sql::regclass::RelationNames>,
     context: sql::EvaluationContext<'_>,
 ) -> Result<Value> {
+    if let Type::Halfvec(identity) = ty {
+        if !relations.is_some_and(|names| identity.registered(&names.enums)) {
+            return Err(SqlError::new(
+                "42704",
+                "halfvec type identity no longer exists",
+            ));
+        }
+        let value = if format == 0 {
+            let value = sql::halfvec::input(text(bytes)?)?;
+            value.check_dimensions(identity.dimensions)?;
+            value
+        } else {
+            sql::halfvec::decode_with_modifier(bytes, identity.dimensions)?
+        };
+        return Ok(Value::Halfvec(value));
+    }
+    if let Type::Vector(identity) = ty {
+        if !relations.is_some_and(|names| identity.registered(&names.enums)) {
+            return Err(SqlError::new(
+                "42704",
+                "vector type identity no longer exists",
+            ));
+        }
+        let value = if format == 0 {
+            let value = sql::vector::input(text(bytes)?)?;
+            value.check_dimensions(identity.dimensions)?;
+            value
+        } else {
+            sql::vector::decode_with_modifier(bytes, identity.dimensions)?
+        };
+        return Ok(Value::Vector(value));
+    }
     if let Type::Hstore(oid) = ty {
         if relations.and_then(|names| names.enums.hstore_oid()) != Some(oid) {
             return Err(SqlError::new(
@@ -259,10 +290,6 @@ fn decode_with_relations(
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
-        (Type::Halfvec(dim), _) => {
-            let v = sql::halfvec::decode_with_modifier(bytes, dim.dimensions)?;
-            Ok(Value::Halfvec(v))
-        }
         (Type::Uuid, 16) => Ok(Value::Uuid(sql::uuid::Uuid::from_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -362,6 +389,7 @@ pub(super) fn encode(
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
+        (Value::Vector(value), Type::Vector(_)) => Some(value.encode()),
         (Value::Hstore(id, value), Type::Hstore(oid)) if *id == oid => Some(value.encode()),
         (Value::Int4Range(value), Type::Int4Range) => Some(value.binary()),
         (Value::Enum(value), Type::Enum(oid)) if value.oid == oid => {
@@ -610,6 +638,22 @@ impl State {
                     let oid = reader.i32()?;
                     types.push(if registry.hstore_oid() == Some(oid as u32) {
                         Type::Hstore(oid as u32)
+                    } else if registry.vector.type_oid(sql::vector_catalog::Kind::Half)
+                        == Some(oid as u32)
+                    {
+                        Type::Halfvec(sql::halfvec_type::HalfvecType {
+                            oid: oid as u32,
+                            dimensions: None,
+                        })
+                    } else if registry
+                        .vector
+                        .installation()
+                        .is_some_and(|i| i.vector_oid == oid as u32)
+                    {
+                        Type::Vector(sql::vector_type::VectorType {
+                            oid: oid as u32,
+                            dimensions: None,
+                        })
                     } else if registry.definition(oid as u32).is_some() {
                         Type::Enum(oid as u32)
                     } else {
@@ -680,11 +724,16 @@ impl State {
                     ));
                 }
                 let formats = expand_formats(&formats, count)?;
-                let relations = if statement
-                    .parameter_types()
-                    .iter()
-                    .any(|ty| matches!(ty, Type::Regclass | Type::Enum(_) | Type::Hstore(_)))
-                {
+                let relations = if statement.parameter_types().iter().any(|ty| {
+                    matches!(
+                        ty,
+                        Type::Regclass
+                            | Type::Enum(_)
+                            | Type::Hstore(_)
+                            | Type::Vector(_)
+                            | Type::Halfvec(_)
+                    )
+                }) {
                     session.relation_names().await?
                 } else {
                     Default::default()
@@ -712,7 +761,7 @@ impl State {
                             session.evaluation_context(),
                         )
                         .map_err(|mut error| {
-                            if matches!(ty, Type::Uuid | Type::Halfvec(_))
+                            if matches!(ty, Type::Uuid | Type::Halfvec(_) | Type::Vector(_))
                                 && format == 1
                                 && error.code == "22P03"
                             {
@@ -1008,6 +1057,51 @@ mod resolution_tests {
             Value::Relation(16384)
         );
     }
+    #[test]
+    fn vector_wire_values_require_identity_and_preserve_signed_zero() {
+        let mut names = sql::regclass::RelationNames::default();
+        names.enums.vector = sql::vector_catalog::State::Installed(
+            sql::vector_catalog::Installation::new(&[16384, 16385, 16386, 16387, 16388]).unwrap(),
+        );
+        let context = sql::EvaluationContext::default().with_relations(&names);
+        let identity = sql::vector_type::VectorType {
+            oid: 16385,
+            dimensions: Some(2),
+        };
+        let ty = Type::Vector(identity);
+        let value = sql::vector::input("[0,-0]").unwrap();
+        for (format, bytes) in [(0, value.output().into_bytes()), (1, value.encode())] {
+            let decoded = decode_with_relations(&bytes, ty, format, Some(&names), context).unwrap();
+            assert_eq!(
+                encode(&decoded, ty, format, context).unwrap(),
+                Some(bytes.clone())
+            );
+            assert_eq!(
+                decode_with_relations(&bytes, ty, format, None, context)
+                    .unwrap_err()
+                    .code,
+                "42704"
+            );
+            let missing = Type::Vector(sql::vector_type::VectorType {
+                oid: 16399,
+                ..identity
+            });
+            assert_eq!(
+                decode_with_relations(&bytes, missing, format, Some(&names), context)
+                    .unwrap_err()
+                    .code,
+                "42704"
+            );
+            let wrong_dimension = Type::Vector(identity.with_dimensions(Some(3)));
+            assert_eq!(
+                decode_with_relations(&bytes, wrong_dimension, format, Some(&names), context)
+                    .unwrap_err()
+                    .code,
+                "22000"
+            );
+        }
+    }
+
     #[test]
     fn hstore_wire_values_require_the_registered_identity() {
         let mut names = sql::regclass::RelationNames::default();

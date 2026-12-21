@@ -39,6 +39,8 @@ def check_protocol(reference_port, squeal_port):
     try:
         for client in clients:
             client.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        installed = copy_cases.query(clients[1], 'CREATE EXTENSION vector')
+        assert copy_cases.error_code(installed) is None, installed
         catalogs = [copy_cases.query(client, "SELECT oid,typinput FROM pg_type WHERE typname='halfvec'")
                     for client in clients]
         assert all(copy_cases.error_code(events) is None for events in catalogs), catalogs

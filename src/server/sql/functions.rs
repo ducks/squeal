@@ -7,7 +7,6 @@ pub enum Function {
     NumericIn = 1701,
     TsVectorIn = 3610,
     UuidIn = 2952,
-    HalfvecIn = 8001,
     ArrayIn = 750,
     RangeIn = 3834,
     AnyRangeIn = 3832,
@@ -43,7 +42,6 @@ pub enum Function {
 
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
 // stable identities, not permission to advertise unimplemented functions.
-// HalfvecIn instead uses a Squeal-local bootstrap identity in public.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("gen_random_uuid", Function::GenRandomUuid),
@@ -51,7 +49,6 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("numeric_in", Function::NumericIn),
     ("tsvectorin", Function::TsVectorIn),
     ("uuid_in", Function::UuidIn),
-    ("halfvec_in", Function::HalfvecIn),
     ("array_in", Function::ArrayIn),
     ("range_in", Function::RangeIn),
     ("anyrange_in", Function::AnyRangeIn),
@@ -108,7 +105,6 @@ impl Function {
             Self::NumericIn => Type::Numeric,
             Self::TsVectorIn => Type::TsVector,
             Self::UuidIn => Type::Uuid,
-            Self::HalfvecIn => Type::legacy_halfvec(None),
             Self::OidIn => Type::Oid,
             Self::CstringIn => Type::Cstring,
             Self::VarcharIn => Type::Varchar(None),
@@ -184,7 +180,6 @@ mod tests {
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
                 Function::InputErrorInfo => format!("SELECT * FROM {name}('true', 'bool')"),
                 Function::NumericIn
-                | Function::HalfvecIn
                 | Function::ArrayIn
                 | Function::RangeIn
                 | Function::AnyRangeIn
