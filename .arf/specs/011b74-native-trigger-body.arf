@@ -1,0 +1,16 @@
+what = "Compile and execute bounded native PL/pgSQL trigger bodies"
+why = "Stored function declarations must lead to real executable semantics before triggers can enforce the unchanged Discourse schema."
+how = "Reuse the SQL lexer, expression parser and typed evaluator for a bounded procedural AST with blocks, IF, RAISE EXCEPTION and RETURN NEW/NULL. Compare the interpreter with real PostgreSQL trigger invocations."
+backup = "Keep SQL declarations unsupported until durable routines and trigger attachment are integrated; report this component qualification separately."
+
+[context]
+id = "011b74-native-trigger-body"
+status = "complete"
+branch = "feature/native-trigger-body"
+depends_on = ["011b73-dollar-quoted-strings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_gram.y", "src/pl/plpgsql/src/pl_exec.c", "src/pl/plpgsql/src/pl_comp.c"]
+acceptance = ["Generic bodies compile to procedural instructions without function-name or message dispatch.", "Execution preserves branch order, NULL conditions, early returns, exception text and missing-return errors.", "NEW field resolution happens only when its expression is reached, using the invocation row descriptor.", "Body size, statement count and nesting are bounded; unsupported language operations fail explicitly.", "Real PostgreSQL triggers provide independent reference outcomes, including the unchanged dump bodies."]
+validation = ["make lint test", "make test-trigger-body"]
+evidence = ["evidence/milestones/011b74-native-trigger-body.json", "docs/NATIVE-TRIGGER-BODY.md"]

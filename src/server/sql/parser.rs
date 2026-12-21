@@ -1,5 +1,8 @@
 use super::relation::RelationName;
 use super::types::*;
+mod trigger_body;
+
+pub(super) use trigger_body::parse as parse_trigger_body;
 
 #[derive(Clone, Debug)]
 pub struct Expr {

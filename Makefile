@@ -43,6 +43,10 @@ test-vector-primitives:
 test-vector-extension-reference:
 	python3 tests/vector_extension_reference.py
 
+.PHONY: test-trigger-body
+test-trigger-body:
+	python3 tests/trigger_body.py
+
 .PHONY: test-dollar-strings
 test-dollar-strings:
 	cargo build --bin squeal

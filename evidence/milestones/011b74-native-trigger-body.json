@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-20",
+  "source_base": "09f0d93",
+  "scope": "Native bounded procedural compiler/interpreter component, not SQL function/trigger integration",
+  "reference": "PostgreSQL 18.7",
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "qualification": {
+    "body_cases": 41,
+    "unchanged_dump_bodies": 8,
+    "invocation_comparisons": 180,
+    "creation_error_comparisons": 5,
+    "rust_tests_passed": 319,
+    "rust_tests_ignored_in_normal_run": 5,
+    "live_reference_rust_test_executed_separately": 1,
+    "python_tests_passed": 22,
+    "arf_specs": 126,
+    "lint": "passed"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-trigger-body'",
+    "nix-shell --run 'make test-trigger-body'"
+  ],
+  "raw_artifacts": "evidence/runs/20261220-native-trigger-body",
+  "limits": {
+    "body_bytes": 65536,
+    "procedural_instructions_and_branches": 256,
+    "nested_blocks_and_conditions": 32,
+    "invocation_columns": 128
+  },
+  "limitations": [
+    "Not wired into SQL: CREATE FUNCTION, persistent routines, trigger attachment and row-writer integration remain unfinished",
+    "No loops, SQL statements, declarations, mutable records, OLD, call expressions, RAISE substitution or RAISE options",
+    "General non-boolean PL/pgSQL assignment coercions remain unsupported",
+    "Diagnostic context/positions are not qualified as PostgreSQL-equivalent",
+    "No storage format changes or new storage/application qualification",
+    "Last full unchanged upstream regression result remains 2/235; schedule not rerun"
+  ],
+  "upstream_pass_credit": 0
+}

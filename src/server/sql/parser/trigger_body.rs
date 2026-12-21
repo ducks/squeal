@@ -1,0 +1,145 @@
+use super::super::plpgsql::{
+    Action, Instruction, MAX_BODY_BYTES, MAX_DEPTH, MAX_STATEMENTS, Program,
+};
+use super::*;
+
+pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err(SqlError::new("54000", "function body size limit exceeded"));
+    }
+    if body.contains('\0') {
+        return Err(SqlError::new("42601", "function body contains a zero byte"));
+    }
+    let mut parser = Parser {
+        search_path: super::super::SearchPath::Public,
+        enums: None,
+        source: body.chars().collect(),
+        tokens: tokenize(body)?,
+        cursor: 0,
+        depth: 0,
+    };
+    if parser.is("declare") || parser.is("<<") {
+        return Err(unsupported());
+    }
+    parser.expect("begin")?;
+    let mut count = 0;
+    let instructions = statements(&mut parser, 0, &mut count)?;
+    parser.expect("end")?;
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(parser.fail("unexpected syntax after function body"));
+    }
+    Ok(Program { instructions })
+}
+
+fn unsupported() -> SqlError {
+    SqlError::new(
+        "0A000",
+        "PL/pgSQL operation is outside the supported trigger-body subset",
+    )
+}
+
+fn statements(
+    parser: &mut Parser<'_>,
+    depth: usize,
+    count: &mut usize,
+) -> Result<Vec<Instruction>> {
+    if depth > MAX_DEPTH {
+        return Err(SqlError::new(
+            "54000",
+            "function body nesting limit exceeded",
+        ));
+    }
+    let mut result = Vec::new();
+    while parser.cursor < parser.tokens.len()
+        && !parser.is("end")
+        && !parser.is("else")
+        && !parser.is("elsif")
+    {
+        *count += 1;
+        if *count > MAX_STATEMENTS {
+            return Err(SqlError::new(
+                "54000",
+                "function body statement limit exceeded",
+            ));
+        }
+        let instruction = if parser.eat("begin") {
+            let nested = statements(parser, depth + 1, count)?;
+            parser.expect("end")?;
+            Instruction::Block(nested)
+        } else if parser.eat("if") {
+            let mut branches = Vec::new();
+            loop {
+                let condition = parser.expr(0)?;
+                super::super::plpgsql::validate_condition(&condition, 0)?;
+                parser.expect("then")?;
+                branches.push((condition, statements(parser, depth + 1, count)?));
+                if !parser.eat("elsif") {
+                    break;
+                }
+                *count += 1;
+                if *count > MAX_STATEMENTS {
+                    return Err(SqlError::new(
+                        "54000",
+                        "function body statement limit exceeded",
+                    ));
+                }
+            }
+            let otherwise = if parser.eat("else") {
+                statements(parser, depth + 1, count)?
+            } else {
+                Vec::new()
+            };
+            parser.expect("end")?;
+            parser.expect("if")?;
+            Instruction::If {
+                branches,
+                otherwise,
+            }
+        } else if parser.eat("return") {
+            let action = if parser.eat("new") {
+                Action::Keep
+            } else if parser.eat("null") {
+                Action::Skip
+            } else {
+                return Err(unsupported());
+            };
+            Instruction::Return(action)
+        } else if parser.eat("raise") {
+            parser.eat("exception");
+            let Some(Token {
+                kind: TokenKind::String(format),
+                ..
+            }) = parser.tokens.get(parser.cursor)
+            else {
+                return Err(unsupported());
+            };
+            if parser.tokens.get(parser.cursor + 1).is_some_and(|token| {
+                matches!(&token.kind, TokenKind::Symbol(s) if s == ",")
+                    || matches!(&token.kind, TokenKind::Word(s) if s == "using")
+            }) {
+                return Err(unsupported());
+            }
+            let mut message = String::new();
+            let mut chars = format.chars();
+            while let Some(c) = chars.next() {
+                if c == '%' && chars.next() != Some('%') {
+                    return Err(SqlError::new(
+                        "42601",
+                        "too few parameters specified for RAISE",
+                    ));
+                }
+                message.push(c);
+            }
+            parser.cursor += 1;
+            Instruction::Raise(message)
+        } else if parser.eat("null") {
+            Instruction::Null
+        } else {
+            return Err(unsupported());
+        };
+        parser.expect(";")?;
+        result.push(instruction);
+    }
+    Ok(result)
+}
