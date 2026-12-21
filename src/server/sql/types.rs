@@ -131,6 +131,7 @@ pub enum Type {
     Hstore(u32),
     Int4Range,
     Halfvec(super::halfvec_type::HalfvecType),
+    Vector(super::vector_type::VectorType),
     Inet,
     Json,
     Jsonb,
@@ -214,6 +215,7 @@ impl Type {
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
             Self::Halfvec(_) => "halfvec",
+            Self::Vector(_) => "vector",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
@@ -250,6 +252,7 @@ impl Type {
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
             Self::Halfvec(_) => "halfvec",
+            Self::Vector(_) => "vector",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
@@ -287,6 +290,7 @@ impl Type {
             Self::Int4Range => 3904,
             // Native extension-compatible type, not a PostgreSQL-wide identity.
             Self::Halfvec(identity) => identity.oid as i32,
+            Self::Vector(identity) => identity.oid as i32,
             Self::Json => 114,
             Self::Jsonb => 3802,
             Self::Date => 1082,
@@ -343,6 +347,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if matches!(self, Self::Vector(identity) if !identity.valid()) {
+            return false;
+        }
         if matches!(self, Self::Halfvec(identity) if !identity.valid()) {
             return false;
         }
@@ -356,6 +363,7 @@ impl Type {
             }
             Self::Varchar(Some(length)) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
+            Self::Vector(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Timestamp(Some(precision)) | Self::Timestamptz(Some(precision)) => {
                 precision as i32
             }
@@ -368,6 +376,7 @@ impl Type {
             Self::NumericModified { .. } => Self::Numeric,
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
+            Self::Vector(identity) => Self::Vector(identity.with_dimensions(None)),
             Self::Timestamp(_) => Self::Timestamp(None),
             Self::Timestamptz(_) => Self::Timestamptz(None),
             _ => self,
@@ -400,6 +409,7 @@ pub enum Value {
     TsVector(super::tsvector::TsVector),
     Uuid(super::uuid::Uuid),
     Halfvec(super::halfvec::HalfVec),
+    Vector(super::vector::DenseVector),
     Enum(super::enums::EnumValue),
     Hstore(u32, super::hstore::Hstore),
     Int4Range(super::int4range::Int4Range),
@@ -428,6 +438,7 @@ impl Value {
             Self::TsVector(v) => Some(v.output()),
             Self::Uuid(v) => Some(v.output()),
             Self::Halfvec(v) => Some(v.output()),
+            Self::Vector(v) => Some(v.output()),
             Self::Enum(v) => Some(v.output()),
             Self::Hstore(_, v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
@@ -462,6 +473,7 @@ impl Value {
             Self::Numeric(v) => v.bytes(),
             Self::TsVector(v) => v.bytes(),
             Self::Halfvec(v) => v.bytes(),
+            Self::Vector(v) => v.bytes(),
             _ => 24,
         }
     }
@@ -531,6 +543,9 @@ pub fn cast_context(
     }
     if matches!(source, Type::Hstore(_)) || matches!(target, Type::Hstore(_)) {
         return super::hstore_cast::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Vector(_)) || matches!(target, Type::Vector(_)) {
+        return super::vector_cast::cast(value, source, target, explicit, context);
     }
     if matches!(source, Type::Halfvec(_)) || matches!(target, Type::Halfvec(_)) {
         return super::halfvec_cast::cast(value, source, target, explicit, context);
@@ -676,6 +691,7 @@ pub fn cast_context(
                 Value::TsVector(value) => value.output(),
                 Value::Uuid(value) => value.output(),
                 Value::Halfvec(value) => value.output(),
+                Value::Vector(value) => value.output(),
                 Value::Enum(value) => value.label,
                 Value::Hstore(_, value) => value.output(),
                 Value::Int4Range(value) => value.output(),

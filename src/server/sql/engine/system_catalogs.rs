@@ -93,6 +93,7 @@ fn type_catalog() -> Table {
                     | Type::NumericModified { .. }
                     | Type::TsVector
                     | Type::Halfvec(_)
+                    | Type::Vector(_)
                     | Type::Hstore(_)
                     | Type::Uuid
                     | Type::Oid
@@ -131,6 +132,25 @@ fn type_catalog() -> Table {
 pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
+    for (kind, name) in [
+        (super::super::vector_catalog::Kind::Dense, "vector"),
+        (super::super::vector_catalog::Kind::Half, "halfvec"),
+    ] {
+        if let (Some(oid), Some(input)) = (
+            registry.vector.type_oid(kind),
+            registry.vector.input_oid(kind),
+        ) {
+            rows.push(vec![
+                Value::Integer(i64::from(oid)),
+                Value::Text(name.into()),
+                Value::Integer(0),
+                Value::Byte(b','),
+                Value::Procedure(input),
+                Value::Byte(b'b'),
+                Value::Integer(0),
+            ]);
+        }
+    }
     for (oid, definition) in &registry.definitions {
         rows.push(vec![
             Value::Integer(i64::from(*oid)),
@@ -201,6 +221,14 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
                     Value::Text("1.1".into()),
                 ]
             }))
+            .chain(registry.vector.installation().into_iter().map(|v| {
+                vec![
+                    Value::Integer(i64::from(v.extension_oid)),
+                    Value::Text("vector".into()),
+                    Value::Integer(2200),
+                    Value::Text("0.8.7".into()),
+                ]
+            }))
             .collect::<Vec<_>>()
             .into(),
     }
@@ -255,6 +283,16 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
                     ]
                 })
             }))
+            .chain(registry.vector.installation().into_iter().filter_map(|v| {
+                v.comment.as_ref().map(|text| {
+                    vec![
+                        Value::Integer(i64::from(v.extension_oid)),
+                        Value::Integer(3079),
+                        Value::Integer(0),
+                        Value::Text(text.clone()),
+                    ]
+                })
+            }))
             .collect::<Vec<_>>()
             .into(),
     }
@@ -267,7 +305,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 34);
+        assert_eq!(types.rows.len(), 33);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -290,7 +328,7 @@ mod tests {
             [
                 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 700, 701, 869, 1007, 1009, 1015, 1016,
                 1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3500, 3614, 3802, 3831,
-                3904, 8000
+                3904
             ]
             .into_iter()
             .collect()
@@ -313,7 +351,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            29
+            28
         );
         assert_eq!(
             types

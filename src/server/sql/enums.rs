@@ -16,6 +16,9 @@ pub struct Registry {
     pub pg_trgm: Option<super::extensions::TrigramInstallation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unaccent: Option<super::extensions::UnaccentInstallation>,
+    // Missing state belongs to stores written when halfvec was a bootstrap type.
+    #[serde(default = "super::vector_catalog::State::legacy")]
+    pub vector: super::vector_catalog::State,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -44,6 +47,7 @@ impl Registry {
             "hstore" => self.hstore.is_some(),
             "pg_trgm" => self.pg_trgm.is_some(),
             "unaccent" => self.unaccent.is_some(),
+            "vector" => self.vector.installation().is_some(),
             _ => false,
         }
     }
@@ -69,6 +73,7 @@ impl Registry {
         self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
             + self.unaccent.as_ref().map_or(0, |u| u.bytes())
+            + self.vector.bytes()
             + self
                 .definitions
                 .values()
@@ -85,6 +90,30 @@ impl Registry {
 
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        self.vector.validate()?;
+        if let Some(vector) = self.vector.installation() {
+            if vector.ids().into_iter().any(|oid| {
+                self.definitions.contains_key(&oid)
+                    || self
+                        .hstore
+                        .as_ref()
+                        .is_some_and(|h| h.ids().any(|id| id == oid))
+                    || self
+                        .pg_trgm
+                        .as_ref()
+                        .is_some_and(|t| t.ids().any(|id| id == oid))
+                    || self
+                        .unaccent
+                        .as_ref()
+                        .is_some_and(|u| u.ids().any(|id| id == oid))
+            }) || self
+                .definitions
+                .values()
+                .any(|d| matches!(d.name.as_str(), "vector" | "halfvec"))
+            {
+                return Err(invalid());
+            }
+        }
         if let Some(unaccent) = &self.unaccent {
             unaccent.validate()?;
             if unaccent.ids().any(|oid| {
@@ -128,7 +157,11 @@ impl Registry {
         for (oid, definition) in &self.definitions {
             if *oid < 16384
                 || definition.name.is_empty()
-                || definition.name == "halfvec"
+                || (definition.name == "halfvec"
+                    && self
+                        .vector
+                        .type_oid(super::vector_catalog::Kind::Half)
+                        .is_some())
                 || definition.name.len() > MAX_NAME
                 || definition.name.contains('\0')
                 || !names.insert(&definition.name)
@@ -147,6 +180,14 @@ impl Registry {
     }
 
     pub fn insert(&mut self, oid: u32, name: String, labels: Vec<String>) -> Result<()> {
+        if self.vector.installation().is_some_and(|v| {
+            v.ids().contains(&oid) || matches!(name.as_str(), "vector" | "halfvec")
+        }) {
+            return Err(SqlError::new(
+                "42710",
+                "vector type identity already exists",
+            ));
+        }
         if self
             .hstore_oid()
             .is_some_and(|id| id == oid || name == "hstore")
@@ -156,7 +197,13 @@ impl Registry {
                 "hstore type identity already exists",
             ));
         }
-        if name == "halfvec" || self.resolve(Some("public"), &name).is_some() {
+        if (name == "halfvec"
+            && self
+                .vector
+                .type_oid(super::vector_catalog::Kind::Half)
+                .is_some())
+            || self.resolve(Some("public"), &name).is_some()
+        {
             return Err(SqlError::new(
                 "42710",
                 format!("type \"{name}\" already exists"),
@@ -362,6 +409,70 @@ pub fn cast(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vector_ownership_survives_serialization_and_rejects_collisions() {
+        use super::super::vector_catalog::{Installation, State};
+        let old: Registry = serde_json::from_str(r#"{"definitions":{}}"#).unwrap();
+        assert_eq!(old.vector, State::LegacyBootstrap);
+        let fresh = Registry::default();
+        assert_eq!(fresh.vector, State::Absent);
+        for registry in [old, fresh] {
+            let encoded = serde_json::to_vec(&registry).unwrap();
+            let restored: Registry = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(restored, registry);
+            restored.validate().unwrap();
+        }
+        let mut registry = Registry {
+            vector: State::Installed(
+                Installation::new(&[16384, 16385, 16386, 16387, 16388]).unwrap(),
+            ),
+            ..Default::default()
+        };
+        registry.validate().unwrap();
+        assert!(registry.extension_installed("vector"));
+        let before = registry.clone();
+        assert_eq!(
+            registry
+                .insert(16385, "mood".into(), vec![])
+                .unwrap_err()
+                .code,
+            "42710"
+        );
+        assert_eq!(
+            registry
+                .insert(16390, "vector".into(), vec![])
+                .unwrap_err()
+                .code,
+            "42710"
+        );
+        assert_eq!(registry, before);
+        let mut collision = registry.clone();
+        collision.definitions.insert(
+            16385,
+            Definition {
+                name: "mood".into(),
+                labels: vec![],
+            },
+        );
+        assert!(collision.validate().is_err());
+        let mut collision = registry.clone();
+        collision.definitions.insert(
+            16390,
+            Definition {
+                name: "vector".into(),
+                labels: vec![],
+            },
+        );
+        assert!(collision.validate().is_err());
+        registry.unaccent =
+            Some(super::super::extensions::UnaccentInstallation::new(&[16388, 16389]).unwrap());
+        assert!(registry.validate().is_err());
+        assert!(
+            serde_json::from_str::<Registry>(r#"{"definitions":{},"vector":"unrecognized"}"#)
+                .is_err()
+        );
+    }
+
     fn registry() -> Registry {
         let mut registry = Registry::default();
         registry
@@ -398,6 +509,7 @@ mod tests {
     #[test]
     fn registry_validation_and_insertion_are_atomic() {
         let mut registry = registry();
+        registry.vector = super::super::vector_catalog::State::LegacyBootstrap;
         let before = registry.clone();
         assert_eq!(
             registry

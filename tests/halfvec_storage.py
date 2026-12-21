@@ -22,6 +22,7 @@ class HalfvecStorageTest(unittest.TestCase):
         for checkpoint in [1, 1000]:
             root = self.path / f'identity-{checkpoint}'
             server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE EXTENSION vector')
             self.ok(server, "CREATE TABLE vectors(value halfvec(2) DEFAULT '[1,2]'::halfvec)")
             self.ok(server, 'INSERT INTO vectors DEFAULT VALUES')
             server.kill()
@@ -34,8 +35,8 @@ class HalfvecStorageTest(unittest.TestCase):
                         table = catalog['tables'].get('vectors')
                         if not table: return
                         ty = table['columns'][0]['ty'] if target == 'column' else table['defaults']['0']['ty']
-                        self.assertEqual(ty['Halfvec']['oid'], 8000)
-                        ty['Halfvec']['oid'] = 16384
+                        self.assertEqual(ty['Halfvec']['oid'], catalog['enums']['vector']['Installed']['halfvec_oid'])
+                        ty['Halfvec']['oid'] = 4294967295
                         changed.append(True)
                     self.rewrite_catalog_records(corrupt, 'checkpoint' if checkpoint == 1 else 'wal', mutate)
                     self.assertTrue(changed)
@@ -47,6 +48,7 @@ class HalfvecStorageTest(unittest.TestCase):
                 with self.subTest(layout=layout, checkpoint=checkpoint):
                     root = self.path / f'{layout}-{checkpoint}'
                     server = self.start(root, layout=layout, checkpoint=checkpoint)
+                    self.ok(server, 'CREATE EXTENSION vector')
                     self.ok(server, "CREATE TABLE vectors(id int,value halfvec(2) DEFAULT '[1.23456,-0]'::halfvec)")
                     self.ok(server, 'INSERT INTO vectors(id) VALUES(1)')
                     self.ok(server, "INSERT INTO vectors VALUES(2,'[65519,-65519]'),(3,NULL)")
@@ -80,6 +82,7 @@ class HalfvecStorageTest(unittest.TestCase):
         for checkpoint in [1, 1000]:
             root = self.path / f'values-{checkpoint}'
             server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE EXTENSION vector')
             self.ok(server, "CREATE TABLE vectors(value halfvec DEFAULT '[1,2]'::halfvec)")
             self.ok(server, 'INSERT INTO vectors DEFAULT VALUES')
             server.kill()
@@ -106,6 +109,7 @@ class HalfvecStorageTest(unittest.TestCase):
                 with self.subTest(layout=layout, checkpoint=checkpoint):
                     root = self.path / f'signed-zero-{layout}-{checkpoint}'
                     server = self.start(root, layout=layout, checkpoint=checkpoint)
+                    self.ok(server, 'CREATE EXTENSION vector')
                     self.ok(server, "CREATE TABLE vectors(id int,value halfvec DEFAULT '[0]'::halfvec)")
                     self.ok(server, 'INSERT INTO vectors(id) VALUES(1)')
                     self.ok(server, "ALTER TABLE vectors ALTER value SET DEFAULT '[-0]'::halfvec")
@@ -121,6 +125,7 @@ class HalfvecStorageTest(unittest.TestCase):
         for checkpoint in [1, 1000]:
             root = self.path / f'typmod-{checkpoint}'
             server = self.start(root, checkpoint=checkpoint)
+            self.ok(server, 'CREATE EXTENSION vector')
             self.ok(server, 'CREATE TABLE vectors(value halfvec(2))')
             self.ok(server, "INSERT INTO vectors VALUES('[1,2]')")
             server.kill()
@@ -131,7 +136,7 @@ class HalfvecStorageTest(unittest.TestCase):
                     def mutate(catalog):
                         table = catalog['tables'].get('vectors')
                         if table:
-                            table['columns'][0]['ty'] = {'Halfvec': dimension}
+                            table['columns'][0]['ty']['Halfvec']['dimensions'] = dimension
                     self.rewrite_catalog_records(corrupt, 'checkpoint' if checkpoint == 1 else 'wal', mutate)
                     self.fails_startup(corrupt, 'recover database')
 

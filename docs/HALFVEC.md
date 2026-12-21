@@ -26,18 +26,16 @@ halfvec input, including dimension mismatches.
 
 ## Names and identities
 
-Squeal provides this type natively in `public`. It resolves as `halfvec` or
-`public.halfvec`, never `pg_catalog.halfvec`. Its bootstrap type OID is 8000 and
-its executable input function `public.halfvec_in` has OID 8001. These are
-Squeal-local identities, deliberately outside the user allocator range and not
-claims about PostgreSQL extension OIDs. Tests look up each server's actual OIDs
-before checking wire metadata. The native catalog row is counted separately
-from the shared PostgreSQL built-in inventory.
+`CREATE EXTENSION vector` provides this type natively in `public`. It resolves
+as `halfvec` or `public.halfvec`, never `pg_catalog.halfvec`. Fresh installation
+allocates its type and executable input-function identities. Legacy stores
+preserve bootstrap OIDs 8000/8001. Tests look up each server's actual OIDs before
+checking wire metadata; neither identity is a PostgreSQL-wide constant.
 
-The public type name is reserved against tables, sequences and enum definitions.
-Recovery rejects older catalogs with conflicting names rather than changing the
-meaning of stored references. CREATE EXTENSION vector remains unsupported:
-native halfvec support is not a full pgvector installation.
+An installed or legacy type reserves its name against tables, sequences and enum
+definitions. Installation rejects an existing conflicting type. Recovery retains
+legacy identities without adopting them into a new extension. See
+[native vector installation](VECTOR.md) for the bounded extension subset.
 
 ## Storage and bounds
 
@@ -75,10 +73,10 @@ See [milestone evidence](../evidence/milestones/011b38-halfvec-values.json) for
 counts, commands, exact scope and artifact hashes. Raw local evidence is in
 `evidence/runs/20261215-halfvec`.
 
-The [vector extension contract](VECTOR-EXTENSION-CONTRACT.md) records the next
-identity migration requirements. Legacy bootstrap identities must remain valid
-through recovery; newly installed extension types need actual catalog ownership.
+The [vector extension contract](VECTOR-EXTENSION-CONTRACT.md) records the
+identity migration requirements and broader upstream inventory.
 
 011b70 [makes type descriptors identity-bearing](HALFVEC-IDENTITIES.md). Legacy
-OID 8000 remains the only registered halfvec identity. New metadata writes the
-OID explicitly; legacy null/integer descriptor encodings remain readable.
+OID 8000 remains valid in legacy stores. Fresh installation uses allocated
+identities. New metadata writes the OID explicitly; legacy null/integer
+descriptor encodings remain readable.

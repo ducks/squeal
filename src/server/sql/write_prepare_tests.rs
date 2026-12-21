@@ -4,14 +4,18 @@ use super::types::{SqlError, Type, Value};
 use super::{Catalog, run};
 
 fn prepare(query: &str, catalog: &Catalog, types: &[Type]) -> Result<PreparedInsert, SqlError> {
-    let Statement::Insert(name, columns, rows) = parser::parse(query)? else {
+    let Statement::Insert(name, columns, rows) =
+        parser::parse_with_enums(query, catalog.enum_types())?
+    else {
         panic!("write preparation test requires INSERT");
     };
     engine::prepare_insert(name, columns, rows, catalog, types)
 }
 
 fn infer(query: &str, catalog: &Catalog, types: &[Type]) -> Result<PreparedInsert, SqlError> {
-    let Statement::Insert(name, columns, rows) = parser::parse(query)? else {
+    let Statement::Insert(name, columns, rows) =
+        parser::parse_with_enums(query, catalog.enum_types())?
+    else {
         panic!("write preparation test requires INSERT");
     };
     engine::prepare_insert_with_inferred_parameters(name, columns, rows, catalog, types)
@@ -546,6 +550,7 @@ fn prepared_insert_rejects_stale_default_then_reprepares() {
 #[test]
 fn halfvec_assignments_check_dimensions_and_default_bit_identity() {
     let mut catalog = Catalog::default();
+    run("CREATE EXTENSION vector", &mut catalog).unwrap();
     run(
         "CREATE TABLE half_defaults (value halfvec(1) DEFAULT '[0]')",
         &mut catalog,
@@ -580,7 +585,15 @@ fn halfvec_assignments_check_dimensions_and_default_bit_identity() {
     let typed = prepare(
         "INSERT INTO half_defaults VALUES ($1)",
         &catalog,
-        &[Type::legacy_halfvec(None)],
+        &[Type::Halfvec(super::halfvec_type::HalfvecType {
+            oid: catalog
+                .enum_types()
+                .vector
+                .installation()
+                .unwrap()
+                .halfvec_oid,
+            dimensions: None,
+        })],
     )
     .unwrap();
     typed

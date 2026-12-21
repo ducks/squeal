@@ -1,10 +1,13 @@
 # Vector extension contract
 
-The unchanged Discourse dump stops at CREATE EXTENSION vector, line 75.
+This reference audit began at CREATE EXTENSION vector, line 75 of the unchanged
+Discourse dump. [Native scalar installation](VECTOR.md) now passes that boundary;
+the current stop is CREATE FUNCTION at line 118. The remaining text records the
+reference inventory and integration requirements, including unsupported APIs.
 The pinned reference is PostgreSQL 18.7 with pgvector 0.8.7, built in the isolated
 prefix described by `pgvector.toml` and `scripts/build-pgvector-reference.py`.
 These observations establish implementation requirements. They award no Squeal
-compatibility credit and do not advance the restore boundary.
+compatibility credit by themselves.
 
 ## Observed installation and ownership
 
@@ -54,14 +57,14 @@ vector_dims returns integer, while vector_norm and l2_distance return float8.
 The probe also records original scalar statements from the pinned upstream
 vector_type.sql without editing them. This is not a complete upstream test run.
 
-## Existing Squeal identity gap
+## Original Squeal identity gap
 
-The original Type::Halfvec stored only a dimension modifier. 011b70 now carries
-an explicit OID and modifier, but only legacy OID 8000 is registered;
-the native halfvec_in function is always 8001. Catalog rows and name resolution
-preprovide this type even without an extension. Existing durable data relies on
-those identities. Merely adding a pg_extension row would leave installation
-rollback and type ownership incorrect.
+The original Type::Halfvec stored only a dimension modifier. 011b70 added an
+explicit OID and modifier while retaining bootstrap OIDs 8000/8001. Those
+catalog rows and name resolution preprovided the type without an extension.
+Existing durable data relies on those identities. The subsequent
+[integration](VECTOR.md) now distinguishes legacy ownership from fresh
+installation instead of merely adding a pg_extension row.
 
 The implementation sequence is:
 

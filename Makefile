@@ -43,6 +43,12 @@ test-vector-primitives:
 test-vector-extension-reference:
 	python3 tests/vector_extension_reference.py
 
+.PHONY: test-vector
+test-vector:
+	cargo build --bin squeal
+	python3 tests/vector_integration.py
+	python3 tests/vector_storage.py
+
 .PHONY: test-unaccent
 test-unaccent:
 	cargo build --bin squeal
@@ -129,6 +135,7 @@ test-storage:
 	python3 tests/int4range_storage.py
 	python3 tests/enum_storage.py
 	python3 tests/halfvec_storage.py
+	python3 tests/vector_storage.py
 	python3 tests/legacy_halfvec_storage.py
 	python3 tests/catalog_capacity_storage.py
 	python3 tests/pg_trgm_storage.py

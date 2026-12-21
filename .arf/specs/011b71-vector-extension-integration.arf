@@ -1,0 +1,17 @@
+what = "Install native vector and halfvec types with durable catalog ownership"
+why = "Strict Discourse restore stops at vector and fixed bootstrap identities cannot model extension installation or rollback."
+how = "Represent absent, legacy-bootstrap and installed vector state explicitly; allocate real type/function identities, expose executable SQL types and qualify lifecycle, legacy recovery and unchanged dump replay."
+backup = "Preserve old identities and reject unsupported arrays, sparse vectors, index methods and extension lifecycle forms explicitly. Do not expose catalog rows for unimplemented behavior."
+
+[context]
+id = "011b71-vector-extension-integration"
+status = "complete"
+branch = "feature/vector-extension-integration"
+depends_on = ["011b70-halfvec-type-identities", "011b68-vector-primitives"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/extension.c", "src/backend/catalog/pg_type.c", "src/backend/catalog/pg_depend.c"]
+extension_sources = ["pgvector.toml", "pgvector/src/vector.c", "pgvector/src/halfvec.c", "pgvector/sql/vector.sql"]
+acceptance = ["Fresh databases expose vector/halfvec only through real transactional installation.", "Legacy stores preserve bootstrap identities and fail on conflicting extension installation.", "Installed types and input functions have durable noncolliding identities and executable text/binary/SQL behavior.", "Rollback, stale plans, comments, metadata corruption and both storage layouts are qualified.", "Unchanged Discourse restore is rerun; unsupported pgvector APIs remain explicit gaps."]
+validation = ["Live pinned pgvector comparisons, frozen legacy recovery, storage/SQL/client/ActiveRecord regressions and strict dump replay."]
+evidence = ["evidence/milestones/011b71-vector-extension-integration.json", "docs/VECTOR.md"]

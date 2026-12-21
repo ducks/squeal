@@ -32,6 +32,7 @@ fn stored_equal(left: &Value, right: &Value) -> bool {
         (Value::Float4(a), Value::Float4(b)) => a.bits() == b.bits(),
         (Value::Float8(a), Value::Float8(b)) => a.bits() == b.bits(),
         (Value::Halfvec(a), Value::Halfvec(b)) => a.encode() == b.encode(),
+        (Value::Vector(a), Value::Vector(b)) => a.encode() == b.encode(),
         (Value::Numeric(a), Value::Numeric(b)) => a.output() == b.output(),
         (Value::Array(a), Value::Array(b)) => {
             a.element == b.element
@@ -288,11 +289,12 @@ mod tests {
         ));
 
         let mut before = Catalog::default();
+        run("CREATE EXTENSION vector", &mut before).unwrap();
         run("CREATE TABLE half_payloads (v halfvec)", &mut before).unwrap();
         run("INSERT INTO half_payloads VALUES ('[-0]')", &mut before).unwrap();
         let mut after = before.clone();
         after.tables.get_mut("half_payloads").unwrap().rows =
-            run("SELECT '[0]'::halfvec", &mut Catalog::default())
+            run("SELECT '[0]'::halfvec", &mut before)
                 .unwrap()
                 .rows
                 .into();

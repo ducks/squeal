@@ -19,7 +19,7 @@ pub(crate) mod float8;
 mod functions;
 pub(crate) mod halfvec;
 mod halfvec_cast;
-mod halfvec_type;
+pub(crate) mod halfvec_type;
 pub(crate) mod hstore;
 mod hstore_cast;
 mod hstore_functions;
@@ -94,5 +94,9 @@ pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
 mod unaccent;
 mod unaccent_functions;
 
-#[cfg(test)]
-mod vector;
+pub(crate) mod vector;
+mod vector_cast;
+mod vector_functions;
+pub(crate) mod vector_type;
+
+pub(crate) mod vector_catalog;

@@ -19,6 +19,7 @@ fn execute(sql: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
 #[test]
 fn hidden_user_types_fail_in_casts_declarations_and_typed_literals() {
     let mut catalog = Catalog::default();
+    run("CREATE EXTENSION vector", &mut catalog).unwrap();
     run("CREATE TYPE public.mood AS ENUM ('quiet')", &mut catalog).unwrap();
     run(
         "CREATE TYPE public.\"mood.with.dot\" AS ENUM ('quiet')",

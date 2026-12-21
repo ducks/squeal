@@ -250,7 +250,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
-        | Kind::HalfvecInput(args)
+        | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)

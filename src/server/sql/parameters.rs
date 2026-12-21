@@ -140,7 +140,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
     }
     let mut bytes = 0usize;
     for (index, (ty, value)) in types.iter().zip(values).enumerate() {
-        if matches!(ty, Type::Halfvec(identity) if !identity.registered()) {
+        if matches!(ty, Type::Halfvec(identity) if !identity.valid()) {
             return Err(SqlError::new(
                 "42704",
                 "halfvec type identity no longer exists",
@@ -205,6 +205,12 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Hstore(oid), Value::Hstore(id, value)) if oid == id && value.valid() => {}
             (Type::Halfvec(dim), Value::Halfvec(value)) => {
+                value.check_dimensions(dim.dimensions)?;
+            }
+            (Type::Vector(dim), Value::Vector(value)) => {
+                if !dim.valid() || !value.valid() {
+                    return Err(SqlError::new("22P03", "invalid vector parameter"));
+                }
                 value.check_dimensions(dim.dimensions)?;
             }
             (Type::Enum(oid), Value::Enum(value))

@@ -17,9 +17,12 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Native vector installation](docs/VECTOR.md): transactional vector/halfvec
+  types and input functions, allocated identities, comments and recovery.
+  Unchanged strict restore now reaches the first CREATE FUNCTION at line 118.
+
 - [Native unaccent](docs/UNACCENT.md): executable default-dictionary text
   transformation, durable extension/function identities, comments and recovery.
-  Unchanged strict restore now reaches the vector extension at line 75.
 
 - [Native pg_trgm scalars](docs/PG-TRGM.md): durable extension registration,
   show_trgm, similarity and similarity_dist, catalog comments and prepared

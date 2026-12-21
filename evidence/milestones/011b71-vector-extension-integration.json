@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-20",
+  "source_base": "9ad75e4",
+  "scope": "Transactional native scalar vector/halfvec installation, allocated type/input identities, SQL/wire values, legacy ownership and recovery",
+  "binary_sha256": "c7f508f4a016ab994e2b0a0fcffd1d46997c4f5967abd0796b40e868cb5f0324",
+  "reference": {"postgresql": "18.7", "pgvector": "0.8.7"},
+  "qualification": {
+    "rust_tests": 311,
+    "python_tests": 22,
+    "arf_specs": 123,
+    "storage_tests": 139,
+    "sql_differential_statements": 2074,
+    "wire_extended_named_settings_transactions": "passed",
+    "vector_installation": {
+      "exact_sql_conversations": 41,
+      "sqlstate_checks": 17,
+      "identity_checks": 2,
+      "catalog_relative_wire_conversations": 16,
+      "comparison_scope": "Successful protocol frames with notice diagnostics normalized to SQLSTATE/message; wire type OIDs checked against each actual catalog then compared symbolically. Error cases claim SQLSTATE only."
+    },
+    "halfvec": {
+      "exact_conversations": 571,
+      "catalog_relative_conversations": 198,
+      "error_checks": 76,
+      "finite_binary_patterns": 63488,
+      "binary_vectors": 68,
+      "modifier_metadata_gaps": 4,
+      "error_phase_gaps": 1
+    },
+    "legacy_frozen_stores": 4,
+    "activerecord": {
+      "qualified": true,
+      "outcomes_match": true,
+      "artifacts": "evidence/runs/1797818113244645133-3380541-activerecord"
+    },
+    "selected_discourse_import": {
+      "tables": 401,
+      "rows": 6302,
+      "sequences": 367,
+      "all_rows_match": true,
+      "all_rows_match_after_restart": true,
+      "sequence_allocations_survive_two_restarts": true,
+      "scope": "Original selected enum/table/sequence/ownership/default/COPY blocks with real vector installation as an explicit prerequisite; not full dump restore"
+    }
+  },
+  "strict_dump": {
+    "source_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "status": 3,
+    "extensions_and_enums_accepted": true,
+    "first_blocker_line": 118,
+    "first_blocker": "CREATE FUNCTION discourse_functions.raise_category_settings_require_reply_approval_readonly() RETURNS trigger LANGUAGE plpgsql",
+    "sqlstate": "42601",
+    "message": "expected table"
+  },
+  "compatibility": [
+    "Fresh stores require installation for vector and halfvec; identities are allocated and not reused after installation rollback",
+    "Legacy stores retain halfvec type/input OIDs 8000/8001 without implicit extension adoption",
+    "New ownership metadata is not readable by older binaries",
+    "Prepared INSERT retains function identity and rejects a rolled-back installation even after reinstall; SELECT input calls may rebind, while retained casts preserve type identity",
+    "Signed-zero representations survive values, defaults and WAL deltas despite SQL equality"
+  ],
+  "limits": [
+    "Native scalar subset only: arrays, sparsevec, arithmetic/distance functions, dense/half conversions and ANN indexes/access methods are unsupported",
+    "Extension relocation/removal and dependency catalogs remain unsupported",
+    "Existing halfvec COALESCE/CASE modifier metadata and Bind/Execute error-phase gaps remain recorded separately",
+    "Full schema restore and real Discourse boot/request replay remain unqualified"
+  ],
+  "raw_artifacts": "evidence/runs/20261220-vector-extension-integration",
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-storage test-sql test-wire test-extended-wire test-named-wire test-settings-wire test-transactions && /home/ducks/discourse/bin/discourse-env make test-activerecord'",
+    "nix-shell --run 'python3 tests/vector_integration.py'",
+    "nix-shell --run 'python3 tests/halfvec_cases.py && python3 tests/vector_storage.py'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py'",
+    "nix-shell --run 'python3 scripts/qualify-discourse-sequences.py --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --manifest evidence/runs/20261203-discourse-restore/manifest.json --output /tmp/squeal-vector-selected-restore.json'"
+  ],
+  "next": "Native function/trigger requirements and CREATE FUNCTION support, starting from the unchanged dump's actual first failure"
+}
