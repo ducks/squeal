@@ -17,6 +17,8 @@ PostgreSQL or ready for production data.
 
 The current restore blocker is a view. The [view contract](docs/VIEW-CONTRACT.md)
 records pinned reference behavior and the native implementation sequence.
+The [stored-query kernel](docs/VIEW-QUERY-BINDINGS.md) now retains source and
+attribute identities across serialization; CREATE VIEW integration is unfinished.
 
 ## What works
 

@@ -1,0 +1,16 @@
+what = "Freeze view query source identities, attribute references and output columns"
+why = "Persisted views must not rebind names or expand SELECT star differently on later reads."
+how = "Capture typed attribute references and relation OIDs in a serializable native query, then prepare it through the normal engine after identity resolution."
+backup = "Keep the query kernel separate from unfinished CREATE VIEW lifecycle integration and reject unsupported stored query forms."
+
+[context]
+id = "011b83-view-query-bindings"
+status = "complete"
+branch = "feature/view-query-bindings"
+depends_on = ["011b82-wide-join-sources"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/view.c", "src/backend/parser/parse_relation.c", "src/backend/rewrite/rewriteHandler.c"]
+acceptance = ["Query serialization retains source OIDs, typed attribute numbers and frozen output descriptors.", "Data changes remain visible while source/column rename cannot silently rebind a view.", "Unresolved names, missing identities, incompatible attributes and malformed serialized definitions fail explicitly.", "The captured SELECT can execute through the frozen query path without fixture dispatch.", "No CREATE VIEW, WAL recovery or full restore qualification is claimed before lifecycle integration."]
+validation = ["make lint test", "make test-view-queries", "make test-sql"]
+evidence = ["evidence/milestones/011b83-view-query-bindings.json", "docs/VIEW-QUERY-BINDINGS.md"]

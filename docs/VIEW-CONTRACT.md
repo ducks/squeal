@@ -54,6 +54,8 @@ behavior, not PostgreSQL code executed inside Squeal.
 3. The 011b81 SELECT-body probe reached the 128-column joined-source limit.
    Slice 011b82 qualifies 512-column sources with retained row-product/payload
    limits and matches the captured SELECT body through a native restart.
+   Slice 011b83 qualifies the [stored query binding kernel](VIEW-QUERY-BINDINGS.md),
+   including the captured SELECT after serialization. It does not expose DDL.
    Add durable view definitions with allocated relation identities, frozen output
    descriptors and creation-time resolved dependency identities. Expand view
    queries through the normal read planner. Snapshot acquisition must include

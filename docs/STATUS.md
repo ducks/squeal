@@ -2,6 +2,14 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b83 qualifies [stored view query bindings](VIEW-QUERY-BINDINGS.md), currently
+compiled for kernel tests. The captured SELECT matches live reference rows and
+names after query serialization. Identity, wildcard, ordering, timezone and
+malformed metadata tests cover the representation. CREATE VIEW, catalog/WAL
+integration, nested expansion and application qualification remain unfinished.
+Lint, 337 Rust/22 Python tests, 135 specs, the explicit captured-query kernel
+test and the full SQL differential suite pass. See the slice evidence for scope.
+
 011b82 adds [wider bounded join sources](WIDE-JOIN-SOURCES.md). The captured
 badge_posts SELECT matches PostgreSQL's 50 output columns and three retained
 posts, including after native restart. Column-origin metadata is excluded

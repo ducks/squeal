@@ -506,7 +506,7 @@ pub fn pagination_with_aliases(
 
 fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
-        ExprKind::Column(..) => Some(expr.position),
+        ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
         ExprKind::Cast(inner, ..)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
@@ -579,6 +579,7 @@ pub fn join_condition(
 fn preserves_label(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::CurrentTimestamp(_)
+        | ExprKind::Attribute(..)
         | ExprKind::Array(..)
         | ExprKind::Column(..)
         | ExprKind::Call(..)
@@ -657,6 +658,18 @@ fn bind_depth(
                 Kind::UnaryPlus(Box::new(bound))
             };
             (kind, ty.numeric_base(), "?column?".into())
+        }
+        ExprKind::Attribute(qualifier, attribute, expected) => {
+            let (index, column) = columns
+                .iter()
+                .enumerate()
+                .filter(|(_, column)| column.qualifier.as_deref() == Some(qualifier))
+                .nth(*attribute)
+                .ok_or_else(|| SqlError::new("42703", "stored view attribute no longer exists"))?;
+            if column.ty != *expected {
+                return Err(SqlError::new("0A000", "stored view attribute type changed"));
+            }
+            (Kind::Column(index), column.ty, column.name.clone())
         }
         ExprKind::Column(qualifier, name) => {
             if let Some(qualifier) = qualifier {

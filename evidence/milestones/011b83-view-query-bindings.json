@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-21",
+  "source_base": "49f21e6",
+  "scope": "Serialized native view query kernel, not CREATE VIEW integration",
+  "reference": "PostgreSQL 18.7",
+  "squeal_sha256": "4517127df417692934f006e247ae9c7647b2ad2b5e5a857e10bc3e90b43921ea",
+  "qualification": {
+    "rust_tests_passed": 337,
+    "rust_tests_ignored": 6,
+    "explicit_ignored_kernel_tests_passed": 1,
+    "python_tests_passed": 22,
+    "arf_specs": 135,
+    "lint": "passed",
+    "sql_differential_statements": 2074,
+    "formatter_samples": 26896,
+    "associated_sql_scripts": "passed",
+    "live_select_comparisons": 29,
+    "native_source_boundary_checks": 4,
+    "prepared_engines": 2,
+    "serialized_captured_query": {
+      "output_names": 50,
+      "complete_rows": 3,
+      "post_ids": ["1", "9", "10"],
+      "reference_rows_and_names_match": true,
+      "unordered_rows_sorted_for_comparison": true
+    }
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-view-queries test-sql'",
+    "nix-shell --run 'cargo fmt && make lint test'",
+    "nix-shell --run 'cargo fmt && make test-view-queries'"
+  ],
+  "raw_artifacts": "evidence/runs/20261221-view-query-bindings",
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "upstream_pass_credit": 0,
+  "limitations": [
+    "Query kernel is compiled for tests only; SQL CREATE VIEW is still unsupported",
+    "No durable catalog/WAL definition, nested view expansion or transitive snapshot integration",
+    "Rename and column-addition unit tests model catalog changes, not SQL ALTER support",
+    "Sources require native public tables; function/operator dependency identities remain a follow-up gate",
+    "Live SELECT compares types but excludes origin metadata; serialized kernel compares complete rows and names",
+    "Full unchanged restore and real Discourse boot/request replay remain unqualified",
+    "Whole upstream schedule not rerun; last measured native result remains 2/235"
+  ]
+}

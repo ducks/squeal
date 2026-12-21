@@ -172,6 +172,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         | ExprKind::CurrentTimestamp(_)
         | ExprKind::InferredParameter(..)
         | ExprKind::Literal(..)
+        | ExprKind::Attribute(..)
         | ExprKind::Column(..) => {}
         ExprKind::Cast(e, ..)
         | ExprKind::UnaryPlus(e)
