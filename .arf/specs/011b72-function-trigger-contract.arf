@@ -1,0 +1,16 @@
+what = "Qualify native function and row-trigger requirements against PostgreSQL"
+why = "Strict restore now reaches CREATE FUNCTION; accepting stored bodies without executable trigger semantics would conceal the next correctness boundary."
+how = "Audit unchanged dump declarations and pinned source, then observe function lifecycle, body validation, trigger conditions/order, row skipping, error atomicity and COPY behavior on PostgreSQL 18.7."
+backup = "Reference observations award no Squeal compatibility credit; keep unsupported function and trigger SQL explicit until native execution is implemented."
+
+[context]
+id = "011b72-function-trigger-contract"
+status = "complete"
+branch = "feature/function-trigger-contract"
+depends_on = ["011b71-vector-extension-integration"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/functioncmds.c", "src/backend/commands/trigger.c", "src/backend/parser/scan.l", "src/pl/plpgsql/src/pl_comp.c", "src/pl/plpgsql/src/pl_exec.c", "src/pl/plpgsql/src/pl_gram.y"]
+acceptance = ["Retained dump function/trigger shapes are inventoried without altering their SQL.", "Reference tests establish function identity/lifecycle, deferred validation and trigger error/skip behavior.", "INSERT/COPY atomicity, trigger ordering and rollback are checked using generic functions unrelated to fixture names.", "A native implementation plan covers executable bodies and dependencies rather than no-op declarations."]
+validation = ["Pinned source/archive verification and live PostgreSQL reference observations; spec and Python harness regressions."]
+evidence = ["evidence/milestones/011b72-function-trigger-contract.json", "docs/FUNCTION-TRIGGER-CONTRACT.md"]

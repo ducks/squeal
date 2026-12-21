@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-20",
+  "source_base": "ef343b4",
+  "scope": "Pinned PostgreSQL function/trigger behavior and unchanged Discourse declaration audit; reference only",
+  "reference": "PostgreSQL 18.7",
+  "source_archive_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+  "reference_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+  "source_hashes": {
+    "install/bin/postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+    "install/bin/initdb": "edc70d27cddef7b1a14485113d87abc00c0eeed6ef3137da5119a1df62c5fb6a",
+    "src/backend/commands/functioncmds.c": "5a5c846226639b227d8f8dd4825e4f25a0ce2be91783be95443d10fa615f23ef",
+    "src/backend/commands/trigger.c": "265ebb58e5c0184386d226a61f3689c5750c0ba273d1cc931c9491d5d57b7c0c",
+    "src/backend/parser/scan.l": "bf453f1ae3c22b84fea6f8e8bed4fda476b7cfa49b234efbf92ca228234d0293",
+    "src/pl/plpgsql/src/pl_comp.c": "93a600f4ff15289d6586d831d4428dd609d794d9c2ef626d3a5abefca2d4be91",
+    "src/pl/plpgsql/src/pl_exec.c": "99afbb1fb2f8341952bf0893bb1b853f661b4826beb99b48cffc4c136393f208",
+    "src/pl/plpgsql/src/pl_gram.y": "6e2848c63f851964c9df4a99681b51c9a2fbbfb5acf6896716f61b6ec9bed790"
+  },
+  "qualification": {
+    "reference_observations": 95,
+    "unchanged_dump_function_declarations": 8,
+    "dump_trigger_declarations_inventoried": 5,
+    "rust_regression_tests": 311,
+    "python_regression_tests": 22,
+    "arf_specs": 124,
+    "lint": "passed"
+  },
+  "observed": [
+    "Creation rollback and recreation allocate distinct function identities; replacement and replacement rollback retain identity",
+    "Trigger functions reject direct invocation; attachment records event/timing/column semantics and dependencies",
+    "Malformed bodies fail during creation when validation is enabled and during invocation when disabled",
+    "Invalid NEW body fields fail at invocation; invalid WHEN fields fail at attachment",
+    "BEFORE triggers run after defaults and before constraints; RETURN NULL skips rows and later triggers",
+    "Trigger name ordering, WHEN NULL semantics and UPDATE OF behavior are exercised",
+    "INSERT and COPY errors discard staged rows and abort open transactions; COPY counts retained rows only",
+    "Sequence defaults remain consumed after skips/errors, but later rows do not evaluate after the first error",
+    "DROP FUNCTION dependency rejection and CASCADE cleanup retain the underlying table"
+  ],
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "raw_artifacts": "evidence/runs/20261220-function-trigger-contract",
+  "squeal_pass_credit": 0,
+  "upstream_pass_credit": 0,
+  "upstream_rerun": false,
+  "strict_restore_boundary_changed": false,
+  "full_dump_restored": false,
+  "discourse_boot_qualified": false,
+  "commands": [
+    "nix-shell --run 'python3 tests/function_trigger_reference.py'",
+    "nix-shell --run 'make lint test'"
+  ],
+  "next": "Bounded dollar-quoted body parsing, durable routine definitions, native PL/pgSQL subset and real BEFORE-row INSERT/COPY trigger execution"
+}
