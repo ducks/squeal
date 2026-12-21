@@ -48,6 +48,11 @@ test-vector-extension-reference:
 .PHONY: test-grouped-joins
 .PHONY: test-scalar-array
 .PHONY: test-array-constructors
+.PHONY: test-wide-joins
+test-wide-joins:
+	cargo build --bin squeal
+	python3 tests/wide_joins.py
+
 test-array-constructors:
 	cargo build --bin squeal
 	python3 tests/array_constructors.py

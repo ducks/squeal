@@ -42,7 +42,8 @@ The first executor uses bounded nested loops and materializes intermediate rows.
 Every join rejects a candidate Cartesian product above 10,000 pairs before ON
 filtering, and checks candidate value payload against the 32 MiB budget. A
 restrictive predicate or a small nonzero LIMIT cannot evade these bounds. Joined
-column counts remain capped at 128, and both source binding and evaluation have
+source column counts are capped at 512, while SELECT output remains capped at
+128; see [wide-source qualification](WIDE-JOIN-SOURCES.md). Source binding and evaluation have
 a 64-level tree-depth guard. These are execution limits, not a total RSS bound.
 For left joins, an empty right input counts as one candidate per left row for
 the row bound. NULL-extended output also counts toward the payload budget,

@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b82 qualifies 512-column join sources with unchanged output/table and
+row/payload limits. The unchanged captured badge_posts SELECT returns matching
+50-column results and three filtered posts before/after native restart. Next:
+durable view identity, bound definitions, dependencies and read expansion. The
+full unchanged dump still stops at CREATE VIEW, line 2131.
+
 011b81 implements ARRAY constructors with nested shape validation, explicit cast
 propagation and resource limits. The exact captured view SELECT now reaches a
 join-width limit: reference accepts 50 output columns, native rejects its joined

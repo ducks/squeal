@@ -1,0 +1,16 @@
+what = "Qualify wider bounded join source descriptors"
+why = "The captured view SELECT exceeds the 128-column source cap even though it returns only 50 columns."
+how = "Separate source width from table/output width, allow 512 joined source columns and verify existing row/payload/snapshot limits."
+backup = "Reject sources above the explicit limit and retain existing storage and result-width bounds."
+
+[context]
+id = "011b82-wide-join-sources"
+status = "complete"
+branch = "feature/wide-join-sources"
+depends_on = ["011b81-array-constructors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/executor/nodeNestloop.c"]
+acceptance = ["Explicit/comma joins accept 512 source columns and reject 513, including empty input and LIMIT 0.", "Output/table width limits and row-product/payload/snapshot guards remain enforced.", "The exact captured SELECT body matches real PostgreSQL rows and output types against original table declarations.", "Tests distinguish SELECT-body qualification from durable views or full restore."]
+validation = ["make lint test", "live wide join comparisons", "make test-sql"]
+evidence = ["evidence/milestones/011b82-wide-join-sources.json", "docs/WIDE-JOIN-SOURCES.md"]

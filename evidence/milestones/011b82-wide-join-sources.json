@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-21",
+  "source_base": "0e16fa6",
+  "scope": "512-column join sources and captured view SELECT qualification",
+  "reference": "PostgreSQL 18.7",
+  "squeal_sha256": "9a43e93b3e003d92c53cb4c8cf13221c2edaffc29cea62d0e4524912266173b8",
+  "qualification": {
+    "rust_tests_passed": 330,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "arf_specs": 134,
+    "sql_differential_statements": 2074,
+    "formatter_samples": 26896,
+    "associated_sql_scripts": "passed",
+    "lint": "passed",
+    "wide_join_probe": {
+      "comparisons": 29,
+      "native_boundary_checks": 4,
+      "upstream_pass_credit": 0,
+      "prepared_engines": 2,
+      "captured_select": {
+        "output_columns": 50,
+        "matched_rows": 3,
+        "post_ids": [
+          "1",
+          "9",
+          "10"
+        ],
+        "origin_metadata_compared": false
+      },
+      "captured_select_after_restart": {
+        "output_columns": 50,
+        "matched_rows": 3,
+        "post_ids": [
+          "1",
+          "9",
+          "10"
+        ],
+        "origin_metadata_compared": false
+      },
+      "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688"
+    }
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-wide-joins test-sql'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py'"
+  ],
+  "strict_dump": {
+    "psql_exit": 3,
+    "next_blocker": "CREATE VIEW public.badge_posts",
+    "line": 2131,
+    "sqlstate": "42601",
+    "full_restore_qualified": false
+  },
+  "raw_artifacts": "evidence/runs/20261221-wide-join-sources",
+  "upstream_pass_credit": 0,
+  "limitations": [
+    "The captured SELECT comparison excludes dynamic relation IDs and column-origin metadata; unordered rows are sorted only for comparison",
+    "Source width is 512; output/table width remains 128 and existing logical row/payload budgets remain, not a total RSS bound",
+    "Focused base-table restart is not a new full storage qualification; no catalog/WAL format change",
+    "Native persisted views, full dump restore and actual Discourse boot/request replay remain unfinished",
+    "Whole upstream schedule not rerun; last measured native result remains 2/235"
+  ]
+}

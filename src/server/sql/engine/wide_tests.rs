@@ -86,6 +86,88 @@ fn wide_snapshot_budget_is_exact_and_join_width_is_independent() {
 }
 
 #[test]
+fn wide_join_limits_remain_independent_of_projection_and_row_budgets() {
+    let mut catalog = Catalog::default();
+    let columns = (0..128)
+        .map(|i| format!("c{i} text"))
+        .collect::<Vec<_>>()
+        .join(",");
+    run(&format!("CREATE TABLE wide ({columns})"), &mut catalog).unwrap();
+    run("CREATE TABLE extra (n int)", &mut catalog).unwrap();
+    for sources in [
+        "wide a,wide b,wide c,wide d",
+        "wide a JOIN wide b ON true JOIN wide c ON true JOIN wide d ON true",
+    ] {
+        let sql = format!("SELECT a.c0,d.c127 FROM {sources}");
+        assert!(run(&sql, &mut catalog).unwrap().rows.is_empty());
+        assert_eq!(
+            run(&format!("SELECT * FROM {sources}"), &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "54000"
+        );
+        for suffix in [",extra e", " JOIN extra e ON true"] {
+            assert_eq!(
+                run(
+                    &format!("SELECT 1 FROM {sources}{suffix} LIMIT 0"),
+                    &mut catalog
+                )
+                .err()
+                .unwrap()
+                .code,
+                "54000"
+            );
+        }
+    }
+    run("INSERT INTO wide DEFAULT VALUES", &mut catalog).unwrap();
+    let Statement::Select(select) =
+        parser::parse("SELECT a.c0,d.c127 FROM wide a,wide b,wide c,wide d").unwrap()
+    else {
+        panic!()
+    };
+    let snapshot = catalog.snapshot_for_select(&select, MAX_BYTES).unwrap();
+    assert!(
+        catalog
+            .snapshot_for_select(&select, snapshot.payload_bytes() - 1)
+            .is_err()
+    );
+    assert_eq!(
+        prepare_select(select, snapshot.catalog())
+            .unwrap()
+            .execute()
+            .unwrap()
+            .rows,
+        [vec![Value::Null, Value::Null]]
+    );
+    let table = catalog.tables.get_mut("wide").unwrap();
+    table.rows = vec![vec![Value::Text("x".repeat(4096)); 128]; 4].into();
+    catalog.validate().unwrap();
+    assert_eq!(
+        run(
+            "SELECT 1 FROM wide a,wide b,wide c,wide d LIMIT 1",
+            &mut catalog
+        )
+        .err()
+        .unwrap()
+        .code,
+        "54000"
+    );
+    catalog.tables.get_mut("wide").unwrap().rows = vec![vec![Value::Null; 128]; 101].into();
+    catalog.validate().unwrap();
+    assert_eq!(
+        run(
+            "SELECT 1 FROM wide a JOIN wide b ON true LIMIT 1",
+            &mut catalog
+        )
+        .err()
+        .unwrap()
+        .code,
+        "54000"
+    );
+}
+
+#[test]
 fn wide_row_payload_still_hits_catalog_budget_atomically() {
     let mut catalog = Catalog::default();
     let cols = (0..128)

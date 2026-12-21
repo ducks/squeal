@@ -2,6 +2,13 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b82 adds [wider bounded join sources](WIDE-JOIN-SOURCES.md). The captured
+badge_posts SELECT matches PostgreSQL's 50 output columns and three retained
+posts, including after native restart. Column-origin metadata is excluded
+explicitly. Lint, 330 Rust/22 Python tests, 134 specs, 29 exact conversations,
+boundary/prepared cases and the SQL regression suite pass. The unchanged full
+dump still fails at CREATE VIEW line 2131; durable views and app boot remain.
+
 011b81 adds [ARRAY constructors](ARRAY-CONSTRUCTORS.md). Lint, 329 Rust/22 Python
 tests, 133 specs, 35 exact constructor conversations, ten SQLSTATE checks,
 eight prepared conversations and native capacity/depth checks pass. Existing
