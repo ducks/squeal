@@ -208,11 +208,12 @@ impl StoredQuery {
         for source in &mut query.sources {
             sources(source, &mut |name, alias| {
                 if !context.search_path.public_visible(name.schema.as_deref())
-                    || !catalog.tables.contains_key(&name.name)
+                    || (!catalog.tables.contains_key(&name.name)
+                        && !catalog.views.contains_key(&name.name))
                 {
                     return Err(SqlError::new(
                         "0A000",
-                        "stored view sources currently require native public tables",
+                        "stored view sources require native public relations",
                     ));
                 }
                 let oid = catalog.relation_identity(name)?.oid;
@@ -305,6 +306,7 @@ impl StoredQuery {
         catalog: &'a Catalog,
         context: BindingContext,
     ) -> Result<PreparedSelect<'a>> {
+        self.validate_source_graph(catalog)?;
         let query = self.resolved_query(catalog)?;
         let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
         let columns = plan.describe();
@@ -317,6 +319,44 @@ impl StoredQuery {
             return Err(limit("stored view result descriptor changed"));
         }
         Ok(plan)
+    }
+
+    fn validate_source_graph(&self, catalog: &Catalog) -> Result<()> {
+        fn enqueue(
+            mut query: Select,
+            path: &[String],
+            pending: &mut Vec<(String, Vec<String>)>,
+        ) -> Result<()> {
+            for source in &mut query.sources {
+                sources(source, &mut |name, _| {
+                    pending.push((name.name.clone(), path.to_vec()));
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        }
+        let mut pending = Vec::new();
+        enqueue(self.resolved_query(catalog)?, &[], &mut pending)?;
+        let mut visited = 0;
+        while let Some((name, mut path)) = pending.pop() {
+            let Some(definition) = catalog.views.get(&name) else {
+                continue;
+            };
+            visited += 1;
+            if path.len() >= 16 || visited > 128 {
+                return Err(limit("view source expansion limit exceeded"));
+            }
+            if path.contains(&name) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "recursive view sources are not supported",
+                ));
+            }
+            path.push(name);
+            let stored = Self::decode(definition.as_bytes())?;
+            enqueue(stored.resolved_query(catalog)?, &path, &mut pending)?;
+        }
+        Ok(())
     }
 
     pub(super) fn resolved_query(&self, catalog: &Catalog) -> Result<Select> {
@@ -345,12 +385,10 @@ impl StoredQuery {
                     .get(&name.name)
                     .cloned()
                     .ok_or_else(|| limit("stored view source lacks dependency"))?;
-                if !catalog.tables.contains_key(&name.name)
-                    || catalog.views.contains_key(&name.name)
+                if catalog.tables.contains_key(&name.name) == catalog.views.contains_key(&name.name)
                 {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "nested view sources are not implemented",
+                    return Err(limit(
+                        "stored view source must identify exactly one relation",
                     ));
                 }
                 Ok(())

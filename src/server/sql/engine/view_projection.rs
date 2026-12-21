@@ -80,6 +80,27 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         (inner, outer) => inner.or(outer),
     };
     plan.plans = inner.plans;
+    // Include inherited predicates in the final budget, not just substituted outputs.
+    let mut visited = 0;
+    for expression in plan.projections.iter_mut().chain(plan.filter.iter_mut()) {
+        rewrite(expression, None, 0, &mut visited)?;
+    }
+    for (key, _) in &mut plan.order {
+        if let super::super::order::Key::Expression(expression) = key {
+            rewrite(expression, None, 0, &mut visited)?;
+        }
+    }
+    fn source_nodes(source: &mut SourcePlan<'_>, visited: &mut usize) -> Result<()> {
+        if let SourceKind::Join(a, b, on, _) = &mut source.kind {
+            rewrite(on, None, 0, visited)?;
+            source_nodes(a, visited)?;
+            source_nodes(b, visited)?;
+        }
+        Ok(())
+    }
+    for source in &mut plan.plans {
+        source_nodes(source, &mut visited)?;
+    }
     Ok(plan)
 }
 

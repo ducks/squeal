@@ -190,6 +190,10 @@ impl Catalog {
     pub(super) fn require_no_view_dependents(&self, name: &str) -> Result<()> {
         if let Some(oid) = self.relation_oids.get(name) {
             for (view, definition) in &self.views {
+                // A regclass literal may refer to its own view. Only other objects block DROP.
+                if view == name {
+                    continue;
+                }
                 if view_query::StoredQuery::decode(definition.as_bytes())?.depends_on(*oid) {
                     return Err(SqlError::new(
                         "2BP01",
@@ -566,6 +570,103 @@ mod tests {
         let recovered: Catalog = serde_json::from_value(legacy).unwrap();
         recovered.validate().unwrap();
         assert!(recovered.views.is_empty());
+    }
+
+    #[test]
+    fn nested_views_retain_transitive_snapshots_and_bound_depth() {
+        let mut catalog = catalog_with_view();
+        run(
+            "CREATE VIEW outer_view AS SELECT id FROM visible_items",
+            &mut catalog,
+        )
+        .unwrap();
+        let Statement::Select(query) =
+            crate::sql::parser::parse("SELECT id FROM outer_view").unwrap()
+        else {
+            panic!()
+        };
+        let snapshot = catalog.snapshot_for_select(&query, usize::MAX).unwrap();
+        assert_eq!(snapshot.catalog().views.len(), 2);
+        assert_eq!(snapshot.catalog().tables.len(), 1);
+        assert!(
+            catalog
+                .snapshot_for_select(&query, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
+        run(
+            "CREATE OR REPLACE VIEW visible_items AS SELECT 42 AS id, label FROM items",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(
+            run("SELECT id FROM outer_view", &mut catalog).unwrap().rows,
+            [vec![Value::Integer(42)]]
+        );
+        assert_eq!(
+            prepare_select_with_parameters_with_context(
+                query,
+                snapshot.catalog(),
+                &[],
+                BindingContext::default()
+            )
+            .unwrap()
+            .execute()
+            .unwrap()
+            .rows,
+            [vec![Value::Integer(1)]]
+        );
+        assert_eq!(
+            run("DROP VIEW visible_items", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "2BP01"
+        );
+        run("CREATE VIEW depth0 AS SELECT id FROM items", &mut catalog).unwrap();
+        for index in 1..=16 {
+            run(
+                &format!(
+                    "CREATE VIEW depth{index} AS SELECT id FROM depth{}",
+                    index - 1
+                ),
+                &mut catalog,
+            )
+            .unwrap();
+        }
+        let before = serde_json::to_vec(&catalog).unwrap();
+        assert_eq!(
+            run(
+                "CREATE VIEW depth17 AS SELECT id FROM depth16",
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "54000"
+        );
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    }
+
+    #[test]
+    fn nested_projection_growth_is_bounded_before_catalog_publication() {
+        let mut catalog = catalog_with_view();
+        run("CREATE VIEW growth0 AS SELECT id FROM items", &mut catalog).unwrap();
+        let mut rejected = false;
+        for index in 1..=16 {
+            let before = serde_json::to_vec(&catalog).unwrap();
+            let sql = format!(
+                "CREATE VIEW growth{index} AS SELECT coalesce(id,id) AS id FROM growth{}",
+                index - 1
+            );
+            if let Err(error) = run(&sql, &mut catalog) {
+                assert_eq!(error.code, "54000");
+                assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+                rejected = true;
+                break;
+            }
+        }
+        assert!(rejected);
+        catalog.validate().unwrap();
     }
 
     #[test]

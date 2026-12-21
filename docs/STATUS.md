@@ -8,11 +8,12 @@ unchanged replay creates 401 tables, 367 sequences and the view, imports 6,302
 rows, then fails on ADD CONSTRAINT PRIMARY KEY at line 28985. Neither full restore
 nor actual Discourse requests are qualified. Plain views now have
 native reads and dependency snapshots: the captured view matches through prepared
-reads and restart, with Bind-time snapshot/result-shape checks. Nested views,
-joins using views and ordered/limited/distinct/volatile view bodies remain open.
+reads and restart, with Bind-time snapshot/result-shape checks. Nested plain views
+also retain transitive snapshots and freeze wildcard columns across replacement.
+Joins using views and ordered/limited/distinct/volatile view bodies remain open.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
-replay; ten malformed-definition cases refuse startup. Lint and 349 Rust/22 Python
-tests pass. Transitive snapshots and storage fault boundaries remain unfinished.
+replay; ten malformed-definition cases refuse startup. Lint and 351 Rust/22 Python
+tests pass. Storage fault boundaries remain unfinished.
 
 011b83 qualifies [stored view query bindings](VIEW-QUERY-BINDINGS.md), initially
 compiled for kernel tests. The captured SELECT matches live reference rows and

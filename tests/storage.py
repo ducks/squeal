@@ -391,10 +391,11 @@ class StorageTest(unittest.TestCase):
                 oid = self.ok(server, "SELECT 'ledger_view'::regclass::oid")
                 self.ok(server, "COMMENT ON VIEW ledger_view IS 'retained'")
                 self.ok(server, 'CREATE OR REPLACE VIEW ledger_view AS SELECT n, label, 7 AS extra FROM ledger')
+                self.ok(server, 'CREATE VIEW outer_view AS SELECT * FROM ledger_view')
                 self.ok(server, "INSERT INTO ledger VALUES (2, 'committed')")
                 client = server.client()
                 self.addCleanup(client.close)
-                for sql in ['BEGIN', 'DROP VIEW ledger_view',
+                for sql in ['BEGIN', 'DROP VIEW outer_view', 'DROP VIEW ledger_view',
                             'CREATE VIEW abandoned_view AS SELECT n FROM ledger',
                             "INSERT INTO ledger VALUES (3, 'uncommitted')"]:
                     client.sendall(packet(b'Q', sql.encode() + b'\0'))
@@ -405,6 +406,8 @@ class StorageTest(unittest.TestCase):
                 server = self.start(root, checkpoint=checkpoint)
                 self.assertEqual(self.ok(server, 'SELECT * FROM ledger_view ORDER BY n'),
                                  '1|seed|7\n2|committed|7\n')
+                self.assertEqual(self.ok(server, 'SELECT * FROM outer_view ORDER BY n'),
+                                 '1|seed|7\n2|committed|7\n')
                 self.assertEqual(self.ok(server, "SELECT 'ledger_view'::regclass::oid"), oid)
                 self.assertEqual(self.ok(server, "SELECT description FROM pg_description WHERE classoid=1259::oid AND objoid='ledger_view'::regclass AND objsubid=0"),
                                  'retained\n')
@@ -412,6 +415,8 @@ class StorageTest(unittest.TestCase):
                 self.assertNotEqual(server.query('DROP TABLE ledger').returncode, 0)
                 self.ok(server, "INSERT INTO ledger VALUES (4, 'after restart')")
                 self.assertEqual(self.ok(server, 'SELECT n FROM ledger_view ORDER BY n'), '1\n2\n4\n')
+                self.assertNotEqual(server.query('DROP VIEW ledger_view').returncode, 0)
+                self.ok(server, 'DROP VIEW outer_view')
                 self.ok(server, 'DROP VIEW ledger_view')
                 server.kill()
                 server = self.start(root, checkpoint=checkpoint)

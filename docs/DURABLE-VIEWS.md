@@ -12,7 +12,7 @@ The catalog reads older records without a views field as an empty registry.
 Definitions carry versioned encoded query data, validated against current source
 identities and frozen descriptors. Catalog and delta round-trip tests execute
 decoded queries against current base rows. Focused process-crash tests now cover
-plain view reads, replacement, comments, stable identities, committed drop and
+plain/nested view reads, replacement, comments, stable identities, committed drop and
 uncommitted DDL/rows on both append and preallocated WAL, each with checkpoint
 intervals 1 and 1000. Ten checksum-valid malformed definitions across append WAL
 and checkpoints refuse startup (encoding, version, dependency, descriptor and
@@ -56,8 +56,21 @@ charges their metadata/data before retention, and excludes unrelated tables.
 Live checks cover Bind-time snapshots, changed prepared result shapes and a bound
 read continuing after DROP VIEW. Partial portal fetch/suspension remains unsupported.
 
-Nested views, joins that use a view as an input, and view bodies with ORDER BY,
-LIMIT/OFFSET, DISTINCT or volatile outputs still fail explicitly with 0A000.
+Nested plain views now retain transitive definitions and base rows in snapshots.
+Replacing an inner view affects new reads while an already-bound portal retains
+the old definition. Stored wildcards retain their original columns when an inner
+view appends outputs. Dependency checks block dropping an inner view, but a view's
+own regclass literal does not prevent dropping itself. Casts from regclass to oid
+preserve dependencies on other relations.
+
+Source expansion checks the dependency graph before recursive binding: at most
+16 nested view inputs, 128 view visits, and no source cycles. Expression expansion
+also checks the combined inherited predicates and projections against the
+4,096-node budget. Unsupported recursive definitions fail explicitly; this does
+not implement PostgreSQL recursive views.
+
+Joins that use a view as an input, and view bodies with ORDER BY, LIMIT/OFFSET,
+DISTINCT or volatile outputs still fail explicitly with 0A000.
 The executable observations
 in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 
@@ -72,12 +85,11 @@ in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 The projection substitution helper preserves labels/types, CASE/IN
 and scalar-array comparison scopes, rejects volatile output mappings, and bounds
 expression expansion across a plain-view plan. More general planner integration
-must preserve outer-join null extension, bounded nested dependency snapshots,
-cycle/depth/total-expansion limits and prepared result-shape validation. Ordered,
+must preserve outer-join null extension and prepared result-shape validation. Ordered,
 limited and volatile views need their evaluation boundaries preserved; eager
 materialization or unconditional expression substitution is insufficient.
 
-Validation so far: `make lint test` (349 Rust and 22 Python tests),
+Validation so far: `make lint test` (351 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
 evaluation reference probe and unchanged dump diagnostic. The completed SQL log
 records 2,074 matching statements and the associated protocol/typed-script checks;
@@ -89,6 +101,17 @@ python3 tests/storage.py StorageTest.test_view_definitions_and_reads_survive_rec
 python3 tests/preallocated_storage.py PreallocatedTest.test_view_definitions_and_reads_survive_recovery
 ```
 
-Remaining gates include broader view read forms, transitive snapshots, storage
+Remaining gates include broader view read forms, storage
 fault boundaries and the rest of the application milestone. Whole upstream
 coverage remains the last measured 2/235, not rerun.
+
+## Next execution boundary
+
+`PreparedSelect::execute_with_context` can stop projection work at LIMIT, but
+`scan_rows`/`source_rows` currently produce complete join inputs. Implementing a
+view source by eagerly executing its entire query would evaluate unused or
+unrequested rows and can change errors and volatile side effects. The remaining
+work needs demand-driven execution across view boundaries, with projection
+pruning and explicit sorting/distinct boundaries. LEFT JOIN also needs computed
+view outputs to become NULL for a null-extended row. The reference evaluation
+probe records these requirements; a successful ordinary SELECT is insufficient.

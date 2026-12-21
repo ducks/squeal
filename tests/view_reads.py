@@ -12,6 +12,88 @@ from view_evaluation_reference import observe
 from wide_joins import qualify
 
 
+def dependency_cases():
+    with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
+        base = Path(temporary)
+        pg = reference(base)
+        sq = Server(base / 'squeal', base)
+        clients = [NamedClient(pg.port), NamedClient(sq.port)]
+        try:
+            for client in clients:
+                for sql in [
+                    'CREATE TABLE items (id int)',
+                    "CREATE VIEW oid_view AS SELECT 'items'::regclass::oid AS ref",
+                    'CREATE VIEW self_view AS SELECT 1::oid AS ref',
+                    "CREATE OR REPLACE VIEW self_view AS SELECT 'self_view'::regclass::oid AS ref",
+                    "CREATE VIEW other_view AS SELECT 'self_view'::regclass::oid AS ref",
+                ]:
+                    events = query(client, sql)
+                    assert error_code(events) is None, (sql, events)
+                for sql in ["SELECT ref='items'::regclass::oid FROM oid_view",
+                            "SELECT ref='self_view'::regclass::oid FROM self_view"]:
+                    events = query(client, sql)
+                    assert error_code(events) is None and rows(events) == [['t']], (sql, events)
+                for sql in ['DROP TABLE items', 'DROP VIEW self_view']:
+                    events = query(client, sql)
+                    assert error_code(events) == '2BP01', (sql, events)
+                for sql in ['DROP VIEW other_view', 'BEGIN', 'DROP VIEW self_view', 'ROLLBACK']:
+                    events = query(client, sql)
+                    assert error_code(events) is None, (sql, events)
+                events = query(client, "SELECT ref='self_view'::regclass::oid FROM self_view")
+                assert error_code(events) is None and rows(events) == [['t']], events
+                for sql in ['DROP VIEW self_view', 'DROP VIEW oid_view', 'DROP TABLE items']:
+                    events = query(client, sql)
+                    assert error_code(events) is None, (sql, events)
+        finally:
+            for client in clients:
+                client.close()
+            sq.kill()
+            pg.kill()
+    return {'engines': 2, 'cast_dependencies': True, 'self_reference_drop': True,
+            'external_reference_blocks_drop': True, 'rollback': True}
+
+
+def nested_cases():
+    with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
+        base = Path(temporary)
+        pg = reference(base)
+        sq = Server(base / 'squeal', base)
+        clients = [NamedClient(pg.port), NamedClient(sq.port)]
+        try:
+            for client in clients:
+                for sql in ['CREATE TABLE items (id int)', 'INSERT INTO items VALUES (1),(2)',
+                            'CREATE VIEW inner_view AS SELECT id FROM items WHERE id>0',
+                            'CREATE VIEW outer_view AS SELECT * FROM inner_view WHERE id<2']:
+                    events = query(client, sql)
+                    assert error_code(events) is None, (sql, events)
+                assert rows(query(client, 'SELECT * FROM outer_view')) == [['1']]
+                assert error_code(query(client, 'DROP VIEW inner_view')) == '2BP01'
+                assert error_code(query(client, 'BEGIN')) is None
+                assert error_code(client.named_parse('SELECT id FROM outer_view', 'nested')) is None
+                assert error_code(client.named_bind('nested', portal='held')) is None
+                events = query(client, 'CREATE OR REPLACE VIEW inner_view AS SELECT 7 AS id, 8 AS appended FROM items')
+                assert error_code(events) is None, events
+                assert rows(client.named_execute(portal='held')) == [['1']]
+                assert error_code(query(client, 'COMMIT')) is None
+                events = query(client, 'SELECT * FROM outer_view')
+                assert error_code(events) is None and rows(events) == [], events
+                assert error_code(query(client, 'CREATE OR REPLACE VIEW inner_view AS SELECT id,8 AS appended FROM items')) is None
+                assert rows(query(client, 'SELECT * FROM outer_view')) == [['1']]
+            clients[1].close()
+            sq.kill()
+            sq = Server(base / 'squeal', base)
+            clients[1] = NamedClient(sq.port)
+            events = query(clients[1], 'SELECT * FROM outer_view')
+            assert error_code(events) is None and rows(events) == [['1']], events
+        finally:
+            for client in clients:
+                client.close()
+            sq.kill()
+            pg.kill()
+    return {'engines': 2, 'transitive_snapshot': True, 'replacement': True,
+            'frozen_wildcard': True, 'restart': True}
+
+
 def portal_cases():
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
@@ -68,7 +150,9 @@ def main():
         assert case['postgres'] == case['squeal'], case
     report['evaluation_rows_and_sqlstates_compared'] = len(selected)
     report['portals'] = portal_cases()
-    report['limitations'] = ['nested/joined view sources', 'ordered/limited/distinct/volatile view bodies']
+    report['dependencies'] = dependency_cases()
+    report['nested'] = nested_cases()
+    report['limitations'] = ['joined view sources', 'ordered/limited/distinct/volatile view bodies']
     print(json.dumps(report, indent=2))
 
 
