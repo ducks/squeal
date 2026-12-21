@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-20",
+  "source_base": "855dbe7",
+  "scope": "Native dollar-quoted string tokens, not function or trigger execution",
+  "reference": "PostgreSQL 18.7",
+  "scanner_sha256": "bf453f1ae3c22b84fea6f8e8bed4fda476b7cfa49b234efbf92ca228234d0293",
+  "squeal_binary_sha256": "c5703fb2230adcf17fd07043a16b6c5957167659194392a9faa408816b0454c8",
+  "qualification": {
+    "exact_simple_and_extended_conversations": 42,
+    "error_code_checks": 7,
+    "exact_unicode_error_position_checks": 1,
+    "sql_differential_statements": 2074,
+    "sql_associated_protocol_and_persistent_scripts": "passed",
+    "rust_tests_passed": 314,
+    "rust_tests_ignored": 4,
+    "python_tests_passed": 22,
+    "arf_specs": 125,
+    "lint": "passed"
+  },
+  "commands": [
+    "nix-shell --run 'make lint test test-dollar-strings'",
+    "nix-shell --run 'make test-dollar-strings test-sql'"
+  ],
+  "raw_artifacts": "evidence/runs/20261220-dollar-quoted-strings",
+  "limitations": [
+    "CREATE FUNCTION and trigger execution remain unsupported; full schema restore and Discourse boot remain unqualified",
+    "No new concatenation or multi-statement grammar; trailing unsupported syntax can have different errors from PostgreSQL",
+    "Initial generated test inputs accidentally contained closing delimiters and were corrected to use valid literal bodies",
+    "No storage format change or new storage qualification",
+    "Whole upstream schedule was not rerun; last recorded result remains 2/235"
+  ],
+  "upstream_pass_credit": 0
+}

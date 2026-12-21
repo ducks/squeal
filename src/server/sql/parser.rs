@@ -97,7 +97,14 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
     let chars: Vec<char> = sql.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
+    let mut byte_offset = 0;
+    let mut previous_i = 0;
     while i < chars.len() {
+        byte_offset += chars[previous_i..i]
+            .iter()
+            .map(|c| c.len_utf8())
+            .sum::<usize>();
+        previous_i = i;
         if chars[i].is_whitespace() {
             i += 1;
             continue;
@@ -154,6 +161,9 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else {
                 TokenKind::Quoted(value)
             }
+        } else if let Some((body, consumed)) = dollar_string(&sql[byte_offset..], position)? {
+            i += consumed;
+            TokenKind::String(body)
         } else if chars[i] == '$' && chars.get(i + 1).is_some_and(char::is_ascii_digit) {
             i += 1;
             let start = i;
@@ -237,6 +247,80 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         }
     }
     Ok(tokens)
+}
+
+fn dollar_string(input: &str, position: usize) -> Result<Option<(String, usize)>> {
+    if !input.starts_with('$') {
+        return Ok(None);
+    }
+    let mut delimiter_end = None;
+    for (offset, c) in input[1..].char_indices() {
+        if c == '$' {
+            delimiter_end = Some(offset + 2);
+            break;
+        }
+        // PostgreSQL's scanner accepts any high-bit byte in an identifier tag.
+        if !(c == '_'
+            || c.is_ascii_alphabetic()
+            || !c.is_ascii()
+            || offset > 0 && c.is_ascii_digit())
+        {
+            return Ok(None);
+        }
+    }
+    let Some(end) = delimiter_end else {
+        return Ok(None);
+    };
+    let delimiter = &input[..end];
+    let remainder = &input[end..];
+    let Some(close) = remainder.find(delimiter) else {
+        return Err(SqlError::new("42601", "unterminated dollar-quoted string").at(position));
+    };
+    let consumed = input[..end + close + end].chars().count();
+    Ok(Some((remainder[..close].to_owned(), consumed)))
+}
+
+#[cfg(test)]
+mod dollar_tests {
+    use super::*;
+
+    #[test]
+    fn bodies_are_opaque_and_tags_are_exact() {
+        for tag in ["", "a", "_9", "é", "。", "Case"] {
+            let body = "BEGIN; '$1' \"quoted\" -- /* comment */ \\n\n$other$x$other$; END";
+            let sql = format!("${tag}${body}${tag}$");
+            let tokens = tokenize(&sql).unwrap();
+            assert_eq!(tokens.len(), 1);
+            assert!(matches!(&tokens[0].kind, TokenKind::String(s) if s == body));
+        }
+        assert!(matches!(&tokenize("$a$x$A$y$a$").unwrap()[0].kind,
+            TokenKind::String(s) if s == "x$A$y"));
+        assert!(matches!(&tokenize("name$tag$").unwrap()[0].kind,
+            TokenKind::Word(s) if s == "name$tag$"));
+    }
+
+    #[test]
+    fn unicode_offsets_and_parameters_survive() {
+        let tokens = tokenize("/*é*/ $$。$$ $1").unwrap();
+        assert_eq!(tokens[0].position, 7);
+        assert_eq!(tokens[1].position, 13);
+        assert!(matches!(tokens[1].kind, TokenKind::Parameter(1)));
+        let err = tokenize("/*é*/ $tag$unclosed").unwrap_err();
+        assert_eq!(err.code, "42601");
+        assert_eq!(err.position, Some(7));
+        for sql in ["SELECT $1bad", "SELECT $0tag$x$0tag$", "SELECT $a$x$A$"] {
+            assert_eq!(parse(sql).unwrap_err().code, "42601");
+        }
+    }
+
+    #[test]
+    fn long_delimiters_and_many_false_closers() {
+        let tag = "a".repeat(1000);
+        let body = "$almost$".repeat(10000);
+        let sql = format!("${tag}${body}${tag}$");
+        assert!(matches!(&tokenize(&sql).unwrap()[0].kind,
+            TokenKind::String(s) if s == &body));
+    }
 }
 
 struct Parser<'a> {
