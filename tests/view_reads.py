@@ -130,6 +130,23 @@ def boundary_cases():
         'SELECT value FROM direct_null WHERE id<3',
         "CREATE VIEW direct_offset AS SELECT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items OFFSET 0",
         'SELECT value FROM direct_offset WHERE id<3',
+        "CREATE VIEW ordered_free AS SELECT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items ORDER BY id",
+        "CREATE VIEW distinct_free AS SELECT DISTINCT id,(CASE WHEN id=3 THEN 'bad' ELSE '10' END)::int AS value FROM items",
+        'SELECT value FROM ordered_free WHERE id<3 ORDER BY id',
+        'SELECT value FROM distinct_free WHERE id<3 ORDER BY id',
+        'SELECT id FROM ordered_free',
+        'SELECT id FROM distinct_free ORDER BY id',
+        'SELECT value FROM ordered_free LIMIT 1',
+        'CREATE VIEW nested_ordered AS SELECT id,value FROM ordered_free ORDER BY id DESC',
+        'SELECT value FROM nested_ordered WHERE id<3 ORDER BY id',
+        'CREATE VIEW ordered_limited AS SELECT id,value FROM limited ORDER BY id',
+        'SELECT value FROM ordered_limited WHERE id<3',
+        'CREATE TABLE pairs (id int, label text)',
+        "INSERT INTO pairs VALUES (1,'a'),(1,'b'),(1,'a'),(2,'c')",
+        'CREATE VIEW distinct_pairs AS SELECT DISTINCT id,label FROM pairs',
+        'SELECT id FROM distinct_pairs ORDER BY id',
+        'SELECT label FROM distinct_pairs WHERE id=1 ORDER BY label',
+        'SELECT label FROM distinct_pairs WHERE id=1 ORDER BY label DESC LIMIT 1',
     ]
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
@@ -157,13 +174,25 @@ def boundary_cases():
                 events = client.named_execute()
                 assert error_code(events) is None and rows(events) == [['10']], events
                 client.sync()
+                for name in ['ordered_free', 'distinct_free', 'nested_ordered']:
+                    sql = f'SELECT value FROM {name} WHERE id<$1 ORDER BY id LIMIT $2'
+                    assert error_code(client.named_parse(sql, name)) is None
+                    client.sync()
+                    for values, expected in [([b'3', b'1'], [['10']]),
+                                             ([b'1', b'5'], []),
+                                             ([b'3', b'5'], [['10'], ['10']])]:
+                        assert error_code(client.named_bind(name, values=values)) is None
+                        events = client.named_execute()
+                        assert error_code(events) is None and rows(events) == expected, (sql, values, events)
+                        client.sync()
         finally:
             for client in clients:
                 client.close()
             sq.kill()
             pg.kill()
     return {'successful_row_comparisons': successful, 'error_sqlstates': errors,
-            'prepared_outer_limit': 2, 'partial_rows_before_error_gaps': partial_row_gaps,
+            'prepared_outer_limit': 2, 'prepared_pushed_filters': 18,
+            'partial_rows_before_error_gaps': partial_row_gaps,
             'full_wire_match': not partial_row_gaps}
 
 
@@ -226,7 +255,7 @@ def main():
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
     report['boundaries'] = boundary_cases()
-    report['limitations'] = ['joined view sources', 'unlimited ordered/distinct/volatile view bodies']
+    report['limitations'] = ['joined view sources', 'volatile view outputs']
     print(json.dumps(report, indent=2))
 
 

@@ -17,7 +17,7 @@ PostgreSQL or ready for production data.
 
 The unchanged dump now creates all tables and the view and imports its data;
 the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
-is in progress: definition DDL and plain view reads work; other view forms and
+is in progress: definition DDL and single-source view reads work; joined/volatile views and
 full recovery qualification remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
 
 ## What works

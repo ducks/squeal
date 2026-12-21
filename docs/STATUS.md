@@ -13,7 +13,9 @@ also retain transitive snapshots and freeze wildcard columns across replacement.
 Limited/offset nonvolatile views now preserve early stopping, sorting boundaries
 and unused-output pruning. Boundary probes match successful rows and SQLSTATEs;
 partial rows sent before errors differ and remain explicitly unqualified.
-Joins using views and unlimited ordered/distinct/volatile view bodies remain open.
+Unlimited ordered and DISTINCT views now preserve safe filter pushdown, including
+prepared predicates, and retain outputs needed for duplicate elimination.
+Joins using views and volatile view outputs remain open.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
 replay; ten malformed-definition cases refuse startup. Lint and 351 Rust/22 Python
 tests pass. Storage fault boundaries remain unfinished.

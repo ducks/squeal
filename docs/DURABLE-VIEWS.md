@@ -65,25 +65,31 @@ preserve dependencies on other relations.
 
 Source expansion checks the dependency graph before recursive binding: at most
 16 nested view inputs, 128 view visits, and no source cycles. Expression expansion
-also checks the combined inherited predicates and projections against the
-4,096-node budget. Unsupported recursive definitions fail explicitly; this does
+also checks inherited predicates, projections and retained view boundaries against
+one 4,096-node budget. Unsupported recursive definitions fail explicitly; this does
 not implement PostgreSQL recursive views.
 
 Nonvolatile view bodies with LIMIT/OFFSET now retain an execution boundary.
 Unsorted inputs stop when the outer consumer stops requesting rows; sorted inputs
 finish their sort before returning rows. Unused outputs are pruned transitively,
 except outputs needed by ordering. OFFSET still evaluates skipped projections.
-Live boundary checks compare 24 successful statement outcomes, seven error
-SQLSTATEs and two prepared outer-limit executions, including LIMIT NULL/OFFSET 0.
-Nested limited views also pass the focused WAL/checkpoint recovery matrix.
+Unlimited ordering and DISTINCT now retain their required execution boundaries.
+Safe nonvolatile outer predicates can move below them; LIMIT/OFFSET still blocks
+that movement. Prepared predicates share the outer parameter scope throughout
+the executable plan, while stored definitions remain parameter-free. DISTINCT
+retains even unused outputs because they affect duplicate elimination.
+Live boundary checks compare 38 successful statement outcomes, ten error
+SQLSTATEs, two prepared outer-limit executions and 18 prepared pushed-filter
+executions, including changed values on repeated binds, LIMIT NULL/OFFSET 0 and
+nested ordering. Ordered/DISTINCT views also pass the focused recovery matrix.
 
 Three error probes expose a protocol difference: PostgreSQL sends earlier rows
 before a later cast error, while Squeal buffers the full result and sends no rows
 on failure. The report retains those differing rows and sets `full_wire_match`
 to false. Matching error codes do not qualify partial-result streaming.
 
-Joins that use a view as an input, unlimited ORDER BY views, DISTINCT and volatile
-view outputs still fail explicitly with 0A000.
+Joins that use a view as an input and volatile view outputs still fail explicitly
+with 0A000.
 The executable observations
 in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 
@@ -99,15 +105,15 @@ The projection substitution helper preserves labels/types, CASE/IN
 and scalar-array comparison scopes, rejects volatile output mappings, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
-Unlimited ordered and volatile views still need their filter-pushdown and
-evaluation behavior qualified.
+Volatile view outputs still need their filter-pushdown and evaluation behavior
+qualified.
 
 Validation so far: `make lint test` (351 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
-evaluation reference probe and unchanged dump diagnostic. The final limited-view
+evaluation reference probe and unchanged dump diagnostic. The final ordered-view
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
-protocol/typed-script checks. Raw logs: `/tmp/squeal-view-boundaries-checks.log`,
-`/tmp/squeal-view-boundaries-edge.log` and `/tmp/squeal-view-boundaries-final.log`.
+protocol/typed-script checks. Raw logs: `/tmp/squeal-view-order-qualification.log`,
+`/tmp/squeal-view-order-rebind.log` and `/tmp/squeal-view-order-final.log`.
 Focused recovery checks:
 
 ```sh
@@ -122,7 +128,7 @@ coverage remains the last measured 2/235, not rerun.
 ## Next execution boundary
 
 `view_execution::scan` now passes a stopping consumer through single view inputs;
-nonblocking views project only requested rows, while sorted inputs retain the
+nonblocking views project only requested rows, while sorted/distinct inputs retain the
 materialized path. This is execution streaming, not wire-result streaming.
 `scan_rows`/`source_rows` still produce complete join inputs. LEFT JOIN needs
 computed view outputs to become NULL for a null-extended row, and broader join

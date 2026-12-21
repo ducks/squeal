@@ -2,6 +2,25 @@ use super::*;
 
 type Visitor<'a> = dyn FnMut(&[Value]) -> Result<bool> + 'a;
 
+pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
+    fn source(plan: &mut SourcePlan<'_>, types: &[Type]) {
+        match &mut plan.kind {
+            SourceKind::View(inner) => {
+                inner.parameter_types = types.to_vec();
+                inherit_parameters(inner);
+            }
+            SourceKind::Join(a, b, ..) => {
+                source(a, types);
+                source(b, types);
+            }
+            _ => {}
+        }
+    }
+    for input in &mut plan.plans {
+        source(input, &plan.parameter_types);
+    }
+}
+
 pub(super) fn scan(
     plans: &[SourcePlan<'_>],
     parameters: &[Value],
@@ -15,8 +34,8 @@ pub(super) fn scan(
         },
     ] = plans
     {
-        // Stored view definitions cannot contain parameters from the outer statement.
-        return inner.visit_rows(context, visit);
+        // Definitions are parameter-free, but pushed outer predicates share the query scope.
+        return inner.visit_rows(parameters, context, visit);
     }
     match scan_rows(plans, parameters, context)? {
         Cow::Borrowed(rows) => {
@@ -38,10 +57,15 @@ pub(super) fn scan(
 }
 
 impl PreparedSelect<'_> {
-    fn visit_rows(&self, context: EvaluationContext, visit: &mut Visitor<'_>) -> Result<()> {
+    fn visit_rows(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+        visit: &mut Visitor<'_>,
+    ) -> Result<()> {
         if self.distinct || !self.order.is_empty() {
             // Sorting and DISTINCT consume their input before producing rows.
-            for row in self.execute_with_context(&[], context)?.rows {
+            for row in self.execute_with_context(parameters, context)?.rows {
                 if !visit(&row)? {
                     break;
                 }
@@ -49,8 +73,8 @@ impl PreparedSelect<'_> {
             return Ok(());
         }
         let context = context.with_relations(&self.relations);
-        let offset = page_count(self.offset.as_ref(), "OFFSET", &[], context)?.unwrap_or(0);
-        let count = page_count(self.count.as_ref(), "LIMIT", &[], context)?;
+        let offset = page_count(self.offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
+        let count = page_count(self.count.as_ref(), "LIMIT", parameters, context)?;
         if count == Some(0) {
             return Ok(());
         }
@@ -59,15 +83,15 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        scan(&self.plans, &[], context, &mut |row| {
+        scan(&self.plans, parameters, context, &mut |row| {
             if let Some(filter) = &self.filter {
-                if bind::evaluate(filter, row, &[], context)? != Value::Bool(true) {
+                if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
             }
             let mut projected = Vec::with_capacity(self.projections.len());
             for expression in &self.projections {
-                let value = bind::evaluate(expression, row, &[], context)?;
+                let value = bind::evaluate(expression, row, parameters, context)?;
                 bytes = bytes
                     .checked_add(value.bytes())
                     .filter(|bytes| *bytes <= MAX_BYTES)

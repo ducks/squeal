@@ -37,28 +37,36 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         ));
     }
     let source = plan.plans.remove(0);
-    let SourceKind::View(inner) = source.kind else {
+    let SourceKind::View(mut inner) = source.kind else {
         unreachable!()
     };
-    if inner.distinct || inner.projections.iter().any(bind::volatile) {
+    if inner.projections.iter().any(bind::volatile) {
         return Err(SqlError::new(
             "0A000",
             "view requires an execution boundary that is not implemented",
         ));
     }
-    if inner.offset.is_some() || inner.count.is_some() {
+    if inner.offset.is_some() || inner.count.is_some() || inner.distinct || !inner.order.is_empty()
+    {
+        if inner.offset.is_none()
+            && inner.count.is_none()
+            && plan
+                .filter
+                .as_ref()
+                .is_some_and(|filter| !bind::volatile(filter))
+        {
+            let outer = expand(plan.filter.as_ref().unwrap(), &inner.projections, &mut 0)?;
+            plan.filter = None;
+            inner.filter = combine_filters(inner.filter.take(), Some(outer));
+            inner = Box::new(inline(*inner)?);
+        }
         plan.plans.push(SourcePlan {
             columns: source.columns,
             kind: SourceKind::View(inner),
         });
+        check_expansion(&mut plan, &mut 0)?;
         prune_inputs(&mut plan)?;
         return Ok(plan);
-    }
-    if !inner.order.is_empty() {
-        return Err(SqlError::new(
-            "0A000",
-            "unlimited ordered views are not implemented",
-        ));
     }
     let mut visited = 0;
     for expression in &mut plan.projections {
@@ -74,7 +82,46 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         .as_ref()
         .map(|expr| expand(expr, &inner.projections, &mut visited))
         .transpose()?;
-    plan.filter = match (inner.filter, outer) {
+    plan.filter = combine_filters(inner.filter, outer);
+    plan.plans = inner.plans;
+    check_expansion(&mut plan, &mut 0)?;
+    prune_inputs(&mut plan)?;
+    Ok(plan)
+}
+
+fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result<()> {
+    // Count inherited predicates and retained execution boundaries as one expanded plan.
+    for expression in plan.projections.iter_mut().chain(plan.filter.iter_mut()) {
+        rewrite(expression, None, 0, visited)?;
+    }
+    for expression in plan.offset.iter_mut().chain(plan.count.iter_mut()) {
+        rewrite(expression, None, 0, visited)?;
+    }
+    for (key, _) in &mut plan.order {
+        if let super::super::order::Key::Expression(expression) = key {
+            rewrite(expression, None, 0, visited)?;
+        }
+    }
+    fn source_nodes(source: &mut SourcePlan<'_>, visited: &mut usize) -> Result<()> {
+        match &mut source.kind {
+            SourceKind::View(inner) => check_expansion(inner, visited)?,
+            SourceKind::Join(a, b, on, _) => {
+                rewrite(on, None, 0, visited)?;
+                source_nodes(a, visited)?;
+                source_nodes(b, visited)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    for source in &mut plan.plans {
+        source_nodes(source, visited)?;
+    }
+    Ok(())
+}
+
+fn combine_filters(inner: Option<Bound>, outer: Option<Bound>) -> Option<Bound> {
+    match (inner, outer) {
         (Some(inner), Some(outer)) => Some(Bound {
             kind: Kind::Case(
                 vec![(inner, outer)],
@@ -88,31 +135,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
             label: "?column?".into(),
         }),
         (inner, outer) => inner.or(outer),
-    };
-    plan.plans = inner.plans;
-    // Include inherited predicates in the final budget, not just substituted outputs.
-    let mut visited = 0;
-    for expression in plan.projections.iter_mut().chain(plan.filter.iter_mut()) {
-        rewrite(expression, None, 0, &mut visited)?;
     }
-    for (key, _) in &mut plan.order {
-        if let super::super::order::Key::Expression(expression) = key {
-            rewrite(expression, None, 0, &mut visited)?;
-        }
-    }
-    fn source_nodes(source: &mut SourcePlan<'_>, visited: &mut usize) -> Result<()> {
-        if let SourceKind::Join(a, b, on, _) = &mut source.kind {
-            rewrite(on, None, 0, visited)?;
-            source_nodes(a, visited)?;
-            source_nodes(b, visited)?;
-        }
-        Ok(())
-    }
-    for source in &mut plan.plans {
-        source_nodes(source, &mut visited)?;
-    }
-    prune_inputs(&mut plan)?;
-    Ok(plan)
 }
 
 fn prune_inputs(plan: &mut PreparedSelect<'_>) -> Result<()> {

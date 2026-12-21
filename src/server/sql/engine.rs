@@ -1743,7 +1743,7 @@ fn prepare_select_bound<'a>(
     } else {
         parameter_types.to_vec()
     };
-    view_projection::inline(PreparedSelect {
+    let mut plan = view_projection::inline(PreparedSelect {
         relations: catalog.relation_names(),
         parameter_types,
         plans,
@@ -1753,7 +1753,9 @@ fn prepare_select_bound<'a>(
         offset,
         count,
         distinct: select.distinct,
-    })
+    })?;
+    view_execution::inherit_parameters(&mut plan);
+    Ok(plan)
 }
 
 fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
