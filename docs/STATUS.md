@@ -2,6 +2,13 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b76 adds [default storage settings](DEFAULT-STORAGE-SETTINGS.md). Unchanged
+restore passes both settings and creates 49 tables, 40 sequences and all eight
+functions before reaching COMMENT ON TABLE public.posts at line 1968. Lint,
+325 Rust/22 Python tests, 54 exact setting conversations, focused two-table
+recovery and shared settings-protocol regressions pass. No alternate storage
+backend or full restore/application qualification is claimed.
+
 011b75 integrates [durable trigger functions](TRIGGER-FUNCTIONS.md). The unchanged
 dump now creates all eight functions and stops on default_tablespace at line 216.
 Creation, replacement, drop, rollback-safe identities and deferred validation are

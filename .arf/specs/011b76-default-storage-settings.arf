@@ -1,0 +1,16 @@
+what = "Support defaults for native row storage and database-local placement"
+why = "The unchanged dump now reaches default_tablespace and default_table_access_method before table creation."
+how = "Validate supported storage settings through the existing transactional session state, qualify behavior against pinned PostgreSQL, and prove tables still use the native durable store."
+backup = "Reject alternative tablespaces/access methods explicitly instead of accepting ignored placement or storage requests."
+
+[context]
+id = "011b76-default-storage-settings"
+status = "complete"
+branch = "feature/default-storage-settings"
+depends_on = ["011b75-durable-trigger-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablespace.c", "src/backend/access/table/tableamapi.c", "src/backend/commands/amcmds.c", "src/backend/utils/misc/guc_tables.c"]
+acceptance = ["Supported default placement/access settings describe the real native storage path.", "SHOW, SET, RESET, set_config, rollback and SET LOCAL preserve transactional setting behavior.", "Invalid or unsupported alternatives cannot change placement or silently succeed.", "Real table writes and recovery work under each accepted placement spelling.", "Unchanged strict dump replay records the next actual blocker."]
+validation = ["make lint test", "live PostgreSQL storage-setting comparisons", "focused durable table creation", "unchanged strict dump replay"]
+evidence = ["evidence/milestones/011b76-default-storage-settings.json", "docs/DEFAULT-STORAGE-SETTINGS.md"]

@@ -77,7 +77,8 @@ checkpoint-every-write and WAL-only recovery, committed/deferred bodies, an
 uncommitted function and allocator reservation, replacement and deletion.
 Checksum-valid catalog corruption is rejected separately.
 
-The unchanged Discourse dump now creates all eight functions and stops at line
-216 on the unsupported default_tablespace setting. Trigger attachment, complete
+This milestone moved the unchanged Discourse dump through all eight functions
+to default_tablespace at line 216. Subsequent [storage-setting support](DEFAULT-STORAGE-SETTINGS.md)
+moves it further into table creation. Trigger attachment, complete
 schema restore and actual Discourse boot remain unqualified. This milestone does
 not add a whole upstream regression-file pass.

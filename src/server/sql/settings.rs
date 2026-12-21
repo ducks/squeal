@@ -19,6 +19,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    default_tablespace: String,
     xmloption: String,
     row_security: bool,
     check_function_bodies: bool,
@@ -38,6 +39,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            default_tablespace: String::new(),
             xmloption: "content".into(),
             row_security: true,
             check_function_bodies: true,
@@ -101,6 +103,8 @@ impl Settings {
     }
     pub fn canonical_name(name: &str) -> Result<&'static str> {
         match name.to_ascii_lowercase().as_str() {
+            "default_tablespace" => Ok("default_tablespace"),
+            "default_table_access_method" => Ok("default_table_access_method"),
             "client_min_messages" => Ok("client_min_messages"),
             "client_encoding" => Ok("client_encoding"),
             "check_function_bodies" => Ok("check_function_bodies"),
@@ -127,6 +131,8 @@ impl Settings {
     fn field(&self, name: &str) -> Result<(&'static str, &str)> {
         let canonical = Self::canonical_name(name)?;
         let value = match canonical {
+            "default_tablespace" => &self.default_tablespace,
+            "default_table_access_method" => "heap",
             "client_min_messages" => &self.client_min_messages,
             "client_encoding" => &self.client_encoding,
             "xmloption" => &self.xmloption,
@@ -174,6 +180,29 @@ impl Settings {
             )
         };
         match name {
+            "default_tablespace" => {
+                // Both choices use the database's sole native storage location.
+                if !matches!(value, "" | "pg_default") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only database-default storage placement is supported",
+                    ));
+                }
+                self.default_tablespace = value.into();
+            }
+            "default_table_access_method" => {
+                if value.is_empty() {
+                    return Err(
+                        invalid().detail("\"default_table_access_method\" cannot be empty.")
+                    );
+                }
+                if value != "heap" {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only native heap row storage is supported",
+                    ));
+                }
+            }
             "xmloption" => {
                 let mode = value.to_ascii_lowercase();
                 if !matches!(mode.as_str(), "content" | "document") {
@@ -411,6 +440,58 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn storage_defaults_reject_alternatives_without_changing_state() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.get("default_tablespace").unwrap().1, "");
+        assert_eq!(
+            settings.get("default_table_access_method").unwrap().1,
+            "heap"
+        );
+        settings.assign("default_tablespace", "pg_default").unwrap();
+        let before = settings.clone();
+        for value in [
+            "pg_global",
+            "missing",
+            "PG_DEFAULT",
+            " pg_default",
+            "pg_default ",
+        ] {
+            assert_eq!(
+                settings
+                    .assign("default_tablespace", value)
+                    .unwrap_err()
+                    .code,
+                "0A000"
+            );
+            assert_eq!(settings, before);
+        }
+        for value in ["btree", "missing", "HEAP", " heap", "heap "] {
+            assert_eq!(
+                settings
+                    .assign("default_table_access_method", value)
+                    .unwrap_err()
+                    .code,
+                "0A000"
+            );
+            assert_eq!(settings, before);
+        }
+        assert_eq!(
+            settings
+                .assign("default_table_access_method", "")
+                .unwrap_err()
+                .code,
+            "22023"
+        );
+        assert_eq!(settings, before);
+        assert!(
+            !settings
+                .parameter_status()
+                .iter()
+                .any(|(name, _)| name.starts_with("default_"))
+        );
+    }
 
     #[test]
     fn setting_syntax_retains_scope_defaults_and_literal_values() {

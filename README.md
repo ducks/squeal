@@ -17,10 +17,14 @@ PostgreSQL or ready for production data.
 
 ## What works
 
+- [Default storage settings](docs/DEFAULT-STORAGE-SETTINGS.md): transactional
+  database-local placement defaults and native heap row storage. Unchanged
+  restore creates 49 tables and next stops on a table comment at line 1968.
+
 - [Durable trigger functions](docs/TRIGGER-FUNCTIONS.md): transactional native
   definitions, replacement, allocated identities, deferred body validation and
-  recovery. Unchanged strict restore creates all eight functions and next stops
-  on default_tablespace at line 216. Trigger attachment remains unfinished.
+  recovery. Unchanged strict restore creates all eight functions. Trigger
+  attachment remains unfinished.
 
 - [Native vector installation](docs/VECTOR.md): transactional vector/halfvec
   types and input functions, allocated identities, comments and recovery.
@@ -119,14 +123,14 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 324 / 22 passed |
+| Rust / Python unit tests | 325 / 22 passed |
 | Storage and crash-recovery tests | 141 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b75-durable-trigger-functions.json),
+[latest engine evidence](evidence/milestones/011b76-default-storage-settings.json),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible
