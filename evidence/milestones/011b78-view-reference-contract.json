@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-21",
+  "source_base": "42491af",
+  "scope": "PostgreSQL view reference contract; no native view implementation",
+  "reference": "PostgreSQL 18.7 reference only",
+  "reference_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+  "source_hashes": {
+    "install/bin/postgres": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+    "install/bin/initdb": "edc70d27cddef7b1a14485113d87abc00c0eeed6ef3137da5119a1df62c5fb6a",
+    "src/backend/commands/view.c": "53c9efccdefa62fa522cd16315ad925779da1bd76a92324df3ba340c967d953c",
+    "src/backend/rewrite/rewriteDefine.c": "1585cd46731b6d6791329bb4457e71bde8c82bbb911111cdcd25b78acb9125d8",
+    "src/backend/rewrite/rewriteHandler.c": "72fb064cfed5d1086ef5d985ba82c7d8135c7e4ba45058e4b78e56bbbac66ee8",
+    "src/backend/catalog/dependency.c": "a48f77e70ab32548cc1e93df2beed49746c6e4d2ff8f9e042f0ff912780561a3"
+  },
+  "qualification": {
+    "reference_sql_observations": 67,
+    "prepared_result_change_checks": 1,
+    "unchanged_captured_views": 1,
+    "rust_tests_passed": 329,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "arf_specs": 130,
+    "lint": "passed"
+  },
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "commands": [
+    "nix-shell --run 'make test-view-reference && make lint test'"
+  ],
+  "raw_artifacts": "evidence/runs/20261221-view-reference",
+  "squeal_pass_credit": 0,
+  "upstream_pass_credit": 0,
+  "limitations": [
+    "Native views are not implemented; unchanged dump still stops at line 2131",
+    "Source alias/grouping syntax, ARRAY/ANY expressions, durable view definitions and dependency-aware read expansion remain implementation work",
+    "No new native storage or application qualification; previous results remain separate",
+    "Whole upstream score remains 2/235 from the last measured run"
+  ]
+}

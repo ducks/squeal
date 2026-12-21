@@ -1,0 +1,16 @@
+what = "Qualify PostgreSQL view semantics before native catalog integration"
+why = "The unchanged dump stops at badge_posts; views need real dependency and binding semantics."
+how = "Run pinned reference observations for view identity, descriptors, replacement, rollback, source binding and the unchanged definition."
+backup = "Keep reference results separate from native compatibility credit."
+
+[context]
+id = "011b78-view-reference-contract"
+status = "complete"
+branch = "feature/view-reference-contract"
+depends_on = ["011b77-relation-comments"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/view.c", "src/backend/rewrite/rewriteDefine.c", "src/backend/rewrite/rewriteHandler.c", "src/backend/catalog/dependency.c"]
+acceptance = ["Source and binary hashes identify pinned reference observations.", "Executable cases cover live base rows, source identity, output shape, replacement and transactional dependencies.", "The unchanged captured view creates against original table declarations and filters real rows.", "Record native gaps without Squeal or upstream pass credit."]
+validation = ["make lint test", "make test-view-reference"]
+evidence = ["evidence/milestones/011b78-view-reference-contract.json", "docs/VIEW-CONTRACT.md"]

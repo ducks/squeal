@@ -44,6 +44,10 @@ test-vector-extension-reference:
 	python3 tests/vector_extension_reference.py
 
 .PHONY: test-trigger-body
+.PHONY: test-view-reference
+test-view-reference:
+	python3 tests/view_reference.py
+
 .PHONY: test-routines
 .PHONY: test-default-storage-settings
 .PHONY: test-relation-comments

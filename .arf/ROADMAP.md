@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b78 captures the [view contract](../docs/VIEW-CONTRACT.md) against pinned
+PostgreSQL, including the unchanged badge_posts definition and real rows.
+Next: parenthesized joins/implicit aliases, ARRAY/ANY expressions, then durable
+view identity, dependencies and native read expansion. Reference observations
+do not advance the native whole-file score or qualify full restore.
+
 011b77 adds [table and column comments](../docs/RELATION-COMMENTS.md), following
 011b76 default storage settings. Unchanged restore passes the comments and
 reaches CREATE VIEW public.badge_posts at line 2131. Durable views and their
