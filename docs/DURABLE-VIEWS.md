@@ -91,9 +91,9 @@ materialization or unconditional expression substitution is insufficient.
 
 Validation so far: `make lint test` (351 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
-evaluation reference probe and unchanged dump diagnostic. The completed SQL log
-records 2,074 matching statements and the associated protocol/typed-script checks;
-the original process handle is no longer available to retrieve its exit status.
+evaluation reference probe and unchanged dump diagnostic. The final nested-view
+run of `make test-sql` exits 0, with 2,074 matching statements and the associated
+protocol/typed-script checks. Raw log: `/tmp/squeal-nested-view-final.log`.
 Focused recovery checks:
 
 ```sh
