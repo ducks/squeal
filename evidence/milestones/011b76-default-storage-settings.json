@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-21",
+  "source_base": "66ccb66",
+  "scope": "Default database-local placement and native row storage settings",
+  "reference": "PostgreSQL 18.7",
+  "squeal_sha256": "0007527da3908eeb7433aa3cd14c10a514e4e775db40babd7e830e4b37b9158b",
+  "qualification": {
+    "exact_setting_conversations": 54,
+    "unsupported_alternatives_checked_separately": 10,
+    "durable_tables_recovered_after_restart": 2,
+    "prepared_set_config_executed_on_both_engines": true,
+    "rust_tests_passed": 325,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "settings_protocol_tests": 18,
+    "arf_specs": 128,
+    "lint": "passed"
+  },
+  "strict_unchanged_dump": {
+    "sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "created_functions": 8,
+    "created_tables": 49,
+    "created_sequences": 40,
+    "attached_sequence_owners": 40,
+    "psql_exit": 3,
+    "next_blocker_line": 1968,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "COMMENT ON TABLE public.posts",
+    "full_restore_qualified": false
+  },
+  "commands": [
+    "nix-shell --run 'python3 tests/default_storage_settings.py --reference-only'",
+    "nix-shell --run 'cargo fmt && make lint test test-default-storage-settings && python3 evidence/runs/20261216-sequence-restore/strict-dump.py'",
+    "nix-shell --run 'make test-settings-wire'"
+  ],
+  "raw_artifacts": "evidence/runs/20261221-default-storage-settings",
+  "limitations": [
+    "Only empty/pg_default placement and heap access are accepted; both use the existing native database-local row store",
+    "Other nonempty choices fail with 0A000, deliberately differing from some reference invalid-name codes",
+    "No explicit TABLESPACE/USING clauses, alternate storage engines, custom tablespaces or PostgreSQL physical-file compatibility",
+    "The focused two-table restart is separate from the prior full storage qualification; no storage format changed",
+    "Full schema/data restore and actual Discourse application boot remain unqualified",
+    "Whole upstream schedule not rerun; last measured result remains 2/235"
+  ],
+  "upstream_pass_credit": 0
+}

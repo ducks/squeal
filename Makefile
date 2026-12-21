@@ -45,6 +45,11 @@ test-vector-extension-reference:
 
 .PHONY: test-trigger-body
 .PHONY: test-routines
+.PHONY: test-default-storage-settings
+test-default-storage-settings:
+	cargo build --bin squeal
+	python3 tests/default_storage_settings.py
+
 test-routines:
 	cargo build --bin squeal
 	python3 tests/routine_integration.py
