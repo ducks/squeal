@@ -296,11 +296,30 @@ impl StoredQuery {
         self.dependencies.values().any(|id| *id == oid)
     }
 
+    pub(super) fn dependency_oids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.dependencies.values().copied()
+    }
+
     pub(super) fn prepare<'a>(
         &self,
         catalog: &'a Catalog,
         context: BindingContext,
     ) -> Result<PreparedSelect<'a>> {
+        let query = self.resolved_query(catalog)?;
+        let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
+        let columns = plan.describe();
+        if columns.len() != self.columns.len()
+            || columns
+                .iter()
+                .zip(&self.columns)
+                .any(|(a, b)| a.name != b.name || a.ty != b.ty)
+        {
+            return Err(limit("stored view result descriptor changed"));
+        }
+        Ok(plan)
+    }
+
+    pub(super) fn resolved_query(&self, catalog: &Catalog) -> Result<Select> {
         if self.version != 1 {
             return Err(limit("unsupported stored view query version"));
         }
@@ -326,6 +345,14 @@ impl StoredQuery {
                     .get(&name.name)
                     .cloned()
                     .ok_or_else(|| limit("stored view source lacks dependency"))?;
+                if !catalog.tables.contains_key(&name.name)
+                    || catalog.views.contains_key(&name.name)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "nested view sources are not implemented",
+                    ));
+                }
                 Ok(())
             })?;
         }
@@ -364,17 +391,7 @@ impl StoredQuery {
         if used_dependencies.len() != self.dependencies.len() {
             return Err(limit("unused stored view dependency"));
         }
-        let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
-        let columns = plan.describe();
-        if columns.len() != self.columns.len()
-            || columns
-                .iter()
-                .zip(&self.columns)
-                .any(|(a, b)| a.name != b.name || a.ty != b.ty)
-        {
-            return Err(limit("stored view result descriptor changed"));
-        }
-        Ok(plan)
+        Ok(query)
     }
 }
 

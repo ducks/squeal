@@ -1,6 +1,67 @@
 use super::*;
 
 impl Catalog {
+    pub(super) fn snapshot_view_select(
+        &self,
+        select: &Select,
+        budget: usize,
+        path: super::super::SearchPath,
+    ) -> Result<Option<SelectSnapshot>> {
+        let [Source::Table(name, _)] = select.sources.as_slice() else {
+            return Ok(None);
+        };
+        let Some(definition) = self
+            .views
+            .get(&name.name)
+            .filter(|_| path.public_visible(name.schema.as_deref()))
+        else {
+            return Ok(None);
+        };
+        let stored = view_query::StoredQuery::decode(definition.as_bytes())?;
+        stored.prepare(
+            self,
+            BindingContext {
+                search_path: path,
+                ..BindingContext::default()
+            },
+        )?;
+        let query = stored.resolved_query(self)?;
+        // Reserve metadata before retaining anything; shared rows still pay the ordinary charge.
+        let mut identities = BTreeMap::new();
+        identities.insert(name.name.clone(), self.relation_identity(name)?.oid);
+        for oid in stored.dependency_oids() {
+            let (name, _) = self
+                .relation_oids
+                .iter()
+                .find(|(_, id)| **id == oid)
+                .ok_or_else(|| limit("view snapshot dependency is missing"))?;
+            identities.insert(name.clone(), oid);
+        }
+        let extra = 512
+            + name.name.len()
+            + definition.len() * 2
+            + identities
+                .keys()
+                .map(|name| relation_identity::entry_bytes(name))
+                .sum::<usize>();
+        let remaining = budget
+            .checked_sub(extra)
+            .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
+        let mut snapshot = self.snapshot_for_select_with_path(
+            &query,
+            remaining,
+            super::super::SearchPath::Public,
+        )?;
+        let data =
+            std::sync::Arc::get_mut(&mut snapshot.inner).expect("new snapshot has one owner");
+        data.catalog
+            .views
+            .insert(name.name.clone(), definition.clone());
+        data.catalog.relation_oids.extend(identities);
+        data.payload_bytes += extra;
+        Ok(Some(snapshot))
+    }
+
     pub(in super::super) fn has_view(&self, name: &str) -> bool {
         self.views.contains_key(name)
     }
@@ -219,6 +280,121 @@ mod tests {
     }
 
     #[test]
+    fn plain_reads_prune_unused_outputs_and_respect_filter_and_page_evaluation() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE inputs (id int)", &mut catalog).unwrap();
+        run("INSERT INTO inputs VALUES (0),(1),(2)", &mut catalog).unwrap();
+        run("CREATE VIEW plain AS SELECT id,(CASE WHEN id=0 THEN 'bad' ELSE '10' END)::int AS value FROM inputs", &mut catalog).unwrap();
+        assert_eq!(
+            run("SELECT id FROM plain ORDER BY id", &mut catalog)
+                .unwrap()
+                .rows
+                .len(),
+            3
+        );
+        assert_eq!(
+            run(
+                "SELECT p.value FROM plain p WHERE p.id > 0 ORDER BY p.id",
+                &mut catalog
+            )
+            .unwrap()
+            .rows,
+            [vec![Value::Integer(10)], vec![Value::Integer(10)]]
+        );
+        assert!(
+            run("SELECT value FROM plain LIMIT 0", &mut catalog)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        for sql in [
+            "SELECT value FROM plain WHERE id=0",
+            "SELECT value FROM plain OFFSET 1 LIMIT 1",
+        ] {
+            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "22P02");
+        }
+        run(
+            "CREATE VIEW filtered AS SELECT id FROM inputs WHERE id > 0",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(
+            run("SELECT id FROM filtered WHERE id < 2", &mut catalog)
+                .unwrap()
+                .rows,
+            [vec![Value::Integer(1)]]
+        );
+        run("CREATE VIEW constant AS SELECT 42 AS answer", &mut catalog).unwrap();
+        assert_eq!(
+            run("SELECT answer FROM constant", &mut catalog)
+                .unwrap()
+                .rows,
+            [vec![Value::Integer(42)]]
+        );
+        run(
+            "CREATE VIEW limited AS SELECT id FROM inputs LIMIT 1",
+            &mut catalog,
+        )
+        .unwrap();
+        run(
+            "CREATE VIEW volatile_view AS SELECT gen_random_uuid() AS id",
+            &mut catalog,
+        )
+        .unwrap();
+        for sql in [
+            "SELECT * FROM limited",
+            "SELECT * FROM volatile_view",
+            "SELECT p.id FROM plain p JOIN inputs i ON p.id=i.id",
+        ] {
+            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000");
+        }
+    }
+
+    #[test]
+    fn view_snapshot_retains_only_dependencies_and_current_definition() {
+        let mut catalog = catalog_with_view();
+        run("CREATE TABLE unrelated (id int)", &mut catalog).unwrap();
+        let Statement::Select(query) =
+            crate::sql::parser::parse("SELECT id FROM visible_items ORDER BY id").unwrap()
+        else {
+            panic!()
+        };
+        let snapshot = catalog.snapshot_for_select(&query, usize::MAX).unwrap();
+        assert_eq!(snapshot.catalog().tables.len(), 1);
+        assert_eq!(snapshot.catalog().views.len(), 1);
+        assert!(snapshot.catalog().tables.contains_key("items"));
+        assert!(
+            catalog
+                .snapshot_for_select(&query, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
+        run("INSERT INTO items VALUES (2,'second')", &mut catalog).unwrap();
+        let old = prepare_select_with_parameters_with_context(
+            query.clone(),
+            snapshot.catalog(),
+            &[],
+            BindingContext::default(),
+        )
+        .unwrap()
+        .execute()
+        .unwrap();
+        assert_eq!(old.rows, [vec![Value::Integer(1)]]);
+        let current = prepare_select_with_parameters_with_context(
+            query,
+            &catalog,
+            &[],
+            BindingContext::default(),
+        )
+        .unwrap()
+        .execute()
+        .unwrap();
+        assert_eq!(
+            current.rows,
+            [vec![Value::Integer(1)], vec![Value::Integer(2)]]
+        );
+    }
+
+    #[test]
     fn replacement_retains_oid_and_requires_unchanged_output_prefix() {
         let mut catalog = catalog_with_view();
         let oid = catalog.relation_oids["visible_items"];
@@ -351,7 +527,6 @@ mod tests {
             ("DROP TABLE items", "2BP01"),
             ("DROP TABLE visible_items", "42809"),
             ("DROP SEQUENCE visible_items", "42809"),
-            ("SELECT * FROM visible_items", "0A000"),
         ] {
             assert_eq!(run(sql, &mut catalog).err().unwrap().code, code, "{sql}");
             assert_eq!(serde_json::to_vec(&catalog).unwrap(), before, "{sql}");
@@ -391,5 +566,16 @@ mod tests {
         let recovered: Catalog = serde_json::from_value(legacy).unwrap();
         recovered.validate().unwrap();
         assert!(recovered.views.is_empty());
+    }
+
+    #[test]
+    fn conflicting_source_kinds_cannot_recurse_during_catalog_validation() {
+        let mut catalog = catalog_with_view();
+        let definition = catalog.views.remove("visible_items").unwrap();
+        let oid = catalog.relation_oids.remove("visible_items").unwrap();
+        catalog.views.insert("a_view".into(), definition.clone());
+        catalog.relation_oids.insert("a_view".into(), oid);
+        catalog.views.insert("items".into(), definition);
+        assert!(catalog.validate().is_err());
     }
 }

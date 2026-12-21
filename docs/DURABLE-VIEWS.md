@@ -11,8 +11,12 @@ reserved identities without retaining their definitions.
 The catalog reads older records without a views field as an empty registry.
 Definitions carry versioned encoded query data, validated against current source
 identities and frozen descriptors. Catalog and delta round-trip tests execute
-decoded queries against current base rows. This is not yet process-crash view
-recovery qualification.
+decoded queries against current base rows. Focused process-crash tests now cover
+plain view reads, replacement, comments, stable identities, committed drop and
+uncommitted DDL/rows on both append and preallocated WAL, each with checkpoint
+intervals 1 and 1000. Ten checksum-valid malformed definitions across append WAL
+and checkpoints refuse startup (encoding, version, dependency, descriptor and
+self-reference). Fault-injection boundaries and broader view forms remain open.
 
 The focused live DDL suite passes 23 successful conversations, 13 SQLSTATE checks
 and prepared utility checks against PostgreSQL 18.7. Comment probes use computed
@@ -43,7 +47,18 @@ nix-shell --run 'python3 tests/strict_restore.py --dump evidence/runs/20261202-d
 
 ## Read execution requirements
 
-SELECT from views still fails explicitly with 0A000. The executable observations
+Plain view reads now inline bound output expressions and predicates into the
+outer plan. The captured badge_posts view matches PostgreSQL's 50 output columns
+and three complete rows through normal/prepared wire reads and process restart.
+Column-origin metadata is excluded, as in the earlier SELECT-body qualification.
+Snapshot acquisition retains the required native tables and encoded definition,
+charges their metadata/data before retention, and excludes unrelated tables.
+Live checks cover Bind-time snapshots, changed prepared result shapes and a bound
+read continuing after DROP VIEW. Partial portal fetch/suspension remains unsupported.
+
+Nested views, joins that use a view as an input, and view bodies with ORDER BY,
+LIMIT/OFFSET, DISTINCT or volatile outputs still fail explicitly with 0A000.
+The executable observations
 in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 
 - Plain views can avoid an unused nonvolatile expression that would fail.
@@ -54,16 +69,26 @@ in `tests/view_evaluation_reference.py` establish boundaries for the next work:
   references must reuse one value per row. Sorting can consume more rows than
   the final page returns.
 
-The test-only projection substitution helper preserves labels/types, CASE/IN
+The projection substitution helper preserves labels/types, CASE/IN
 and scalar-array comparison scopes, rejects volatile output mappings, and bounds
-expression expansion. It does not yet enable view reads. Planner integration
-must preserve outer-join null extension, bounded transitive source snapshots,
+expression expansion across a plain-view plan. More general planner integration
+must preserve outer-join null extension, bounded nested dependency snapshots,
 cycle/depth/total-expansion limits and prepared result-shape validation. Ordered,
 limited and volatile views need their evaluation boundaries preserved; eager
 materialization or unconditional expression substitution is insufficient.
 
-Validation so far: `make lint test`, `make test-view-ddl`, targeted projection
-tests, the evaluation reference probe and unchanged dump diagnostic. Remaining
-gates include actual view reads, crash/restart and corrupt-definition storage
-tests, full SQL regressions after integration, and the rest of the application
-milestone. Whole upstream coverage remains the last measured 2/235, not rerun.
+Validation so far: `make lint test` (349 Rust and 22 Python tests),
+`make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
+evaluation reference probe and unchanged dump diagnostic. The completed SQL log
+records 2,074 matching statements and the associated protocol/typed-script checks;
+the original process handle is no longer available to retrieve its exit status.
+Focused recovery checks:
+
+```sh
+python3 tests/storage.py StorageTest.test_view_definitions_and_reads_survive_recovery StorageTest.test_view_corruption_rejected_with_valid_checksums
+python3 tests/preallocated_storage.py PreallocatedTest.test_view_definitions_and_reads_survive_recovery
+```
+
+Remaining gates include broader view read forms, transitive snapshots, storage
+fault boundaries and the rest of the application milestone. Whole upstream
+coverage remains the last measured 2/235, not rerun.

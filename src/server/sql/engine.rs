@@ -21,7 +21,6 @@ mod trigram_tests;
 mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
-#[cfg(test)]
 mod view_projection;
 mod view_query;
 mod views;
@@ -275,6 +274,9 @@ impl Catalog {
         budget: usize,
         path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
+        if let Some(snapshot) = self.snapshot_view_select(select, budget, path)? {
+            return Ok(snapshot);
+        }
         fn sources<'a>(
             source: &'a Source,
             names: &mut BTreeSet<&'a RelationName>,
@@ -1226,6 +1228,7 @@ struct SourcePlan<'a> {
 
 enum SourceKind<'a> {
     Table(&'a [Vec<Value>]),
+    View(Box<PreparedSelect<'a>>),
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
         Box<SourcePlan<'a>>,
@@ -1259,7 +1262,18 @@ fn bind_source<'a>(
     }
     match source {
         Source::Table(name, alias) => {
-            let table = table_with_path(catalog, &name, context.search_path)?;
+            let (columns, kind) = if let Some(definition) = catalog
+                .views
+                .get(&name.name)
+                .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
+            {
+                let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+                let plan = query.prepare(catalog, context)?;
+                (plan.describe(), SourceKind::View(Box::new(plan)))
+            } else {
+                let table = table_with_path(catalog, &name, context.search_path)?;
+                (table.columns.clone(), SourceKind::Table(&table.rows))
+            };
             let name = name.name;
             if !originals.insert(name.clone()) {
                 aliases.remove(&name);
@@ -1269,15 +1283,14 @@ fn bind_source<'a>(
             let qualifier = alias.unwrap_or(name);
             add_qualifier(qualifiers, &qualifier)?;
             Ok(SourcePlan {
-                columns: table
-                    .columns
+                columns: columns
                     .iter()
                     .map(|column| Column {
                         qualifier: Some(qualifier.clone()),
                         ..column.clone()
                     })
                     .collect(),
-                kind: SourceKind::Table(&table.rows),
+                kind,
             })
         }
         Source::Function(name, args) => {
@@ -1399,6 +1412,10 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(rows) => Ok(rows.to_vec()),
+        SourceKind::View(_) => Err(SqlError::new(
+            "0A000",
+            "view source requires planner expansion",
+        )),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
                 text_argument(&args[0], parameters, context)?,
@@ -1725,7 +1742,7 @@ fn prepare_select_bound<'a>(
     } else {
         parameter_types.to_vec()
     };
-    Ok(PreparedSelect {
+    view_projection::inline(PreparedSelect {
         relations: catalog.relation_names(),
         parameter_types,
         plans,
@@ -1750,6 +1767,7 @@ fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
         SourceKind::Table(_) => {}
+        SourceKind::View(_) => {}
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
                 super::inference::finish(arg)?;

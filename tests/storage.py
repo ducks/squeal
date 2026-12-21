@@ -382,6 +382,76 @@ class StorageTest(unittest.TestCase):
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
 
+    def test_view_definitions_and_reads_survive_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'views-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE VIEW ledger_view AS SELECT n, label FROM ledger')
+                oid = self.ok(server, "SELECT 'ledger_view'::regclass::oid")
+                self.ok(server, "COMMENT ON VIEW ledger_view IS 'retained'")
+                self.ok(server, 'CREATE OR REPLACE VIEW ledger_view AS SELECT n, label, 7 AS extra FROM ledger')
+                self.ok(server, "INSERT INTO ledger VALUES (2, 'committed')")
+                client = server.client()
+                self.addCleanup(client.close)
+                for sql in ['BEGIN', 'DROP VIEW ledger_view',
+                            'CREATE VIEW abandoned_view AS SELECT n FROM ledger',
+                            "INSERT INTO ledger VALUES (3, 'uncommitted')"]:
+                    client.sendall(packet(b'Q', sql.encode() + b'\0'))
+                    messages = until_ready(client)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                server.kill()
+
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT * FROM ledger_view ORDER BY n'),
+                                 '1|seed|7\n2|committed|7\n')
+                self.assertEqual(self.ok(server, "SELECT 'ledger_view'::regclass::oid"), oid)
+                self.assertEqual(self.ok(server, "SELECT description FROM pg_description WHERE classoid=1259::oid AND objoid='ledger_view'::regclass AND objsubid=0"),
+                                 'retained\n')
+                self.assertNotEqual(server.query('SELECT * FROM abandoned_view').returncode, 0)
+                self.assertNotEqual(server.query('DROP TABLE ledger').returncode, 0)
+                self.ok(server, "INSERT INTO ledger VALUES (4, 'after restart')")
+                self.assertEqual(self.ok(server, 'SELECT n FROM ledger_view ORDER BY n'), '1\n2\n4\n')
+                self.ok(server, 'DROP VIEW ledger_view')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query('SELECT * FROM ledger_view').returncode, 0)
+                self.ok(server, 'DROP TABLE ledger')
+                server.kill()
+
+    def test_view_corruption_rejected_with_valid_checksums(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'views-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE VIEW ledger_view AS SELECT n FROM ledger')
+            server.kill()
+            for case in ['encoding', 'version', 'dependency', 'descriptor', 'cycle']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'views-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        views = catalog.get('views', {})
+                        if 'ledger_view' not in views:
+                            return
+                        if case == 'encoding':
+                            views['ledger_view'] = '{'
+                            return
+                        definition = json.loads(views['ledger_view'])
+                        if case == 'version':
+                            definition['version'] = 999
+                        elif case == 'dependency':
+                            definition['dependencies']['ledger'] = 4294967295
+                        elif case == 'descriptor':
+                            definition['columns'][0]['name'] = 'wrong'
+                        else:
+                            definition['dependencies']['ledger'] = catalog['relation_oids']['ledger_view']
+                        views['ledger_view'] = json.dumps(definition)
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, '')
+
     def test_extension_comment_corruption_and_legacy_loading(self):
         from extension_comments import DESCRIPTION
         for checkpoint in [1, 1000]:

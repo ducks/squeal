@@ -2,7 +2,12 @@ use super::*;
 
 const MAX_EXPANDED_NODES: usize = 4096;
 
+#[cfg(test)]
 pub(super) fn substitute(expression: &Bound, columns: &[Bound]) -> Result<Bound> {
+    expand(expression, columns, &mut 0)
+}
+
+fn expand(expression: &Bound, columns: &[Bound], visited: &mut usize) -> Result<Bound> {
     if columns.iter().any(bind::volatile) {
         return Err(SqlError::new(
             "0A000",
@@ -10,8 +15,72 @@ pub(super) fn substitute(expression: &Bound, columns: &[Bound]) -> Result<Bound>
         ));
     }
     let mut result = expression.clone();
-    rewrite(&mut result, Some(columns), 0, &mut 0)?;
+    rewrite(&mut result, Some(columns), 0, visited)?;
     Ok(result)
+}
+
+pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
+    fn contains_view(source: &SourcePlan<'_>) -> bool {
+        match &source.kind {
+            SourceKind::View(_) => true,
+            SourceKind::Join(a, b, ..) => contains_view(a) || contains_view(b),
+            _ => false,
+        }
+    }
+    if !plan.plans.iter().any(contains_view) {
+        return Ok(plan);
+    }
+    if plan.plans.len() != 1 || !matches!(plan.plans[0].kind, SourceKind::View(_)) {
+        return Err(SqlError::new(
+            "0A000",
+            "joining view sources is not implemented",
+        ));
+    }
+    let SourceKind::View(inner) = plan.plans.remove(0).kind else {
+        unreachable!()
+    };
+    if inner.distinct
+        || !inner.order.is_empty()
+        || inner.offset.is_some()
+        || inner.count.is_some()
+        || inner.projections.iter().any(bind::volatile)
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "view requires an execution boundary that is not implemented",
+        ));
+    }
+    let mut visited = 0;
+    for expression in &mut plan.projections {
+        *expression = expand(expression, &inner.projections, &mut visited)?;
+    }
+    for (key, _) in &mut plan.order {
+        if let super::super::order::Key::Expression(expression) = key {
+            *expression = expand(expression, &inner.projections, &mut visited)?;
+        }
+    }
+    let outer = plan
+        .filter
+        .as_ref()
+        .map(|expr| expand(expr, &inner.projections, &mut visited))
+        .transpose()?;
+    plan.filter = match (inner.filter, outer) {
+        (Some(inner), Some(outer)) => Some(Bound {
+            kind: Kind::Case(
+                vec![(inner, outer)],
+                Box::new(Bound {
+                    kind: Kind::Literal(Value::Bool(false)),
+                    ty: Type::Bool,
+                    label: "?column?".into(),
+                }),
+            ),
+            ty: Type::Bool,
+            label: "?column?".into(),
+        }),
+        (inner, outer) => inner.or(outer),
+    };
+    plan.plans = inner.plans;
+    Ok(plan)
 }
 
 fn rewrite(

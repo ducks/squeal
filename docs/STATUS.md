@@ -5,9 +5,14 @@ Updated 2026-12-21. Read-only Discourse is the next application milestone.
 011b84 [durable views](DURABLE-VIEWS.md) is in progress. Definition DDL, comments,
 identity reservations and rollback pass focused native/reference tests. An
 unchanged replay creates 401 tables, 367 sequences and the view, imports 6,302
-rows, then fails on ADD CONSTRAINT PRIMARY KEY at line 28985. View read expansion,
-transitive snapshots and process-crash qualification remain unfinished; neither
-full restore nor actual Discourse requests are qualified.
+rows, then fails on ADD CONSTRAINT PRIMARY KEY at line 28985. Neither full restore
+nor actual Discourse requests are qualified. Plain views now have
+native reads and dependency snapshots: the captured view matches through prepared
+reads and restart, with Bind-time snapshot/result-shape checks. Nested views,
+joins using views and ordered/limited/distinct/volatile view bodies remain open.
+Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
+replay; ten malformed-definition cases refuse startup. Lint and 349 Rust/22 Python
+tests pass. Transitive snapshots and storage fault boundaries remain unfinished.
 
 011b83 qualifies [stored view query bindings](VIEW-QUERY-BINDINGS.md), initially
 compiled for kernel tests. The captured SELECT matches live reference rows and

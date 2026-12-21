@@ -17,14 +17,14 @@ PostgreSQL or ready for production data.
 
 The unchanged dump now creates all tables and the view and imports its data;
 the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
-is in progress: definition DDL works, but view reads and recovery qualification
-remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
+is in progress: definition DDL and plain view reads work; other view forms and
+full recovery qualification remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
 
 ## What works
 
 - [Wider bounded joins](docs/WIDE-JOIN-SOURCES.md): 512 source columns with
   existing output/payload limits. The captured badge_posts SELECT matches
-  PostgreSQL rows and output types through restart; durable views remain next.
+  PostgreSQL rows and output types through restart, including plain native views.
 
 - [ARRAY constructors](docs/ARRAY-CONSTRUCTORS.md): inferred and explicitly
   cast elements, nested dimensions, parameters and normal typed array storage.
@@ -37,7 +37,7 @@ remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the refere
 
 - [Table and column comments](docs/RELATION-COMMENTS.md): identity-bound
   descriptions, transactional replacement/removal, drop cleanup and recovery.
-  Unchanged restore next stops at CREATE VIEW on line 2131.
+  View and view-column comments are also implemented on the active view slice.
 
 - [Default storage settings](docs/DEFAULT-STORAGE-SETTINGS.md): transactional
   database-local placement defaults and native heap row storage.
