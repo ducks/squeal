@@ -15,7 +15,8 @@ impl SearchPath {
 }
 
 /// Qualification is separate from identifiers, which may themselves contain dots.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RelationName {
     pub schema: Option<String>,
     pub name: String,

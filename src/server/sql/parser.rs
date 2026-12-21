@@ -4,19 +4,22 @@ mod trigger_body;
 
 pub(super) use trigger_body::parse as parse_trigger_body;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Expr {
     pub kind: ExprKind,
     pub position: usize,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ExprKind {
     CurrentTimestamp(Option<u8>),
     Default,
+    #[serde(skip)]
     InferredParameter(usize, std::sync::Arc<super::inference::Context>),
     Parameter(usize, Option<Type>),
     Literal(Value, Type),
     Column(Option<String>, String),
+    Attribute(String, usize, Type),
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     UnaryPlus(Box<Expr>),
     UnaryMinus(Box<Expr>),
@@ -33,23 +36,24 @@ pub enum ExprKind {
     ScalarArray(String, Box<Expr>, Box<Expr>, bool),
     Array(Vec<Expr>, Option<super::array::Element>),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     Star(Option<String>),
     Expr(Expr, Option<String>),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum JoinType {
     Inner,
     Left,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Table(RelationName, Option<String>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Select {
     pub distinct: bool,
     pub items: Vec<Item>,
@@ -2308,9 +2312,9 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
 
 fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -> Result<()> {
     match &expression.kind {
-        ExprKind::Literal(_, ty) | ExprKind::Parameter(_, Some(ty)) => {
-            validate_enum_type(*ty, enums)
-        }
+        ExprKind::Literal(_, ty)
+        | ExprKind::Parameter(_, Some(ty))
+        | ExprKind::Attribute(_, _, ty) => validate_enum_type(*ty, enums),
         ExprKind::Cast(inner, ty, _, _) => {
             validate_enum_type(*ty, enums)?;
             validate_enum_expression(inner, enums)

@@ -21,6 +21,8 @@ mod trigram_tests;
 mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
+#[cfg(test)]
+mod view_query;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;

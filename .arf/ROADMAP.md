@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b83 freezes source OIDs, typed attributes and output descriptors in a bounded
+native query representation, qualified against the captured SELECT after
+serialization. Next: durable catalog definitions, relation identities, read
+expansion, transitive snapshots and DDL/dependency/recovery integration. The
+query kernel does not yet expose CREATE VIEW or advance the full restore gate.
+
 011b82 qualifies 512-column join sources with unchanged output/table and
 row/payload limits. The unchanged captured badge_posts SELECT returns matching
 50-column results and three filtered posts before/after native restart. Next:

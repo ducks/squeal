@@ -86,6 +86,7 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
         ExprKind::Default
         | ExprKind::CurrentTimestamp(_)
         | ExprKind::Literal(..)
+        | ExprKind::Attribute(..)
         | ExprKind::Column(..) => {}
         ExprKind::InferredParameter(..) => {
             return Err(SqlError::new(

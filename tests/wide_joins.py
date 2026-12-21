@@ -11,8 +11,9 @@ from storage import ROOT, Server
 from transaction_timeout_reference import reference
 
 
-def qualify():
+def qualify(kernel_fixture=None):
     report = {'comparisons': 0, 'native_boundary_checks': 0, 'upstream_pass_credit': 0}
+    setup = []
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
         pg = reference(base)
@@ -23,6 +24,7 @@ def qualify():
                 events = [query(c, sql) for c in clients]
                 assert all(error_code(e) is None for e in events), (sql, events)
                 assert normalized(events[0]) == normalized(events[1]), (sql, events)
+                setup.append(sql)
                 report['comparisons'] += 1
 
             columns = ','.join(f'c{i} int DEFAULT {i}' for i in range(128))
@@ -62,6 +64,11 @@ def qualify():
                 values = [sorted(rows(e), key=lambda row: int(row[0])) for e in events]
                 assert values[0] == values[1], values
                 assert [row[0] for row in values[0]] == ['1','9','10'], values
+                if kernel_fixture is not None:
+                    kernel_fixture.write_text(json.dumps({
+                        'setup': setup, 'query': body, 'rows': values[0],
+                        'columns': [column['name'] for column in schemas[0]],
+                    }))
                 return {'output_columns': len(schemas[0]), 'matched_rows': len(values[0]), 'post_ids': ['1','9','10'], 'origin_metadata_compared': False}
             report['captured_select'] = view_body()
             clients[1].close()
