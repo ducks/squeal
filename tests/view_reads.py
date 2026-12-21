@@ -147,6 +147,20 @@ def boundary_cases():
         'SELECT id FROM distinct_pairs ORDER BY id',
         'SELECT label FROM distinct_pairs WHERE id=1 ORDER BY label',
         'SELECT label FROM distinct_pairs WHERE id=1 ORDER BY label DESC LIMIT 1',
+        'CREATE VIEW volatile_view AS SELECT id,gen_random_uuid() AS token FROM items',
+        'SELECT id,token=token FROM volatile_view ORDER BY id',
+        "CREATE VIEW volatile_error AS SELECT id,(CASE WHEN id=3 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM items",
+        'SELECT id FROM volatile_error LIMIT 1',
+        'SELECT id FROM volatile_error WHERE id<3 ORDER BY id',
+        'SELECT id FROM volatile_error',
+        'SELECT id FROM volatile_error WHERE value IS NOT NULL',
+        'SELECT id FROM volatile_error OFFSET 2 LIMIT 1',
+        'SELECT value FROM volatile_error WHERE id=3',
+        'SELECT id FROM volatile_error LIMIT 0',
+        'CREATE VIEW nested_volatile AS SELECT id,token FROM volatile_view',
+        'SELECT id,token=token FROM nested_volatile ORDER BY id',
+        'CREATE VIEW limited_volatile AS SELECT id,token FROM volatile_view LIMIT 1',
+        'SELECT token=token FROM limited_volatile',
     ]
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
@@ -185,6 +199,11 @@ def boundary_cases():
                         events = client.named_execute()
                         assert error_code(events) is None and rows(events) == expected, (sql, values, events)
                         client.sync()
+                assert error_code(client.named_parse('SELECT id,token=token FROM volatile_view WHERE id=$1', 'volatile')) is None
+                assert error_code(client.named_bind('volatile', values=[b'2'])) is None
+                events = client.named_execute()
+                assert error_code(events) is None and rows(events) == [['2', 't']], events
+                client.sync()
         finally:
             for client in clients:
                 client.close()
@@ -192,6 +211,7 @@ def boundary_cases():
             pg.kill()
     return {'successful_row_comparisons': successful, 'error_sqlstates': errors,
             'prepared_outer_limit': 2, 'prepared_pushed_filters': 18,
+            'prepared_volatile_views': 2,
             'partial_rows_before_error_gaps': partial_row_gaps,
             'full_wire_match': not partial_row_gaps}
 
@@ -255,7 +275,7 @@ def main():
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
     report['boundaries'] = boundary_cases()
-    report['limitations'] = ['joined view sources', 'volatile view outputs']
+    report['limitations'] = ['joined view sources', 'ordered/DISTINCT volatile view outputs', 'nextval in view expressions']
     print(json.dumps(report, indent=2))
 
 

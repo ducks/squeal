@@ -8,7 +8,7 @@ pub(super) fn substitute(expression: &Bound, columns: &[Bound]) -> Result<Bound>
 }
 
 fn expand(expression: &Bound, columns: &[Bound], visited: &mut usize) -> Result<Bound> {
-    if columns.iter().any(bind::volatile) {
+    if references_volatile(expression, columns) {
         return Err(SqlError::new(
             "0A000",
             "volatile view outputs require an execution barrier",
@@ -40,20 +40,24 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     let SourceKind::View(mut inner) = source.kind else {
         unreachable!()
     };
-    if inner.projections.iter().any(bind::volatile) {
+    let volatile = inner.projections.iter().any(bind::volatile);
+    if volatile && (inner.distinct || !inner.order.is_empty()) {
         return Err(SqlError::new(
             "0A000",
-            "view requires an execution boundary that is not implemented",
+            "ordered or DISTINCT volatile view outputs are not implemented",
         ));
     }
-    if inner.offset.is_some() || inner.count.is_some() || inner.distinct || !inner.order.is_empty()
+    if inner.offset.is_some()
+        || inner.count.is_some()
+        || inner.distinct
+        || !inner.order.is_empty()
+        || volatile
     {
         if inner.offset.is_none()
             && inner.count.is_none()
-            && plan
-                .filter
-                .as_ref()
-                .is_some_and(|filter| !bind::volatile(filter))
+            && plan.filter.as_ref().is_some_and(|filter| {
+                !bind::volatile(filter) && !references_volatile(filter, &inner.projections)
+            })
         {
             let outer = expand(plan.filter.as_ref().unwrap(), &inner.projections, &mut 0)?;
             plan.filter = None;
@@ -168,6 +172,13 @@ fn prune_inputs(plan: &mut PreparedSelect<'_>) -> Result<()> {
         }
     }
     prune_inputs(inner)
+}
+
+fn references_volatile(expression: &Bound, columns: &[Bound]) -> bool {
+    let mut used = BTreeSet::new();
+    referenced_columns(expression, &mut used);
+    used.into_iter()
+        .any(|index| columns.get(index).is_some_and(bind::volatile))
 }
 
 fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
@@ -397,8 +408,9 @@ mod tests {
         huge.kind = Kind::Coalesce(vec![bound("id"); MAX_EXPANDED_NODES]);
         assert!(substitute(&huge, &mapping).is_err());
         let volatile = [bound("id"), bound("gen_random_uuid()")];
+        assert!(substitute(&bound("id"), &volatile).is_ok());
         assert_eq!(
-            substitute(&bound("id"), &volatile).err().unwrap().code,
+            substitute(&bound("other"), &volatile).err().unwrap().code,
             "0A000"
         );
     }

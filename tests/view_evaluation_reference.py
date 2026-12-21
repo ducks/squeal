@@ -33,6 +33,14 @@ def observe():
         'SELECT n FROM eval_volatile ORDER BY id OFFSET 1 LIMIT 1',
         "SELECT currval('eval_seq')",
     ]
+    statements += [
+        "CREATE VIEW eval_sorted_volatile AS SELECT id,(CASE WHEN id=1 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM eval_input ORDER BY id",
+        'SELECT id FROM eval_sorted_volatile LIMIT 1',
+        'SELECT value FROM eval_sorted_volatile LIMIT 1',
+        'SELECT id FROM eval_sorted_volatile OFFSET 1 LIMIT 1',
+        'SELECT id FROM eval_sorted_volatile WHERE id=2',
+        'SELECT value,value FROM eval_sorted_volatile WHERE id=0',
+    ]
     expected = [
         (None, []), (None, []), (None, []), (None, []),
         (None, [['0'], ['1'], ['2']]), (None, [['10'], ['10']]),
@@ -41,6 +49,8 @@ def observe():
         (None, []), (None, []), (None, [['0']]), (None, [['1']]),
         (None, [['2', '2']]), (None, [['2']]), (None, [['4']]), (None, [['5']]),
     ]
+    expected += [(None, []), (None, [['0']]), (None, [['10']]),
+                 ('22P02', []), (None, [['2']]), (None, [['10', '10']])]
     report = {'scope': 'diagnostic observations, not a compatibility pass', 'cases': []}
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)

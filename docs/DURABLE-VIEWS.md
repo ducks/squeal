@@ -78,18 +78,26 @@ Safe nonvolatile outer predicates can move below them; LIMIT/OFFSET still blocks
 that movement. Prepared predicates share the outer parameter scope throughout
 the executable plan, while stored definitions remain parameter-free. DISTINCT
 retains even unused outputs because they affect duplicate elimination.
-Live boundary checks compare 38 successful statement outcomes, ten error
+Unsorted views with supported volatile expressions now retain a per-row execution
+boundary, including LIMIT/OFFSET. Repeated output references reuse one value;
+unused volatile outputs are still evaluated. Predicates on nonvolatile outputs
+can move below this boundary, but predicates referencing volatile outputs cannot.
+Live UUID expressions and deliberately failing volatile casts qualify this behavior
+without substituting a mock function. General nextval expressions remain unsupported.
+
+Live boundary checks compare 48 successful statement outcomes, 14 error
 SQLSTATEs, two prepared outer-limit executions and 18 prepared pushed-filter
 executions, including changed values on repeated binds, LIMIT NULL/OFFSET 0 and
-nested ordering. Ordered/DISTINCT views also pass the focused recovery matrix.
+nested ordering, plus two prepared volatile-view checks. Ordered/DISTINCT and
+unsorted volatile views also pass the focused recovery matrix.
 
-Three error probes expose a protocol difference: PostgreSQL sends earlier rows
+Five error probes expose a protocol difference: PostgreSQL sends earlier rows
 before a later cast error, while Squeal buffers the full result and sends no rows
 on failure. The report retains those differing rows and sets `full_wire_match`
 to false. Matching error codes do not qualify partial-result streaming.
 
-Joins that use a view as an input and volatile view outputs still fail explicitly
-with 0A000.
+Joins that use a view as an input and ordered/DISTINCT views with volatile outputs
+still fail explicitly with 0A000.
 The executable observations
 in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 
@@ -100,20 +108,24 @@ in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 - Volatile view outputs can execute even when not selected, and repeated output
   references must reuse one value per row. Sorting can consume more rows than
   the final page returns.
+- For an ordered volatile view, PostgreSQL can defer the volatile output until
+  after sorting and evaluate only the rows requested by an outer LIMIT. OFFSET
+  still consumes that expression. Six added reference observations establish
+  this remaining native gap; they are not credited as Squeal passes.
 
 The projection substitution helper preserves labels/types, CASE/IN
-and scalar-array comparison scopes, rejects volatile output mappings, and bounds
+and scalar-array comparison scopes, rejects substitution of referenced volatile
+outputs, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
-Volatile view outputs still need their filter-pushdown and evaluation behavior
-qualified.
+Ordered/DISTINCT volatile outputs still need their evaluation behavior qualified.
 
 Validation so far: `make lint test` (351 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
-evaluation reference probe and unchanged dump diagnostic. The final ordered-view
+evaluation reference probe and unchanged dump diagnostic. The final volatile-view
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
-protocol/typed-script checks. Raw logs: `/tmp/squeal-view-order-qualification.log`,
-`/tmp/squeal-view-order-rebind.log` and `/tmp/squeal-view-order-final.log`.
+protocol/typed-script checks. Raw logs: `/tmp/squeal-view-volatile-checks.log`,
+`/tmp/squeal-view-volatile-reference.json` and `/tmp/squeal-view-volatile-final.log`.
 Focused recovery checks:
 
 ```sh

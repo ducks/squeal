@@ -349,8 +349,19 @@ mod tests {
             &mut catalog,
         )
         .unwrap();
+        assert_eq!(
+            run("SELECT id=id FROM volatile_view", &mut catalog)
+                .unwrap()
+                .rows,
+            [vec![Value::Bool(true)]]
+        );
+        run(
+            "CREATE VIEW sorted_volatile AS SELECT gen_random_uuid() AS id ORDER BY id",
+            &mut catalog,
+        )
+        .unwrap();
         for sql in [
-            "SELECT * FROM volatile_view",
+            "SELECT * FROM sorted_volatile",
             "SELECT p.id FROM plain p JOIN inputs i ON p.id=i.id",
         ] {
             assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000");

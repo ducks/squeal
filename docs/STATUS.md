@@ -15,7 +15,10 @@ and unused-output pruning. Boundary probes match successful rows and SQLSTATEs;
 partial rows sent before errors differ and remain explicitly unqualified.
 Unlimited ordered and DISTINCT views now preserve safe filter pushdown, including
 prepared predicates, and retain outputs needed for duplicate elimination.
-Joins using views and volatile view outputs remain open.
+Unsorted supported volatile expressions retain per-row values and unused output
+evaluation; safe filters cannot cross a referenced volatile output. Joined views
+and ordered/DISTINCT volatile outputs remain open. General nextval expressions
+remain unsupported.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
 replay; ten malformed-definition cases refuse startup. Lint and 351 Rust/22 Python
 tests pass. Storage fault boundaries remain unfinished.
