@@ -1,5 +1,6 @@
 pub(crate) mod array;
 mod array_cast;
+mod array_constructor;
 mod bind;
 mod bytea;
 mod case;

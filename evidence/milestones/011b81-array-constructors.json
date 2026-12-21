@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-21",
+  "source_base": "f00781d",
+  "scope": "Typed native ARRAY constructors",
+  "reference": "PostgreSQL 18.7",
+  "final_squeal_sha256": "24d8c97800e01d840982f1a1d8c49dd02b4d414fe2dbc57a5c477a7d645559a1",
+  "qualification": {
+    "rust_tests_passed": 329,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "arf_specs": 133,
+    "constructor_conversations": 35,
+    "constructor_sqlstates": 10,
+    "prepared_constructor_conversations": 8,
+    "native_capacity_checks": 2,
+    "mixed_syntax_depth_checks": 1,
+    "scalar_array_conversations": 893,
+    "scalar_array_prepared": 4,
+    "sql_differential_statements": 2074,
+    "formatter_samples": 26896,
+    "associated_sql_scripts": "passed",
+    "lint": "passed"
+  },
+  "view_body_probe": {
+    "scope": "extracted unchanged SELECT body, not CREATE VIEW or full restore",
+    "engines": {
+      "reference": {
+        "sqlstate": null,
+        "errors": [],
+        "output_columns": [
+          50
+        ]
+      },
+      "squeal": {
+        "sqlstate": "54000",
+        "errors": [
+          {
+            "S": "ERROR",
+            "V": "ERROR",
+            "C": "54000",
+            "M": "join column limit exceeded"
+          }
+        ],
+        "output_columns": []
+      }
+    }
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-array-constructors test-scalar-array test-sql'",
+    "nix-shell --run 'cargo fmt && make lint test-array-constructors'",
+    "nix-shell --run 'python3 /tmp/squeal-view-body-probe.py'"
+  ],
+  "phases": "The full test run built after combined nesting enforcement. Final formatting/lint/focused comparisons followed; the final binary hash also identifies the view-body diagnostic.",
+  "raw_artifacts": "evidence/runs/20261221-array-constructors",
+  "upstream_pass_credit": 0,
+  "limitations": [
+    "Only existing array element types are supported; subquery constructors and existing CHECK/default restrictions remain",
+    "No catalog or WAL format change; no new full-storage qualification",
+    "Extracted view SELECT fails on join width; unchanged dump still requires native CREATE VIEW",
+    "Full restore and actual Discourse boot/request replay remain unqualified; whole upstream score remains 2/235, not rerun"
+  ]
+}

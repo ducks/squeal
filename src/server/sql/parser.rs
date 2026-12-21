@@ -31,6 +31,7 @@ pub enum ExprKind {
     Case(Vec<(Expr, Expr)>, Box<Expr>),
     In(Box<Expr>, Vec<Expr>, bool),
     ScalarArray(String, Box<Expr>, Box<Expr>, bool),
+    Array(Vec<Expr>, Option<super::array::Element>),
 }
 #[derive(Clone, Debug)]
 pub enum Item {
@@ -768,6 +769,12 @@ impl Parser<'_> {
             }
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
             TokenKind::Word(s) if s == "default" => ExprKind::Default,
+            TokenKind::Word(s) if s == "array" => {
+                if self.is("(") {
+                    return Err(SqlError::new("0A000", "ARRAY subqueries are not supported"));
+                }
+                ExprKind::Array(self.array_elements(0)?, None)
+            }
             TokenKind::Word(s) if s == "current_timestamp" => {
                 let precision = if self.eat("(") {
                     let Some(Token {
@@ -1005,6 +1012,48 @@ impl Parser<'_> {
         self.depth -= 1;
         Ok(left)
     }
+    fn array_elements(&mut self, nesting: usize) -> Result<Vec<Expr>> {
+        if nesting > 64 {
+            return Err(SqlError::new(
+                "54000",
+                "array expression nesting limit exceeded",
+            ));
+        }
+        self.expect("[")?;
+        let mut values = Vec::new();
+        if !self.eat("]") {
+            loop {
+                if values.len() == 10_000 {
+                    return Err(SqlError::new(
+                        "54000",
+                        "array expression element limit exceeded",
+                    ));
+                }
+                let value = if self.is("[") {
+                    self.depth += 1;
+                    if self.depth > 64 {
+                        return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+                    }
+                    let position = self.tokens[self.cursor].position;
+                    let children = self.array_elements(nesting + 1)?;
+                    self.depth -= 1;
+                    Expr {
+                        position,
+                        kind: ExprKind::Array(children, None),
+                    }
+                } else {
+                    self.expr(0)?
+                };
+                values.push(value);
+                if self.eat("]") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        Ok(values)
+    }
+
     fn qualified_expression(&mut self, schema: String) -> Result<ExprKind> {
         let quoted = matches!(
             self.tokens.get(self.cursor).map(|t| &t.kind),
@@ -2274,7 +2323,8 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_expression(left, enums)?;
             validate_enum_expression(right, enums)
         }
-        ExprKind::Call(_, args)
+        ExprKind::Array(args, _)
+        | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

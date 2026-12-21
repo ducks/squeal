@@ -47,11 +47,13 @@ behavior, not PostgreSQL code executed inside Squeal.
 1. Slice 011b79 adds bounded parenthesized join sources and implicit table aliases. The
    unchanged view uses both. Preserve join structure, qualification, errors and
    depth limits; do not strip parentheses or replace its text in the harness.
-2. Slice 011b80 adds scalar ANY/SOME/ALL comparisons. Implement typed ARRAY constructors through the
+2. Slices 011b80 and 011b81 add scalar ANY/SOME/ALL comparisons and typed ARRAY constructors through the
    ordinary expression binder/evaluator, including parameters, NULLs, empty
    arrays and resource bounds. The existing array codec is not this expression
    feature. Native trigger WHEN expressions also need this capability.
-3. Add durable view definitions with allocated relation identities, frozen output
+3. The 011b81 SELECT-body probe reaches the existing 128-column joined-source
+   limit. Qualify wider bounded joins, retaining row-product and payload limits.
+   Add durable view definitions with allocated relation identities, frozen output
    descriptors and creation-time resolved dependency identities. Expand view
    queries through the normal read planner. Snapshot acquisition must include
    transitive dependencies with bounded depth, cycle detection and memory
