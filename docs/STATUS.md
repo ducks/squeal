@@ -2,6 +2,12 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b79 adds grouped join trees and implicit table aliases. Lint, 329 Rust tests,
+22 Python tests, 18 exact live conversations, six SQLSTATE comparisons and
+prepared reads pass. Complete source-tree depth and parenthesis nesting are
+bounded separately. The 2,074-statement SQL differential suite and associated
+scripts pass. Views and ARRAY/ANY expressions remain unfinished.
+
 011b78 records the [view contract](VIEW-CONTRACT.md): 67 pinned PostgreSQL SQL
 observations, a prepared-result change check, and the unchanged captured view
 reading real rows. This is reference-only evidence. Native views remain the

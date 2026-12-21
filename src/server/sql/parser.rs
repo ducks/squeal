@@ -1057,7 +1057,42 @@ impl Parser<'_> {
         }
         Ok(values)
     }
-    fn source_atom(&mut self) -> Result<Source> {
+    fn optional_relation_alias(&mut self) -> Result<Option<String>> {
+        if self.eat("as") {
+            return self.identifier().map(Some);
+        }
+        let implicit = match self.tokens.get(self.cursor).map(|token| &token.kind) {
+            Some(TokenKind::Quoted(_)) => true,
+            Some(TokenKind::Word(word)) => {
+                !super::keywords::COL_ID_FORBIDDEN.contains(&word.as_str())
+            }
+            _ => false,
+        };
+        if implicit {
+            self.identifier().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn source_atom(&mut self, nesting: usize) -> Result<Source> {
+        if self.eat("(") {
+            if self.is("select") {
+                return Err(SqlError::new("0A000", "derived tables are not supported"));
+            }
+            let source = self.joined_source(nesting + 1)?;
+            self.expect(")")?;
+            if !matches!(source, Source::Join(..)) {
+                return Err(self.fail("expected joined table"));
+            }
+            if self.optional_relation_alias()?.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "aliases on joined table groups are not supported",
+                ));
+            }
+            return Ok(source);
+        }
         let name = self.relation_name()?;
         if self.eat("(") {
             if name.schema.is_some() {
@@ -1068,23 +1103,24 @@ impl Parser<'_> {
             }
             Ok(Source::Function(name.name, self.arguments()?))
         } else {
-            let alias = if self.eat("as") {
-                Some(self.identifier()?)
-            } else {
-                None
-            };
+            let alias = self.optional_relation_alias()?;
             Ok(Source::Table(name, alias))
         }
     }
 
-    fn joined_source(&mut self) -> Result<Source> {
-        let mut source = self.source_atom()?;
-        let mut depth = 0;
-        while self.is("join") || self.is("inner") || self.is("left") {
-            depth += 1;
-            if depth > 64 {
-                return Err(SqlError::new("54000", "join nesting limit exceeded"));
+    fn joined_source(&mut self, nesting: usize) -> Result<Source> {
+        fn join_depth(source: &Source) -> usize {
+            match source {
+                Source::Join(left, right, _, _) => 1 + join_depth(left).max(join_depth(right)),
+                _ => 0,
             }
+        }
+        if nesting > 64 {
+            return Err(SqlError::new("54000", "join nesting limit exceeded"));
+        }
+        let mut source = self.source_atom(nesting)?;
+        let mut depth = join_depth(&source);
+        while self.is("join") || self.is("inner") || self.is("left") {
             let join_type = if self.eat("left") {
                 self.eat("outer");
                 JoinType::Left
@@ -1093,7 +1129,11 @@ impl Parser<'_> {
                 JoinType::Inner
             };
             self.expect("join")?;
-            let right = self.source_atom()?;
+            let right = self.source_atom(nesting)?;
+            depth = 1 + depth.max(join_depth(&right));
+            if depth > 64 {
+                return Err(SqlError::new("54000", "join nesting limit exceeded"));
+            }
             self.expect("on")?;
             source = Source::Join(Box::new(source), Box::new(right), self.expr(0)?, join_type);
         }
@@ -1141,7 +1181,7 @@ impl Parser<'_> {
         let mut sources = Vec::new();
         if self.eat("from") {
             loop {
-                sources.push(self.joined_source()?);
+                sources.push(self.joined_source(0)?);
                 if !self.eat(",") {
                     break;
                 }

@@ -20,6 +20,9 @@ records pinned reference behavior and the native implementation sequence.
 
 ## What works
 
+- [Grouped joins and table aliases](docs/JOINS.md): parenthesized inner/left
+  join trees, implicit aliases and bounded nesting.
+
 - [Table and column comments](docs/RELATION-COMMENTS.md): identity-bound
   descriptions, transactional replacement/removal, drop cleanup and recovery.
   Unchanged restore next stops at CREATE VIEW on line 2131.

@@ -44,7 +44,7 @@ behavior, not PostgreSQL code executed inside Squeal.
 
 ## Implementation sequence
 
-1. Add bounded parenthesized join sources and implicit table aliases. The
+1. Slice 011b79 adds bounded parenthesized join sources and implicit table aliases. The
    unchanged view uses both. Preserve join structure, qualification, errors and
    depth limits; do not strip parentheses or replace its text in the harness.
 2. Implement typed ARRAY constructors and scalar ANY comparisons through the

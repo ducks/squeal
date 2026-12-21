@@ -47,7 +47,7 @@ brings current whole-test coverage to 2/235 without changing the engine.
   predicate scope; see [join semantics and limits](JOINS.md).
 - LIMIT/OFFSET with NULL/ALL and row-independent int8 count expressions;
   see [pagination semantics and limits](PAGINATION.md).
-- Column and table qualification, explicit AS aliases, quoted identifiers,
+- Column and table qualification, AS aliases and implicit table aliases, quoted identifiers,
   escaped string literals, line comments and nested block comments.
 - ORDER BY output aliases and one-based positions, with ambiguity checks;
   see [ordering scope](ORDERING.md).
