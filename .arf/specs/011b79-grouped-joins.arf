@@ -1,0 +1,16 @@
+what = "Parse bounded grouped joins and implicit relation aliases"
+why = "The unchanged view query uses parenthesized join trees and aliases without AS."
+how = "Preserve source tree structure in the existing join AST, use PostgreSQL ColId categories for aliases and enforce recursive source limits."
+backup = "Reject unsupported aliases on whole join groups and derived tables explicitly."
+
+[context]
+id = "011b79-grouped-joins"
+status = "complete"
+branch = "feature/grouped-joins"
+depends_on = ["011b78-view-reference-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/include/parser/kwlist.h"]
+acceptance = ["Grouped inner and left joins preserve tree-dependent rows and NULL extension.", "Implicit aliases accept normal and quoted identifiers without consuming clause keywords.", "Prepared reads and snapshot behavior retain existing semantics.", "Nesting limits fail explicitly without unbounded parser recursion.", "Live PostgreSQL comparisons and existing SQL regression tests pass."]
+validation = ["make lint test", "make test-grouped-joins", "make test-sql"]
+evidence = ["evidence/milestones/011b79-grouped-joins.json", "docs/JOINS.md"]

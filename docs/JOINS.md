@@ -6,6 +6,16 @@ tables and the existing supported table function. Explicit joins form a tree and
 bind more tightly than commas in FROM. ON sees the columns of its two operands,
 including earlier joins within the same operand, but cannot reference an unrelated
 preceding comma item. Aliases replace original table names in that namespace.
+Table aliases accept both `table AS alias` and `table alias`, including quoted
+identifiers and PostgreSQL ColId keywords. Clause keywords are not consumed as
+implicit aliases. Function aliases and alias column lists remain unsupported.
+
+Parentheses preserve the join tree, including a joined right operand:
+`a LEFT JOIN (b JOIN c ON ...) ON ...` differs from
+`(a LEFT JOIN b ON ...) JOIN c ON ...`. Redundant parentheses around a joined
+table are accepted; parentheses around a lone relation are a syntax error.
+Parser nesting and the complete constructed join tree each have a 64-level
+limit. Combining separately bounded groups cannot bypass the tree limit.
 
 ```sql
 SELECT topics.id, users.name
@@ -43,8 +53,8 @@ evaluation. It therefore suppresses runtime ON errors, while an invalid column
 or nonboolean ON expression still fails. This is distinct from nonzero pagination,
 which operates on materialized and filtered join results.
 
-RIGHT/FULL joins, CROSS JOIN syntax, NATURAL, USING, parenthesized joined
-tables, LATERAL, subquery sources and join-tree aliases remain unsupported in this
+RIGHT/FULL joins, CROSS JOIN syntax, NATURAL, USING,
+LATERAL, subquery sources and join-tree aliases remain unsupported in this
 slice. There is no index/hash join, join reordering or cost-based optimizer.
 Row order without ORDER BY is not a contract.
 For nonzero LIMIT, source subtrees are materialized even when another comma

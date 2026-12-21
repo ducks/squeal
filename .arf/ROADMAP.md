@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b79 implements bounded grouped joins and implicit relation aliases. Live
+outer-join grouping, alias resolution, prepared reads and depth-limit checks
+pass alongside the SQL regression suite. ARRAY/ANY expressions and durable
+native views remain next; the unchanged restore blocker is still CREATE VIEW.
+
 011b78 captures the [view contract](../docs/VIEW-CONTRACT.md) against pinned
 PostgreSQL, including the unchanged badge_posts definition and real rows.
 Next: parenthesized joins/implicit aliases, ARRAY/ANY expressions, then durable

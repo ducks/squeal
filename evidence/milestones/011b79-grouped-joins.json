@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-21",
+  "source_base": "5e0ddd0",
+  "scope": "Grouped join trees and implicit table aliases",
+  "reference": "PostgreSQL 18.7",
+  "final_squeal_sha256": "32ffe16ece44387e9653a0dc133ffe9875324ee1145b687a9335f867cc14f93e",
+  "qualification": {
+    "rust_tests_passed": 329,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "arf_specs": 131,
+    "exact_conversations": 18,
+    "sqlstate_comparisons": 6,
+    "prepared_engines": 2,
+    "parenthesis_boundary": 64,
+    "excess_parentheses_rejected": 65,
+    "combined_tree_depth_rejected": 65,
+    "sql_differential_statements": 2074,
+    "associated_sql_scripts": "passed",
+    "lint": "passed"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-grouped-joins test-sql'",
+    "nix-shell --run 'cargo fmt && make lint test test-grouped-joins'"
+  ],
+  "phases": "The broad SQL run rebuilt after total-tree depth enforcement. Final formatting and lint/unit/focused comparisons followed; the listed hash identifies the final binary.",
+  "raw_artifacts": "evidence/runs/20261221-grouped-joins",
+  "upstream_pass_credit": 0,
+  "limitations": [
+    "Aliases on join groups, alias column lists, derived tables and function aliases remain unsupported",
+    "Existing bounded nested-loop execution and planner-dependent error-order limitations remain",
+    "No native views or ARRAY/ANY expressions yet; unchanged dump blocker remains CREATE VIEW line 2131",
+    "Whole upstream schedule and Discourse application replay not rerun or newly qualified"
+  ]
+}
