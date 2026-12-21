@@ -46,6 +46,12 @@ test-vector-extension-reference:
 .PHONY: test-trigger-body
 .PHONY: test-routines
 .PHONY: test-default-storage-settings
+.PHONY: test-relation-comments
+test-relation-comments:
+	cargo build --bin squeal
+	python3 tests/relation_comments.py
+	python3 tests/relation_comments_storage.py
+
 test-default-storage-settings:
 	cargo build --bin squeal
 	python3 tests/default_storage_settings.py
@@ -165,6 +171,7 @@ test-storage:
 	python3 tests/pg_trgm_storage.py
 	python3 tests/unaccent_storage.py
 	python3 tests/routine_storage.py
+	python3 tests/relation_comments_storage.py
 
 .PHONY: build-pgvector-reference test-halfvec
 build-pgvector-reference:

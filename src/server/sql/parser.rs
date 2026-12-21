@@ -64,6 +64,7 @@ pub enum Statement {
     DropFunction(RelationName),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
+    CommentRelation(RelationName, Option<String>, Option<String>),
     Setting(super::settings::SettingsCommand),
     Begin,
     Commit,
@@ -1308,13 +1309,34 @@ impl Parser<'_> {
         }
         if self.eat("comment") {
             self.expect("on")?;
-            if !self.eat("extension") {
+            let extension = self.eat("extension");
+            let target = if extension {
+                None
+            } else if self.eat("table") {
+                Some((self.relation_name()?, None))
+            } else if self.eat("column") {
+                let first = self.identifier()?;
+                self.expect(".")?;
+                let second = self.identifier()?;
+                if self.eat(".") {
+                    Some((
+                        RelationName::new(Some(first), second),
+                        Some(self.identifier()?),
+                    ))
+                } else {
+                    Some((RelationName::new(None, first), Some(second)))
+                }
+            } else {
                 return Err(SqlError::new(
                     "0A000",
-                    "only extension comments are supported",
+                    "only extension, table and column comments are supported",
                 ));
-            }
-            let name = self.identifier()?;
+            };
+            let name = if extension {
+                Some(self.identifier()?)
+            } else {
+                None
+            };
             self.expect("is")?;
             let comment = if self.eat("null") {
                 None
@@ -1330,7 +1352,10 @@ impl Parser<'_> {
                 self.cursor += 1;
                 Some(text)
             };
-            return Ok(Statement::CommentExtension(name, comment));
+            return Ok(match target {
+                Some((name, column)) => Statement::CommentRelation(name, column, comment),
+                None => Statement::CommentExtension(name.expect("extension name"), comment),
+            });
         }
         if self.eat("create") {
             let replace = if self.eat("or") {
@@ -2082,6 +2107,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropFunction(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
+        | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)

@@ -13,11 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b76 adds [default storage settings](../docs/DEFAULT-STORAGE-SETTINGS.md).
-Unchanged restore now reaches a table comment at line 1968 after creating
-49 tables, 40 sequences and all eight functions. Native relation/column comments
-are the next measured blocker; trigger attachment/writer integration and actual
-Discourse boot remain separate required gates.
+011b77 adds [table and column comments](../docs/RELATION-COMMENTS.md), following
+011b76 default storage settings. Unchanged restore passes the comments and
+reaches CREATE VIEW public.badge_posts at line 2131. Durable views and their
+query expressions are the next measured blocker; trigger attachment/writer
+integration and actual Discourse boot remain separate required gates.
 
 011b75 adds [durable trigger functions](../docs/TRIGGER-FUNCTIONS.md), following
 the 011b72 reference contract, 011b73 dollar-string lexer and 011b74 native body

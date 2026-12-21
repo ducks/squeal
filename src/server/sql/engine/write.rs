@@ -630,6 +630,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropFunction(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
+        | Statement::CommentRelation(..)
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
         | Statement::AlterSequenceOwner(..)

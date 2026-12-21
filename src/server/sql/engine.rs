@@ -4,6 +4,7 @@ mod capacity_tests;
 #[cfg(test)]
 mod catalog_tests;
 mod checks;
+mod comments;
 #[cfg(test)]
 mod current_timestamp_tests;
 mod defaults;
@@ -61,6 +62,7 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
@@ -96,6 +98,7 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            relation_comments: Default::default(),
             routines: Default::default(),
             routine_catalog: Default::default(),
             namespaces: Default::default(),
@@ -126,6 +129,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
             routines: super::routines::Registry,
             #[serde(default)]
@@ -172,6 +177,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            relation_comments: stored.relation_comments,
             routines: stored.routines,
             routine_catalog: Default::default(),
             namespaces: stored.namespaces,
@@ -380,7 +386,9 @@ impl Catalog {
         charge(&mut bytes, self.enum_types().bytes() * 2, budget)?;
         charge(&mut bytes, self.namespaces.bytes() * 2, budget)?;
         charge(&mut bytes, self.routines.bytes() * 2, budget)?;
+        charge(&mut bytes, self.comment_bytes() * 2, budget)?;
         let mut catalog = Catalog {
+            relation_comments: self.relation_comments.clone(),
             routines: self.routines.clone(),
             namespaces: self.namespaces.clone(),
             enums: self.enums.clone(),
@@ -430,6 +438,7 @@ impl Catalog {
     pub fn validate(&self) -> Result<()> {
         self.namespaces.validate()?;
         self.validate_routines()?;
+        self.validate_comments()?;
         if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
@@ -660,7 +669,8 @@ fn table_with_path<'a>(
             .get_or_init(|| Box::new(catalog.routine_table())));
     }
     if name.catalog_visible() && name.name == "pg_description" {
-        if catalog.enum_types().hstore.is_none()
+        if catalog.relation_comments.is_empty()
+            && catalog.enum_types().hstore.is_none()
             && catalog.enum_types().pg_trgm.is_none()
             && catalog.enum_types().unaccent.is_none()
             && catalog.enum_types().vector.installation().is_none()
@@ -669,7 +679,7 @@ fn table_with_path<'a>(
         }
         return Ok(catalog
             .description_catalog
-            .get_or_init(|| Box::new(system_catalogs::descriptions(catalog.enum_types()))));
+            .get_or_init(|| Box::new(catalog.descriptions())));
     }
     if name.catalog_visible() && name.name == "pg_extension" {
         if catalog.enum_types().hstore.is_none()
@@ -782,6 +792,10 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CommentRelation(name, column, comment) => {
+            catalog.comment_relation(name, column, comment, context.search_path)?;
+            Ok(Output::command("COMMENT"))
+        }
         Statement::CreateFunction(name, body, replace) => {
             catalog.create_function(name, body, replace, context)?;
             Ok(Output::command("CREATE FUNCTION"))
@@ -1015,7 +1029,10 @@ pub fn execute_with_context(
             table(catalog, &name)?;
             catalog.remove_owned_sequences(&name.name)?;
             catalog.tables.remove(&name.name);
-            catalog.relation_oids.remove(&name.name);
+            if let Some(oid) = catalog.relation_oids.remove(&name.name) {
+                catalog.relation_comments.remove(&oid);
+                catalog.description_catalog.take();
+            }
             Ok(Output::command("DROP TABLE"))
         }
         Statement::CreateSequence(name, options) => {

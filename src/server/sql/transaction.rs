@@ -996,6 +996,7 @@ impl Session {
                 | Statement::DropFunction(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
+                | Statement::CommentRelation(..)
                 | Statement::CreateEnum(..)
                 | Statement::AlterDefault(..)
                 | Statement::AlterSequenceOwner(..)
