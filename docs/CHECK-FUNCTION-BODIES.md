@@ -12,12 +12,14 @@ Whitespace within a quoted value is not trimmed; invalid input produces 22023
 with the Boolean-value diagnostic. Failed assignments leave the prior value intact.
 
 PostgreSQL uses the setting to control routine body checks during creation.
-Squeal does not yet support user-defined routine creation or execution. Both on
-and off continue to reject CREATE FUNCTION; accepting the setting does not
-acknowledge or install a routine. The eventual routine implementation must use
-this stored setting when deciding which body checks occur at creation time.
+[Native trigger-function definitions](TRIGGER-FUNCTIONS.md) now consume this
+setting: on compiles bodies at creation/replacement, while off stores bounded
+text and defers compilation until invocation. SQL trigger attachment remains
+unfinished. Other routine languages and signatures are still unsupported.
 
 Real PostgreSQL/Squeal qualification is in tests/check_function_bodies.py.
 The focused run passes 93 comparisons, with two separate unsupported-routine
-rejection cases. All 271 Rust and 22 Python tests pass; 2,074 SQL comparisons and all wire/transaction/ActiveRecord regressions pass. The unchanged dump now stops at line 18 on xmloption. Full restore
-and actual Discourse boot remain unqualified.
+rejection cases. Those original setting-only checks recorded 271 Rust and 22
+Python tests plus SQL/wire/transaction/ActiveRecord regressions. Current native
+routine evidence is recorded separately. Full restore and actual Discourse boot
+remain unqualified.

@@ -28,6 +28,7 @@ mod not_null;
 #[cfg(test)]
 mod read_perf_tests;
 mod relation_identity;
+mod routines;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
@@ -60,6 +61,9 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    routines: super::routines::Registry,
+    #[serde(skip)]
+    routine_catalog: std::sync::OnceLock<Box<Table>>,
     namespaces: namespaces::Namespaces,
     tables: BTreeMap<String, Table>,
     #[serde(default)]
@@ -92,6 +96,8 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            routines: Default::default(),
+            routine_catalog: Default::default(),
             namespaces: Default::default(),
             tables: BTreeMap::new(),
             sequences: BTreeMap::new(),
@@ -120,6 +126,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            routines: super::routines::Registry,
             #[serde(default)]
             namespaces: namespaces::Namespaces,
             tables: BTreeMap<String, Table>,
@@ -164,6 +172,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            routines: stored.routines,
+            routine_catalog: Default::default(),
             namespaces: stored.namespaces,
             tables: stored.tables,
             sequences: stored.sequences,
@@ -369,7 +379,9 @@ impl Catalog {
         }
         charge(&mut bytes, self.enum_types().bytes() * 2, budget)?;
         charge(&mut bytes, self.namespaces.bytes() * 2, budget)?;
+        charge(&mut bytes, self.routines.bytes() * 2, budget)?;
         let mut catalog = Catalog {
+            routines: self.routines.clone(),
             namespaces: self.namespaces.clone(),
             enums: self.enums.clone(),
             next_sequence_id: self.next_sequence_id,
@@ -417,6 +429,7 @@ impl Catalog {
 impl Catalog {
     pub fn validate(&self) -> Result<()> {
         self.namespaces.validate()?;
+        self.validate_routines()?;
         if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
@@ -641,6 +654,11 @@ fn table_with_path<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if name.catalog_visible() && name.name == "pg_proc" {
+        return Ok(catalog
+            .routine_catalog
+            .get_or_init(|| Box::new(catalog.routine_table())));
+    }
     if name.catalog_visible() && name.name == "pg_description" {
         if catalog.enum_types().hstore.is_none()
             && catalog.enum_types().pg_trgm.is_none()
@@ -764,6 +782,14 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CreateFunction(name, body, replace) => {
+            catalog.create_function(name, body, replace, context)?;
+            Ok(Output::command("CREATE FUNCTION"))
+        }
+        Statement::DropFunction(name) => {
+            catalog.drop_function(name, context.search_path)?;
+            Ok(Output::command("DROP FUNCTION"))
+        }
         Statement::CommentExtension(name, comment) => {
             catalog.comment_extension(&name, comment)?;
             Ok(Output::command("COMMENT"))
@@ -1474,7 +1500,8 @@ fn prepare_select_bound<'a>(
             return Err(SqlError::new("42704", "parameter enum type does not exist"));
         }
     }
-    let binding = binding.with_enums(catalog.enum_types());
+    let mut binding = binding.with_enums(catalog.enum_types());
+    binding.routines = Some(&catalog.routines);
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();

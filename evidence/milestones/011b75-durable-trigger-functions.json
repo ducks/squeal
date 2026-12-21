@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-21",
+  "source_base": "0425080",
+  "scope": "Durable zero-argument native PL/pgSQL trigger-function definitions, lifecycle and catalog resolution",
+  "reference": "PostgreSQL 18.7",
+  "squeal_sha256": "84d8c0bfacfa02d518431db57200a0d925f99b28f3a75cc38c178b67cda86d0b",
+  "qualification": {
+    "exact_routine_conversations": 42,
+    "routine_sqlstate_checks": 16,
+    "routine_identity_checks": 6,
+    "rust_tests_passed": 324,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "arf_specs": 127,
+    "storage_tests": 141,
+    "sql_differential_statements": 2074,
+    "sql_associated_protocol_and_persistent_cases": "passed",
+    "extended_protocol_tests": 23,
+    "named_protocol_tests": 18,
+    "settings_protocol_tests": 18,
+    "activerecord_qualified": true,
+    "activerecord_outcomes_match": true,
+    "lint": "passed"
+  },
+  "qualification_phases": {
+    "sql_and_full_storage_wire_binary": "cae8af7b25c649d18aff06f037d6ee4b2fd0a7504e08eebd2fce8ef2b13fee14",
+    "final_hardening": "Creation and recovery now share rejection of public names colliding with built-ins, extension signatures or special SQL syntax",
+    "after_hardening": "Full lint/unit suite, focused routine SQL/storage checks, real ActiveRecord and strict dump replay passed their stated gates on the final binary"
+  },
+  "strict_unchanged_dump": {
+    "sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "created_function_declarations": 8,
+    "psql_exit": 3,
+    "next_blocker_line": 216,
+    "next_blocker_sqlstate": "42704",
+    "next_blocker": "unrecognized configuration parameter default_tablespace",
+    "full_restore_qualified": false
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-routines test-sql'",
+    "nix-shell --run 'make test-storage test-extended-wire test-named-wire test-settings-wire'",
+    "nix-shell --run 'cargo fmt && make lint test test-routines'",
+    "nix-shell --run '/home/ducks/discourse/bin/discourse-env make test-activerecord && python3 evidence/runs/20261216-sequence-restore/strict-dump.py'"
+  ],
+  "raw_artifacts": "evidence/runs/20261221-durable-trigger-functions",
+  "activerecord_artifacts": "evidence/runs/1797865853585980008-198728-activerecord",
+  "limitations": [
+    "Trigger attachment and row-writer execution remain unsupported",
+    "Only zero-argument, trigger-returning native plpgsql functions with default attributes are supported",
+    "pg_proc exposes these native definitions, not a complete built-in/extension routine catalog",
+    "Non-default languages/signatures/attributes, ALTER FUNCTION, comments, DROP CASCADE/IF EXISTS and general custom search_path lists remain unsupported",
+    "Older binaries cannot read the new routine registry; missing legacy fields recover as an empty registry",
+    "Complete schema/data import and actual Discourse boot/request replay remain unqualified",
+    "Whole upstream schedule was not rerun; last measured result remains 2/235"
+  ],
+  "upstream_pass_credit": 0
+}

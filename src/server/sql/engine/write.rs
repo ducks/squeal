@@ -121,7 +121,8 @@ fn prepare_bound(
     inference: Option<std::sync::Arc<inference::Context>>,
     binding: BindingContext,
 ) -> Result<PreparedInsert> {
-    let binding = binding.with_enums(catalog.enum_types());
+    let mut binding = binding.with_enums(catalog.enum_types());
+    binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
     let table = table_with_path(catalog, &name, binding.search_path)?;
     // A prepared write targets the resolved relation, even after a path change.
@@ -625,6 +626,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     match statement {
         Statement::Create(..)
         | Statement::CreateSchema(..)
+        | Statement::CreateFunction(..)
+        | Statement::DropFunction(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
         | Statement::CreateEnum(..)

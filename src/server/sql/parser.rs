@@ -24,6 +24,7 @@ pub enum ExprKind {
     Binary(String, Box<Expr>, Box<Expr>),
     Is(Box<Expr>, Option<bool>, bool, bool),
     Call(String, Vec<Expr>),
+    RoutineCall(RelationName, Vec<Expr>),
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
@@ -59,6 +60,8 @@ pub struct Select {
 #[derive(Clone, Debug)]
 pub enum Statement {
     CreateSchema(String),
+    CreateFunction(RelationName, String, bool),
+    DropFunction(RelationName),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
     Setting(super::settings::SettingsCommand),
@@ -989,6 +992,12 @@ impl Parser<'_> {
             let value = self.expr(7)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
+            if schema != "pg_catalog" && schema != "public" {
+                return Ok(ExprKind::RoutineCall(
+                    RelationName::new(Some(schema), name),
+                    self.arguments()?,
+                ));
+            }
             if schema == "pg_catalog" && super::vector_functions::named(&name).is_some() {
                 return Err(SqlError::new(
                     "42883",
@@ -1006,9 +1015,9 @@ impl Parser<'_> {
                 ));
             }
             if schema != "pg_catalog" {
-                return Err(SqlError::new(
-                    "0A000",
-                    "function schemas other than pg_catalog are not supported",
+                return Ok(ExprKind::RoutineCall(
+                    RelationName::new(Some(schema), name),
+                    self.arguments()?,
                 ));
             }
             Ok(ExprKind::Call(name, self.arguments()?))
@@ -1324,6 +1333,74 @@ impl Parser<'_> {
             return Ok(Statement::CommentExtension(name, comment));
         }
         if self.eat("create") {
+            let replace = if self.eat("or") {
+                self.expect("replace")?;
+                true
+            } else {
+                false
+            };
+            if self.eat("function") {
+                let name = self.relation_name()?;
+                self.expect("(")?;
+                if !self.eat(")") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "function arguments are not supported",
+                    ));
+                }
+                self.expect("returns")?;
+                if !self.eat("trigger") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only trigger-returning functions are supported",
+                    ));
+                }
+                let mut body = None;
+                let mut language = false;
+                while self.cursor < self.tokens.len() && !self.is(";") {
+                    if self.eat("language") {
+                        if language {
+                            return Err(self.fail("conflicting or redundant function options"));
+                        }
+                        if self.identifier()? != "plpgsql" {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "only native plpgsql functions are supported",
+                            ));
+                        }
+                        language = true;
+                    } else if self.eat("as") {
+                        if body.is_some() {
+                            return Err(self.fail("conflicting or redundant function options"));
+                        }
+                        let Some(Token {
+                            kind: TokenKind::String(value),
+                            ..
+                        }) = self.tokens.get(self.cursor)
+                        else {
+                            return Err(self.fail("expected function body string"));
+                        };
+                        body = Some(value.clone());
+                        self.cursor += 1;
+                    } else {
+                        return Err(SqlError::new("0A000", "function option is not supported"));
+                    }
+                }
+                if !language {
+                    return Err(self.fail("no language specified"));
+                }
+                return Ok(Statement::CreateFunction(
+                    name,
+                    body.ok_or_else(|| self.fail("no function body specified"))?,
+                    replace,
+                ));
+            }
+            if replace {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only function replacement is supported",
+                ));
+            }
             if self.eat("extension") {
                 let if_not_exists = if self.eat("if") {
                     self.expect("not")?;
@@ -1642,6 +1719,13 @@ impl Parser<'_> {
             return Ok(Statement::Insert(name, columns, rows));
         }
         if self.eat("drop") {
+            if self.eat("function") {
+                let name = self.relation_name()?;
+                self.expect("(")?;
+                self.expect(")")?;
+                self.eat("restrict");
+                return Ok(Statement::DropFunction(name));
+            }
             if self.is("type") {
                 return Err(SqlError::new("0A000", "DROP TYPE is not supported"));
             }
@@ -1994,6 +2078,8 @@ pub(super) fn validate_enum_references(
         | Statement::AlterDefault(_, _, None)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::CreateSchema(_)
+        | Statement::CreateFunction(..)
+        | Statement::DropFunction(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
         | Statement::CreateSequence(_, _)
@@ -2097,6 +2183,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_expression(right, enums)
         }
         ExprKind::Call(_, args)
+        | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {
@@ -2197,7 +2284,12 @@ mod enum_tests {
                 .code,
             "42883"
         );
-        assert!(parse("SELECT public.int4in('1')").is_err());
+        let Statement::Select(select) = parse("SELECT public.int4in('1')").unwrap() else {
+            panic!("SELECT expected");
+        };
+        assert!(
+            matches!(&select.items[0], Item::Expr(Expr { kind: ExprKind::RoutineCall(name, _), .. }, _) if name.schema.as_deref() == Some("public") && name.name == "int4in")
+        );
         assert_eq!(parse_type_name("halfvec[]").unwrap_err().code, "0A000");
     }
 

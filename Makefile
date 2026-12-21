@@ -44,6 +44,12 @@ test-vector-extension-reference:
 	python3 tests/vector_extension_reference.py
 
 .PHONY: test-trigger-body
+.PHONY: test-routines
+test-routines:
+	cargo build --bin squeal
+	python3 tests/routine_integration.py
+	python3 tests/routine_storage.py
+
 test-trigger-body:
 	python3 tests/trigger_body.py
 
@@ -153,6 +159,7 @@ test-storage:
 	python3 tests/catalog_capacity_storage.py
 	python3 tests/pg_trgm_storage.py
 	python3 tests/unaccent_storage.py
+	python3 tests/routine_storage.py
 
 .PHONY: build-pgvector-reference test-halfvec
 build-pgvector-reference:

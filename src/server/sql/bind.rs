@@ -509,6 +509,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
             variable_position(left).or_else(|| args.iter().find_map(variable_position))
         }
         ExprKind::Call(_, args)
+        | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
@@ -569,6 +570,7 @@ fn preserves_label(expr: &Expr) -> bool {
         ExprKind::CurrentTimestamp(_)
         | ExprKind::Column(..)
         | ExprKind::Call(..)
+        | ExprKind::RoutineCall(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
@@ -938,7 +940,35 @@ fn bind_depth(
                 context,
             );
         }
+        ExprKind::RoutineCall(name, args) => {
+            let schema = name.schema.as_deref().unwrap_or("public");
+            if args.is_empty()
+                && context
+                    .routines
+                    .is_some_and(|r| r.resolve(schema, &name.name).is_some())
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "trigger functions can only be called as triggers",
+                ));
+            }
+            return Err(SqlError::new(
+                "42883",
+                format!("function {} does not exist", name),
+            ));
+        }
         ExprKind::Call(name, args) => {
+            if args.is_empty()
+                && context.search_path == super::SearchPath::Public
+                && context
+                    .routines
+                    .is_some_and(|r| r.resolve("public", name).is_some())
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "trigger functions can only be called as triggers",
+                ));
+            }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
             if super::vector_functions::named(local).is_some() {
                 return super::vector_functions::bind(

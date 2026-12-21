@@ -189,6 +189,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             }
         }
         ExprKind::Call(_, args)
+        | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

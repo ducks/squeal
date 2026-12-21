@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 pub(super) fn is_reserved(name: &str) -> bool {
     matches!(
         name,
-        "pg_type" | "pg_range" | "pg_namespace" | "pg_extension" | "pg_description"
+        "pg_type" | "pg_range" | "pg_namespace" | "pg_extension" | "pg_description" | "pg_proc"
     )
 }
 

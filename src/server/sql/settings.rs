@@ -85,6 +85,8 @@ impl Settings {
             },
             relations: None,
             enums: None,
+            routines: None,
+            check_function_bodies: self.check_function_bodies,
             statement_timestamp: None,
             transaction_timestamp: None,
             timezone: super::timezone::TimeZone::from_name(&self.timezone)

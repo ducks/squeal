@@ -1,0 +1,16 @@
+what = "Store native trigger functions with transactional durable identities"
+why = "The unchanged schema restore needs real function definitions before trigger attachment can execute their bodies."
+how = "Parse bounded CREATE/REPLACE/DROP FUNCTION, persist schema-qualified definitions, expose actual pg_proc rows, reserve rollback-safe identities and honor check_function_bodies."
+backup = "Keep unsupported signatures/languages/options and trigger attachments explicit; do not claim full restore or application boot from declaration support."
+
+[context]
+id = "011b75-durable-trigger-functions"
+status = "complete"
+branch = "feature/durable-trigger-functions"
+depends_on = ["011b74-native-trigger-body"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/functioncmds.c", "src/include/catalog/pg_proc.h", "src/pl/plpgsql/src/pl_comp.c"]
+acceptance = ["Function definitions have durable allocated identities and real body text.", "Creation/replacement/drop roll back and recreation does not reuse rolled-back identities.", "Validation timing follows check_function_bodies; recovery permits intentionally deferred bodies but rejects malformed catalog state.", "Live PostgreSQL comparisons and crash/recovery tests qualify the supported declaration subset.", "Unchanged strict schema restore is retried and its actual next blocker recorded."]
+validation = ["make lint test", "focused function SQL/storage qualification", "unchanged strict dump replay"]
+evidence = ["evidence/milestones/011b75-durable-trigger-functions.json", "docs/TRIGGER-FUNCTIONS.md"]

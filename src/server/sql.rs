@@ -43,8 +43,6 @@ mod order;
 mod parameter_tests;
 mod parameters;
 mod parser;
-// Native routine integration follows the separately qualified body interpreter.
-#[allow(dead_code)]
 mod plpgsql;
 #[cfg(test)]
 mod prepare_tests;
@@ -54,6 +52,7 @@ mod prepared_statement_tests;
 pub mod regclass;
 mod regproc;
 mod relation;
+pub(crate) mod routines;
 mod sequence;
 mod set_config;
 mod settings;

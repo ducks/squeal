@@ -19,6 +19,8 @@ pub struct EvaluationContext<'a> {
     pub bytea_escape: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
+    pub check_function_bodies: bool,
+    pub routines: Option<&'a super::routines::Registry>,
 }
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
@@ -32,6 +34,8 @@ impl Default for EvaluationContext<'_> {
             bytea_escape: false,
             postgres_date_style: false,
             extra_float_digits: 1,
+            check_function_bodies: true,
+            routines: None,
         }
     }
 }
@@ -50,6 +54,8 @@ impl EvaluationContext<'_> {
             bytea_escape: self.bytea_escape,
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,
+            check_function_bodies: self.check_function_bodies,
+            routines: Some(&relations.routines),
         }
     }
 }
@@ -59,20 +65,26 @@ pub struct BindingContext<'a> {
     pub search_path: super::SearchPath,
     pub enums: Option<&'a super::enums::Registry>,
     pub timezone: super::timezone::TimeZone,
+    pub routines: Option<&'a super::routines::Registry>,
 }
 
 impl<'a> BindingContext<'a> {
-    pub fn with_enums(self, enums: &super::enums::Registry) -> BindingContext<'_> {
+    pub fn with_enums<'b>(self, enums: &'b super::enums::Registry) -> BindingContext<'b>
+    where
+        'a: 'b,
+    {
         BindingContext {
             enums: Some(enums),
             search_path: self.search_path,
             timezone: self.timezone,
+            routines: self.routines,
         }
     }
     pub fn without_enums(self) -> BindingContext<'static> {
         BindingContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            routines: None,
             enums: None,
         }
     }
@@ -81,6 +93,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             enums: self.enums,
+            routines: self.routines,
             ..EvaluationContext::default()
         }
     }
@@ -92,6 +105,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             search_path: context.search_path,
             timezone: context.timezone,
             enums: context.enums,
+            routines: context.routines,
         }
     }
 }

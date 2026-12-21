@@ -1,8 +1,9 @@
 # Native trigger-body interpreter
 
 Squeal has an internal Rust compiler and interpreter for a bounded PL/pgSQL
-trigger-body subset. It is not connected to SQL function declarations or trigger
-attachments yet. The unchanged schema restore still stops at CREATE FUNCTION.
+trigger-body subset. [Durable function definitions](TRIGGER-FUNCTIONS.md) now
+consume it for body validation and identity-based invocation. Trigger attachments
+and the row-writer callback remain unfinished.
 
 Bodies compile into ordinary procedural instructions, with no dispatch by
 function name, table name or exception message. The compiler reuses the SQL lexer
@@ -36,9 +37,9 @@ instructions. There are no loops, SQL statements, nested routine calls, mutable
 variables or record assignments in this subset. Unsupported operations fail
 explicitly, including RAISE substitutions/options/severities and RETURN OLD.
 
-No catalog, storage format or SQL execution path changes in this slice. The
-temporary dead-code annotation on the module allows component qualification
-before durable routines consume it. Remove it during that integration. This
+The original component slice made no catalog, storage format or SQL execution
+path changes. Its temporary module dead-code annotation was removed when durable
+routines began consuming it. This
 interpreter alone proves neither row publication atomicity nor trigger ordering;
 the writer and trigger registry still need their own integration tests.
 
@@ -63,5 +64,5 @@ unsupported syntax and resource limits. Raw PostgreSQL protocol observations and
 component inputs are retained under `evidence/runs/20261220-native-trigger-body`.
 
 This is component parity, not SQL trigger support or an additional upstream
-regression-file pass. Next work is durable routine identity/body storage,
-validation timing, and real trigger attachment and row-writer execution.
+regression-file pass. Durable definitions are now integrated; real trigger
+attachment and row-writer execution remain next.
