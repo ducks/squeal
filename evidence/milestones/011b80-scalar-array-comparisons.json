@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-21",
+  "source_base": "31e3476",
+  "scope": "Native scalar ANY/SOME/ALL comparisons",
+  "reference": "PostgreSQL 18.7",
+  "squeal_sha256": "41af5492f312cabad606b726bc7df7a0b006542be2a27eb8370165e2f2a9b21c",
+  "qualification": {
+    "rust_tests_passed": 329,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "arf_specs": 132,
+    "exact_conversations": 893,
+    "sqlstate_comparisons": 2,
+    "prepared_conversations": 4,
+    "binary_array_input": true,
+    "sql_differential_statements": 2074,
+    "formatter_samples": 26896,
+    "associated_sql_scripts": "passed",
+    "lint": "passed"
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-scalar-array test-sql'"
+  ],
+  "raw_artifacts": "evidence/runs/20261221-scalar-array",
+  "upstream_pass_credit": 0,
+  "limitations": [
+    "Array constructor syntax and quantified subqueries remain unsupported",
+    "Only existing concrete array element types and native strict scalar comparison operators are supported",
+    "Existing CHECK/default expression restrictions remain; no new storage format or storage qualification",
+    "Native views and actual Discourse boot/request replay remain unfinished",
+    "Whole upstream schedule not rerun; last measured result remains 2/235"
+  ]
+}

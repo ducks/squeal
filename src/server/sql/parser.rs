@@ -30,6 +30,7 @@ pub enum ExprKind {
     MinMax(bool, Vec<Expr>),
     Case(Vec<(Expr, Expr)>, Box<Expr>),
     In(Box<Expr>, Vec<Expr>, bool),
+    ScalarArray(String, Box<Expr>, Box<Expr>, bool),
 }
 #[derive(Clone, Debug)]
 pub enum Item {
@@ -970,6 +971,31 @@ impl Parser<'_> {
                 break;
             }
             self.cursor += 1;
+            if matches!(operator, "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
+                && (self.is("any") || self.is("some") || self.is("all"))
+            {
+                let all = self.is("all");
+                self.cursor += 1;
+                self.expect("(")?;
+                if self.is("select") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "quantified subqueries are not supported",
+                    ));
+                }
+                let right = self.expr(0)?;
+                self.expect(")")?;
+                left = Expr {
+                    position,
+                    kind: ExprKind::ScalarArray(
+                        operator.into(),
+                        Box::new(left),
+                        Box::new(right),
+                        all,
+                    ),
+                };
+                continue;
+            }
             let right = self.expr(precedence + 1)?;
             left = Expr {
                 position,
@@ -2244,7 +2270,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, _, _, _) => validate_enum_expression(inner, enums),
-        ExprKind::Binary(_, left, right) => {
+        ExprKind::Binary(_, left, right) | ExprKind::ScalarArray(_, left, right, _) => {
             validate_enum_expression(left, enums)?;
             validate_enum_expression(right, enums)
         }

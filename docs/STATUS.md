@@ -2,6 +2,14 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b80 adds [scalar-array comparisons](SCALAR-ARRAY-COMPARISONS.md): ANY, SOME
+and ALL use the normal comparison binder over concrete array elements. The
+focused qualification passes 893 exact conversations, two SQLSTATE checks
+and four prepared-protocol comparisons, including binary array input. ARRAY
+constructors and native views remain unfinished.
+Lint, 329 Rust/22 Python tests, 132 specs and the 2,074-statement SQL
+differential suite with associated scripts also pass.
+
 011b79 adds grouped join trees and implicit table aliases. Lint, 329 Rust tests,
 22 Python tests, 18 exact live conversations, six SQLSTATE comparisons and
 prepared reads pass. Complete source-tree depth and parenthesis nesting are

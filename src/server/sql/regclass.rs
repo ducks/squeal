@@ -239,7 +239,7 @@ fn resolve_expr_collect(
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => resolve_expr_collect(inner, relations, targets, path)?,
-        ExprKind::Binary(_, left, right) => {
+        ExprKind::Binary(_, left, right) | ExprKind::ScalarArray(_, left, right, _) => {
             resolve_expr_collect(left, relations, targets, path)?;
             resolve_expr_collect(right, relations, targets, path)?;
         }

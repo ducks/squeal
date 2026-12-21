@@ -178,7 +178,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         | ExprKind::UnaryMinus(e)
         | ExprKind::Not(e)
         | ExprKind::Is(e, ..) => annotate(e, context, depth + 1)?,
-        ExprKind::Binary(_, a, b) => {
+        ExprKind::Binary(_, a, b) | ExprKind::ScalarArray(_, a, b, _) => {
             annotate(a, context, depth + 1)?;
             annotate(b, context, depth + 1)?;
         }
@@ -230,6 +230,11 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Parameter(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
+        Kind::ScalarArray(plan) => {
+            finish(&mut plan.left)?;
+            finish(&mut plan.array)?;
+            finish(&mut plan.comparison)?;
+        }
         Kind::In(plan) => {
             finish(&mut plan.left)?;
             for group in &mut plan.groups {

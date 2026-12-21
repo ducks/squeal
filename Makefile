@@ -46,6 +46,11 @@ test-vector-extension-reference:
 .PHONY: test-trigger-body
 .PHONY: test-view-reference
 .PHONY: test-grouped-joins
+.PHONY: test-scalar-array
+test-scalar-array:
+	cargo build --bin squeal
+	python3 tests/scalar_array.py
+
 test-grouped-joins:
 	cargo build --bin squeal
 	python3 tests/grouped_joins.py

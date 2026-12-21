@@ -20,6 +20,9 @@ records pinned reference behavior and the native implementation sequence.
 
 ## What works
 
+- [Scalar-array comparisons](docs/SCALAR-ARRAY-COMPARISONS.md): ANY/SOME/ALL
+  over typed arrays, including NULL/empty inputs and prepared parameters.
+
 - [Grouped joins and table aliases](docs/JOINS.md): parenthesized inner/left
   join trees, implicit aliases and bounded nesting.
 

@@ -1,0 +1,16 @@
+what = "Execute scalar ANY/SOME/ALL comparisons over native arrays"
+why = "Discourse view and trigger predicates use scalar-array comparisons; array codecs alone do not execute these expressions."
+how = "Bind the scalar operator through the existing comparison binder and reduce its results over typed array elements with SQL NULL and empty-array semantics."
+backup = "Reject subqueries and unsupported element types rather than rewriting captured predicates."
+
+[context]
+id = "011b80-scalar-array-comparisons"
+status = "complete"
+branch = "feature/scalar-array-comparisons"
+depends_on = ["011b79-grouped-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_oper.c", "src/backend/executor/execExprInterp.c"]
+acceptance = ["ANY/SOME and ALL execute normal comparisons over supported array types.", "NULL scalar, NULL array, NULL elements and empty/multidimensional arrays follow PostgreSQL.", "Prepared parameter inference and binary/text execution work through normal traversal.", "Existing SQL and unit checks plus live comparisons qualify the implementation."]
+validation = ["make lint test", "live scalar-array comparisons", "make test-sql"]
+evidence = ["evidence/milestones/011b80-scalar-array-comparisons.json", "docs/SCALAR-ARRAY-COMPARISONS.md"]

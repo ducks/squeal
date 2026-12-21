@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b80 adds scalar ANY/SOME/ALL comparisons over native typed array values and
+parameters. ARRAY constructors remain next, followed by durable views. The
+unchanged dump still stops at CREATE VIEW; this expression work adds no full
+restore or application qualification.
+
 011b79 implements bounded grouped joins and implicit relation aliases. Live
 outer-join grouping, alias resolution, prepared reads and depth-limit checks
 pass alongside the SQL regression suite. ARRAY/ANY expressions and durable

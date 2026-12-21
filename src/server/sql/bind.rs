@@ -47,6 +47,7 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
     In(Box<super::in_list::Plan>),
+    ScalarArray(Box<super::scalar_array::Plan>),
 }
 
 impl PartialEq for Bound {
@@ -141,6 +142,11 @@ pub(super) fn validate_enum_references(
             }
             child(fallback)?;
         }
+        Kind::ScalarArray(plan) => {
+            child(&plan.left)?;
+            child(&plan.array)?;
+            child(&plan.comparison)?;
+        }
         Kind::In(plan) => {
             child(&plan.left)?;
             for group in &plan.groups {
@@ -183,6 +189,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Case(branches, fallback) => {
             branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
         }
+        Kind::ScalarArray(plan) => volatile(&plan.left) || volatile(&plan.array),
         Kind::In(plan) => {
             volatile(&plan.left)
                 || plan
@@ -502,7 +509,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => variable_position(inner),
-        ExprKind::Binary(_, left, right) => {
+        ExprKind::Binary(_, left, right) | ExprKind::ScalarArray(_, left, right, _) => {
             variable_position(left).or_else(|| variable_position(right))
         }
         ExprKind::In(left, args, _) => {
@@ -873,6 +880,16 @@ fn bind_depth(
                 "?column?".into(),
             )
         }
+        ExprKind::ScalarArray(op, left, array, all) => {
+            return super::scalar_array::bind(
+                child(left)?,
+                child(array)?,
+                op,
+                *all,
+                expr.position,
+                context,
+            );
+        }
         ExprKind::In(left, args, negate) => {
             let left_bound = child(left)?;
             let args = args
@@ -1226,6 +1243,7 @@ pub fn evaluate(
         }
         Kind::Literal(value) => value.clone(),
         Kind::In(plan) => super::in_list::evaluate(plan, row, parameters, context)?,
+        Kind::ScalarArray(plan) => super::scalar_array::evaluate(plan, row, parameters, context)?,
         Kind::Parameter(index) => parameters.get(*index).cloned().ok_or_else(|| {
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,
