@@ -53,8 +53,11 @@ Array values are boxed so they do not enlarge every scalar Value. Parameter
 budgets charge arrays, and portal snapshots include retained vectors, strings
 and the boxed structure. Regression tests exercise those accounting boundaries.
 
+Scalar [ANY/SOME/ALL comparisons](SCALAR-ARRAY-COMPARISONS.md) now execute over
+concrete array values, columns and parameters.
+
 Only the five listed element types are implemented. Array constructors,
-subscripting/slicing, ANY/ALL, containment, manipulation functions, alternate
+subscripting/slicing, containment, manipulation functions, alternate
 array_nulls behavior and explicit numeric dimension declarations remain outside
 this slice. General mixed-element common-type selection is incomplete. Operators
 on polymorphic anyarray results explicitly reject with 0A000; ordinary concrete

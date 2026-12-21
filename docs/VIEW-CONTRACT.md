@@ -47,7 +47,7 @@ behavior, not PostgreSQL code executed inside Squeal.
 1. Slice 011b79 adds bounded parenthesized join sources and implicit table aliases. The
    unchanged view uses both. Preserve join structure, qualification, errors and
    depth limits; do not strip parentheses or replace its text in the harness.
-2. Implement typed ARRAY constructors and scalar ANY comparisons through the
+2. Slice 011b80 adds scalar ANY/SOME/ALL comparisons. Implement typed ARRAY constructors through the
    ordinary expression binder/evaluator, including parameters, NULLs, empty
    arrays and resource bounds. The existing array codec is not this expression
    feature. Native trigger WHEN expressions also need this capability.

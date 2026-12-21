@@ -53,6 +53,7 @@ pub mod regclass;
 mod regproc;
 mod relation;
 pub(crate) mod routines;
+mod scalar_array;
 mod sequence;
 mod set_config;
 mod settings;
