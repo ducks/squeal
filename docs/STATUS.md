@@ -2,6 +2,13 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b81 adds [ARRAY constructors](ARRAY-CONSTRUCTORS.md). Lint, 329 Rust/22 Python
+tests, 133 specs, 35 exact constructor conversations, ten SQLSTATE checks,
+eight prepared conversations and native capacity/depth checks pass. Existing
+ANY/ALL and full SQL regression suites pass. An extracted unchanged view SELECT
+probe finds the next native read blocker: join column limit exceeded (54000).
+Full dump still requires CREATE VIEW; neither full restore nor app boot passes.
+
 011b80 adds [scalar-array comparisons](SCALAR-ARRAY-COMPARISONS.md): ANY, SOME
 and ALL use the normal comparison binder over concrete array elements. The
 focused qualification passes 893 exact conversations, two SQLSTATE checks

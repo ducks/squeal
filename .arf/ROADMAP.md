@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b81 implements ARRAY constructors with nested shape validation, explicit cast
+propagation and resource limits. The exact captured view SELECT now reaches a
+join-width limit: reference accepts 50 output columns, native rejects its joined
+source width with 54000. Qualify wider bounded joins next, then durable views.
+
 011b80 adds scalar ANY/SOME/ALL comparisons over native typed array values and
 parameters. ARRAY constructors remain next, followed by durable views. The
 unchanged dump still stops at CREATE VIEW; this expression work adds no full

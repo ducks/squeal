@@ -20,6 +20,9 @@ records pinned reference behavior and the native implementation sequence.
 
 ## What works
 
+- [ARRAY constructors](docs/ARRAY-CONSTRUCTORS.md): inferred and explicitly
+  cast elements, nested dimensions, parameters and normal typed array storage.
+
 - [Scalar-array comparisons](docs/SCALAR-ARRAY-COMPARISONS.md): ANY/SOME/ALL
   over typed arrays, including NULL/empty inputs and prepared parameters.
 

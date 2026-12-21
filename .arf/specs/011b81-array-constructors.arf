@@ -1,0 +1,16 @@
+what = "Construct typed native arrays from SQL expressions"
+why = "The captured view and trigger predicates require ARRAY syntax, beyond existing array codecs and scalar-array comparisons."
+how = "Parse nested constructors, bind common or explicitly supplied element types, and build bounded rectangular arrays from evaluated operands."
+backup = "Reject unsupported element types and subquery constructors explicitly."
+
+[context]
+id = "011b81-array-constructors"
+status = "complete"
+branch = "feature/array-constructors"
+depends_on = ["011b80-scalar-array-comparisons"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/executor/execExprInterp.c"]
+acceptance = ["Scalar and nested ARRAY expressions infer supported element types.", "Explicit array casts propagate to nested constructors, including empty arrays and parameters.", "NULL/empty child arrays and mismatched dimensions follow PostgreSQL.", "Result shape, binary codecs, normal row execution and resource bounds are verified.", "Live PostgreSQL comparisons and regression checks pass without claiming views already work."]
+validation = ["make lint test", "live ARRAY comparisons", "make test-sql"]
+evidence = ["evidence/milestones/011b81-array-constructors.json", "docs/ARRAY-CONSTRUCTORS.md"]

@@ -37,6 +37,7 @@ pub enum Kind {
     NumericInput(Vec<Bound>),
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
     ArrayInput(Vec<Bound>),
+    ArrayConstructor(super::array::Element, Vec<Bound>, bool),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
     HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
@@ -119,7 +120,8 @@ pub(super) fn validate_enum_references(
             child(a)?;
             child(b)?;
         }
-        Kind::Coalesce(args)
+        Kind::ArrayConstructor(_, args, _)
+        | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -174,7 +176,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
             volatile(a) || volatile(b)
         }
-        Kind::Coalesce(args)
+        Kind::ArrayConstructor(_, args, _)
+        | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -515,7 +518,8 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::In(left, args, _) => {
             variable_position(left).or_else(|| args.iter().find_map(variable_position))
         }
-        ExprKind::Call(_, args)
+        ExprKind::Array(args, _)
+        | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -575,6 +579,7 @@ pub fn join_condition(
 fn preserves_label(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::CurrentTimestamp(_)
+        | ExprKind::Array(..)
         | ExprKind::Column(..)
         | ExprKind::Call(..)
         | ExprKind::RoutineCall(..)
@@ -708,7 +713,13 @@ fn bind_depth(
             (Kind::Column(*index), column.ty, name.clone())
         }
         ExprKind::Cast(inner, target, cast_position, type_label) => {
-            let input = child(inner)?;
+            let input = if let (ExprKind::Array(..), Type::Array(element)) = (&inner.kind, target) {
+                let mut directed = inner.as_ref().clone();
+                super::array_constructor::set_target(&mut directed, *element);
+                child(&directed)?
+            } else {
+                child(inner)?
+            };
             let original_unknown = input.ty == Type::Unknown;
             let label = if preserves_label(inner) {
                 input.label.clone()
@@ -879,6 +890,17 @@ fn bind_depth(
                 Type::Bool,
                 "?column?".into(),
             )
+        }
+        ExprKind::Array(args, target) => {
+            let positions = args.iter().map(|arg| arg.position).collect::<Vec<_>>();
+            let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+            return super::array_constructor::bind(
+                args,
+                &positions,
+                *target,
+                expr.position,
+                context,
+            );
         }
         ExprKind::ScalarArray(op, left, array, all) => {
             return super::scalar_array::bind(
@@ -1244,6 +1266,9 @@ pub fn evaluate(
         Kind::Literal(value) => value.clone(),
         Kind::In(plan) => super::in_list::evaluate(plan, row, parameters, context)?,
         Kind::ScalarArray(plan) => super::scalar_array::evaluate(plan, row, parameters, context)?,
+        Kind::ArrayConstructor(element, args, nested) => {
+            super::array_constructor::evaluate(*element, args, *nested, row, parameters, context)?
+        }
         Kind::Parameter(index) => parameters.get(*index).cloned().ok_or_else(|| {
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,

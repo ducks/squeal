@@ -188,7 +188,8 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
                 annotate(arg, context, depth + 1)?;
             }
         }
-        ExprKind::Call(_, args)
+        ExprKind::Array(args, _)
+        | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -253,7 +254,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(a)?;
             finish(b)?;
         }
-        Kind::Coalesce(args)
+        Kind::ArrayConstructor(_, args, _)
+        | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::VarcharInput(args)
         | Kind::VectorInput(_, _, _, args)

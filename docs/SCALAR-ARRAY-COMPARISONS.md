@@ -25,7 +25,7 @@ operands fail with 42809; unavailable scalar operators fail during binding.
 Existing array frame, dimension, element-count and payload limits still apply.
 The evaluator scans arrays linearly; there is no hashed scalar-array plan.
 
-ARRAY constructor syntax is a separate next step. Quantified subqueries and
+[ARRAY constructor syntax](ARRAY-CONSTRUCTORS.md) is available separately. Quantified subqueries and
 user-defined/non-strict operators remain unsupported. Existing restricted
 CHECK/default expression grammars do not gain these expressions implicitly.
 Neither native views nor complete Discourse restore is qualified by this change.

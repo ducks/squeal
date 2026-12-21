@@ -108,7 +108,8 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
                 resolve_expr(arg, types, depth + 1)?;
             }
         }
-        ExprKind::Call(_, args)
+        ExprKind::Array(args, _)
+        | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

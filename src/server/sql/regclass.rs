@@ -243,7 +243,8 @@ fn resolve_expr_collect(
             resolve_expr_collect(left, relations, targets, path)?;
             resolve_expr_collect(right, relations, targets, path)?;
         }
-        ExprKind::Call(_, args)
+        ExprKind::Array(args, _)
+        | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

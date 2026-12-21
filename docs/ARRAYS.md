@@ -56,8 +56,11 @@ and the boxed structure. Regression tests exercise those accounting boundaries.
 Scalar [ANY/SOME/ALL comparisons](SCALAR-ARRAY-COMPARISONS.md) now execute over
 concrete array values, columns and parameters.
 
-Only the five listed element types are implemented. Array constructors,
-subscripting/slicing, containment, manipulation functions, alternate
+Native [ARRAY constructors](ARRAY-CONSTRUCTORS.md) infer or explicitly cast
+supported element types and build bounded multidimensional values.
+
+Only the five listed element types are implemented. Subscripting/slicing,
+containment, manipulation functions, alternate
 array_nulls behavior and explicit numeric dimension declarations remain outside
 this slice. General mixed-element common-type selection is incomplete. Operators
 on polymorphic anyarray results explicitly reject with 0A000; ordinary concrete
