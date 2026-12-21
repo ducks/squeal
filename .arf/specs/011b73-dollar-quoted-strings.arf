@@ -1,0 +1,16 @@
+what = "Parse PostgreSQL dollar-quoted string literals"
+why = "Native routine definitions need opaque body tokens that preserve embedded SQL syntax."
+how = "Recognize exact case-sensitive dollar delimiters using pinned scanner rules and qualify literals through real PostgreSQL and Squeal connections."
+backup = "Function declarations remain unsupported until executable routine semantics exist."
+
+[context]
+id = "011b73-dollar-quoted-strings"
+status = "complete"
+branch = "feature/dollar-quoted-strings"
+depends_on = ["011b72-function-trigger-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/scan.l"]
+acceptance = ["Dollar bodies preserve quotes, semicolons, parameters, comments and Unicode literally.", "Tags obey PostgreSQL lexical rules and matching is case-sensitive.", "Character positions and existing parameter syntax remain correct.", "Live differential checks cover literals, defaults, writes and prepared parameters."]
+validation = ["make lint test", "make test-dollar-strings"]
+evidence = ["evidence/milestones/011b73-dollar-quoted-strings.json", "docs/DOLLAR-STRINGS.md"]
