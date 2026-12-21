@@ -43,6 +43,10 @@ test-vector-primitives:
 test-vector-extension-reference:
 	python3 tests/vector_extension_reference.py
 
+.PHONY: test-function-trigger-reference
+test-function-trigger-reference:
+	python3 tests/function_trigger_reference.py
+
 .PHONY: test-vector
 test-vector:
 	cargo build --bin squeal
