@@ -2,6 +2,11 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b78 records the [view contract](VIEW-CONTRACT.md): 67 pinned PostgreSQL SQL
+observations, a prepared-result change check, and the unchanged captured view
+reading real rows. This is reference-only evidence. Native views remain the
+strict restore blocker at line 2131; the implementation sequence is documented.
+
 011b77 adds [table and column comments](RELATION-COMMENTS.md), with real
 pg_description rows, transactional lifecycle and durable identity cleanup.
 Lint, 329 Rust/22 Python tests, 143 storage tests, 33 exact live conversations

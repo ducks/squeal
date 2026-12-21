@@ -15,6 +15,9 @@ connections with trust authentication, serializes transactions behind a database
 lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
+The current restore blocker is a view. The [view contract](docs/VIEW-CONTRACT.md)
+records pinned reference behavior and the native implementation sequence.
+
 ## What works
 
 - [Table and column comments](docs/RELATION-COMMENTS.md): identity-bound
