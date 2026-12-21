@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-21",
+  "source_base": "ac64098",
+  "scope": "Durable native table and column descriptions",
+  "reference": "PostgreSQL 18.7",
+  "squeal_sha256": "b738fb992301341517d0966797b815130c1e3705b947b2190503452bf9a7346a",
+  "qualification": {
+    "exact_successful_conversations": 33,
+    "sqlstate_comparisons": 3,
+    "rust_tests_passed": 329,
+    "rust_tests_ignored": 5,
+    "python_tests_passed": 22,
+    "storage_tests_passed": 143,
+    "comment_storage_tests_included": 2,
+    "comment_recovery_layouts": ["append", "preallocated"],
+    "comment_recovery_checkpoint_intervals": [1, 1000],
+    "checksum_valid_corruption_cases_per_storage_mode": 5,
+    "arf_specs": 129,
+    "lint": "passed"
+  },
+  "strict_unchanged_dump": {
+    "sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "created_functions": 8,
+    "created_tables": 50,
+    "created_sequences": 40,
+    "attached_sequence_owners": 40,
+    "applied_comments_including_extensions": 11,
+    "psql_exit": 3,
+    "next_blocker_line": 2131,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "CREATE VIEW public.badge_posts",
+    "full_restore_qualified": false
+  },
+  "commands": [
+    "nix-shell --run 'cargo fmt && make lint test test-relation-comments test-storage'",
+    "nix-shell --run 'python3 evidence/runs/20261216-sequence-restore/strict-dump.py'"
+  ],
+  "raw_artifacts": "evidence/runs/20261221-relation-comments",
+  "limitations": [
+    "Native table comments cover public-schema user tables; other object kinds beyond existing extensions remain unsupported",
+    "No general pg_class catalog or obj_description/col_description helper implementation",
+    "Descriptions are bounded by per-entry, entry-count, catalog and snapshot limits",
+    "Full schema/data restore and actual Discourse boot/request replay remain unqualified",
+    "Whole upstream schedule not rerun; last measured result remains 2/235"
+  ],
+  "upstream_pass_credit": 0
+}

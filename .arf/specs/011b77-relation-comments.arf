@@ -1,0 +1,16 @@
+what = "Persist native table and column comments by relation identity"
+why = "The unchanged dump reaches COMMENT ON TABLE and COLUMN; discarding these declarations would lose observable catalog metadata."
+how = "Parse qualified comment targets, store bounded descriptions keyed by relation OID and attribute number, expose real pg_description rows and remove dependencies on drop."
+backup = "Reject unsupported object kinds and keep comment metadata independent of fixture names or text."
+
+[context]
+id = "011b77-relation-comments"
+status = "complete"
+branch = "feature/relation-comments"
+depends_on = ["011b76-default-storage-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/comment.c", "src/backend/catalog/objectaddress.c", "src/include/catalog/pg_description.h"]
+acceptance = ["Table/column comments have real identity-backed catalog rows and empty/NULL removal semantics.", "Updates/removals roll back and drop/recreate cannot inherit stale descriptions.", "Qualified and quoted identifiers resolve normally; missing targets still fail when clearing comments.", "Legacy recovery defaults to no relation comments and invalid metadata fails closed.", "PostgreSQL comparisons, durable recovery and unchanged dump replay qualify the slice."]
+validation = ["make lint test", "live comment lifecycle comparisons", "WAL/checkpoint recovery and corruption tests", "unchanged strict dump replay"]
+evidence = ["evidence/milestones/011b77-relation-comments.json", "docs/RELATION-COMMENTS.md"]

@@ -2,6 +2,13 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
+011b77 adds [table and column comments](RELATION-COMMENTS.md), with real
+pg_description rows, transactional lifecycle and durable identity cleanup.
+Lint, 329 Rust/22 Python tests, 143 storage tests, 33 exact live conversations
+and three SQLSTATE comparisons pass. Unchanged restore creates 50 tables and
+applies 11 comments before stopping at CREATE VIEW public.badge_posts, line
+2131. Full restore/application qualification remains unfinished.
+
 011b76 adds [default storage settings](DEFAULT-STORAGE-SETTINGS.md). Unchanged
 restore passes both settings and creates 49 tables, 40 sequences and all eight
 functions before reaching COMMENT ON TABLE public.posts at line 1968. Lint,
