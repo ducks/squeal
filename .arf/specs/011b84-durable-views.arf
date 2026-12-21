@@ -1,0 +1,16 @@
+what = "Integrate durable view definitions with catalog identity and ordinary reads"
+why = "The unchanged Discourse schema requires a real view, and serving it requires current rows with correct dependency and evaluation semantics."
+how = "Persist bounded identity-bound definitions, integrate relation lifecycle and snapshots, then expand reads through the native planner with reference-qualified evaluation behavior."
+backup = "Reject unsupported view forms explicitly and leave this slice in progress until lifecycle, recovery and read semantics are qualified."
+
+[context]
+id = "011b84-durable-views"
+status = "in_progress"
+branch = "feature/durable-views"
+depends_on = ["011b83-view-query-bindings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/view.c", "src/backend/rewrite/rewriteHandler.c", "src/backend/catalog/dependency.c", "src/backend/optimizer/prep/prepjointree.c"]
+acceptance = ["View definitions have durable relation identities, bounded metadata and validated source dependencies.", "CREATE/OR REPLACE/DROP and comments retain transactional semantics and enforce dependency and output-shape rules.", "Reads use current base rows and preserve reference-qualified projection/filter/LIMIT evaluation behavior.", "Snapshots retain bounded transitive dependencies and prepared reads detect changed result descriptors.", "WAL/checkpoint recovery rejects malformed definitions and restores real executable views.", "Retry the unchanged Discourse dump and report its actual next blocker without implying application qualification."]
+validation = ["make lint test", "live view differential tests", "view WAL/checkpoint recovery tests", "make test-sql", "strict unchanged dump replay"]
+evidence = ["docs/DURABLE-VIEWS.md"]

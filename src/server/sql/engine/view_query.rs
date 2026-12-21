@@ -271,6 +271,31 @@ impl StoredQuery {
         Ok(stored)
     }
 
+    pub(super) fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    pub(super) fn set_column_names(&mut self, names: &[String]) -> Result<()> {
+        if names.len() > self.columns.len() {
+            return Err(SqlError::new(
+                "42601",
+                "CREATE VIEW specifies more column names than columns",
+            ));
+        }
+        for (index, name) in names.iter().enumerate() {
+            self.columns[index].name.clone_from(name);
+            let Item::Expr(_, alias) = &mut self.query.items[index] else {
+                return Err(limit("unexpanded view output"));
+            };
+            *alias = Some(name.clone());
+        }
+        Ok(())
+    }
+
+    pub(super) fn depends_on(&self, oid: u32) -> bool {
+        self.dependencies.values().any(|id| *id == oid)
+    }
+
     pub(super) fn prepare<'a>(
         &self,
         catalog: &'a Catalog,

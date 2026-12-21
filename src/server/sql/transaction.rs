@@ -96,6 +96,9 @@ impl Database {
     ) -> Result<Output, SqlError> {
         let new_relation = match &statement {
             Statement::Create(name, _, _) => Some((name.name.clone(), false)),
+            Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
+                Some((name.name.clone(), false))
+            }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
             _ => None,
         };
@@ -991,6 +994,9 @@ impl Session {
         let write = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateView(..)
+                | Statement::DropView(..)
+                | Statement::CommentView(..)
                 | Statement::CreateSchema(..)
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)

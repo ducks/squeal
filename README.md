@@ -15,10 +15,10 @@ connections with trust authentication, serializes transactions behind a database
 lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
-The current restore blocker is a view. The [view contract](docs/VIEW-CONTRACT.md)
-records pinned reference behavior and the native implementation sequence.
-The [stored-query kernel](docs/VIEW-QUERY-BINDINGS.md) now retains source and
-attribute identities across serialization; CREATE VIEW integration is unfinished.
+The unchanged dump now creates all tables and the view and imports its data;
+the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
+is in progress: definition DDL works, but view reads and recovery qualification
+remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
 
 ## What works
 

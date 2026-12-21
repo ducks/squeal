@@ -603,6 +603,8 @@ pub(crate) struct PreparedUtility {
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
     if let Statement::Create(name, _, _)
+    | Statement::CreateView(name, ..)
+    | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::Drop(name)
@@ -625,6 +627,9 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         };
     match statement {
         Statement::Create(..)
+        | Statement::CreateView(..)
+        | Statement::DropView(..)
+        | Statement::CommentView(..)
         | Statement::CreateSchema(..)
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)

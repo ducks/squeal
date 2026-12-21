@@ -2,7 +2,14 @@
 
 Updated 2026-12-21. Read-only Discourse is the next application milestone.
 
-011b83 qualifies [stored view query bindings](VIEW-QUERY-BINDINGS.md), currently
+011b84 [durable views](DURABLE-VIEWS.md) is in progress. Definition DDL, comments,
+identity reservations and rollback pass focused native/reference tests. An
+unchanged replay creates 401 tables, 367 sequences and the view, imports 6,302
+rows, then fails on ADD CONSTRAINT PRIMARY KEY at line 28985. View read expansion,
+transitive snapshots and process-crash qualification remain unfinished; neither
+full restore nor actual Discourse requests are qualified.
+
+011b83 qualifies [stored view query bindings](VIEW-QUERY-BINDINGS.md), initially
 compiled for kernel tests. The captured SELECT matches live reference rows and
 names after query serialization. Identity, wildcard, ordering, timezone and
 malformed metadata tests cover the representation. CREATE VIEW, catalog/WAL

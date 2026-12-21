@@ -134,6 +134,7 @@ impl Catalog {
             + self.namespaces.bytes() * 2
             + self.routines.bytes() * 2
             + self.comment_bytes() * 2
+            + self.view_bytes()
     }
 
     pub(in super::super) fn migrate_not_null_names(&mut self) -> Result<bool> {

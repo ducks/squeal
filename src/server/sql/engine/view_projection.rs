@@ -1,0 +1,189 @@
+use super::*;
+
+const MAX_EXPANDED_NODES: usize = 4096;
+
+pub(super) fn substitute(expression: &Bound, columns: &[Bound]) -> Result<Bound> {
+    if columns.iter().any(bind::volatile) {
+        return Err(SqlError::new(
+            "0A000",
+            "volatile view outputs require an execution barrier",
+        ));
+    }
+    let mut result = expression.clone();
+    rewrite(&mut result, Some(columns), 0, &mut 0)?;
+    Ok(result)
+}
+
+fn rewrite(
+    expression: &mut Bound,
+    columns: Option<&[Bound]>,
+    depth: usize,
+    visited: &mut usize,
+) -> Result<()> {
+    *visited += 1;
+    if depth > 64 || *visited > MAX_EXPANDED_NODES {
+        return Err(limit("view expression expansion limit exceeded"));
+    }
+    if let (Kind::Column(index), Some(columns)) = (&expression.kind, columns) {
+        let replacement = columns
+            .get(*index)
+            .ok_or_else(|| limit("view output reference is out of bounds"))?;
+        if replacement.ty != expression.ty {
+            return Err(limit("view output reference type changed"));
+        }
+        let label = expression.label.clone();
+        *expression = replacement.clone();
+        expression.label = label;
+        // Replacement columns belong to the inner plan, not the outer mapping.
+        return rewrite(expression, None, depth + 1, visited);
+    }
+    let mut child = |bound: &mut Bound| rewrite(bound, columns, depth + 1, visited);
+    match &mut expression.kind {
+        Kind::Nextval(_)
+        | Kind::TransactionTimestamp(_)
+        | Kind::RandomUuid(_)
+        | Kind::Parameter(_)
+        | Kind::InferredParameter(_)
+        | Kind::Literal(_)
+        | Kind::Column(_) => {}
+        Kind::ScalarArray(plan) => {
+            child(&mut plan.left)?;
+            child(&mut plan.array)?;
+            // ANY/ALL comparisons have their own two-value row scope.
+            rewrite(&mut plan.comparison, None, depth + 1, visited)?;
+        }
+        Kind::In(plan) => {
+            child(&mut plan.left)?;
+            for group in &mut plan.groups {
+                for value in &mut group.values {
+                    child(value)?;
+                }
+            }
+        }
+        Kind::Cast(e, _)
+        | Kind::Input(_, e)
+        | Kind::UnaryPlus(e)
+        | Kind::UnaryMinus(e)
+        | Kind::Not(e)
+        | Kind::Is(e, ..) => child(e)?,
+        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::NullIf(a, b) => {
+            child(a)?;
+            child(b)?;
+        }
+        Kind::ArrayConstructor(_, args, _)
+        | Kind::Coalesce(args)
+        | Kind::MinMax(_, args)
+        | Kind::VarcharInput(args)
+        | Kind::VectorInput(_, _, _, args)
+        | Kind::NumericInput(args)
+        | Kind::TimestampInput(args)
+        | Kind::ArrayInput(args)
+        | Kind::RangeInput(args, _)
+        | Kind::EnumInput(args)
+        | Kind::HstoreCall(_, _, _, args)
+        | Kind::UnaccentCall(_, _, args)
+        | Kind::TrigramCall(_, _, _, args) => {
+            for arg in args {
+                child(arg)?;
+            }
+        }
+        Kind::Case(branches, fallback) => {
+            for (condition, value) in branches {
+                child(condition)?;
+                child(value)?;
+            }
+            child(fallback)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::parser;
+
+    fn columns() -> Vec<Column> {
+        ["id", "other"]
+            .into_iter()
+            .map(|name| Column {
+                qualifier: None,
+                name: name.into(),
+                ty: Type::Int4,
+            })
+            .collect()
+    }
+
+    fn bound(sql: &str) -> Bound {
+        bind::bind(&parser::check_expression(sql).unwrap(), &columns()).unwrap()
+    }
+
+    #[test]
+    fn substitution_preserves_case_in_and_scalar_array_row_scopes() {
+        let mapping = [bound("other"), bound("id")];
+        for sql in [
+            "CASE WHEN id=ANY(ARRAY[1,3]) THEN other ELSE 0 END",
+            "CASE WHEN id IN (1,3,other) THEN other ELSE 0 END",
+            "coalesce(nullif(id,other),42)",
+        ] {
+            let original = bound(sql);
+            let expanded = substitute(&original, &mapping).unwrap();
+            for logical in [
+                vec![Value::Integer(1), Value::Integer(7)],
+                vec![Value::Integer(2), Value::Integer(7)],
+                vec![Value::Null, Value::Integer(3)],
+            ] {
+                let physical = vec![logical[1].clone(), logical[0].clone()];
+                assert_eq!(
+                    bind::evaluate(&original, &logical, &[], EvaluationContext::default()).unwrap(),
+                    bind::evaluate(&expanded, &physical, &[], EvaluationContext::default())
+                        .unwrap(),
+                    "{sql}"
+                );
+            }
+            assert_eq!(expanded.label, original.label);
+        }
+    }
+
+    #[test]
+    fn unused_outputs_are_not_evaluated_and_invalid_mappings_fail() {
+        let mapping = [
+            bound("id"),
+            bound("(CASE WHEN id=0 THEN 'bad' ELSE '10' END)::int"),
+        ];
+        let selected = substitute(&bound("id"), &mapping).unwrap();
+        assert_eq!(
+            bind::evaluate(
+                &selected,
+                &[Value::Integer(0)],
+                &[],
+                EvaluationContext::default()
+            )
+            .unwrap(),
+            Value::Integer(0)
+        );
+        let selected = substitute(&bound("other"), &mapping).unwrap();
+        assert_eq!(
+            bind::evaluate(
+                &selected,
+                &[Value::Integer(0)],
+                &[],
+                EvaluationContext::default()
+            )
+            .err()
+            .unwrap()
+            .code,
+            "22P02"
+        );
+        assert!(substitute(&bound("other"), &mapping[..1]).is_err());
+        assert!(substitute(&bound("id"), &[bound("id::text")]).is_err());
+        let mut huge = bound("id");
+        huge.kind = Kind::Coalesce(vec![bound("id"); MAX_EXPANDED_NODES]);
+        assert!(substitute(&huge, &mapping).is_err());
+        let volatile = [bound("id"), bound("gen_random_uuid()")];
+        assert_eq!(
+            substitute(&bound("id"), &volatile).err().unwrap().code,
+            "0A000"
+        );
+    }
+}

@@ -68,6 +68,9 @@ pub enum Statement {
     CreateSchema(String),
     CreateFunction(RelationName, String, bool),
     DropFunction(RelationName),
+    CreateView(RelationName, Select, Vec<String>, bool),
+    DropView(RelationName),
+    CommentView(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
@@ -1429,9 +1432,10 @@ impl Parser<'_> {
         if self.eat("comment") {
             self.expect("on")?;
             let extension = self.eat("extension");
+            let view = !extension && self.eat("view");
             let target = if extension {
                 None
-            } else if self.eat("table") {
+            } else if view || self.eat("table") {
                 Some((self.relation_name()?, None))
             } else if self.eat("column") {
                 let first = self.identifier()?;
@@ -1448,7 +1452,7 @@ impl Parser<'_> {
             } else {
                 return Err(SqlError::new(
                     "0A000",
-                    "only extension, table and column comments are supported",
+                    "only extension, table, view and column comments are supported",
                 ));
             };
             let name = if extension {
@@ -1472,6 +1476,7 @@ impl Parser<'_> {
                 Some(text)
             };
             return Ok(match target {
+                Some((name, _)) if view => Statement::CommentView(name, comment),
                 Some((name, column)) => Statement::CommentRelation(name, column, comment),
                 None => Statement::CommentExtension(name.expect("extension name"), comment),
             });
@@ -1483,6 +1488,27 @@ impl Parser<'_> {
             } else {
                 false
             };
+            if self.eat("view") {
+                let name = self.relation_name()?;
+                let mut columns = Vec::new();
+                if self.eat("(") {
+                    loop {
+                        columns.push(self.identifier()?);
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
+                self.expect("as")?;
+                self.expect("select")?;
+                return Ok(Statement::CreateView(
+                    name,
+                    self.select()?,
+                    columns,
+                    replace,
+                ));
+            }
             if self.eat("function") {
                 let name = self.relation_name()?;
                 self.expect("(")?;
@@ -1542,7 +1568,7 @@ impl Parser<'_> {
             if replace {
                 return Err(SqlError::new(
                     "0A000",
-                    "only function replacement is supported",
+                    "only function and view replacement is supported",
                 ));
             }
             if self.eat("extension") {
@@ -1863,6 +1889,11 @@ impl Parser<'_> {
             return Ok(Statement::Insert(name, columns, rows));
         }
         if self.eat("drop") {
+            if self.eat("view") {
+                let name = self.relation_name()?;
+                self.eat("restrict");
+                return Ok(Statement::DropView(name));
+            }
             if self.eat("function") {
                 let name = self.relation_name()?;
                 self.expect("(")?;
@@ -2195,7 +2226,9 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
-        Statement::Select(select) => validate_select_enum_references(select, enums),
+        Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
+            validate_select_enum_references(select, enums)
+        }
         Statement::Create(_, columns, _) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;
@@ -2224,6 +2257,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateSchema(_)
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
+        | Statement::DropView(..)
+        | Statement::CommentView(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)

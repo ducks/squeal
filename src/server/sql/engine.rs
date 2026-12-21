@@ -22,7 +22,9 @@ mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
 #[cfg(test)]
+mod view_projection;
 mod view_query;
+mod views;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -71,6 +73,7 @@ pub struct Catalog {
     routine_catalog: std::sync::OnceLock<Box<Table>>,
     namespaces: namespaces::Namespaces,
     tables: BTreeMap<String, Table>,
+    views: BTreeMap<String, String>,
     #[serde(default)]
     sequences: BTreeMap<String, super::sequence::Definition>,
     #[serde(default)]
@@ -106,6 +109,7 @@ impl Default for Catalog {
             routine_catalog: Default::default(),
             namespaces: Default::default(),
             tables: BTreeMap::new(),
+            views: BTreeMap::new(),
             sequences: BTreeMap::new(),
             sequence_format: Some(1),
             next_sequence_id: Some(1),
@@ -139,6 +143,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             #[serde(default)]
             namespaces: namespaces::Namespaces,
             tables: BTreeMap<String, Table>,
+            #[serde(default)]
+            views: BTreeMap<String, String>,
             #[serde(default)]
             sequences: BTreeMap<String, super::sequence::Definition>,
             sequence_format: Option<u8>,
@@ -185,6 +191,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             routine_catalog: Default::default(),
             namespaces: stored.namespaces,
             tables: stored.tables,
+            views: stored.views,
             sequences: stored.sequences,
             sequence_format: stored.sequence_format,
             next_sequence_id: stored.next_sequence_id,
@@ -442,13 +449,15 @@ impl Catalog {
         self.namespaces.validate()?;
         self.validate_routines()?;
         self.validate_comments()?;
-        if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
+        self.validate_views()?;
+        if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
         if self
             .tables
             .keys()
             .chain(self.sequences.keys())
+            .chain(self.views.keys())
             .any(|name| self.enum_types().vector.owns_name(name))
         {
             return Err(limit(
@@ -724,6 +733,12 @@ fn table_with_path<'a>(
             "reading or modifying sequence values is not supported",
         ));
     }
+    if path.public_visible(name.schema.as_deref()) && catalog.views.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "0A000",
+            "view read expansion is not implemented",
+        ));
+    }
     path.public_visible(name.schema.as_deref())
         .then(|| catalog.tables.get(&name.name))
         .flatten()
@@ -795,8 +810,20 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CreateView(name, query, columns, replace) => {
+            catalog.create_view(name, query, columns, replace, context.into())?;
+            Ok(Output::command("CREATE VIEW"))
+        }
+        Statement::DropView(name) => {
+            catalog.drop_view(name, context.search_path)?;
+            Ok(Output::command("DROP VIEW"))
+        }
         Statement::CommentRelation(name, column, comment) => {
-            catalog.comment_relation(name, column, comment, context.search_path)?;
+            catalog.comment_relation(name, column, comment, context.search_path, false)?;
+            Ok(Output::command("COMMENT"))
+        }
+        Statement::CommentView(name, comment) => {
+            catalog.comment_relation(name, None, comment, context.search_path, true)?;
             Ok(Output::command("COMMENT"))
         }
         Statement::CreateFunction(name, body, replace) => {
@@ -869,7 +896,10 @@ pub fn execute_with_context(
                     format!("type \"{name}\" already exists"),
                 ));
             }
-            if catalog.tables.contains_key(&name) || catalog.sequences.contains_key(&name) {
+            if catalog.tables.contains_key(&name)
+                || catalog.sequences.contains_key(&name)
+                || catalog.views.contains_key(&name)
+            {
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{name}\" already exists"),
@@ -882,7 +912,8 @@ pub fn execute_with_context(
                 ));
             }
             if definitions.len() > MAX_COLUMNS
-                || catalog.tables.len() + catalog.sequences.len() >= MAX_RELATIONS
+                || catalog.tables.len() + catalog.sequences.len() + catalog.views.len()
+                    >= MAX_RELATIONS
             {
                 return Err(limit("catalog capacity exceeded"));
             }
@@ -1023,6 +1054,13 @@ pub fn execute_with_context(
         }
         Statement::Drop(name) => {
             require_writable_with_path(&name, context.search_path, "table")?;
+            catalog.require_no_view_dependents(&name.name)?;
+            if catalog.views.contains_key(&name.name) {
+                return Err(
+                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
+                        .hint("Use DROP VIEW to remove a view."),
+                );
+            }
             if catalog.sequences.contains_key(&name.name) {
                 return Err(
                     SqlError::new("42809", format!("\"{}\" is not a table", name.name))
@@ -1063,14 +1101,17 @@ pub fn execute_with_context(
                     "empty identifiers are not supported",
                 ));
             }
-            if catalog.tables.contains_key(&name.name) || catalog.sequences.contains_key(&name.name)
+            if catalog.tables.contains_key(&name.name)
+                || catalog.sequences.contains_key(&name.name)
+                || catalog.views.contains_key(&name.name)
             {
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{}\" already exists", name.name),
                 ));
             }
-            if catalog.tables.len() + catalog.sequences.len() >= MAX_RELATIONS {
+            if catalog.tables.len() + catalog.sequences.len() + catalog.views.len() >= MAX_RELATIONS
+            {
                 return Err(limit("catalog capacity exceeded"));
             }
             let bytes = catalog.metadata_bytes()
@@ -1106,6 +1147,13 @@ pub fn execute_with_context(
         }
         Statement::DropSequence(name) => {
             require_writable_with_path(&name, context.search_path, "sequence")?;
+            catalog.require_no_view_dependents(&name.name)?;
+            if catalog.views.contains_key(&name.name) {
+                return Err(
+                    SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
+                        .hint("Use DROP VIEW to remove a view."),
+                );
+            }
             if let Ok(id) = catalog.sequence_id(&name) {
                 if catalog.tables.values().any(|table| {
                     table

@@ -50,6 +50,11 @@ test-vector-extension-reference:
 .PHONY: test-array-constructors
 .PHONY: test-wide-joins
 .PHONY: test-view-queries
+.PHONY: test-view-ddl
+test-view-ddl:
+	cargo build --bin squeal
+	python3 tests/view_ddl.py
+
 test-view-queries:
 	cargo build --bin squeal
 	python3 tests/view_queries.py
