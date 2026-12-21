@@ -20,6 +20,10 @@ records pinned reference behavior and the native implementation sequence.
 
 ## What works
 
+- [Wider bounded joins](docs/WIDE-JOIN-SOURCES.md): 512 source columns with
+  existing output/payload limits. The captured badge_posts SELECT matches
+  PostgreSQL rows and output types through restart; durable views remain next.
+
 - [ARRAY constructors](docs/ARRAY-CONSTRUCTORS.md): inferred and explicitly
   cast elements, nested dimensions, parameters and normal typed array storage.
 

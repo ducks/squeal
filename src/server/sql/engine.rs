@@ -56,6 +56,7 @@ pub(super) use write::{
 };
 
 const MAX_COLUMNS: usize = 128;
+const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -1274,7 +1275,7 @@ fn bind_source<'a>(
                 depth + 1,
                 context,
             )?;
-            if left.columns.len() + right.columns.len() > 128 {
+            if left.columns.len() + right.columns.len() > MAX_SOURCE_COLUMNS {
                 return Err(limit("join column limit exceeded"));
             }
             let mut columns = left.columns.clone();
@@ -1534,7 +1535,7 @@ fn prepare_select_bound<'a>(
             0,
             binding,
         )?;
-        if columns.len() + plan.columns.len() > 128 {
+        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("cross join column limit exceeded"));
         }
         columns.extend(plan.columns.clone());
