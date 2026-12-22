@@ -27,10 +27,12 @@ Safe filter pushdown avoids evaluating discarded input rows; nullable-side
 pushdown retains the outer filter. Joined nonvolatile sorting, DISTINCT,
 LIMIT/OFFSET and source-free views now retain their execution boundaries.
 Same-typed column equality INNER joins in the view scan path build a bounded
-ordered lookup before producing matches. Joined volatile expressions and
-general nextval expressions remain unsupported.
+ordered lookup before producing matches. Resumable view cursors now retain
+unsorted volatile values across join rescans and continue only when more rows
+are demanded. Joined sorted/DISTINCT volatile view bodies, direct volatile table
+functions and general nextval expressions remain unsupported.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
-replay; ten malformed-definition cases refuse startup. Lint and 354 Rust/22 Python
+replay; ten malformed-definition cases refuse startup. Lint and 356 Rust/22 Python
 tests pass. View publication also passes 75 crash/I/O scenarios across both WAL
 layouts, with atomic definition/comment/base-row recovery and no premature success.
 

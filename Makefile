@@ -62,6 +62,11 @@ test-view-join-boundaries:
 	cargo build --bin squeal
 	python3 tests/view_join_boundaries.py
 
+.PHONY: test-view-join-volatile
+test-view-join-volatile:
+	cargo build --bin squeal
+	python3 tests/view_join_volatile.py
+
 test-view-reads:
 	cargo build --bin squeal
 	python3 tests/view_reads.py

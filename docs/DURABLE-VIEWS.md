@@ -144,7 +144,7 @@ outputs, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
 
-Validation so far: `make lint test` (354 Rust and 22 Python tests),
+Validation so far: `make lint test` (356 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
 evaluation reference probe and unchanged dump diagnostic. The final sorted-volatile
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
@@ -165,7 +165,7 @@ tests and all 148 storage tests. Feature-enabled Clippy also passes:
 Logs: `/tmp/squeal-view-publication-faults.log`,
 `/tmp/squeal-view-storage-full.log`, `/tmp/squeal-view-fault-feature-lint.log`.
 
-Remaining gates include joined volatile expressions,
+Remaining gates include joined sorted/DISTINCT volatile bodies and direct volatile table functions,
 partial wire results and the rest of
 the application milestone. Whole upstream
 coverage remains the last measured 2/235, not rerun.
@@ -185,8 +185,8 @@ become NULL. Unused nonvolatile expressions can be pruned. In the measured LEFT
 JOIN plan, a required failing computed expression is evaluated on the right input
 even when its source row would not match; the corresponding inner-join projection
 can avoid that row. Volatile output reuse and NULL extension are recorded too.
-The plain outer-join observations are now qualified; the volatile join remains
-reference-only. A blanket eager projection or blanket post-match projection
+The plain and unsorted volatile outer-join observations are now qualified.
+A blanket eager projection or blanket post-match projection
 would violate these observations.
 
 The joined-source snapshot checkpoint passes `make lint test test-view-reads`
@@ -212,8 +212,9 @@ after process restart on both WAL layouts with checkpoint intervals 1 and 1000.
 These comparisons do not claim column-origin metadata or full error-message parity.
 
 Source-free view joins and nonvolatile sorting, DISTINCT and pagination are now
-supported as described below. Joined volatile expressions remain unsupported. The volatile outer-join
-probe still records its native error without awarding a pass.
+supported as described below. Unsorted volatile joined views now retain values
+across rescans. Sorted/DISTINCT volatile view bodies and direct volatile table
+functions remain unsupported.
 Existing seven partial-row-before-error differences also remain unqualified.
 
 Commands: `make lint test test-view-join-reference`, `make test-view-reads`,
@@ -311,3 +312,39 @@ Logs: `/tmp/squeal-joined-view-barriers-final.log` for lint/unit checks and
 checks. The first log also records the ambiguous numeric-order test failure;
 the corrected deterministic comparison passes in the second. Reference plan
 observations are in `/tmp/squeal-join-barrier-reference.jsonl`.
+
+## Resumable view inputs and unsorted volatility
+
+Joined scans now use resumable cursors. A view retains produced rows and its input
+position. Rewinding replays retained values; reaching the end of those values
+continues the original input instead of reevaluating it. Completion and errors are
+remembered, and a new query execution gets a fresh cursor. SQL LIMIT/OFFSET,
+filtering and projections advance only when the consumer requests another row.
+
+This enables unsorted volatile joined views, including nested, limited, offset and
+source-free inputs. UUID values remain identical across rescans within one
+execution and are regenerated on rebind. Unused volatile outputs still execute;
+safe filters can avoid rows, while volatile-dependent filters remain outside.
+The kernel replay test stops before a later error, rewinds and resumes repeatedly,
+then verifies the same retained values and error boundary. A separate test covers
+96 source aliases through an iterative Cartesian-product cursor with one shared
+candidate-work budget, avoiding a recursive chain for comma-separated sources.
+
+`make test-view-join-volatile` qualifies seven successful row comparisons, two
+error SQLSTATEs, twelve value-reuse checks and twelve prepared executions, including
+error recovery. The original volatile LEFT JOIN observation now also passes in
+`make test-view-join-reference`. Recovery checks verify reuse with explicit and
+comma joins under both WAL layouts with checkpoint intervals 1 and 1000.
+
+Two additional volatile-join probes retain their partial-wire-row differences:
+PostgreSQL sends the first row before a later error; Squeal still buffers the
+top-level result. The cursor work does not qualify portal suspension or wire
+streaming. Joined sorted/DISTINCT volatile view bodies still need resumable
+deferred output evaluation; direct volatile table functions remain guarded too.
+
+Final qualification: `make lint test test-view-join-volatile test-view-join-boundaries test-view-join-reference test-view-reads`,
+the focused append/preallocated view recovery methods, and `make test-sql` all
+pass. Counts: 356 Rust/22 Python tests, 2,074 differential statements and 26,896
+formatter samples plus protocol/scripts. Log: `/tmp/squeal-view-cursor-qualified.log`.
+The unchanged dump and whole upstream schedule were not rerun; PRIMARY KEY and
+actual Discourse requests remain subsequent application gates.

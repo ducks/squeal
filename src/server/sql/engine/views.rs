@@ -456,7 +456,7 @@ mod tests {
                 [vec![Value::Integer(1)]]
             );
         }
-        run("CREATE VIEW volatile_filter AS SELECT id FROM items WHERE gen_random_uuid()=gen_random_uuid()", &mut catalog).unwrap();
+        run("CREATE VIEW volatile_filter AS SELECT id FROM items WHERE gen_random_uuid()=gen_random_uuid() ORDER BY id", &mut catalog).unwrap();
         run(
             "CREATE VIEW nested_volatile AS SELECT id FROM volatile_filter LIMIT 1",
             &mut catalog,

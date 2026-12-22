@@ -21,6 +21,7 @@ mod trigram_tests;
 mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
+mod view_cursor;
 mod view_execution;
 mod view_projection;
 mod view_query;

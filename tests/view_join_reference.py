@@ -1,4 +1,4 @@
-"""Joined-view contracts: qualify plain joins, record execution-barrier gaps."""
+"""Qualify joined views and retain observed partial-result differences."""
 import json
 import tempfile
 from pathlib import Path
@@ -35,7 +35,7 @@ def observe():
         ('SELECT v.value FROM left_rows l JOIN risky v ON l.id=v.id WHERE l.id=2',
          '22P02', []),
     ]
-    report = {'scope': 'plain joins qualified; volatile join remains diagnostic',
+    report = {'scope': 'plain and unsorted volatile joins qualified; sorted volatile joins remain unsupported',
               'upstream_pass_credit': 0, 'cases': [], 'plain_or_inner_read_comparisons': 0,
               'outer_join_comparisons': 0}
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
@@ -50,11 +50,10 @@ def observe():
                     events = query(client, sql)
                     outcomes.append({'sqlstate': error_code(events), 'rows': rows(events)})
                 assert outcomes[0] == {'sqlstate': code, 'rows': values}, (sql, outcomes[0])
-                if 'LEFT JOIN' not in sql or 'volatile_rows' not in sql:
-                    assert outcomes[1] == outcomes[0], (sql, outcomes)
-                    if sql.startswith('SELECT'):
-                        key = 'outer_join_comparisons' if 'LEFT JOIN' in sql else 'plain_or_inner_read_comparisons'
-                        report[key] += 1
+                assert outcomes[1] == outcomes[0], (sql, outcomes)
+                if sql.startswith('SELECT'):
+                    key = 'outer_join_comparisons' if 'LEFT JOIN' in sql else 'plain_or_inner_read_comparisons'
+                    report[key] += 1
                 report['cases'].append({'sql': sql, 'postgres': outcomes[0], 'squeal': outcomes[1]})
             for client in clients:
                 assert error_code(query(client, 'BEGIN')) is None
