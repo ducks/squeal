@@ -41,28 +41,25 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         unreachable!()
     };
     let volatile = inner.projections.iter().any(bind::volatile);
-    if volatile && (inner.distinct || !inner.order.is_empty()) {
-        return Err(SqlError::new(
-            "0A000",
-            "ordered or DISTINCT volatile view outputs are not implemented",
-        ));
-    }
     if inner.offset.is_some()
         || inner.count.is_some()
         || inner.distinct
         || !inner.order.is_empty()
         || volatile
     {
-        if inner.offset.is_none()
-            && inner.count.is_none()
-            && plan.filter.as_ref().is_some_and(|filter| {
-                !bind::volatile(filter) && !references_volatile(filter, &inner.projections)
-            })
-        {
-            let outer = expand(plan.filter.as_ref().unwrap(), &inner.projections, &mut 0)?;
-            plan.filter = None;
-            inner.filter = combine_filters(inner.filter.take(), Some(outer));
-            inner = Box::new(inline(*inner)?);
+        if inner.offset.is_none() && inner.count.is_none() {
+            let mut clauses = Vec::new();
+            if let Some(filter) = plan.filter.take() {
+                conjuncts(filter, &mut clauses);
+            }
+            for clause in clauses {
+                if !bind::volatile(&clause) && !references_volatile(&clause, &inner.projections) {
+                    let expanded = expand(&clause, &inner.projections, &mut 0)?;
+                    place_filter(&mut inner, expanded)?;
+                } else {
+                    plan.filter = combine_filters(plan.filter.take(), Some(clause));
+                }
+            }
         }
         plan.plans.push(SourcePlan {
             columns: source.columns,
@@ -140,6 +137,37 @@ fn combine_filters(inner: Option<Bound>, outer: Option<Bound>) -> Option<Bound> 
         }),
         (inner, outer) => inner.or(outer),
     }
+}
+
+fn conjuncts(filter: Bound, clauses: &mut Vec<Bound>) {
+    match filter.kind {
+        Kind::Binary(operator, a, b) if operator == "and" => {
+            conjuncts(*a, clauses);
+            conjuncts(*b, clauses);
+        }
+        kind => clauses.push(Bound { kind, ..filter }),
+    }
+}
+
+fn place_filter(plan: &mut PreparedSelect<'_>, filter: Bound) -> Result<()> {
+    if let [
+        SourcePlan {
+            kind: SourceKind::View(inner),
+            ..
+        },
+    ] = plan.plans.as_mut_slice()
+    {
+        if inner.offset.is_none()
+            && inner.count.is_none()
+            && !bind::volatile(&filter)
+            && !references_volatile(&filter, &inner.projections)
+        {
+            let expanded = expand(&filter, &inner.projections, &mut 0)?;
+            return place_filter(inner, expanded);
+        }
+    }
+    plan.filter = combine_filters(plan.filter.take(), Some(filter));
+    Ok(())
 }
 
 fn prune_inputs(plan: &mut PreparedSelect<'_>) -> Result<()> {

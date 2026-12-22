@@ -1815,6 +1815,25 @@ impl PreparedSelect<'_> {
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
+        let mut rows = Vec::new();
+        let relations = self.visit_materialized(parameters, context, &mut |row| {
+            rows.push(row);
+            Ok(true)
+        })?;
+        Ok(Output {
+            relations,
+            columns: self.describe(),
+            tag: format!("SELECT {}", rows.len()),
+            rows,
+        })
+    }
+
+    fn visit_materialized(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+        consume: &mut dyn FnMut(Vec<Value>) -> Result<bool>,
+    ) -> Result<super::regclass::RelationNames> {
         super::parameters::validate(self.parameter_types(), parameters)?;
         let registry = context.enums.unwrap_or(&self.relations.enums);
         for ty in self.parameter_types() {
@@ -1831,7 +1850,6 @@ impl PreparedSelect<'_> {
                 ));
             }
         }
-        let columns = self.describe();
         let Self {
             relations,
             parameter_types: _,
@@ -1957,7 +1975,6 @@ impl PreparedSelect<'_> {
         let length = count
             .unwrap_or(u64::MAX)
             .min((results.len() - start) as u64) as usize;
-        let mut output = Vec::with_capacity(length);
         // OFFSET consumes projected rows too; LIMIT stops evaluation after its page.
         for (index, (mut row, _, source)) in results.into_iter().take(start + length).enumerate() {
             if let Some(source) = source {
@@ -1973,16 +1990,10 @@ impl PreparedSelect<'_> {
                     }
                 }
             }
-            if index >= start {
-                output.push(row);
+            if index >= start && !consume(row)? {
+                break;
             }
         }
-        let tag = format!("SELECT {}", output.len());
-        Ok(Output {
-            relations,
-            columns,
-            rows: output,
-            tag,
-        })
+        Ok(relations)
     }
 }

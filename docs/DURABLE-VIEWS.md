@@ -85,19 +85,26 @@ can move below this boundary, but predicates referencing volatile outputs cannot
 Live UUID expressions and deliberately failing volatile casts qualify this behavior
 without substituting a mock function. General nextval expressions remain unsupported.
 
-Live boundary checks compare 48 successful statement outcomes, 14 error
+Sorted volatile outputs now defer evaluation until after sorting when they are
+not sort keys. A stopping consumer prevents evaluating later deferred outputs;
+OFFSET still evaluates skipped rows. Volatile sort keys and DISTINCT inputs must
+be evaluated before their results can be produced. Safe AND conjuncts can move
+inward independently of volatile-dependent conjuncts, including through nested
+views; OR conditions remain intact.
+
+Live boundary checks compare 63 successful statement outcomes, 19 error
 SQLSTATEs, two prepared outer-limit executions and 18 prepared pushed-filter
 executions, including changed values on repeated binds, LIMIT NULL/OFFSET 0 and
-nested ordering, plus two prepared volatile-view checks. Ordered/DISTINCT and
-unsorted volatile views also pass the focused recovery matrix.
+nested ordering, two prepared volatile-view checks and six prepared sorted-volatile
+executions including error recovery on rebind. Ordered/DISTINCT and volatile
+views pass the focused recovery matrix, including deferred errors after restart.
 
-Five error probes expose a protocol difference: PostgreSQL sends earlier rows
+Seven error probes expose a protocol difference: PostgreSQL sends earlier rows
 before a later cast error, while Squeal buffers the full result and sends no rows
 on failure. The report retains those differing rows and sets `full_wire_match`
 to false. Matching error codes do not qualify partial-result streaming.
 
-Joins that use a view as an input and ordered/DISTINCT views with volatile outputs
-still fail explicitly with 0A000.
+Joins that use a view as an input still fail explicitly with 0A000.
 The executable observations
 in `tests/view_evaluation_reference.py` establish boundaries for the next work:
 
@@ -110,22 +117,21 @@ in `tests/view_evaluation_reference.py` establish boundaries for the next work:
   the final page returns.
 - For an ordered volatile view, PostgreSQL can defer the volatile output until
   after sorting and evaluate only the rows requested by an outer LIMIT. OFFSET
-  still consumes that expression. Six added reference observations establish
-  this remaining native gap; they are not credited as Squeal passes.
+  still consumes that expression. These six observations now match Squeal;
+  15 reference evaluation cases are compared in the native read suite.
 
 The projection substitution helper preserves labels/types, CASE/IN
 and scalar-array comparison scopes, rejects substitution of referenced volatile
 outputs, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
-Ordered/DISTINCT volatile outputs still need their evaluation behavior qualified.
 
 Validation so far: `make lint test` (351 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
-evaluation reference probe and unchanged dump diagnostic. The final volatile-view
+evaluation reference probe and unchanged dump diagnostic. The final sorted-volatile
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
-protocol/typed-script checks. Raw logs: `/tmp/squeal-view-volatile-checks.log`,
-`/tmp/squeal-view-volatile-reference.json` and `/tmp/squeal-view-volatile-final.log`.
+protocol/typed-script checks. Raw logs: `/tmp/squeal-view-sorted-volatile-fixed.log`,
+`/tmp/squeal-view-sorted-volatile-prepared.log` and `/tmp/squeal-view-sorted-volatile-final.log`.
 Focused recovery checks:
 
 ```sh
@@ -140,8 +146,9 @@ coverage remains the last measured 2/235, not rerun.
 ## Next execution boundary
 
 `view_execution::scan` now passes a stopping consumer through single view inputs;
-nonblocking views project only requested rows, while sorted/distinct inputs retain the
-materialized path. This is execution streaming, not wire-result streaming.
+nonblocking views project only requested rows. Sorted/distinct inputs retain their
+input materialization, but deferred outputs honor the same stopping consumer.
+This is execution streaming, not wire-result streaming.
 `scan_rows`/`source_rows` still produce complete join inputs. LEFT JOIN needs
 computed view outputs to become NULL for a null-extended row, and broader join
 execution must avoid evaluating unrequested expressions. The reference contract

@@ -161,6 +161,26 @@ def boundary_cases():
         'SELECT id,token=token FROM nested_volatile ORDER BY id',
         'CREATE VIEW limited_volatile AS SELECT id,token FROM volatile_view LIMIT 1',
         'SELECT token=token FROM limited_volatile',
+        'CREATE VIEW sorted_uuid AS SELECT id,gen_random_uuid() AS token FROM items ORDER BY id',
+        'SELECT id,token=token FROM sorted_uuid',
+        "CREATE VIEW sorted_error AS SELECT id,(CASE WHEN id=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM items ORDER BY id",
+        'SELECT id FROM sorted_error LIMIT 1',
+        'SELECT value FROM sorted_error LIMIT 1',
+        'SELECT id FROM sorted_error OFFSET 1 LIMIT 1',
+        'SELECT id FROM sorted_error WHERE id=3',
+        'SELECT id FROM sorted_error WHERE value=10',
+        "CREATE VIEW sorted_error_key AS SELECT id,(CASE WHEN id=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM items ORDER BY value",
+        'SELECT id FROM sorted_error_key LIMIT 1',
+        'CREATE VIEW distinct_uuid AS SELECT DISTINCT id,gen_random_uuid() AS token FROM items',
+        'SELECT id,token=token FROM distinct_uuid ORDER BY id',
+        "CREATE VIEW distinct_error AS SELECT DISTINCT id,(CASE WHEN id=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM items",
+        'SELECT id FROM distinct_error LIMIT 1',
+        'SELECT value FROM distinct_error WHERE id=1',
+        'SELECT id FROM sorted_error WHERE id<2 AND value IS NOT NULL',
+        'CREATE VIEW mixed_nested AS SELECT id,value FROM sorted_error WHERE value IS NOT NULL ORDER BY id',
+        'SELECT id FROM mixed_nested WHERE id<2',
+        'SELECT id FROM sorted_error WHERE value IS NOT NULL AND id<2',
+        'SELECT id FROM sorted_error WHERE id<2 OR value IS NOT NULL',
     ]
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
@@ -204,6 +224,15 @@ def boundary_cases():
                 events = client.named_execute()
                 assert error_code(events) is None and rows(events) == [['2', 't']], events
                 client.sync()
+                assert error_code(client.named_parse('SELECT value FROM sorted_error WHERE id>$1 LIMIT $2', 'sorted_volatile')) is None
+                client.sync()
+                for first, code in [(b'0', None), (b'1', '22P02'), (b'2', None)]:
+                    assert error_code(client.named_bind('sorted_volatile', values=[first, b'1'])) is None
+                    events = client.named_execute()
+                    assert error_code(events) == code, events
+                    if code is None:
+                        assert rows(events) == [['10']], events
+                    client.sync()
         finally:
             for client in clients:
                 client.close()
@@ -212,6 +241,7 @@ def boundary_cases():
     return {'successful_row_comparisons': successful, 'error_sqlstates': errors,
             'prepared_outer_limit': 2, 'prepared_pushed_filters': 18,
             'prepared_volatile_views': 2,
+            'prepared_sorted_volatile_views': 6,
             'partial_rows_before_error_gaps': partial_row_gaps,
             'full_wire_match': not partial_row_gaps}
 
@@ -266,7 +296,7 @@ def portal_cases():
 def main():
     report = qualify(stored_view=True)
     observations = observe()
-    selected = [4, 5, 6, 7, 8, 9, 10, 11, 12]
+    selected = [4, 5, 6, 7, 8, 9, 10, 11, 12, 21, 22, 23, 24, 25, 26]
     for index in selected:
         case = observations['cases'][index]
         assert case['postgres'] == case['squeal'], case
@@ -275,7 +305,7 @@ def main():
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
     report['boundaries'] = boundary_cases()
-    report['limitations'] = ['joined view sources', 'ordered/DISTINCT volatile view outputs', 'nextval in view expressions']
+    report['limitations'] = ['joined view sources', 'nextval in view expressions']
     print(json.dumps(report, indent=2))
 
 

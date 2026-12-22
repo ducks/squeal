@@ -64,12 +64,8 @@ impl PreparedSelect<'_> {
         visit: &mut Visitor<'_>,
     ) -> Result<()> {
         if self.distinct || !self.order.is_empty() {
-            // Sorting and DISTINCT consume their input before producing rows.
-            for row in self.execute_with_context(parameters, context)?.rows {
-                if !visit(&row)? {
-                    break;
-                }
-            }
+            // Consume the sort input first, but defer eligible outputs until demanded.
+            self.visit_materialized(parameters, context, &mut |row| visit(&row))?;
             return Ok(());
         }
         let context = context.with_relations(&self.relations);

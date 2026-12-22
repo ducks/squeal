@@ -395,10 +395,11 @@ class StorageTest(unittest.TestCase):
                 self.ok(server, 'CREATE VIEW limited_view AS SELECT * FROM outer_view ORDER BY n LIMIT 1')
                 self.ok(server, 'CREATE VIEW ordered_view AS SELECT DISTINCT * FROM outer_view ORDER BY n DESC')
                 self.ok(server, 'CREATE VIEW volatile_view AS SELECT n,gen_random_uuid() AS token FROM ledger_view')
+                self.ok(server, "CREATE VIEW deferred_view AS SELECT n,(CASE WHEN n=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM ledger_view ORDER BY n")
                 self.ok(server, "INSERT INTO ledger VALUES (2, 'committed')")
                 client = server.client()
                 self.addCleanup(client.close)
-                for sql in ['BEGIN', 'DROP VIEW volatile_view', 'DROP VIEW ordered_view', 'DROP VIEW limited_view', 'DROP VIEW outer_view', 'DROP VIEW ledger_view',
+                for sql in ['BEGIN', 'DROP VIEW deferred_view', 'DROP VIEW volatile_view', 'DROP VIEW ordered_view', 'DROP VIEW limited_view', 'DROP VIEW outer_view', 'DROP VIEW ledger_view',
                             'CREATE VIEW abandoned_view AS SELECT n FROM ledger',
                             "INSERT INTO ledger VALUES (3, 'uncommitted')"]:
                     client.sendall(packet(b'Q', sql.encode() + b'\0'))
@@ -414,6 +415,8 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual(self.ok(server, 'SELECT * FROM limited_view'), '1|seed|7\n')
                 self.assertEqual(self.ok(server, 'SELECT * FROM ordered_view'), '2|committed|7\n1|seed|7\n')
                 self.assertEqual(self.ok(server, 'SELECT n,token=token FROM volatile_view ORDER BY n'), '1|t\n2|t\n')
+                self.assertEqual(self.ok(server, 'SELECT value FROM deferred_view LIMIT 1'), '10\n')
+                self.assertNotEqual(server.query('SELECT value FROM deferred_view OFFSET 1 LIMIT 1').returncode, 0)
                 self.assertEqual(self.ok(server, "SELECT 'ledger_view'::regclass::oid"), oid)
                 self.assertEqual(self.ok(server, "SELECT description FROM pg_description WHERE classoid=1259::oid AND objoid='ledger_view'::regclass AND objsubid=0"),
                                  'retained\n')
@@ -422,6 +425,7 @@ class StorageTest(unittest.TestCase):
                 self.ok(server, "INSERT INTO ledger VALUES (4, 'after restart')")
                 self.assertEqual(self.ok(server, 'SELECT n FROM ledger_view ORDER BY n'), '1\n2\n4\n')
                 self.assertNotEqual(server.query('DROP VIEW ledger_view').returncode, 0)
+                self.ok(server, 'DROP VIEW deferred_view')
                 self.ok(server, 'DROP VIEW volatile_view')
                 self.ok(server, 'DROP VIEW ordered_view')
                 self.ok(server, 'DROP VIEW limited_view')
