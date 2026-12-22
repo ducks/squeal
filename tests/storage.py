@@ -422,6 +422,7 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual(self.ok(server, 'SELECT * FROM ordered_view'), '2|committed|7\n1|seed|7\n')
                 self.assertEqual(self.ok(server, 'SELECT n,token=token FROM volatile_view ORDER BY n'), '1|t\n2|t\n')
                 self.assertEqual(self.ok(server, 'SELECT value FROM deferred_view LIMIT 1'), '10\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.n FROM ledger_view a JOIN outer_view b ON a.n=b.n ORDER BY a.n'), '1|1\n2|2\n')
                 self.assertNotEqual(server.query('SELECT value FROM deferred_view OFFSET 1 LIMIT 1').returncode, 0)
                 self.assertEqual(self.ok(server, "SELECT 'ledger_view'::regclass::oid"), oid)
                 self.assertEqual(self.ok(server, "SELECT description FROM pg_description WHERE classoid=1259::oid AND objoid='ledger_view'::regclass AND objsubid=0"),

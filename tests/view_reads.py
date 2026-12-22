@@ -305,7 +305,7 @@ def main():
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
     report['boundaries'] = boundary_cases()
-    report['limitations'] = ['joined view sources', 'nextval in view expressions']
+    report['limitations'] = ['outer-joined views and joined execution barriers', 'nextval in view expressions']
     print(json.dumps(report, indent=2))
 
 

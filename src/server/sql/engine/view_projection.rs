@@ -31,10 +31,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         return Ok(plan);
     }
     if plan.plans.len() != 1 || !matches!(plan.plans[0].kind, SourceKind::View(_)) {
-        return Err(SqlError::new(
-            "0A000",
-            "joining view sources is not implemented",
-        ));
+        return inline_joins(plan);
     }
     let source = plan.plans.remove(0);
     let SourceKind::View(mut inner) = source.kind else {
@@ -85,6 +82,156 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         .transpose()?;
     plan.filter = combine_filters(inner.filter, outer);
     plan.plans = inner.plans;
+    check_expansion(&mut plan, &mut 0)?;
+    prune_inputs(&mut plan)?;
+    Ok(plan)
+}
+
+fn column_mapping(columns: &[Column], offset: usize) -> Vec<Bound> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| Bound {
+            kind: Kind::Column(index + offset),
+            ty: column.ty,
+            label: column.name.clone(),
+        })
+        .collect()
+}
+
+fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
+    fn source(input: SourcePlan<'_>) -> Result<(SourcePlan<'_>, Vec<Bound>, Option<Bound>)> {
+        let unsupported =
+            || SqlError::new("0A000", "joined view execution boundary is not implemented");
+        match input.kind {
+            SourceKind::View(mut inner) => {
+                if inner.offset.is_some()
+                    || inner.count.is_some()
+                    || inner.distinct
+                    || !inner.order.is_empty()
+                    || inner.projections.iter().any(bind::volatile)
+                    || inner.filter.as_ref().is_some_and(bind::volatile)
+                    || inner.plans.len() != 1
+                {
+                    return Err(unsupported());
+                }
+                let (physical, mapping, filter) = source(inner.plans.remove(0))?;
+                let mut visited = 0;
+                let projections = inner
+                    .projections
+                    .iter()
+                    .map(|expr| expand(expr, &mapping, &mut visited))
+                    .collect::<Result<_>>()?;
+                let predicate = inner
+                    .filter
+                    .as_ref()
+                    .map(|expr| expand(expr, &mapping, &mut visited))
+                    .transpose()?;
+                Ok((physical, projections, combine_filters(filter, predicate)))
+            }
+            SourceKind::Join(left, right, on, kind) => {
+                // Outer joins need nulling of computed outputs at their original boundary.
+                if matches!(kind, super::super::parser::JoinType::Left) {
+                    fn has_view(source: &SourcePlan<'_>) -> bool {
+                        match &source.kind {
+                            SourceKind::View(_) => true,
+                            SourceKind::Join(a, b, ..) => has_view(a) || has_view(b),
+                            _ => false,
+                        }
+                    }
+                    if has_view(&left) || has_view(&right) {
+                        return Err(unsupported());
+                    }
+                    let mapping = column_mapping(&input.columns, 0);
+                    return Ok((
+                        SourcePlan {
+                            columns: input.columns,
+                            kind: SourceKind::Join(left, right, on, kind),
+                        },
+                        mapping,
+                        None,
+                    ));
+                }
+                let (left, mut mapping, left_filter) = source(*left)?;
+                let (right, right_mapping, right_filter) = source(*right)?;
+                let shifted = column_mapping(&right.columns, left.columns.len());
+                let mut visited = 0;
+                for expression in right_mapping {
+                    mapping.push(expand(&expression, &shifted, &mut visited)?);
+                }
+                let right_filter = right_filter
+                    .as_ref()
+                    .map(|expr| expand(expr, &shifted, &mut visited))
+                    .transpose()?;
+                let on = expand(&on, &mapping, &mut visited)?;
+                let on =
+                    combine_filters(combine_filters(left_filter, right_filter), Some(on)).unwrap();
+                let mut columns = left.columns.clone();
+                columns.extend(right.columns.clone());
+                if columns.len() > MAX_SOURCE_COLUMNS {
+                    return Err(limit("expanded join column limit exceeded"));
+                }
+                Ok((
+                    SourcePlan {
+                        columns,
+                        kind: SourceKind::Join(Box::new(left), Box::new(right), on, kind),
+                    },
+                    mapping,
+                    None,
+                ))
+            }
+            kind => {
+                let mapping = column_mapping(&input.columns, 0);
+                Ok((
+                    SourcePlan {
+                        columns: input.columns,
+                        kind,
+                    },
+                    mapping,
+                    None,
+                ))
+            }
+        }
+    }
+    let mut plans = Vec::new();
+    let mut mapping = Vec::new();
+    let mut filter = None;
+    let mut width = 0;
+    let mut visited = 0;
+    for input in plan.plans {
+        let (physical, projections, predicate) = source(input)?;
+        let shifted = column_mapping(&physical.columns, width);
+        width += physical.columns.len();
+        if width > MAX_SOURCE_COLUMNS {
+            return Err(limit("expanded join column limit exceeded"));
+        }
+        for expression in projections {
+            mapping.push(expand(&expression, &shifted, &mut visited)?);
+        }
+        filter = combine_filters(
+            filter,
+            predicate
+                .as_ref()
+                .map(|expr| expand(expr, &shifted, &mut visited))
+                .transpose()?,
+        );
+        plans.push(physical);
+    }
+    for expression in &mut plan.projections {
+        *expression = expand(expression, &mapping, &mut visited)?;
+    }
+    for (key, _) in &mut plan.order {
+        if let super::super::order::Key::Expression(expression) = key {
+            *expression = expand(expression, &mapping, &mut visited)?;
+        }
+    }
+    let outer = plan
+        .filter
+        .as_ref()
+        .map(|expr| expand(expr, &mapping, &mut visited))
+        .transpose()?;
+    plan.filter = combine_filters(filter, outer);
+    plan.plans = plans;
     check_expansion(&mut plan, &mut 0)?;
     prune_inputs(&mut plan)?;
     Ok(plan)

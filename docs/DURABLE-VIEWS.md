@@ -69,8 +69,8 @@ charges their metadata/data before retention, and excludes unrelated tables.
 The dependency collector now traverses join trees, deduplicates repeated view
 aliases and shared base tables, and validates each schema spelling before
 canonicalization. Unit checks cover mixed table/view sources, empty search paths,
-exact snapshot-budget rejection and retention of old rows. This prepares the
-snapshot layer for joins; joined-view SQL execution is still rejected.
+exact snapshot-budget rejection and retention of old rows. Plain inner joins now
+use these snapshots and expand view expressions into the joined input scope.
 Live checks cover Bind-time snapshots, changed prepared result shapes and a bound
 read continuing after DROP VIEW. Partial portal fetch/suspension remains unsupported.
 
@@ -144,7 +144,7 @@ outputs, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
 
-Validation so far: `make lint test` (352 Rust and 22 Python tests),
+Validation so far: `make lint test` (353 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
 evaluation reference probe and unchanged dump diagnostic. The final sorted-volatile
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
@@ -165,7 +165,8 @@ tests and all 148 storage tests. Feature-enabled Clippy also passes:
 Logs: `/tmp/squeal-view-publication-faults.log`,
 `/tmp/squeal-view-storage-full.log`, `/tmp/squeal-view-fault-feature-lint.log`.
 
-Remaining gates include joined view inputs, partial wire results and the rest of
+Remaining gates include outer-joined views and joined execution barriers,
+partial wire results and the rest of
 the application milestone. Whole upstream
 coverage remains the last measured 2/235, not rerun.
 
@@ -180,13 +181,13 @@ computed view outputs to become NULL for a null-extended row, and broader join
 execution must avoid evaluating unrequested expressions. The reference contract
 and evaluation probes record these requirements.
 
-`make test-view-join-reference` records 16 PostgreSQL observations and diagnostic
-native outcomes. Constants and COALESCE outputs on an unmatched LEFT JOIN side
+The initial `make test-view-join-reference` recorded 16 PostgreSQL observations
+and diagnostic native outcomes. Constants and COALESCE outputs on an unmatched LEFT JOIN side
 become NULL. Unused nonvolatile expressions can be pruned. In the measured LEFT
 JOIN plan, a required failing computed expression is evaluated on the right input
 even when its source row would not match; the corresponding inner-join projection
 can avoid that row. Volatile output reuse and NULL extension are recorded too.
-These are reference contracts, not native joined-view passes. A blanket eager
+The outer-join observations remain reference contracts, not native passes. A blanket eager
 projection or blanket post-match projection would violate these observations.
 
 The joined-source snapshot checkpoint passes `make lint test test-view-reads`
@@ -194,3 +195,33 @@ The joined-source snapshot checkpoint passes `make lint test test-view-reads`
 The latter retains 2,074 matching statements plus the associated formatter,
 protocol and typed-script checks. Logs: `/tmp/squeal-joined-view-snapshot-checks.log`
 and `/tmp/squeal-joined-view-snapshot-final.log`.
+
+## Plain inner joins
+
+Plain nonvolatile views now expand through inner join trees and comma-separated
+sources. Column mappings account for the difference between a view's output width
+and its physical inputs. ON clauses, outer projections, predicates and ordering
+retain their respective scopes, including ANY and IN expressions. Unused computed
+outputs stay unevaluated; required outputs execute after the matching/filtering
+steps. Expanded physical inputs remain bounded to 512 columns and the shared
+expression-node budget still applies.
+
+The live join suite qualifies 17 row/SQLSTATE comparisons, six prepared executions
+including error recovery/rebind, two Bind-time snapshot checks and two changed
+result-shape checks against PostgreSQL. Recovery checks execute a nested-view join
+after process restart on both WAL layouts with checkpoint intervals 1 and 1000.
+These comparisons do not claim column-origin metadata or full error-message parity.
+
+Views under LEFT JOIN, source-free view joins, and joined views with sorting,
+DISTINCT, pagination or volatile expressions remain explicitly unsupported.
+The outer-join probes still record their native errors without awarding a pass.
+Existing seven partial-row-before-error differences also remain unqualified.
+
+Commands: `make lint test test-view-join-reference`, `make test-view-reads`,
+`python3 tests/storage.py StorageTest.test_view_definitions_and_reads_survive_recovery`,
+and `python3 tests/preallocated_storage.py PreallocatedTest.test_view_definitions_and_reads_survive_recovery`.
+Logs: `/tmp/squeal-inner-view-joins-live.log` and
+`/tmp/squeal-inner-view-joins-final.log`.
+The final `make test-sql` also passes: 2,074 statements, 26,896 formatter
+comparisons and the associated protocol/script checks. The whole upstream
+schedule and unchanged dump were not rerun for this read-planner checkpoint.

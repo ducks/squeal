@@ -434,7 +434,48 @@ mod tests {
             [vec![Value::Bool(true)]]
         );
         let sql = "SELECT p.id FROM plain p JOIN inputs i ON p.id=i.id";
-        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000");
+        assert_eq!(run(sql, &mut catalog).unwrap().rows.len(), 3);
+    }
+
+    #[test]
+    fn joined_views_bound_physical_width_and_reject_unimplemented_boundaries() {
+        let mut catalog = catalog_with_view();
+        for suffix in ["LIMIT 1", "ORDER BY id", "OFFSET 0"] {
+            run(
+                &format!("CREATE OR REPLACE VIEW bounded AS SELECT id FROM items {suffix}"),
+                &mut catalog,
+            )
+            .unwrap();
+            assert_eq!(
+                run(
+                    "SELECT b.id FROM bounded b JOIN items i ON b.id=i.id",
+                    &mut catalog
+                )
+                .err()
+                .unwrap()
+                .code,
+                "0A000"
+            );
+        }
+        run("CREATE VIEW volatile_filter AS SELECT id FROM items WHERE gen_random_uuid()=gen_random_uuid()", &mut catalog).unwrap();
+        assert_eq!(
+            run(
+                "SELECT v.id FROM volatile_filter v JOIN items i ON true",
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "0A000"
+        );
+        let columns = (0..128)
+            .map(|i| format!("c{i} int"))
+            .collect::<Vec<_>>()
+            .join(",");
+        run(&format!("CREATE TABLE wide ({columns})"), &mut catalog).unwrap();
+        run("CREATE VIEW narrow AS SELECT c0 FROM wide", &mut catalog).unwrap();
+        run("SELECT a.c0 FROM narrow a JOIN narrow b ON true JOIN narrow c ON true JOIN narrow d ON true", &mut catalog).unwrap();
+        assert_eq!(run("SELECT a.c0 FROM narrow a JOIN narrow b ON true JOIN narrow c ON true JOIN narrow d ON true JOIN narrow e ON true", &mut catalog).err().unwrap().code, "54000");
     }
 
     #[test]
