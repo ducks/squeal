@@ -100,20 +100,44 @@ fn column_mapping(columns: &[Column], offset: usize) -> Vec<Bound> {
 }
 
 fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
+    fn volatile_source(source: &SourcePlan<'_>) -> bool {
+        match &source.kind {
+            SourceKind::View(inner) => volatile_plan(inner),
+            SourceKind::Join(a, b, on, _) => {
+                bind::volatile(on) || volatile_source(a) || volatile_source(b)
+            }
+            SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
+            SourceKind::Table(_) => false,
+        }
+    }
+    fn volatile_plan(plan: &PreparedSelect<'_>) -> bool {
+        plan.projections.iter().chain(plan.filter.iter()).chain(plan.offset.iter()).chain(plan.count.iter()).any(bind::volatile)
+            || plan.order.iter().any(|(key, _)| matches!(key, super::super::order::Key::Expression(expr) if bind::volatile(expr)))
+            || plan.plans.iter().any(volatile_source)
+    }
     fn source(input: SourcePlan<'_>) -> Result<(SourcePlan<'_>, Vec<Bound>, Option<Bound>)> {
         let unsupported =
             || SqlError::new("0A000", "joined view execution boundary is not implemented");
         match input.kind {
             SourceKind::View(mut inner) => {
+                if volatile_plan(&inner) {
+                    return Err(unsupported());
+                }
                 if inner.offset.is_some()
                     || inner.count.is_some()
                     || inner.distinct
                     || !inner.order.is_empty()
-                    || inner.projections.iter().any(bind::volatile)
-                    || inner.filter.as_ref().is_some_and(bind::volatile)
                     || inner.plans.len() != 1
                 {
-                    return Err(unsupported());
+                    let mapping = column_mapping(&input.columns, 0);
+                    return Ok((
+                        SourcePlan {
+                            columns: input.columns,
+                            kind: SourceKind::View(inner),
+                        },
+                        mapping,
+                        None,
+                    ));
                 }
                 let (physical, mapping, filter) = source(inner.plans.remove(0))?;
                 let mut visited = 0;

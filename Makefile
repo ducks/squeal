@@ -57,6 +57,11 @@ test-view-join-reference:
 	cargo build --bin squeal
 	python3 tests/view_join_reference.py
 
+.PHONY: test-view-join-boundaries
+test-view-join-boundaries:
+	cargo build --bin squeal
+	python3 tests/view_join_boundaries.py
+
 test-view-reads:
 	cargo build --bin squeal
 	python3 tests/view_reads.py

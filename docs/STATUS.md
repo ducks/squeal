@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-21. Read-only Discourse is the next application milestone.
+Updated 2026-12-22. Read-only Discourse is the next application milestone.
 
 011b84 [durable views](DURABLE-VIEWS.md) is in progress. Definition DDL, comments,
 identity reservations and rollback pass focused native/reference tests. An
@@ -24,8 +24,11 @@ Plain inner joins now expand view projections and predicates, preserving output
 scope through nested join trees. LEFT JOIN keeps computed nullable outputs behind
 a projection boundary, prunes unused outputs, and propagates stopping demand.
 Safe filter pushdown avoids evaluating discarded input rows; nullable-side
-pushdown retains the outer filter. Joined sorted/distinct/limited/volatile views
-remain unsupported. General nextval expressions remain unsupported.
+pushdown retains the outer filter. Joined nonvolatile sorting, DISTINCT,
+LIMIT/OFFSET and source-free views now retain their execution boundaries.
+Same-typed column equality INNER joins in the view scan path build a bounded
+ordered lookup before producing matches. Joined volatile expressions and
+general nextval expressions remain unsupported.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
 replay; ten malformed-definition cases refuse startup. Lint and 354 Rust/22 Python
 tests pass. View publication also passes 75 crash/I/O scenarios across both WAL

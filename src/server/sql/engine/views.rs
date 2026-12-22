@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn joined_views_bound_physical_width_and_reject_unimplemented_boundaries() {
+    fn joined_views_bound_physical_width_and_reject_volatile_rescans() {
         let mut catalog = catalog_with_view();
         for suffix in ["LIMIT 1", "ORDER BY id", "OFFSET 0"] {
             run(
@@ -451,13 +451,27 @@ mod tests {
                     "SELECT b.id FROM bounded b JOIN items i ON b.id=i.id",
                     &mut catalog
                 )
-                .err()
                 .unwrap()
-                .code,
-                "0A000"
+                .rows,
+                [vec![Value::Integer(1)]]
             );
         }
         run("CREATE VIEW volatile_filter AS SELECT id FROM items WHERE gen_random_uuid()=gen_random_uuid()", &mut catalog).unwrap();
+        run(
+            "CREATE VIEW nested_volatile AS SELECT id FROM volatile_filter LIMIT 1",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(
+            run(
+                "SELECT v.id FROM nested_volatile v JOIN items i ON true",
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "0A000"
+        );
         assert_eq!(
             run(
                 "SELECT v.id FROM volatile_filter v JOIN items i ON true",
@@ -520,6 +534,40 @@ mod tests {
         .rows;
         assert_eq!(rows.len(), 101);
         assert!(rows.iter().all(|row| row[1] == Value::Null));
+        run(
+            "CREATE VIEW bounded AS SELECT * FROM projected LIMIT NULL",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(
+            run(
+                "SELECT a.id FROM bounded a JOIN bounded b ON a.id=b.id",
+                &mut catalog
+            )
+            .unwrap()
+            .rows
+            .len(),
+            101
+        );
+        assert_eq!(
+            run(
+                "SELECT a.id FROM bounded a JOIN bounded b ON a.marker=b.marker LIMIT 1",
+                &mut catalog
+            )
+            .unwrap()
+            .rows,
+            [vec![Value::Integer(0)]]
+        );
+        assert_eq!(
+            run(
+                "SELECT a.id FROM bounded a JOIN bounded b ON a.marker=b.marker",
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "54000"
+        );
     }
 
     #[test]

@@ -165,7 +165,7 @@ tests and all 148 storage tests. Feature-enabled Clippy also passes:
 Logs: `/tmp/squeal-view-publication-faults.log`,
 `/tmp/squeal-view-storage-full.log`, `/tmp/squeal-view-fault-feature-lint.log`.
 
-Remaining gates include joined execution barriers,
+Remaining gates include joined volatile expressions,
 partial wire results and the rest of
 the application milestone. Whole upstream
 coverage remains the last measured 2/235, not rerun.
@@ -211,8 +211,8 @@ result-shape checks against PostgreSQL. Recovery checks execute a nested-view jo
 after process restart on both WAL layouts with checkpoint intervals 1 and 1000.
 These comparisons do not claim column-origin metadata or full error-message parity.
 
-Source-free view joins and joined views with sorting, DISTINCT, pagination or
-volatile expressions remain explicitly unsupported. The volatile outer-join
+Source-free view joins and nonvolatile sorting, DISTINCT and pagination are now
+supported as described below. Joined volatile expressions remain unsupported. The volatile outer-join
 probe still records its native error without awarding a pass.
 Existing seven partial-row-before-error differences also remain unqualified.
 
@@ -267,3 +267,47 @@ and `make test-sql`, followed by final formatting/lint. All pass: 354 Rust and
 associated protocol/script checks. Logs: `/tmp/squeal-outer-view-final.log` and
 `/tmp/squeal-outer-view-final-lint.log`. The whole upstream schedule and strict
 dump replay were not rerun for this checkpoint.
+
+## Joined nonvolatile execution boundaries
+
+Joined views now retain nonvolatile ORDER BY, DISTINCT, LIMIT/OFFSET and
+source-free inputs. Projection pruning preserves DISTINCT's inputs, and filters
+cannot cross pagination. Constant and empty source-free views retain their real
+cardinality, including NULL extension under LEFT JOIN. Volatility is checked
+recursively so a nested LIMIT view cannot hide expressions that must retain values
+across rescans.
+
+The view scan path also has a bounded build-side equality join. For an INNER JOIN
+whose condition is equality between columns of the same bound type, it builds an
+ordered lookup of the right input before producing matches. NULL keys do not
+match; duplicate keys retain every matching row. The first left row triggers the
+build, so an empty left input does not evaluate an unused right input. Other join
+conditions and LEFT JOIN retain stopping nested scans. This uses an ordered map,
+not PostgreSQL's hash table, and is not a claim of cost-based planner parity.
+
+This distinction matters for evaluation: the pinned reference selects a Hash Join
+for the limited-view INNER JOIN probe, consuming the bad second input row before
+the outer LIMIT 1. Its LEFT JOIN counterpart can stop after the first match.
+Neither blanket eager evaluation nor blanket nested scanning matches both cases.
+The temporary lookup charges retained rows, keys and bookkeeping, while candidate
+row/byte limits also bound duplicate-key matches.
+
+`make test-view-join-boundaries` passes 27 successful row comparisons, six error
+SQLSTATE comparisons, sixteen prepared executions and 27 reads after restart.
+Checks include pagination/filter placement, DISTINCT cardinality, unused-output
+pruning, NULL/duplicate keys, numeric scale equality, float NaN/signed-zero keys
+and text keys. The typed-key queries use text tie breakers for equal numeric
+values with different display scales. Existing view and joined-view suites pass.
+Focused recovery checks also join limited/ordered views under both WAL layouts
+with checkpoint intervals 1 and 1000. These checks do not erase the eight existing
+partial-wire-row probes or qualify joined volatile expressions.
+
+Final qualification passes `make lint test` (354 Rust/22 Python tests),
+`make test-view-join-boundaries test-view-join-reference test-view-reads`,
+the focused append/preallocated view recovery methods, and `make test-sql`
+(2,074 statements, 26,896 formatter samples and associated protocol/scripts).
+Logs: `/tmp/squeal-joined-view-barriers-final.log` for lint/unit checks and
+`/tmp/squeal-joined-view-barriers-live-final.log` for the final live/recovery/SQL
+checks. The first log also records the ambiguous numeric-order test failure;
+the corrected deterministic comparison passes in the second. Reference plan
+observations are in `/tmp/squeal-join-barrier-reference.jsonl`.

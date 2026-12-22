@@ -130,6 +130,19 @@ fn visit_source(
         SourceKind::View(inner) => inner.visit_rows(parameters, context, visit),
         SourceKind::Join(left, right, on, kind) => {
             let nullable = matches!(kind, super::super::parser::JoinType::Left);
+            if !nullable {
+                if let Some((left_key, right_key)) = equality_keys(on, left.columns.len()) {
+                    return visit_index_join(
+                        left,
+                        right,
+                        (left_key, right_key),
+                        depth,
+                        parameters,
+                        context,
+                        visit,
+                    );
+                }
+            }
             let impossible = matches!(&on.kind, Kind::Literal(Value::Bool(false) | Value::Null));
             let mut budget = JoinBudget::default();
             visit_source(left, depth + 1, parameters, context, &mut |left_row| {
@@ -165,6 +178,75 @@ fn visit_source(
             Ok(())
         }
     }
+}
+
+fn equality_keys(on: &Bound, width: usize) -> Option<(usize, usize)> {
+    let Kind::Binary(op, a, b) = &on.kind else {
+        return None;
+    };
+    // Cross-type comparisons can apply casts or timezone conversions.
+    if op != "=" || a.ty != b.ty {
+        return None;
+    }
+    let (Kind::Column(a), Kind::Column(b)) = (&a.kind, &b.kind) else {
+        return None;
+    };
+    if *a < width && *b >= width {
+        Some((*a, *b - width))
+    } else if *b < width && *a >= width {
+        Some((*b, *a - width))
+    } else {
+        None
+    }
+}
+
+fn visit_index_join(
+    left: &SourcePlan<'_>,
+    right: &SourcePlan<'_>,
+    keys: (usize, usize),
+    depth: usize,
+    parameters: &[Value],
+    context: EvaluationContext,
+    visit: &mut Visitor<'_>,
+) -> Result<()> {
+    let mut index: Option<BTreeMap<Value, Vec<Vec<Value>>>> = None;
+    let mut candidates = JoinBudget::default();
+    visit_source(left, depth + 1, parameters, context, &mut |left_row| {
+        // Avoid building an input that an empty left side never demands. Once
+        // demanded, consume the build side completely before returning a match.
+        if index.is_none() {
+            let mut built = BTreeMap::<Value, Vec<Vec<Value>>>::new();
+            let mut budget = JoinBudget::default();
+            visit_source(right, depth + 1, parameters, context, &mut |row| {
+                budget.charge(row)?;
+                let key = &row[keys.1];
+                if *key != Value::Null {
+                    // Include index nodes and duplicate-row list bookkeeping.
+                    budget.bytes = budget
+                        .bytes
+                        .checked_add(key.bytes() + 96)
+                        .filter(|bytes| *bytes <= MAX_BYTES)
+                        .ok_or_else(|| limit("equality join memory limit exceeded"))?;
+                    built.entry(key.clone()).or_default().push(row.to_vec());
+                }
+                Ok(true)
+            })?;
+            index = Some(built);
+        }
+        if left_row[keys.0] != Value::Null {
+            if let Some(matches) = index.as_ref().unwrap().get(&left_row[keys.0]) {
+                for right_row in matches {
+                    let mut row = left_row.to_vec();
+                    row.extend_from_slice(right_row);
+                    candidates.charge(&row)?;
+                    if !visit(&row)? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        Ok(true)
+    })
 }
 
 impl PreparedSelect<'_> {
