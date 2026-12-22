@@ -130,26 +130,40 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                 Ok((physical, projections, combine_filters(filter, predicate)))
             }
             SourceKind::Join(left, right, on, kind) => {
-                // Outer joins need nulling of computed outputs at their original boundary.
                 if matches!(kind, super::super::parser::JoinType::Left) {
-                    fn has_view(source: &SourcePlan<'_>) -> bool {
-                        match &source.kind {
-                            SourceKind::View(_) => true,
-                            SourceKind::Join(a, b, ..) => has_view(a) || has_view(b),
-                            _ => false,
-                        }
+                    let (left, mut mapping, left_filter) = source(*left)?;
+                    let logical_right = right.columns.clone();
+                    let (physical_right, projections, right_filter) = source(*right)?;
+                    // Project the nullable side before joining, so constants and COALESCE
+                    // become NULL with the rest of an unmatched row.
+                    let right = SourcePlan {
+                        columns: logical_right,
+                        kind: SourceKind::View(Box::new(PreparedSelect {
+                            relations: Default::default(),
+                            parameter_types: Vec::new(),
+                            plans: vec![physical_right],
+                            filter: right_filter,
+                            projections,
+                            order: Vec::new(),
+                            offset: None,
+                            count: None,
+                            distinct: false,
+                        })),
+                    };
+                    mapping.extend(column_mapping(&right.columns, left.columns.len()));
+                    let on = expand(&on, &mapping, &mut 0)?;
+                    let mut columns = left.columns.clone();
+                    columns.extend(right.columns.clone());
+                    if columns.len() > MAX_SOURCE_COLUMNS {
+                        return Err(limit("expanded join column limit exceeded"));
                     }
-                    if has_view(&left) || has_view(&right) {
-                        return Err(unsupported());
-                    }
-                    let mapping = column_mapping(&input.columns, 0);
                     return Ok((
                         SourcePlan {
-                            columns: input.columns,
-                            kind: SourceKind::Join(left, right, on, kind),
+                            columns,
+                            kind: SourceKind::Join(Box::new(left), Box::new(right), on, kind),
                         },
                         mapping,
-                        None,
+                        left_filter,
                     ));
                 }
                 let (left, mut mapping, left_filter) = source(*left)?;
@@ -179,6 +193,9 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                     mapping,
                     None,
                 ))
+            }
+            SourceKind::InputErrorInfo(ref args) if args.iter().any(bind::volatile) => {
+                Err(unsupported())
             }
             kind => {
                 let mapping = column_mapping(&input.columns, 0);
@@ -232,9 +249,129 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
         .transpose()?;
     plan.filter = combine_filters(filter, outer);
     plan.plans = plans;
+    push_join_filters(&mut plan)?;
     check_expansion(&mut plan, &mut 0)?;
     prune_inputs(&mut plan)?;
     Ok(plan)
+}
+
+fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
+    fn local(expression: &Bound, columns: &[Column], start: usize, end: usize) -> Result<Bound> {
+        let mapping = columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| Bound {
+                kind: if (start..end).contains(&index) {
+                    Kind::Column(index - start)
+                } else {
+                    Kind::Literal(Value::Null)
+                },
+                ty: column.ty,
+                label: column.name.clone(),
+            })
+            .collect::<Vec<_>>();
+        expand(expression, &mapping, &mut 0)
+    }
+    fn rejects_null(expression: &Bound) -> bool {
+        match &expression.kind {
+            Kind::Binary(op, a, b)
+                if matches!(op.as_str(), "=" | "<>" | "<" | ">" | "<=" | ">=") =>
+            {
+                matches!(a.kind, Kind::Column(_)) || matches!(b.kind, Kind::Column(_))
+            }
+            _ => false,
+        }
+    }
+    fn push(input: &mut SourcePlan<'_>, filter: Bound) -> Result<()> {
+        match &mut input.kind {
+            SourceKind::Join(left, right, _, kind) => {
+                let mut used = BTreeSet::new();
+                referenced_columns(&filter, &mut used);
+                let width = left.columns.len();
+                if used.iter().all(|index| *index < width) {
+                    let filter = local(&filter, &input.columns, 0, width)?;
+                    push(left, filter)?;
+                } else if used.iter().all(|index| *index >= width)
+                    && (!matches!(kind, super::super::parser::JoinType::Left)
+                        || rejects_null(&filter))
+                {
+                    let filter = local(&filter, &input.columns, width, input.columns.len())?;
+                    push(right, filter)?;
+                }
+            }
+            SourceKind::View(inner) => {
+                if inner.offset.is_none()
+                    && inner.count.is_none()
+                    && !references_volatile(&filter, &inner.projections)
+                {
+                    let expanded = expand(&filter, &inner.projections, &mut 0)?;
+                    place_filter(inner, expanded)?;
+                    if inner
+                        .plans
+                        .iter()
+                        .any(|input| matches!(input.kind, SourceKind::Join(..)))
+                    {
+                        push_join_filters(inner)?;
+                    }
+                }
+            }
+            _ => {
+                let columns = input.columns.clone();
+                let projections = column_mapping(&columns, 0);
+                let original = std::mem::replace(
+                    input,
+                    SourcePlan {
+                        columns: Vec::new(),
+                        kind: SourceKind::Table(&[]),
+                    },
+                );
+                *input = SourcePlan {
+                    columns,
+                    kind: SourceKind::View(Box::new(PreparedSelect {
+                        relations: Default::default(),
+                        parameter_types: Vec::new(),
+                        plans: vec![original],
+                        filter: Some(filter),
+                        projections,
+                        order: Vec::new(),
+                        offset: None,
+                        count: None,
+                        distinct: false,
+                    })),
+                };
+            }
+        }
+        Ok(())
+    }
+    let mut clauses = Vec::new();
+    if let Some(filter) = plan.filter.clone() {
+        conjuncts(filter, &mut clauses);
+    }
+    let columns = plan
+        .plans
+        .iter()
+        .flat_map(|input| input.columns.clone())
+        .collect::<Vec<_>>();
+    for filter in clauses {
+        if bind::volatile(&filter) {
+            continue;
+        }
+        let mut used = BTreeSet::new();
+        referenced_columns(&filter, &mut used);
+        let mut start = 0;
+        for input in &mut plan.plans {
+            let end = start + input.columns.len();
+            if used.iter().all(|index| (start..end).contains(index)) {
+                let filter = local(&filter, &columns, start, end)?;
+                // Keep the outer predicate too: a nullable-side pushdown must still
+                // reject the unmatched NULL row produced by the outer join.
+                push(input, filter)?;
+                break;
+            }
+            start = end;
+        }
+    }
+    Ok(())
 }
 
 fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result<()> {
@@ -327,26 +464,45 @@ fn prune_inputs(plan: &mut PreparedSelect<'_>) -> Result<()> {
             referenced_columns(expression, &mut used);
         }
     }
-    let [
-        SourcePlan {
-            kind: SourceKind::View(inner),
-            ..
-        },
-    ] = plan.plans.as_mut_slice()
-    else {
-        return Ok(());
-    };
-    for (key, _) in &inner.order {
-        if let super::super::order::Key::Output(index) = key {
-            used.insert(*index);
+    fn source(input: &mut SourcePlan<'_>, mut used: BTreeSet<usize>) -> Result<()> {
+        match &mut input.kind {
+            SourceKind::View(inner) => {
+                for (key, _) in &inner.order {
+                    if let super::super::order::Key::Output(index) = key {
+                        used.insert(*index);
+                    }
+                }
+                for (index, expression) in inner.projections.iter_mut().enumerate() {
+                    if !used.contains(&index) && !bind::volatile(expression) && !inner.distinct {
+                        expression.kind = Kind::Literal(Value::Null);
+                    }
+                }
+                prune_inputs(inner)?;
+            }
+            SourceKind::Join(left, right, on, _) => {
+                referenced_columns(on, &mut used);
+                let width = left.columns.len();
+                let right_used = used.range(width..).map(|index| index - width).collect();
+                let left_used = used.range(..width).copied().collect();
+                source(left, left_used)?;
+                source(right, right_used)?;
+            }
+            _ => {}
         }
+        Ok(())
     }
-    for (index, expression) in inner.projections.iter_mut().enumerate() {
-        if !used.contains(&index) && !bind::volatile(expression) && !inner.distinct {
-            expression.kind = Kind::Literal(Value::Null);
-        }
+    let mut offset = 0;
+    for input in &mut plan.plans {
+        let end = offset + input.columns.len();
+        source(
+            input,
+            used.range(offset..end)
+                .map(|index| index - offset)
+                .collect(),
+        )?;
+        offset = end;
     }
-    prune_inputs(inner)
+    Ok(())
 }
 
 fn references_volatile(expression: &Bound, columns: &[Bound]) -> bool {

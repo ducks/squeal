@@ -144,7 +144,7 @@ outputs, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
 
-Validation so far: `make lint test` (353 Rust and 22 Python tests),
+Validation so far: `make lint test` (354 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
 evaluation reference probe and unchanged dump diagnostic. The final sorted-volatile
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
@@ -165,7 +165,7 @@ tests and all 148 storage tests. Feature-enabled Clippy also passes:
 Logs: `/tmp/squeal-view-publication-faults.log`,
 `/tmp/squeal-view-storage-full.log`, `/tmp/squeal-view-fault-feature-lint.log`.
 
-Remaining gates include outer-joined views and joined execution barriers,
+Remaining gates include joined execution barriers,
 partial wire results and the rest of
 the application milestone. Whole upstream
 coverage remains the last measured 2/235, not rerun.
@@ -176,10 +176,8 @@ coverage remains the last measured 2/235, not rerun.
 nonblocking views project only requested rows. Sorted/distinct inputs retain their
 input materialization, but deferred outputs honor the same stopping consumer.
 This is execution streaming, not wire-result streaming.
-`scan_rows`/`source_rows` still produce complete join inputs. LEFT JOIN needs
-computed view outputs to become NULL for a null-extended row, and broader join
-execution must avoid evaluating unrequested expressions. The reference contract
-and evaluation probes record these requirements.
+The ordinary base-table path still materializes join inputs. Joins retaining
+view projection/filter boundaries now use stopping nested scans, described below.
 
 The initial `make test-view-join-reference` recorded 16 PostgreSQL observations
 and diagnostic native outcomes. Constants and COALESCE outputs on an unmatched LEFT JOIN side
@@ -187,8 +185,9 @@ become NULL. Unused nonvolatile expressions can be pruned. In the measured LEFT
 JOIN plan, a required failing computed expression is evaluated on the right input
 even when its source row would not match; the corresponding inner-join projection
 can avoid that row. Volatile output reuse and NULL extension are recorded too.
-The outer-join observations remain reference contracts, not native passes. A blanket eager
-projection or blanket post-match projection would violate these observations.
+The plain outer-join observations are now qualified; the volatile join remains
+reference-only. A blanket eager projection or blanket post-match projection
+would violate these observations.
 
 The joined-source snapshot checkpoint passes `make lint test test-view-reads`
 (352 Rust/22 Python tests), `make test-view-join-reference` and `make test-sql`.
@@ -212,9 +211,9 @@ result-shape checks against PostgreSQL. Recovery checks execute a nested-view jo
 after process restart on both WAL layouts with checkpoint intervals 1 and 1000.
 These comparisons do not claim column-origin metadata or full error-message parity.
 
-Views under LEFT JOIN, source-free view joins, and joined views with sorting,
-DISTINCT, pagination or volatile expressions remain explicitly unsupported.
-The outer-join probes still record their native errors without awarding a pass.
+Source-free view joins and joined views with sorting, DISTINCT, pagination or
+volatile expressions remain explicitly unsupported. The volatile outer-join
+probe still records its native error without awarding a pass.
 Existing seven partial-row-before-error differences also remain unqualified.
 
 Commands: `make lint test test-view-join-reference`, `make test-view-reads`,
@@ -225,3 +224,46 @@ Logs: `/tmp/squeal-inner-view-joins-live.log` and
 The final `make test-sql` also passes: 2,074 statements, 26,896 formatter
 comparisons and the associated protocol/script checks. The whole upstream
 schedule and unchanged dump were not rerun for this read-planner checkpoint.
+
+## Plain LEFT JOIN views
+
+Nullable view outputs now retain a projection boundary. Constants and COALESCE
+outputs become NULL together with an unmatched row, and unused outputs are pruned
+through the whole join tree. Planner-created boundaries borrow their parent's
+relation/type registry during execution instead of cloning the catalog registry
+for every join/filter node.
+
+Joins containing these boundaries use stopping nested scans. Empty left inputs
+and a literal false/NULL ON condition do not evaluate the right input. An unsorted
+outer LIMIT can stop before a later failing right-side expression; ORDER BY still
+requires all its input. Candidate rows and bytes remain bounded, including when
+ON rejects the candidates. A real 101-by-101 join tests the row-work limit, early
+LIMIT stopping and false-ON null extension.
+
+Nonvolatile WHERE conjuncts referencing a single input can move into that input.
+Nullable-side pushdown is conservative: supported comparisons must reject NULL,
+and the original outer predicate stays in place to reject newly unmatched rows.
+Volatile table-function inputs, like volatile view projections, remain unsupported
+inside these joined plans until rescan/value-reuse behavior is implemented.
+
+The joined LIMIT-2 error probe exposes another partial-wire-result difference:
+PostgreSQL sends the first row before a later 22P02; Squeal sends only the error.
+The join report retains both outcomes separately. This is additional to the seven
+existing view boundary probes and does not receive a full-result pass.
+
+Qualification now covers 37 row/SQLSTATE comparisons (18 plain/inner reads and
+19 LEFT JOIN statements), six prepared inner executions and twelve prepared
+outer executions, plus the two existing Bind-time snapshot and two changed-shape
+checks. Cases include a stored view with a LEFT JOIN body, nested joins, false ON,
+empty filtered input, safe right-side filtering, deferred errors under LIMIT and
+registry-dependent regclass output. Both WAL layouts with checkpoint intervals
+1 and 1000 retain computed-output NULL extension after restart.
+
+Final commands: `make lint test test-view-join-reference test-view-reads`,
+`python3 tests/storage.py StorageTest.test_view_definitions_and_reads_survive_recovery`,
+`python3 tests/preallocated_storage.py PreallocatedTest.test_view_definitions_and_reads_survive_recovery`,
+and `make test-sql`, followed by final formatting/lint. All pass: 354 Rust and
+22 Python tests; 2,074 differential statements, 26,896 formatter samples and the
+associated protocol/script checks. Logs: `/tmp/squeal-outer-view-final.log` and
+`/tmp/squeal-outer-view-final-lint.log`. The whole upstream schedule and strict
+dump replay were not rerun for this checkpoint.

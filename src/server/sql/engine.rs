@@ -1415,7 +1415,7 @@ fn source_rows(
         SourceKind::Table(rows) => Ok(rows.to_vec()),
         SourceKind::View(_) => Err(SqlError::new(
             "0A000",
-            "view source requires planner expansion",
+            "view source requires a stopping scan",
         )),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (

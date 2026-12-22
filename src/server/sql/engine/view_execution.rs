@@ -37,6 +37,45 @@ pub(super) fn scan(
         // Definitions are parameter-free, but pushed outer predicates share the query scope.
         return inner.visit_rows(parameters, context, visit);
     }
+    fn contains_view(source: &SourcePlan<'_>) -> bool {
+        match &source.kind {
+            SourceKind::View(_) => true,
+            SourceKind::Join(a, b, ..) => contains_view(a) || contains_view(b),
+            _ => false,
+        }
+    }
+    if plans.iter().any(contains_view) {
+        fn product(
+            plans: &[SourcePlan<'_>],
+            prefix: &[Value],
+            parameters: &[Value],
+            context: EvaluationContext,
+            visit: &mut Visitor<'_>,
+            budget: &mut JoinBudget,
+        ) -> Result<bool> {
+            let Some((first, rest)) = plans.split_first() else {
+                return visit(prefix);
+            };
+            let mut more = true;
+            visit_source(first, 0, parameters, context, &mut |row| {
+                let mut combined = prefix.to_vec();
+                combined.extend_from_slice(row);
+                budget.charge(&combined)?;
+                more = product(rest, &combined, parameters, context, visit, budget)?;
+                Ok(more)
+            })?;
+            Ok(more)
+        }
+        product(
+            plans,
+            &[],
+            parameters,
+            context,
+            visit,
+            &mut JoinBudget::default(),
+        )?;
+        return Ok(());
+    }
     match scan_rows(plans, parameters, context)? {
         Cow::Borrowed(rows) => {
             for row in rows {
@@ -56,6 +95,78 @@ pub(super) fn scan(
     Ok(())
 }
 
+#[derive(Default)]
+struct JoinBudget {
+    rows: usize,
+    bytes: usize,
+}
+
+impl JoinBudget {
+    fn charge(&mut self, row: &[Value]) -> Result<()> {
+        self.rows += 1;
+        self.bytes = self
+            .bytes
+            .checked_add(row.iter().map(Value::bytes).sum())
+            .filter(|bytes| *bytes <= MAX_BYTES)
+            .ok_or_else(|| limit("cross join memory limit exceeded"))?;
+        if self.rows > MAX_ROWS {
+            return Err(limit("cross join row limit exceeded"));
+        }
+        Ok(())
+    }
+}
+
+fn visit_source(
+    plan: &SourcePlan<'_>,
+    depth: usize,
+    parameters: &[Value],
+    context: EvaluationContext,
+    visit: &mut Visitor<'_>,
+) -> Result<()> {
+    if depth > 64 {
+        return Err(limit("join nesting limit exceeded"));
+    }
+    match &plan.kind {
+        SourceKind::View(inner) => inner.visit_rows(parameters, context, visit),
+        SourceKind::Join(left, right, on, kind) => {
+            let nullable = matches!(kind, super::super::parser::JoinType::Left);
+            let impossible = matches!(&on.kind, Kind::Literal(Value::Bool(false) | Value::Null));
+            let mut budget = JoinBudget::default();
+            visit_source(left, depth + 1, parameters, context, &mut |left_row| {
+                let mut matched = false;
+                let mut more = true;
+                if !impossible {
+                    visit_source(right, depth + 1, parameters, context, &mut |right_row| {
+                        let mut row = left_row.to_vec();
+                        row.extend_from_slice(right_row);
+                        budget.charge(&row)?;
+                        if bind::evaluate(on, &row, parameters, context)? == Value::Bool(true) {
+                            matched = true;
+                            more = visit(&row)?;
+                        }
+                        Ok(more)
+                    })?;
+                }
+                if !matched && nullable {
+                    let mut row = left_row.to_vec();
+                    row.extend(std::iter::repeat_n(Value::Null, right.columns.len()));
+                    budget.charge(&row)?;
+                    more = visit(&row)?;
+                }
+                Ok(more)
+            })
+        }
+        _ => {
+            for row in source_rows(plan, depth, parameters, context)? {
+                if !visit(&row)? {
+                    break;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 impl PreparedSelect<'_> {
     fn visit_rows(
         &self,
@@ -68,14 +179,16 @@ impl PreparedSelect<'_> {
             self.visit_materialized(parameters, context, &mut |row| visit(&row))?;
             return Ok(());
         }
-        let context = context.with_relations(&self.relations);
+        // Planner-created projection/filter boundaries share their parent's registry.
+        let relations = context.relations.unwrap_or(&self.relations);
+        let context = context.with_relations(relations);
         let offset = page_count(self.offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
         let count = page_count(self.count.as_ref(), "LIMIT", parameters, context)?;
         if count == Some(0) {
             return Ok(());
         }
         let mut seen = 0u64;
-        let mut bytes = self.relations.bytes();
+        let mut bytes = relations.bytes();
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }

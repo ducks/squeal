@@ -479,6 +479,50 @@ mod tests {
     }
 
     #[test]
+    fn outer_view_join_stops_on_demand_and_bounds_candidate_work() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE inputs (id int)", &mut catalog).unwrap();
+        let values = (0..101)
+            .map(|id| format!("({id})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        run(&format!("INSERT INTO inputs VALUES {values}"), &mut catalog).unwrap();
+        run(
+            "CREATE VIEW projected AS SELECT id,42 AS marker FROM inputs",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(run("SELECT a.id FROM projected a JOIN pg_input_error_info(gen_random_uuid()::text,'int') ON true", &mut catalog).err().unwrap().code, "0A000");
+        assert_eq!(
+            run(
+                "SELECT a.id,b.marker FROM projected a LEFT JOIN projected b ON true LIMIT 1",
+                &mut catalog
+            )
+            .unwrap()
+            .rows,
+            [vec![Value::Integer(0), Value::Integer(42)]]
+        );
+        assert_eq!(
+            run(
+                "SELECT a.id,b.marker FROM projected a LEFT JOIN projected b ON true",
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "54000"
+        );
+        let rows = run(
+            "SELECT a.id,b.marker FROM projected a LEFT JOIN projected b ON false",
+            &mut catalog,
+        )
+        .unwrap()
+        .rows;
+        assert_eq!(rows.len(), 101);
+        assert!(rows.iter().all(|row| row[1] == Value::Null));
+    }
+
+    #[test]
     fn view_snapshot_retains_only_dependencies_and_current_definition() {
         let mut catalog = catalog_with_view();
         run("CREATE TABLE unrelated (id int)", &mut catalog).unwrap();

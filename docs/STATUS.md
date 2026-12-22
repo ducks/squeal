@@ -21,11 +21,13 @@ defer volatile evaluation until demanded unless needed for sorting or DISTINCT.
 Safe AND conjuncts move independently through nested views. Joined-view snapshot
 collection now deduplicates transitive dependencies and validates source namespaces;
 Plain inner joins now expand view projections and predicates, preserving output
-scope through nested join trees. Outer-joined views and joined execution barriers
-remain unsupported. Reference join observations establish NULL extension and
-expression-evaluation requirements. General nextval expressions remain unsupported.
+scope through nested join trees. LEFT JOIN keeps computed nullable outputs behind
+a projection boundary, prunes unused outputs, and propagates stopping demand.
+Safe filter pushdown avoids evaluating discarded input rows; nullable-side
+pushdown retains the outer filter. Joined sorted/distinct/limited/volatile views
+remain unsupported. General nextval expressions remain unsupported.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
-replay; ten malformed-definition cases refuse startup. Lint and 353 Rust/22 Python
+replay; ten malformed-definition cases refuse startup. Lint and 354 Rust/22 Python
 tests pass. View publication also passes 75 crash/I/O scenarios across both WAL
 layouts, with atomic definition/comment/base-row recovery and no premature success.
 
