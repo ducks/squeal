@@ -66,6 +66,11 @@ and three complete rows through normal/prepared wire reads and process restart.
 Column-origin metadata is excluded, as in the earlier SELECT-body qualification.
 Snapshot acquisition retains the required native tables and encoded definition,
 charges their metadata/data before retention, and excludes unrelated tables.
+The dependency collector now traverses join trees, deduplicates repeated view
+aliases and shared base tables, and validates each schema spelling before
+canonicalization. Unit checks cover mixed table/view sources, empty search paths,
+exact snapshot-budget rejection and retention of old rows. This prepares the
+snapshot layer for joins; joined-view SQL execution is still rejected.
 Live checks cover Bind-time snapshots, changed prepared result shapes and a bound
 read continuing after DROP VIEW. Partial portal fetch/suspension remains unsupported.
 
@@ -139,7 +144,7 @@ outputs, and bounds
 expression expansion across a plain-view plan. More general planner integration
 must preserve outer-join null extension and prepared result-shape validation.
 
-Validation so far: `make lint test` (351 Rust and 22 Python tests),
+Validation so far: `make lint test` (352 Rust and 22 Python tests),
 `make test-view-ddl`, `make test-view-reads`, targeted projection tests, the
 evaluation reference probe and unchanged dump diagnostic. The final sorted-volatile
 run of `make test-sql` exits 0, with 2,074 matching statements and the associated
@@ -154,7 +159,7 @@ python3 tests/storage.py StorageTest.test_view_transaction_publication_faults
 python3 tests/preallocated_storage.py PreallocatedTest.test_view_transaction_publication_faults
 ```
 
-The final `make lint test test-storage` run passes 351 Rust tests, 22 Python unit
+The publication-fault checkpoint's `make lint test test-storage` run passes 351 Rust tests, 22 Python unit
 tests and all 148 storage tests. Feature-enabled Clippy also passes:
 `cargo clippy --all-targets --features fault-injection -- -D warnings`.
 Logs: `/tmp/squeal-view-publication-faults.log`,
@@ -174,3 +179,18 @@ This is execution streaming, not wire-result streaming.
 computed view outputs to become NULL for a null-extended row, and broader join
 execution must avoid evaluating unrequested expressions. The reference contract
 and evaluation probes record these requirements.
+
+`make test-view-join-reference` records 16 PostgreSQL observations and diagnostic
+native outcomes. Constants and COALESCE outputs on an unmatched LEFT JOIN side
+become NULL. Unused nonvolatile expressions can be pruned. In the measured LEFT
+JOIN plan, a required failing computed expression is evaluated on the right input
+even when its source row would not match; the corresponding inner-join projection
+can avoid that row. Volatile output reuse and NULL extension are recorded too.
+These are reference contracts, not native joined-view passes. A blanket eager
+projection or blanket post-match projection would violate these observations.
+
+The joined-source snapshot checkpoint passes `make lint test test-view-reads`
+(352 Rust/22 Python tests), `make test-view-join-reference` and `make test-sql`.
+The latter retains 2,074 matching statements plus the associated formatter,
+protocol and typed-script checks. Logs: `/tmp/squeal-joined-view-snapshot-checks.log`
+and `/tmp/squeal-joined-view-snapshot-final.log`.

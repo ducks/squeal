@@ -7,46 +7,111 @@ impl Catalog {
         budget: usize,
         path: super::super::SearchPath,
     ) -> Result<Option<SelectSnapshot>> {
-        let [Source::Table(name, _)] = select.sources.as_slice() else {
-            return Ok(None);
-        };
-        let Some(definition) = self
-            .views
-            .get(&name.name)
-            .filter(|_| path.public_visible(name.schema.as_deref()))
-        else {
-            return Ok(None);
-        };
-        let stored = view_query::StoredQuery::decode(definition.as_bytes())?;
-        stored.prepare(
-            self,
-            BindingContext {
-                search_path: path,
-                ..BindingContext::default()
-            },
-        )?;
-        let query = stored.resolved_query(self)?;
-        // Reserve metadata before retaining anything; shared rows still pay the ordinary charge.
-        let mut identities = BTreeMap::new();
-        identities.insert(name.name.clone(), self.relation_identity(name)?.oid);
-        for oid in stored.dependency_oids() {
-            let (name, _) = self
-                .relation_oids
-                .iter()
-                .find(|(_, id)| **id == oid)
-                .ok_or_else(|| limit("view snapshot dependency is missing"))?;
-            identities.insert(name.clone(), oid);
+        fn has_view(source: &Source, catalog: &Catalog, path: super::super::SearchPath) -> bool {
+            match source {
+                Source::Table(name, _) => {
+                    path.public_visible(name.schema.as_deref())
+                        && catalog.views.contains_key(&name.name)
+                }
+                Source::Join(a, b, ..) => has_view(a, catalog, path) || has_view(b, catalog, path),
+                Source::Function(..) => false,
+            }
         }
-        let extra = 512
-            + name.name.len()
-            + definition.len() * 2
-            + identities
-                .keys()
-                .map(|name| relation_identity::entry_bytes(name))
-                .sum::<usize>();
+        if !select
+            .sources
+            .iter()
+            .any(|source| has_view(source, self, path))
+        {
+            return Ok(None);
+        }
+        let mut views = BTreeSet::new();
+        let mut tables = BTreeSet::new();
+        let mut identities = BTreeMap::new();
+        let mut pending: Vec<_> = select
+            .sources
+            .iter()
+            .cloned()
+            .map(|source| (source, path, 0))
+            .collect();
+        let mut extra = 0usize;
+        while let Some((source, source_path, depth)) = pending.pop() {
+            if depth > 64 {
+                return Err(limit("view snapshot source nesting limit exceeded"));
+            }
+            match source {
+                Source::Join(a, b, _, _) => {
+                    pending.push((*a, source_path, depth + 1));
+                    pending.push((*b, source_path, depth + 1));
+                }
+                Source::Function(..) => {}
+                Source::Table(mut name, _) => {
+                    if let Some(definition) = self
+                        .views
+                        .get(&name.name)
+                        .filter(|_| source_path.public_visible(name.schema.as_deref()))
+                    {
+                        if !views.insert(name.name.clone()) {
+                            continue;
+                        }
+                        extra = extra
+                            .checked_add(512 + name.name.len() + definition.len() * 2)
+                            .filter(|bytes| *bytes <= budget)
+                            .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
+                        identities.insert(name.name.clone(), self.relation_identity(&name)?.oid);
+                        let stored = view_query::StoredQuery::decode(definition.as_bytes())?;
+                        // Validate cycles, expansion limits and frozen descriptors before traversal.
+                        stored.prepare(
+                            self,
+                            BindingContext {
+                                search_path: source_path,
+                                ..BindingContext::default()
+                            },
+                        )?;
+                        for oid in stored.dependency_oids() {
+                            let (name, _) =
+                                self.relation_oids
+                                    .iter()
+                                    .find(|(_, id)| **id == oid)
+                                    .ok_or_else(|| limit("view snapshot dependency is missing"))?;
+                            identities.insert(name.clone(), oid);
+                        }
+                        pending.extend(
+                            stored
+                                .resolved_query(self)?
+                                .sources
+                                .into_iter()
+                                .map(|source| (source, super::super::SearchPath::Public, 0)),
+                        );
+                    } else {
+                        // Resolve each spelling before deduplication, including invisible aliases.
+                        table_with_path(self, &name, source_path)?;
+                        if self.tables.contains_key(&name.name)
+                            && source_path.public_visible(name.schema.as_deref())
+                        {
+                            name.schema = Some("public".into());
+                        }
+                        tables.insert(name);
+                    }
+                }
+            }
+        }
+        extra = extra
+            .checked_add(
+                identities
+                    .keys()
+                    .map(|name| relation_identity::entry_bytes(name))
+                    .sum::<usize>(),
+            )
+            .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
         let remaining = budget
             .checked_sub(extra)
             .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
+        // This source-only inventory is used for retention, never query execution.
+        let mut query = select.clone();
+        query.sources = tables
+            .into_iter()
+            .map(|name| Source::Table(name, None))
+            .collect();
         let mut snapshot = self.snapshot_for_select_with_path(
             &query,
             remaining,
@@ -54,9 +119,11 @@ impl Catalog {
         )?;
         let data =
             std::sync::Arc::get_mut(&mut snapshot.inner).expect("new snapshot has one owner");
-        data.catalog
-            .views
-            .insert(name.name.clone(), definition.clone());
+        for name in views {
+            data.catalog
+                .views
+                .insert(name.clone(), self.views[&name].clone());
+        }
         data.catalog.relation_oids.extend(identities);
         data.payload_bytes += extra;
         Ok(Some(snapshot))
@@ -412,6 +479,85 @@ mod tests {
             current.rows,
             [vec![Value::Integer(1)], vec![Value::Integer(2)]]
         );
+    }
+
+    #[test]
+    fn joined_view_snapshots_deduplicate_dependencies_and_validate_each_spelling() {
+        let mut catalog = catalog_with_view();
+        run(
+            "CREATE VIEW labels AS SELECT label FROM items",
+            &mut catalog,
+        )
+        .unwrap();
+        run("CREATE TABLE extra (id int)", &mut catalog).unwrap();
+        run("CREATE TABLE unrelated (id int)", &mut catalog).unwrap();
+        let query = |sql| {
+            let Statement::Select(query) = crate::sql::parser::parse(sql).unwrap() else {
+                panic!()
+            };
+            query
+        };
+        let joined = query(
+            "SELECT v.id FROM visible_items v JOIN labels l ON true LEFT JOIN extra e ON e.id=v.id",
+        );
+        let snapshot = catalog.snapshot_for_select(&joined, usize::MAX).unwrap();
+        assert_eq!(snapshot.catalog().views.len(), 2);
+        assert_eq!(snapshot.catalog().tables.len(), 2);
+        assert!(!snapshot.catalog().tables.contains_key("unrelated"));
+        assert!(
+            catalog
+                .snapshot_for_select(&joined, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
+        let once = catalog
+            .snapshot_for_select(&query("SELECT * FROM visible_items"), usize::MAX)
+            .unwrap();
+        let twice = catalog
+            .snapshot_for_select(
+                &query("SELECT a.id FROM visible_items a JOIN visible_items b ON a.id=b.id"),
+                usize::MAX,
+            )
+            .unwrap();
+        assert_eq!(once.payload_bytes(), twice.payload_bytes());
+        for sql in [
+            "SELECT a.id FROM visible_items a JOIN hidden.items b ON true",
+            "SELECT a.id FROM visible_items a JOIN hidden.visible_items b ON true",
+        ] {
+            assert!(
+                catalog
+                    .snapshot_for_select(&query(sql), usize::MAX)
+                    .is_err()
+            );
+        }
+        assert!(
+            catalog
+                .snapshot_for_select_with_path(
+                    &query("SELECT v.id FROM public.visible_items v JOIN items i ON true"),
+                    usize::MAX,
+                    super::super::super::SearchPath::Empty
+                )
+                .is_err()
+        );
+        assert!(
+            catalog
+                .snapshot_for_select_with_path(
+                    &query("SELECT v.id FROM public.visible_items v JOIN public.items i ON true"),
+                    usize::MAX,
+                    super::super::super::SearchPath::Empty
+                )
+                .is_ok()
+        );
+        run("INSERT INTO items VALUES (2,'second')", &mut catalog).unwrap();
+        let output = prepare_select_with_parameters_with_context(
+            query("SELECT id FROM visible_items"),
+            snapshot.catalog(),
+            &[],
+            BindingContext::default(),
+        )
+        .unwrap()
+        .execute()
+        .unwrap();
+        assert_eq!(output.rows, [vec![Value::Integer(1)]]);
     }
 
     #[test]

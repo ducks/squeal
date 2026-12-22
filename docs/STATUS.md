@@ -18,10 +18,13 @@ prepared predicates, and retain outputs needed for duplicate elimination.
 Unsorted supported volatile expressions retain per-row values and unused output
 evaluation; safe filters cannot cross a referenced volatile output. Sorted outputs
 defer volatile evaluation until demanded unless needed for sorting or DISTINCT.
-Safe AND conjuncts move independently through nested views. Joined view inputs
-remain open, and general nextval expressions remain unsupported.
+Safe AND conjuncts move independently through nested views. Joined-view snapshot
+collection now deduplicates transitive dependencies and validates source namespaces;
+SQL execution remains open. Sixteen reference join observations establish NULL
+extension and expression-evaluation requirements. General nextval expressions
+remain unsupported.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
-replay; ten malformed-definition cases refuse startup. Lint and 351 Rust/22 Python
+replay; ten malformed-definition cases refuse startup. Lint and 352 Rust/22 Python
 tests pass. View publication also passes 75 crash/I/O scenarios across both WAL
 layouts, with atomic definition/comment/base-row recovery and no premature success.
 
