@@ -22,7 +22,8 @@ Safe AND conjuncts move independently through nested views. Joined view inputs
 remain open, and general nextval expressions remain unsupported.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
 replay; ten malformed-definition cases refuse startup. Lint and 351 Rust/22 Python
-tests pass. Storage fault boundaries remain unfinished.
+tests pass. View publication also passes 75 crash/I/O scenarios across both WAL
+layouts, with atomic definition/comment/base-row recovery and no premature success.
 
 011b83 qualifies [stored view query bindings](VIEW-QUERY-BINDINGS.md), initially
 compiled for kernel tests. The captured SELECT matches live reference rows and

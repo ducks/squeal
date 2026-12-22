@@ -17,8 +17,8 @@ PostgreSQL or ready for production data.
 
 The unchanged dump now creates all tables and the view and imports its data;
 the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
-is in progress: definition DDL and single-source view reads work; joined views and
-full recovery qualification remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
+is in progress: definition DDL, single-source reads and publication recovery work;
+joined views and partial wire results remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
 
 ## What works
 
@@ -144,14 +144,15 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 325 / 22 passed |
-| Storage and crash-recovery tests | 141 passed |
+| Rust / Python unit tests | 351 / 22 passed |
+| Storage and crash-recovery tests | 148 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b77-relation-comments.json),
+[completed slice evidence](evidence/milestones/011b77-relation-comments.json),
+[active view qualification](docs/DURABLE-VIEWS.md),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

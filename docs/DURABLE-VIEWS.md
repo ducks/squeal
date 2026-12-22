@@ -16,7 +16,20 @@ plain/nested view reads, replacement, comments, stable identities, committed dro
 uncommitted DDL/rows on both append and preallocated WAL, each with checkpoint
 intervals 1 and 1000. Ten checksum-valid malformed definitions across append WAL
 and checkpoints refuse startup (encoding, version, dependency, descriptor and
-self-reference). Fault-injection boundaries and broader view forms remain open.
+self-reference). Broader view read forms remain open.
+
+View publication passes 75 injected crash/I/O scenarios across both WAL layouts:
+create, replace and drop, with comments and base-row changes in the same
+transaction. Faults are armed after setup so CREATE's earlier durable OID
+reservation does not substitute for testing the definition COMMIT. Each restart
+recovers a complete old or new state according to the reached durability boundary,
+retains identity reservations, and accepts a subsequent commit and second restart.
+No success acknowledgement precedes a paused publication point. Short writes,
+disk-full and sync errors return 58030 without success and poison subsequent
+database use until restart. These are process-crash and injected-I/O checks,
+not physical power-loss qualification. The two publication test methods expand
+into these 75 scenarios; they are included in the full storage suite's 148 tests
+across 21 suites, not an additional 75 top-level tests.
 
 The focused live DDL suite passes 23 successful conversations, 13 SQLSTATE checks
 and prepared utility checks against PostgreSQL 18.7. Comment probes use computed
@@ -137,10 +150,18 @@ Focused recovery checks:
 ```sh
 python3 tests/storage.py StorageTest.test_view_definitions_and_reads_survive_recovery StorageTest.test_view_corruption_rejected_with_valid_checksums
 python3 tests/preallocated_storage.py PreallocatedTest.test_view_definitions_and_reads_survive_recovery
+python3 tests/storage.py StorageTest.test_view_transaction_publication_faults
+python3 tests/preallocated_storage.py PreallocatedTest.test_view_transaction_publication_faults
 ```
 
-Remaining gates include broader view read forms, storage
-fault boundaries and the rest of the application milestone. Whole upstream
+The final `make lint test test-storage` run passes 351 Rust tests, 22 Python unit
+tests and all 148 storage tests. Feature-enabled Clippy also passes:
+`cargo clippy --all-targets --features fault-injection -- -D warnings`.
+Logs: `/tmp/squeal-view-publication-faults.log`,
+`/tmp/squeal-view-storage-full.log`, `/tmp/squeal-view-fault-feature-lint.log`.
+
+Remaining gates include joined view inputs, partial wire results and the rest of
+the application milestone. Whole upstream
 coverage remains the last measured 2/235, not rerun.
 
 ## Next execution boundary

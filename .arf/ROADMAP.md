@@ -18,7 +18,8 @@ identities advance unchanged restore to PRIMARY KEY at line 28985, after all
 401 tables and 6,302 rows. Plain and nested views now have bounded native reads,
 transitive snapshots and focused recovery qualification. Single-source reads now
 preserve LIMIT, ordering, DISTINCT and volatile-output boundaries. Finish joined
-views, partial-result protocol behavior and storage fault checks before completing this slice. Primary-key
+views and partial-result protocol behavior before completing this slice. View
+publication passes the crash/I/O matrix on both WAL layouts. Primary-key
 constraints are the observed subsequent restore blocker, not yet implemented.
 
 011b83 freezes source OIDs, typed attributes and output descriptors in a bounded
