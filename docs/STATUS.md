@@ -1,8 +1,8 @@
 # Implementation status
 
-Updated 2026-12-22. Read-only Discourse is the next application milestone.
+Updated 2026-12-23. Read-only Discourse is the next application milestone.
 
-011b84 [durable views](DURABLE-VIEWS.md) is in progress. Definition DDL, comments,
+011b84 [durable views](DURABLE-VIEWS.md) is complete within its bounded scope. Definition DDL, comments,
 identity reservations and rollback pass focused native/reference tests. An
 unchanged replay creates 401 tables, 367 sequences and the view, imports 6,302
 rows, then fails on ADD CONSTRAINT PRIMARY KEY at line 28985. Neither full restore

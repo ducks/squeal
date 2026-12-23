@@ -5,7 +5,7 @@ backup = "Reject unsupported view forms explicitly and leave this slice in progr
 
 [context]
 id = "011b84-durable-views"
-status = "in_progress"
+status = "complete"
 branch = "feature/durable-views"
 depends_on = ["011b83-view-query-bindings"]
 spec = ".arf/SPEC.md"

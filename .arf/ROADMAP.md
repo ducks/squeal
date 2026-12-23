@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b84 is in progress: real view definition DDL/comments and transactional
+011b84 is complete: real view definition DDL/comments and transactional
 identities advance unchanged restore to PRIMARY KEY at line 28985, after all
 401 tables and 6,302 rows. Plain and nested views now have bounded native reads,
 transitive snapshots and focused recovery qualification. Single-source reads now
@@ -21,7 +21,7 @@ preserve LIMIT, ordering, DISTINCT and volatile-output boundaries. Nonvolatile
 joined views also retain sorting, DISTINCT, pagination and source-free inputs.
 Volatile joined views now reuse values across resumable scans, including sorted
 and DISTINCT bodies and direct volatile table functions. Partial-result protocol
-checks now pass; finish the slice evidence audit before merging. View
+checks and the final acceptance audit pass. View
 publication passes the crash/I/O matrix on both WAL layouts. Primary-key
 constraints are the observed subsequent restore blocker, not yet implemented.
 

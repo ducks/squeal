@@ -17,10 +17,10 @@ PostgreSQL or ready for production data.
 
 The unchanged dump now creates all tables and the view and imports its data;
 the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
-is in progress: definition DDL, single-source reads, plain inner/left joins and
-publication recovery work; sorted volatile joined views now pass focused comparisons.
-Partial rows before errors now pass focused simple/prepared protocol comparisons;
-the slice's final audit remains open. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
+is qualified within its bounded scope: definition DDL, native reads and joins,
+volatile evaluation, partial results, snapshots and publication recovery.
+The [view contract](docs/VIEW-CONTRACT.md) records the reference and
+[acceptance evidence](evidence/milestones/011b84-durable-views.json) records the checks.
 
 ## What works
 

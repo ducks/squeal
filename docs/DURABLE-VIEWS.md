@@ -1,6 +1,34 @@
-# Durable view integration, in progress
+# Durable view integration
 
-Slice 011b84 is unfinished. Native CREATE VIEW, CREATE OR REPLACE VIEW, DROP VIEW
+## Current acceptance audit, December 23
+
+The sections below retain chronological implementation evidence. Earlier statements
+about unsupported sorted/volatile joins and partial rows are superseded by the
+later qualified checkpoints. Current engine checkpoint: `e8f4339`.
+
+| Acceptance requirement | Evidence | Audit status |
+| --- | --- | --- |
+| Durable identities, bounded definitions and dependencies | Catalog encode/decode tests, graph/expansion limits, OID reservations, malformed-definition recovery | Passed |
+| Transactional CREATE/REPLACE/DROP/comments and shape rules | `test-view-ddl`, prepared utilities, replacement/dependency tests, 75 publication fault scenarios | Passed |
+| Current-row reads and projection/filter/LIMIT semantics | Captured badge_posts, four view read/join suites, partial-result reference/native tests, full SQL comparison | Qualified at current checkpoint |
+| Transitive snapshots and prepared descriptors | Snapshot-budget and namespace tests; live Bind snapshots, changed descriptors, dropped-view reads | Qualified at current checkpoint |
+| Executable recovery and rejection of malformed definitions | Append/preallocated WAL, checkpoint intervals 1/1000, corruption and publication checks | Passed, all 148 storage tests |
+| Unchanged Discourse dump replay with actual next blocker | Fresh strict report creates all tables/view and imports 6,302 rows, then fails on PRIMARY KEY | Passed diagnostic, full restore remains false |
+
+Final acceptance command: `make lint test-view-ddl test-storage` followed by
+`python3 tests/strict_restore.py --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output evidence/runs/20261223-durable-views/strict-final --timeout 600`.
+Log: `/tmp/squeal-views-acceptance.log`. The strict diagnostic is expected to exit
+nonzero at an unsupported subsequent object; its report determines whether view
+integration advanced restore correctly. Full restore success is not a view-slice
+acceptance claim. Audit resolved: all six criteria pass. Strict replay exits 3
+at line 28985 with 42601, without timeout. Binary SHA-256:
+`d0a9a624d851ff8139c1274bdb016f3941ca41dba5c53f61364fe622e34ecbfb`.
+The slice is complete within its bounded native-view scope; full restore and
+actual Discourse requests are subsequent gates.
+
+## Implementation and qualification history
+
+Native CREATE VIEW, CREATE OR REPLACE VIEW, DROP VIEW
 RESTRICT, view comments and view-column comments store real bounded definitions.
 Views share the relation OID namespace; replacement retains the identity and
 requires the same existing output names/types, while allowing appended columns.
