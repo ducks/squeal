@@ -1,9 +1,10 @@
 # Stored view query bindings
 
 Slice 011b83 implements a native query representation for subsequent durable
-view integration. It is currently compiled for kernel tests only. CREATE VIEW,
-catalog/WAL storage of definitions, nested views and dependency-aware snapshots
-are not implemented by this slice.
+view integration. It was initially compiled for kernel tests only. In-progress
+slice 011b84 now uses it for catalog validation and definition DDL; see
+[durable view integration](DURABLE-VIEWS.md). Nested views and dependency-aware
+read snapshots remain unfinished.
 
 Capture uses the ordinary parser and binder, expands wildcards once, records
 native source relation OIDs, and replaces column names with qualified attribute

@@ -28,6 +28,8 @@ class PreallocatedTest(unittest.TestCase):
     test_injected_io_errors_never_acknowledge_and_poison_database = storage.StorageTest.test_injected_io_errors_never_acknowledge_and_poison_database
     test_storage_failure_blocks_other_databases_in_same_directory = storage.StorageTest.test_storage_failure_blocks_other_databases_in_same_directory
     test_sequence_default_allocation_crash_keeps_rows_private = storage.StorageTest.test_sequence_default_allocation_crash_keeps_rows_private
+    test_view_definitions_and_reads_survive_recovery = storage.StorageTest.test_view_definitions_and_reads_survive_recovery
+    test_view_transaction_publication_faults = storage.StorageTest.test_view_transaction_publication_faults
 
     def boundary(self, root):
         data = self.file(root, 'wal').read_bytes()

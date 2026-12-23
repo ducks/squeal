@@ -13,6 +13,7 @@ mod enum_catalog;
 mod extensions;
 #[cfg(test)]
 mod hstore_tests;
+mod materialized_select;
 #[cfg(test)]
 mod namespace_tests;
 #[cfg(test)]
@@ -21,8 +22,11 @@ mod trigram_tests;
 mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
-#[cfg(test)]
+mod view_cursor;
+mod view_execution;
+mod view_projection;
 mod view_query;
+mod views;
 pub(crate) use delta::CatalogDelta;
 #[cfg(test)]
 mod join_tests;
@@ -71,6 +75,7 @@ pub struct Catalog {
     routine_catalog: std::sync::OnceLock<Box<Table>>,
     namespaces: namespaces::Namespaces,
     tables: BTreeMap<String, Table>,
+    views: BTreeMap<String, String>,
     #[serde(default)]
     sequences: BTreeMap<String, super::sequence::Definition>,
     #[serde(default)]
@@ -106,6 +111,7 @@ impl Default for Catalog {
             routine_catalog: Default::default(),
             namespaces: Default::default(),
             tables: BTreeMap::new(),
+            views: BTreeMap::new(),
             sequences: BTreeMap::new(),
             sequence_format: Some(1),
             next_sequence_id: Some(1),
@@ -139,6 +145,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             #[serde(default)]
             namespaces: namespaces::Namespaces,
             tables: BTreeMap<String, Table>,
+            #[serde(default)]
+            views: BTreeMap<String, String>,
             #[serde(default)]
             sequences: BTreeMap<String, super::sequence::Definition>,
             sequence_format: Option<u8>,
@@ -185,6 +193,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             routine_catalog: Default::default(),
             namespaces: stored.namespaces,
             tables: stored.tables,
+            views: stored.views,
             sequences: stored.sequences,
             sequence_format: stored.sequence_format,
             next_sequence_id: stored.next_sequence_id,
@@ -268,6 +277,9 @@ impl Catalog {
         budget: usize,
         path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
+        if let Some(snapshot) = self.snapshot_view_select(select, budget, path)? {
+            return Ok(snapshot);
+        }
         fn sources<'a>(
             source: &'a Source,
             names: &mut BTreeSet<&'a RelationName>,
@@ -442,13 +454,15 @@ impl Catalog {
         self.namespaces.validate()?;
         self.validate_routines()?;
         self.validate_comments()?;
-        if self.tables.len() + self.sequences.len() > MAX_RELATIONS {
+        self.validate_views()?;
+        if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
         if self
             .tables
             .keys()
             .chain(self.sequences.keys())
+            .chain(self.views.keys())
             .any(|name| self.enum_types().vector.owns_name(name))
         {
             return Err(limit(
@@ -724,6 +738,12 @@ fn table_with_path<'a>(
             "reading or modifying sequence values is not supported",
         ));
     }
+    if path.public_visible(name.schema.as_deref()) && catalog.views.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "0A000",
+            "view read expansion is not implemented",
+        ));
+    }
     path.public_visible(name.schema.as_deref())
         .then(|| catalog.tables.get(&name.name))
         .flatten()
@@ -795,8 +815,20 @@ pub fn execute_with_context(
         ));
     }
     match statement {
+        Statement::CreateView(name, query, columns, replace) => {
+            catalog.create_view(name, query, columns, replace, context.into())?;
+            Ok(Output::command("CREATE VIEW"))
+        }
+        Statement::DropView(name) => {
+            catalog.drop_view(name, context.search_path)?;
+            Ok(Output::command("DROP VIEW"))
+        }
         Statement::CommentRelation(name, column, comment) => {
-            catalog.comment_relation(name, column, comment, context.search_path)?;
+            catalog.comment_relation(name, column, comment, context.search_path, false)?;
+            Ok(Output::command("COMMENT"))
+        }
+        Statement::CommentView(name, comment) => {
+            catalog.comment_relation(name, None, comment, context.search_path, true)?;
             Ok(Output::command("COMMENT"))
         }
         Statement::CreateFunction(name, body, replace) => {
@@ -869,7 +901,10 @@ pub fn execute_with_context(
                     format!("type \"{name}\" already exists"),
                 ));
             }
-            if catalog.tables.contains_key(&name) || catalog.sequences.contains_key(&name) {
+            if catalog.tables.contains_key(&name)
+                || catalog.sequences.contains_key(&name)
+                || catalog.views.contains_key(&name)
+            {
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{name}\" already exists"),
@@ -882,7 +917,8 @@ pub fn execute_with_context(
                 ));
             }
             if definitions.len() > MAX_COLUMNS
-                || catalog.tables.len() + catalog.sequences.len() >= MAX_RELATIONS
+                || catalog.tables.len() + catalog.sequences.len() + catalog.views.len()
+                    >= MAX_RELATIONS
             {
                 return Err(limit("catalog capacity exceeded"));
             }
@@ -1023,6 +1059,13 @@ pub fn execute_with_context(
         }
         Statement::Drop(name) => {
             require_writable_with_path(&name, context.search_path, "table")?;
+            catalog.require_no_view_dependents(&name.name)?;
+            if catalog.views.contains_key(&name.name) {
+                return Err(
+                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
+                        .hint("Use DROP VIEW to remove a view."),
+                );
+            }
             if catalog.sequences.contains_key(&name.name) {
                 return Err(
                     SqlError::new("42809", format!("\"{}\" is not a table", name.name))
@@ -1063,14 +1106,17 @@ pub fn execute_with_context(
                     "empty identifiers are not supported",
                 ));
             }
-            if catalog.tables.contains_key(&name.name) || catalog.sequences.contains_key(&name.name)
+            if catalog.tables.contains_key(&name.name)
+                || catalog.sequences.contains_key(&name.name)
+                || catalog.views.contains_key(&name.name)
             {
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{}\" already exists", name.name),
                 ));
             }
-            if catalog.tables.len() + catalog.sequences.len() >= MAX_RELATIONS {
+            if catalog.tables.len() + catalog.sequences.len() + catalog.views.len() >= MAX_RELATIONS
+            {
                 return Err(limit("catalog capacity exceeded"));
             }
             let bytes = catalog.metadata_bytes()
@@ -1106,6 +1152,13 @@ pub fn execute_with_context(
         }
         Statement::DropSequence(name) => {
             require_writable_with_path(&name, context.search_path, "sequence")?;
+            catalog.require_no_view_dependents(&name.name)?;
+            if catalog.views.contains_key(&name.name) {
+                return Err(
+                    SqlError::new("42809", format!("\"{}\" is not a sequence", name.name))
+                        .hint("Use DROP VIEW to remove a view."),
+                );
+            }
             if let Ok(id) = catalog.sequence_id(&name) {
                 if catalog.tables.values().any(|table| {
                     table
@@ -1178,6 +1231,7 @@ struct SourcePlan<'a> {
 
 enum SourceKind<'a> {
     Table(&'a [Vec<Value>]),
+    View(Box<PreparedSelect<'a>>),
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
         Box<SourcePlan<'a>>,
@@ -1211,7 +1265,18 @@ fn bind_source<'a>(
     }
     match source {
         Source::Table(name, alias) => {
-            let table = table_with_path(catalog, &name, context.search_path)?;
+            let (columns, kind) = if let Some(definition) = catalog
+                .views
+                .get(&name.name)
+                .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
+            {
+                let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+                let plan = query.prepare(catalog, context)?;
+                (plan.describe(), SourceKind::View(Box::new(plan)))
+            } else {
+                let table = table_with_path(catalog, &name, context.search_path)?;
+                (table.columns.clone(), SourceKind::Table(&table.rows))
+            };
             let name = name.name;
             if !originals.insert(name.clone()) {
                 aliases.remove(&name);
@@ -1221,15 +1286,14 @@ fn bind_source<'a>(
             let qualifier = alias.unwrap_or(name);
             add_qualifier(qualifiers, &qualifier)?;
             Ok(SourcePlan {
-                columns: table
-                    .columns
+                columns: columns
                     .iter()
                     .map(|column| Column {
                         qualifier: Some(qualifier.clone()),
                         ..column.clone()
                     })
                     .collect(),
-                kind: SourceKind::Table(&table.rows),
+                kind,
             })
         }
         Source::Function(name, args) => {
@@ -1351,6 +1415,10 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(rows) => Ok(rows.to_vec()),
+        SourceKind::View(_) => Err(SqlError::new(
+            "0A000",
+            "view source requires a stopping scan",
+        )),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
                 text_argument(&args[0], parameters, context)?,
@@ -1677,7 +1745,7 @@ fn prepare_select_bound<'a>(
     } else {
         parameter_types.to_vec()
     };
-    Ok(PreparedSelect {
+    let mut plan = view_projection::inline(PreparedSelect {
         relations: catalog.relation_names(),
         parameter_types,
         plans,
@@ -1687,7 +1755,9 @@ fn prepare_select_bound<'a>(
         offset,
         count,
         distinct: select.distinct,
-    })
+    })?;
+    view_execution::inherit_parameters(&mut plan);
+    Ok(plan)
 }
 
 fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
@@ -1702,6 +1772,7 @@ fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
         SourceKind::Table(_) => {}
+        SourceKind::View(_) => {}
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
                 super::inference::finish(arg)?;
@@ -1742,10 +1813,61 @@ impl PreparedSelect<'_> {
     }
 
     pub(super) fn execute_with_context(
-        self,
+        &self,
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
+        let (output, failure) = self.execute_partial(parameters, context);
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(output),
+        }
+    }
+
+    pub(super) fn execute_partial(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> (Output, Option<SqlError>) {
+        let mut rows = Vec::new();
+        let relations = context.relations.unwrap_or(&self.relations).clone();
+        let context = context.with_relations(&relations);
+        let result = self.validate_execution(parameters, context).and_then(|()| {
+            self.visit_rows(parameters, context, &mut |row| {
+                rows.push(row.to_vec());
+                Ok(true)
+            })
+        });
+        let failure = result.err();
+        let output = Output {
+            relations,
+            columns: self.describe(),
+            tag: if failure.is_none() {
+                format!("SELECT {}", rows.len())
+            } else {
+                String::new()
+            },
+            rows,
+        };
+        (output, failure)
+    }
+
+    fn visit_materialized(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+        consume: &mut dyn FnMut(Vec<Value>) -> Result<bool>,
+    ) -> Result<super::regclass::RelationNames> {
+        let mut rows = self.materialized_rows(parameters, context)?;
+        while let Some(row) = rows.next()? {
+            if !consume(row)? {
+                break;
+            }
+        }
+        Ok(rows.relations)
+    }
+
+    fn validate_execution(&self, parameters: &[Value], context: EvaluationContext) -> Result<()> {
         super::parameters::validate(self.parameter_types(), parameters)?;
         let registry = context.enums.unwrap_or(&self.relations.enums);
         for ty in self.parameter_types() {
@@ -1762,7 +1884,25 @@ impl PreparedSelect<'_> {
                 ));
             }
         }
-        let columns = self.describe();
+        let relations = context.relations.unwrap_or(&self.relations);
+        for value in parameters {
+            if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
+                return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
+            }
+            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
+                return Err(SqlError::new("22P02", "invalid enum parameter identity"));
+            }
+        }
+        Ok(())
+    }
+
+    fn materialized_rows<'a>(
+        &'a self,
+        parameters: &'a [Value],
+        context: EvaluationContext<'a>,
+    ) -> Result<materialized_select::Rows<'a>> {
+        let caller_context = context;
+        self.validate_execution(parameters, context)?;
         let Self {
             relations,
             parameter_types: _,
@@ -1774,16 +1914,11 @@ impl PreparedSelect<'_> {
             count,
             distinct,
         } = self;
-        let relations = context.relations.cloned().unwrap_or(relations);
+        let relations = context
+            .relations
+            .cloned()
+            .unwrap_or_else(|| relations.clone());
         let context = context.with_relations(&relations);
-        for value in parameters {
-            if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
-                return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
-            }
-            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
-                return Err(SqlError::new("22P02", "invalid enum parameter identity"));
-            }
-        }
         let deferred: Vec<_> = projections
             .iter()
             .enumerate()
@@ -1800,11 +1935,6 @@ impl PreparedSelect<'_> {
         let mut results = Vec::new();
         let offset = page_count(offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
         let count = page_count(count.as_ref(), "LIMIT", parameters, context)?;
-        let rows = if count == Some(0) {
-            Cow::Borrowed(&[][..])
-        } else {
-            scan_rows(&plans, parameters, context)?
-        };
         let mut bytes = relations.bytes();
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
@@ -1833,7 +1963,7 @@ impl PreparedSelect<'_> {
                 retain(&mut projected, value)?;
             }
             let mut keys = Vec::with_capacity(order.len());
-            for (key, _) in &order {
+            for (key, _) in order {
                 retain(
                     &mut keys,
                     key.evaluate(row, &projected, parameters, context)?,
@@ -1857,31 +1987,17 @@ impl PreparedSelect<'_> {
             }
             Ok(true)
         };
-        match rows {
-            Cow::Borrowed(rows) => {
-                for row in rows {
-                    if !visit(row)? {
-                        break;
-                    }
-                }
-            }
-            Cow::Owned(rows) => {
-                // Joined rows still release each consumed candidate promptly.
-                for row in rows {
-                    if !visit(&row)? {
-                        break;
-                    }
-                }
-            }
+        if count != Some(0) {
+            view_execution::scan(plans, parameters, context, &mut visit)?;
         }
-        if distinct {
+        if *distinct {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
         results.sort_by(|(_, a, _), (_, b, _)| {
-            for ((a, b), (_, descending)) in a.iter().zip(b).zip(&order) {
+            for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                 let ordering = match (a, b) {
                     (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
                     (Value::Null, _) => std::cmp::Ordering::Greater,
@@ -1904,32 +2020,18 @@ impl PreparedSelect<'_> {
         let length = count
             .unwrap_or(u64::MAX)
             .min((results.len() - start) as u64) as usize;
-        let mut output = Vec::with_capacity(length);
-        // OFFSET consumes projected rows too; LIMIT stops evaluation after its page.
-        for (index, (mut row, _, source)) in results.into_iter().take(start + length).enumerate() {
-            if let Some(source) = source {
-                for (index, expr) in projections.iter().enumerate() {
-                    if deferred[index] {
-                        let value = bind::evaluate(expr, &source, parameters, context)?;
-                        bytes = bytes
-                            .checked_sub(Value::Null.bytes())
-                            .and_then(|n| n.checked_add(value.bytes()))
-                            .filter(|n| *n <= MAX_BYTES)
-                            .ok_or_else(|| limit("query result memory limit exceeded"))?;
-                        row[index] = value;
-                    }
-                }
-            }
-            if index >= start {
-                output.push(row);
-            }
-        }
-        let tag = format!("SELECT {}", output.len());
-        Ok(Output {
+        Ok(materialized_select::Rows {
             relations,
-            columns,
-            rows: output,
-            tag,
+            projections,
+            parameters,
+            context: caller_context,
+            deferred,
+            input: results.into_iter(),
+            position: 0,
+            start,
+            end: start + length,
+            bytes,
+            failure: None,
         })
     }
 }

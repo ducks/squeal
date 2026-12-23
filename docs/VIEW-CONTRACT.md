@@ -1,9 +1,10 @@
 # Native view implementation contract
 
 The unchanged Discourse dump contains one view, `public.badge_posts`, beginning
-at line 2077 and ending at 2131. Squeal currently stops there. This document
+at line 2077 and ending at 2131. In-progress slice 011b84 now accepts that
+definition; unchanged restore next stops at PRIMARY KEY, line 28985. This document
 records PostgreSQL 18.7 reference behavior and the implementation work it requires;
-it does not claim native views work.
+it does not qualify native view reads. See [current integration status](DURABLE-VIEWS.md).
 
 ## Executable observations
 

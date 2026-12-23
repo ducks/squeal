@@ -21,15 +21,18 @@ PSQL = ROOT / '.cache/reference/install/bin/psql'
 
 
 class Server:
-    def __init__(self, root, log_root, binary=NORMAL, fault=None, checkpoint=16, extra=(), cwd=None, layout=None):
+    def __init__(self, root, log_root, binary=NORMAL, fault=None, checkpoint=16, extra=(), cwd=None, layout=None, defer_fault=False):
         self.root = Path(root)
         self.event = Path(log_root) / f'event-{time.time_ns()}'
+        self.arm_path = Path(log_root) / f'arm-{time.time_ns()}'
         self.log_path = Path(log_root) / f'log-{time.time_ns()}'
         self.log = self.log_path.open('w')
         env = {k: v for k, v in os.environ.items() if not k.startswith(('PG', 'SQUEAL_TEST_'))}
         env.update(LC_ALL='C', TZ='UTC')
         if fault:
             env.update(SQUEAL_TEST_FAULT=fault, SQUEAL_TEST_EVENT=str(self.event))
+            if defer_fault:
+                env['SQUEAL_TEST_ARM'] = str(self.arm_path)
         self.process = subprocess.Popen(
             [str(binary), '--listen', '127.0.0.1:0', '--data-dir', str(root),
              '--checkpoint-every', str(checkpoint), *(['--wal-layout', layout] if layout else []), *extra],
@@ -67,6 +70,9 @@ class Server:
             if time.monotonic() >= deadline:
                 raise AssertionError('fault boundary was not reached')
             time.sleep(0.01)
+
+    def arm_fault(self):
+        self.arm_path.touch()
 
     def kill(self):
         if self.process.poll() is None:
@@ -381,6 +387,103 @@ class StorageTest(unittest.TestCase):
                     self.ok(server, f'DROP SEQUENCE public.{identifier(name)}')
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
+
+    def test_view_definitions_and_reads_survive_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'views-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE VIEW ledger_view AS SELECT n, label FROM ledger')
+                oid = self.ok(server, "SELECT 'ledger_view'::regclass::oid")
+                self.ok(server, "COMMENT ON VIEW ledger_view IS 'retained'")
+                self.ok(server, 'CREATE OR REPLACE VIEW ledger_view AS SELECT n, label, 7 AS extra FROM ledger')
+                self.ok(server, 'CREATE VIEW outer_view AS SELECT * FROM ledger_view')
+                self.ok(server, 'CREATE VIEW limited_view AS SELECT * FROM outer_view ORDER BY n LIMIT 1')
+                self.ok(server, 'CREATE VIEW ordered_view AS SELECT DISTINCT * FROM outer_view ORDER BY n DESC')
+                self.ok(server, 'CREATE VIEW volatile_view AS SELECT n,gen_random_uuid() AS token FROM ledger_view')
+                self.ok(server, "CREATE VIEW deferred_view AS SELECT n,(CASE WHEN n=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM ledger_view ORDER BY n")
+                self.ok(server, "INSERT INTO ledger VALUES (2, 'committed')")
+                client = server.client()
+                self.addCleanup(client.close)
+                for sql in ['BEGIN', 'DROP VIEW deferred_view', 'DROP VIEW volatile_view', 'DROP VIEW ordered_view', 'DROP VIEW limited_view', 'DROP VIEW outer_view', 'DROP VIEW ledger_view',
+                            'CREATE VIEW abandoned_view AS SELECT n FROM ledger',
+                            "INSERT INTO ledger VALUES (3, 'uncommitted')"]:
+                    client.sendall(packet(b'Q', sql.encode() + b'\0'))
+                    messages = until_ready(client)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                server.kill()
+
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT * FROM ledger_view ORDER BY n'),
+                                 '1|seed|7\n2|committed|7\n')
+                self.assertEqual(self.ok(server, 'SELECT * FROM outer_view ORDER BY n'),
+                                 '1|seed|7\n2|committed|7\n')
+                self.assertEqual(self.ok(server, 'SELECT * FROM limited_view'), '1|seed|7\n')
+                self.assertEqual(self.ok(server, 'SELECT * FROM ordered_view'), '2|committed|7\n1|seed|7\n')
+                self.assertEqual(self.ok(server, 'SELECT n,token=token FROM volatile_view ORDER BY n'), '1|t\n2|t\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.n,b.token=b.token FROM ledger_view a LEFT JOIN volatile_view b ON a.n=b.n ORDER BY a.n'), '1|1|t\n2|2|t\n')
+                self.assertEqual(len(self.ok(server, 'SELECT DISTINCT b.n,b.token FROM ledger_view a JOIN volatile_view b ON true').splitlines()), 2)
+                self.assertEqual(len(self.ok(server, 'SELECT DISTINCT b.n,b.token FROM ledger_view a,volatile_view b').splitlines()), 2)
+                self.assertEqual(self.ok(server, 'SELECT value FROM deferred_view LIMIT 1'), '10\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.value FROM ledger_view a LEFT JOIN deferred_view b ON true LIMIT 1'), '1|10\n')
+                self.assertNotEqual(server.query('SELECT a.n,b.value FROM ledger_view a LEFT JOIN deferred_view b ON true LIMIT 2').returncode, 0)
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.n FROM ledger_view a JOIN outer_view b ON a.n=b.n ORDER BY a.n'), '1|1\n2|2\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.n,b.extra FROM ledger_view a LEFT JOIN outer_view b ON a.n=b.n AND a.n=1 ORDER BY a.n'), '1|1|7\n2||\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.extra FROM ledger_view a LEFT JOIN limited_view b ON a.n=b.n ORDER BY a.n'), '1|7\n2|\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.n FROM limited_view a JOIN ordered_view b ON a.n=b.n'), '1|1\n')
+                self.assertNotEqual(server.query('SELECT value FROM deferred_view OFFSET 1 LIMIT 1').returncode, 0)
+                self.assertEqual(self.ok(server, "SELECT 'ledger_view'::regclass::oid"), oid)
+                self.assertEqual(self.ok(server, "SELECT description FROM pg_description WHERE classoid=1259::oid AND objoid='ledger_view'::regclass AND objsubid=0"),
+                                 'retained\n')
+                self.assertNotEqual(server.query('SELECT * FROM abandoned_view').returncode, 0)
+                self.assertNotEqual(server.query('DROP TABLE ledger').returncode, 0)
+                self.ok(server, "INSERT INTO ledger VALUES (4, 'after restart')")
+                self.assertEqual(self.ok(server, 'SELECT n FROM ledger_view ORDER BY n'), '1\n2\n4\n')
+                self.assertNotEqual(server.query('DROP VIEW ledger_view').returncode, 0)
+                self.ok(server, 'DROP VIEW deferred_view')
+                self.ok(server, 'DROP VIEW volatile_view')
+                self.ok(server, 'DROP VIEW ordered_view')
+                self.ok(server, 'DROP VIEW limited_view')
+                self.ok(server, 'DROP VIEW outer_view')
+                self.ok(server, 'DROP VIEW ledger_view')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query('SELECT * FROM ledger_view').returncode, 0)
+                self.ok(server, 'DROP TABLE ledger')
+                server.kill()
+
+    def test_view_corruption_rejected_with_valid_checksums(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'views-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE VIEW ledger_view AS SELECT n FROM ledger')
+            server.kill()
+            for case in ['encoding', 'version', 'dependency', 'descriptor', 'cycle']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'views-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        views = catalog.get('views', {})
+                        if 'ledger_view' not in views:
+                            return
+                        if case == 'encoding':
+                            views['ledger_view'] = '{'
+                            return
+                        definition = json.loads(views['ledger_view'])
+                        if case == 'version':
+                            definition['version'] = 999
+                        elif case == 'dependency':
+                            definition['dependencies']['ledger'] = 4294967295
+                        elif case == 'descriptor':
+                            definition['columns'][0]['name'] = 'wrong'
+                        else:
+                            definition['dependencies']['ledger'] = catalog['relation_oids']['ledger_view']
+                        views['ledger_view'] = json.dumps(definition)
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, '')
 
     def test_extension_comment_corruption_and_legacy_loading(self):
         from extension_comments import DESCRIPTION
@@ -2088,6 +2191,97 @@ class StorageTest(unittest.TestCase):
         server.kill()
         restored = self.start(root)
         self.assertEqual(self.ok(restored, 'SELECT * FROM ledger ORDER BY n'), '1|seed\n2|a\n|z\n')
+
+    def test_view_transaction_publication_faults(self):
+        points = ['before_wal_write', 'after_wal_header', 'after_wal_write', 'after_wal_sync',
+                  'after_checkpoint_sync', 'after_checkpoint_rename',
+                  'after_checkpoint_directory_sync', 'after_wal_truncate', 'after_publish']
+        failures = ['short_write', 'disk_full', 'sync_failure']
+
+        def command(sock, sql):
+            sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+            events = until_ready(sock)
+            self.assertFalse(any(tag == b'E' for tag, _ in events), (sql, events))
+            return [row_values(body) for tag, body in events if tag == b'D']
+
+        def state(server):
+            ledger = self.ok(server, 'SELECT n,label FROM ledger ORDER BY n')
+            view = server.query('SELECT * FROM crash_view ORDER BY n')
+            if view.returncode:
+                self.assertIn('does not exist', view.stderr)
+                return ledger, None, None, None
+            comment = self.ok(server, "SELECT description FROM pg_description WHERE objoid='crash_view'::regclass AND objsubid=0")
+            identity = self.ok(server, "SELECT 'crash_view'::regclass::oid")
+            return ledger, view.stdout, comment, identity
+
+        for action in ['create', 'replace', 'drop']:
+            base = self.copy(f'view-publication-{action}')
+            server = self.start(base)
+            if action != 'create':
+                self.ok(server, 'CREATE VIEW crash_view AS SELECT n,label,0 AS generation FROM ledger')
+                self.ok(server, "COMMENT ON VIEW crash_view IS 'old'")
+            old = state(server)
+            server.kill()
+            preallocated = self.file(base, 'wal').read_bytes()[:8] == b'SQWAL002'
+            selected = points + (['after_wal_boundary_write'] if preallocated else []) + failures
+            for point in selected:
+                with self.subTest(action=action, point=point):
+                    root = self.path / f'view-publication-{action}-{point}'
+                    shutil.copytree(base, root)
+                    server = self.start(root, binary=FAULTS, fault=point, checkpoint=1, defer_fault=True)
+                    with server.client() as sock:
+                        command(sock, 'BEGIN')
+                        if action == 'drop':
+                            identity = old[3]
+                            command(sock, 'DROP VIEW crash_view')
+                            new = ('1|seed\n2|candidate\n', None, None, None)
+                        else:
+                            verb = 'CREATE VIEW' if action == 'create' else 'CREATE OR REPLACE VIEW'
+                            command(sock, f'{verb} crash_view AS SELECT n,label,1 AS generation FROM ledger')
+                            command(sock, "COMMENT ON VIEW crash_view IS 'new'")
+                            identity = command(sock, "SELECT 'crash_view'::regclass::oid")[0][0].decode() + '\n'
+                            new = ('1|seed\n2|candidate\n', '1|seed|1\n2|candidate|1\n', 'new\n', identity)
+                            if action == 'replace':
+                                self.assertEqual(identity, old[3])
+                        command(sock, "INSERT INTO ledger VALUES (2,'candidate')")
+                        # CREATE's OID reservation is durable already; fault the definition COMMIT.
+                        self.assertFalse(server.event.exists())
+                        server.arm_fault()
+                        sock.sendall(packet(b'Q', b'COMMIT\0'))
+                        if point in failures:
+                            events = until_ready(sock)
+                            self.assertTrue(any(tag == b'E' and b'C58030\0' in body for tag, body in events), events)
+                            self.assertFalse(any(tag in [b'D', b'C'] for tag, _ in events), events)
+                            for sql in ['SELECT * FROM ledger', 'COMMIT']:
+                                sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+                                events = until_ready(sock)
+                                self.assertTrue(any(tag == b'E' and b'C58030\0' in body for tag, body in events), events)
+                                self.assertFalse(any(tag in [b'D', b'C'] for tag, _ in events), events)
+                        else:
+                            server.pause()
+                            self.assertEqual(server.event.read_text(), point)
+                            sock.settimeout(0.05)
+                            with self.assertRaises(socket.timeout):
+                                while True:
+                                    tag, body = message(sock)
+                                    self.assertNotIn(tag, [b'D', b'C', b'E', b'Z'], (tag, body))
+                        server.kill()
+                    restored = self.start(root)
+                    actual = state(restored)
+                    if point in ['before_wal_write', 'after_wal_header', 'short_write', 'disk_full'] or (preallocated and point == 'after_wal_write'):
+                        self.assertEqual(actual, old)
+                    elif point in ['after_wal_write', 'after_wal_boundary_write', 'sync_failure']:
+                        self.assertIn(actual, [old, new])
+                    else:
+                        self.assertEqual(actual, new)
+                    self.ok(restored, 'CREATE VIEW followup AS SELECT n FROM ledger')
+                    self.assertGreater(int(self.ok(restored, "SELECT 'followup'::regclass::oid")), int(identity))
+                    restored.kill()
+                    again = self.start(root)
+                    self.assertEqual(state(again), actual)
+                    expected = '1\n2\n' if actual == new else '1\n'
+                    self.assertEqual(self.ok(again, 'SELECT * FROM followup ORDER BY n'), expected)
+                    again.kill()
 
     def test_crash_boundaries(self):
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write', 'after_wal_sync',

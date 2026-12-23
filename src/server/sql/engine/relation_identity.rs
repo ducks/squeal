@@ -7,6 +7,7 @@ const EXHAUSTED: u64 = u32::MAX as u64 + 1;
 pub(in super::super) enum RelationKind {
     Table,
     Sequence,
+    View,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,6 +96,8 @@ impl Catalog {
                 Some(RelationKind::Table)
             } else if self.sequences.contains_key(&name.name) {
                 Some(RelationKind::Sequence)
+            } else if self.views.contains_key(&name.name) {
+                Some(RelationKind::View)
             } else {
                 None
             };
@@ -124,7 +127,8 @@ impl Catalog {
         let next = self.next_relation_oid.ok_or_else(invalid)?;
         if self.relation_format != Some(1)
             || !(FIRST_USER_OID..=EXHAUSTED).contains(&next)
-            || self.relation_oids.len() != self.tables.len() + self.sequences.len()
+            || self.relation_oids.len()
+                != self.tables.len() + self.sequences.len() + self.views.len()
         {
             return Err(invalid());
         }
@@ -138,6 +142,7 @@ impl Catalog {
                     .keys()
                     .map(|name| (name, RelationKind::Sequence)),
             )
+            .chain(self.views.keys().map(|name| (name, RelationKind::View)))
         {
             let identity = self
                 .relation_identity(&RelationName::new(Some("public".into()), name.clone()))

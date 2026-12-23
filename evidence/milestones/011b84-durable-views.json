@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-23",
+  "source_base": "e8f4339",
+  "reference": "PostgreSQL 18.7",
+  "scope": "Bounded durable native views, joins, snapshots and partial SELECT results",
+  "squeal_sha256": "d0a9a624d851ff8139c1274bdb016f3941ca41dba5c53f61364fe622e34ecbfb",
+  "qualification": {
+    "rust_tests_passed": 357,
+    "python_tests_passed": 22,
+    "storage_tests_passed": 148,
+    "publication_fault_subscenarios_included": 75,
+    "sql_differential_statements": 2074,
+    "ddl_successful_conversations": 23,
+    "ddl_sqlstate_checks": 13,
+    "partial_result_protocols": ["simple Query", "extended Execute"],
+    "recovery_layouts": ["append", "preallocated"],
+    "recovery_checkpoint_intervals": [1, 1000],
+    "lint": "passed"
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261223-durable-views/strict-final/report.json",
+    "sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "created_tables": 401,
+    "created_sequences": 367,
+    "created_functions": 8,
+    "created_views": 1,
+    "copied_rows": 6302,
+    "psql_exit": 3,
+    "timed_out": false,
+    "next_blocker_line": 28985,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "ALTER TABLE ONLY public.access_control_lists ADD CONSTRAINT access_control_lists_pkey PRIMARY KEY (id)",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/DURABLE-VIEWS.md",
+  "logs": ["/tmp/squeal-views-acceptance.log", "/tmp/squeal-partial-final.log", "/tmp/squeal-partial-binary.log", "/tmp/squeal-partial-recovery.log"],
+  "limitations": [
+    "Bounded SQL and view definitions, not PostgreSQL planner parity",
+    "Partial results remain buffered until execution ends; no portal suspension",
+    "General nextval expressions and column-origin metadata remain unsupported",
+    "Full schema restore and actual Discourse boot/HTTP remain unqualified",
+    "Whole upstream schedule not rerun; last measured result remains 2/235"
+  ],
+  "upstream_pass_credit": 0
+}

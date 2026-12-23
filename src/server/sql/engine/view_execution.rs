@@ -1,0 +1,109 @@
+use super::*;
+
+type Visitor<'a> = dyn FnMut(&[Value]) -> Result<bool> + 'a;
+
+pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
+    fn source(plan: &mut SourcePlan<'_>, types: &[Type]) {
+        match &mut plan.kind {
+            SourceKind::View(inner) => {
+                inner.parameter_types = types.to_vec();
+                inherit_parameters(inner);
+            }
+            SourceKind::Join(a, b, ..) => {
+                source(a, types);
+                source(b, types);
+            }
+            _ => {}
+        }
+    }
+    for input in &mut plan.plans {
+        source(input, &plan.parameter_types);
+    }
+}
+
+pub(super) fn scan(
+    plans: &[SourcePlan<'_>],
+    parameters: &[Value],
+    context: EvaluationContext,
+    visit: &mut Visitor<'_>,
+) -> Result<()> {
+    if let [
+        SourcePlan {
+            kind: SourceKind::View(inner),
+            ..
+        },
+    ] = plans
+    {
+        // Definitions are parameter-free, but pushed outer predicates share the query scope.
+        return inner.visit_rows(parameters, context, visit);
+    }
+    if plans.iter().any(view_cursor::contains_view) {
+        return view_cursor::scan(plans, parameters, context, visit);
+    }
+    match scan_rows(plans, parameters, context)? {
+        Cow::Borrowed(rows) => {
+            for row in rows {
+                if !visit(row)? {
+                    break;
+                }
+            }
+        }
+        Cow::Owned(rows) => {
+            for row in rows {
+                if !visit(&row)? {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl PreparedSelect<'_> {
+    pub(super) fn visit_rows(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+        visit: &mut Visitor<'_>,
+    ) -> Result<()> {
+        if self.distinct || !self.order.is_empty() {
+            // Consume the sort input first, but defer eligible outputs until demanded.
+            self.visit_materialized(parameters, context, &mut |row| visit(&row))?;
+            return Ok(());
+        }
+        // Planner-created projection/filter boundaries share their parent's registry.
+        let relations = context.relations.unwrap_or(&self.relations);
+        let context = context.with_relations(relations);
+        let offset = page_count(self.offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
+        let count = page_count(self.count.as_ref(), "LIMIT", parameters, context)?;
+        if count == Some(0) {
+            return Ok(());
+        }
+        let mut seen = 0u64;
+        let mut bytes = relations.bytes();
+        if bytes > MAX_BYTES {
+            return Err(limit("query relation-name memory limit exceeded"));
+        }
+        scan(&self.plans, parameters, context, &mut |row| {
+            if let Some(filter) = &self.filter {
+                if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
+                    return Ok(true);
+                }
+            }
+            let mut projected = Vec::with_capacity(self.projections.len());
+            for expression in &self.projections {
+                let value = bind::evaluate(expression, row, parameters, context)?;
+                bytes = bytes
+                    .checked_add(value.bytes())
+                    .filter(|bytes| *bytes <= MAX_BYTES)
+                    .ok_or_else(|| limit("query result memory limit exceeded"))?;
+                projected.push(value);
+            }
+            seen += 1;
+            if seen > offset && !visit(&projected)? {
+                return Ok(false);
+            }
+            Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
+        })
+    }
+}

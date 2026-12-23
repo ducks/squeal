@@ -11,7 +11,7 @@ from storage import ROOT, Server
 from transaction_timeout_reference import reference
 
 
-def qualify(kernel_fixture=None):
+def qualify(kernel_fixture=None, stored_view=False):
     report = {'comparisons': 0, 'native_boundary_checks': 0, 'upstream_pass_credit': 0}
     setup = []
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
@@ -55,8 +55,11 @@ def qualify(kernel_fixture=None):
                 compare(f"INSERT INTO topics (id,title,created_at,updated_at,bumped_at,last_post_user_id,category_id,visible,deleted_at) VALUES ({id},'topic','2026-01-01','2026-01-01','2026-01-01',1,{category},{visible},{deleted})")
             for id, topic, kind, deleted in [(1,1,1,'NULL'),(2,1,4,'NULL'),(3,2,1,'NULL'),(4,3,1,'NULL'),(5,4,1,'NULL'),(6,5,1,'NULL'),(7,1,1,"'2026-01-02'"),(8,6,1,'NULL'),(9,1,2,'NULL'),(10,1,3,'NULL')]:
                 compare(f"INSERT INTO posts (id,topic_id,post_number,raw,cooked,created_at,updated_at,last_version_at,post_type,deleted_at) VALUES ({id},{topic},{id},'body','body','2026-01-01','2026-01-01','2026-01-01',{kind},{deleted})")
+            if stored_view:
+                compare('CREATE VIEW public.badge_posts AS ' + body)
+            target = 'SELECT * FROM public.badge_posts' if stored_view else body
             def view_body():
-                events = [query(c, body) for c in clients]
+                events = [query(c, target) for c in clients]
                 assert all(error_code(e) is None for e in events), events
                 # Dynamic relation identities and column-origin metadata are separate gaps.
                 schemas = [[{k:v for k,v in col.items() if k not in ['table','attribute']} for e in conversation if e['tag']=='T' for col in e['columns']] for conversation in events]
@@ -71,11 +74,20 @@ def qualify(kernel_fixture=None):
                     }))
                 return {'output_columns': len(schemas[0]), 'matched_rows': len(values[0]), 'post_ids': ['1','9','10'], 'origin_metadata_compared': False}
             report['captured_select'] = view_body()
+            if stored_view:
+                for client in clients:
+                    assert error_code(client.named_parse('SELECT id FROM public.badge_posts WHERE id=$1', 'view_read')) is None
+                    assert error_code(client.named_bind('view_read', values=(b'1',))) is None
+                    events = client.named_execute()
+                    assert error_code(events) is None and rows(events) == [['1']], events
+                    client.sync()
+                report['prepared_view_engines'] = 2
             clients[1].close()
             sq.kill()
             sq = Server(base / 'squeal', base)
             clients[1] = NamedClient(sq.port)
             report['captured_select_after_restart'] = view_body()
+            report['stored_view'] = stored_view
             report['dump_sha256'] = hashlib.sha256(dump.read_bytes()).hexdigest()
         finally:
             for c in clients: c.close()

@@ -506,6 +506,7 @@ pub(super) enum Reply {
         output: sql::Output,
         formats: Vec<i16>,
         notice: Option<SqlError>,
+        failure: Option<SqlError>,
     },
     Nothing,
 }
@@ -907,10 +908,15 @@ impl State {
                         },
                         formats: vec![],
                         notice: None,
+                        failure: None,
                     });
                 }
-                let (output, notice) = session
-                    .execute_bound(&statement.plan, &portal.values, portal.snapshot.as_ref())
+                let (output, notice, failure) = session
+                    .execute_bound_partial(
+                        &statement.plan,
+                        &portal.values,
+                        portal.snapshot.as_ref(),
+                    )
                     .await?;
                 if !output.rows.is_empty()
                     && portal.formats.iter().any(|format| ![0, 1].contains(format))
@@ -952,6 +958,12 @@ impl State {
                     output,
                     formats: portal.formats.clone(),
                     notice,
+                    failure: {
+                        if failure.is_some() {
+                            self.discard = true;
+                        }
+                        failure
+                    },
                 })
             }
             b'C' => {

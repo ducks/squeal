@@ -15,16 +15,18 @@ connections with trust authentication, serializes transactions behind a database
 lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
-The current restore blocker is a view. The [view contract](docs/VIEW-CONTRACT.md)
-records pinned reference behavior and the native implementation sequence.
-The [stored-query kernel](docs/VIEW-QUERY-BINDINGS.md) now retains source and
-attribute identities across serialization; CREATE VIEW integration is unfinished.
+The unchanged dump now creates all tables and the view and imports its data;
+the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
+is qualified within its bounded scope: definition DDL, native reads and joins,
+volatile evaluation, partial results, snapshots and publication recovery.
+The [view contract](docs/VIEW-CONTRACT.md) records the reference and
+[acceptance evidence](evidence/milestones/011b84-durable-views.json) records the checks.
 
 ## What works
 
 - [Wider bounded joins](docs/WIDE-JOIN-SOURCES.md): 512 source columns with
   existing output/payload limits. The captured badge_posts SELECT matches
-  PostgreSQL rows and output types through restart; durable views remain next.
+  PostgreSQL rows and output types through restart, including plain native views.
 
 - [ARRAY constructors](docs/ARRAY-CONSTRUCTORS.md): inferred and explicitly
   cast elements, nested dimensions, parameters and normal typed array storage.
@@ -37,7 +39,7 @@ attribute identities across serialization; CREATE VIEW integration is unfinished
 
 - [Table and column comments](docs/RELATION-COMMENTS.md): identity-bound
   descriptions, transactional replacement/removal, drop cleanup and recovery.
-  Unchanged restore next stops at CREATE VIEW on line 2131.
+  View and view-column comments are also implemented on the active view slice.
 
 - [Default storage settings](docs/DEFAULT-STORAGE-SETTINGS.md): transactional
   database-local placement defaults and native heap row storage.
@@ -144,14 +146,15 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 325 / 22 passed |
-| Storage and crash-recovery tests | 141 passed |
+| Rust / Python unit tests | 357 / 22 passed |
+| Storage and crash-recovery tests | 148 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 
 These measure different things. A differential statement is not an upstream test
 file, and a SQL match does not prove durability. The whole upstream schedule was
 not rerun for the latest slice. See the
-[latest engine evidence](evidence/milestones/011b77-relation-comments.json),
+[completed slice evidence](evidence/milestones/011b77-relation-comments.json),
+[active view qualification](docs/DURABLE-VIEWS.md),
 [compatibility rules](docs/COMPATIBILITY.md) and [roadmap](.arf/ROADMAP.md).
 
 The [PostgreSQL speed comparison](docs/POSTGRES-BENCHMARK.md) records reproducible

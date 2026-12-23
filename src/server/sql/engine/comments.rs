@@ -19,16 +19,25 @@ impl Catalog {
     pub(super) fn validate_comments(&self) -> Result<()> {
         let mut count = 0;
         for (oid, comments) in &self.relation_comments {
-            let table = self
+            let name = self
                 .relation_oids
                 .iter()
-                .find_map(|(name, id)| (*id == *oid).then(|| self.tables.get(name)).flatten())
-                .ok_or_else(|| limit("stored comment references missing table identity"))?;
+                .find_map(|(name, id)| (*id == *oid).then_some(name))
+                .ok_or_else(|| limit("stored comment references missing relation identity"))?;
+            let width = if let Some(table) = self.tables.get(name) {
+                table.columns.len()
+            } else if let Some(view) = self.views.get(name) {
+                view_query::StoredQuery::decode(view.as_bytes())?
+                    .columns()
+                    .len()
+            } else {
+                return Err(limit("stored comment references unsupported relation kind"));
+            };
             count += comments.len();
             if comments.is_empty()
                 || count > MAX_COMMENTS
                 || comments.iter().any(|(attribute, text)| {
-                    *attribute as usize > table.columns.len()
+                    *attribute as usize > width
                         || text.is_empty()
                         || text.len() > MAX_COMMENT_BYTES
                         || text.contains('\0')
@@ -46,19 +55,37 @@ impl Catalog {
         column: Option<String>,
         comment: Option<String>,
         path: super::super::SearchPath,
+        view: bool,
     ) -> Result<()> {
         require_writable_with_path(&name, path, "table")?;
+        let is_view = self.views.contains_key(&name.name);
+        if (view
+            && !is_view
+            && (self.tables.contains_key(&name.name) || self.sequences.contains_key(&name.name)))
+            || (!view && column.is_none() && is_view)
+        {
+            let kind = if view { "view" } else { "table" };
+            return Err(SqlError::new(
+                "42809",
+                format!("\"{}\" is not a {kind}", name.name),
+            ));
+        }
         if self.sequences.contains_key(&name.name) {
             return Err(SqlError::new(
                 "0A000",
                 "comments on sequence relations are not supported",
             ));
         }
-        let table = table(self, &name)?;
+        let columns = if let Some(definition) = self.views.get(&name.name) {
+            view_query::StoredQuery::decode(definition.as_bytes())?
+                .columns()
+                .to_vec()
+        } else {
+            table(self, &name)?.columns.clone()
+        };
         let attribute = match column {
             None => 0,
-            Some(column) => table
-                .columns
+            Some(column) => columns
                 .iter()
                 .position(|c| c.name == column)
                 .map(|index| index as u32 + 1)

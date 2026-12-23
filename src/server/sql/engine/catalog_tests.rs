@@ -118,7 +118,7 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
     assert!(catalog.tables.is_empty());
     assert_eq!(
         serde_json::to_value(&catalog).unwrap(),
-        serde_json::json!({"relation_comments": {}, "routines": {"version": 1, "definitions": {}}, "enums": {"definitions": {}, "vector": "Absent"}, "namespaces": {"version": 1, "next_oid": 16384, "entries": {}}, "tables": {}, "sequences": {}, "sequence_format": 1,
+        serde_json::json!({"views": {}, "relation_comments": {}, "routines": {"version": 1, "definitions": {}}, "enums": {"definitions": {}, "vector": "Absent"}, "namespaces": {"version": 1, "next_oid": 16384, "entries": {}}, "tables": {}, "sequences": {}, "sequence_format": 1,
             "next_sequence_id": 1, "sequence_ids": {}, "sequence_values": {}, "ownership_format": 1, "sequence_owners": {}, "relation_format": 1, "next_relation_oid": 16384, "relation_oids": {}})
     );
     catalog.validate().unwrap();

@@ -159,6 +159,9 @@ impl Catalog {
             .filter(|(_, id)| owned.contains(id))
             .map(|(name, _)| name.clone())
             .collect();
+        for name in &names {
+            self.require_no_view_dependents(name)?;
+        }
         for name in names {
             self.remove_sequence(&name);
         }

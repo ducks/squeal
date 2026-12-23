@@ -15,6 +15,56 @@ fn next(catalog: &Catalog) -> u64 {
 }
 
 #[tokio::test]
+async fn view_ddl_reserves_identity_only_on_execution_and_rollback_burns_it() {
+    let database = Arc::new(Mutex::new(Database::memory()));
+    let mut session = Session::new(database.clone());
+    let original = next(&database.lock().await.catalog);
+    let prepared = session
+        .prepare_statement("CREATE VIEW prepared_view AS SELECT 1 AS id", &[])
+        .await
+        .unwrap();
+    session.sync().await.unwrap();
+    assert_eq!(next(&database.lock().await.catalog), original);
+    assert!(!database.lock().await.catalog.has_view("prepared_view"));
+    session.execute_prepared(&prepared, &[]).await.unwrap();
+    session.sync().await.unwrap();
+    let identity = oid(&database.lock().await.catalog, "prepared_view");
+    let before = serde_json::to_value(&database.lock().await.catalog).unwrap();
+    session.query("BEGIN").await.unwrap();
+    session
+        .query("CREATE OR REPLACE VIEW prepared_view AS SELECT 2 AS id")
+        .await
+        .unwrap();
+    session.query("ROLLBACK").await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&database.lock().await.catalog).unwrap(),
+        before
+    );
+    session.query("BEGIN").await.unwrap();
+    session.query("DROP VIEW prepared_view").await.unwrap();
+    session
+        .query("CREATE VIEW prepared_view AS SELECT 3 AS id")
+        .await
+        .unwrap();
+    let provisional = match &session.ownership {
+        Ownership::Explicit(tx) => oid(&tx.working, "prepared_view"),
+        _ => panic!(),
+    };
+    assert!(provisional > identity);
+    session.query("ROLLBACK").await.unwrap();
+    assert_eq!(
+        oid(&database.lock().await.catalog, "prepared_view"),
+        identity
+    );
+    session
+        .query("CREATE VIEW later_view AS SELECT 4 AS id")
+        .await
+        .unwrap();
+    assert!(oid(&database.lock().await.catalog, "later_view") > provisional);
+    database.lock().await.catalog.validate().unwrap();
+}
+
+#[tokio::test]
 async fn rollback_keeps_reservations_but_restores_original_relations() {
     let database = Arc::new(Mutex::new(Database::memory()));
     let mut session = Session::new(database.clone());
