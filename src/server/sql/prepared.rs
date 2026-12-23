@@ -162,12 +162,26 @@ impl PreparedStatement {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn execute_select(
         &self,
         catalog: &Catalog,
         values: &[Value],
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
+        let (output, failure) = self.execute_select_partial(catalog, values, context)?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(output),
+        }
+    }
+
+    pub(super) fn execute_select_partial(
+        &self,
+        catalog: &Catalog,
+        values: &[Value],
+        context: super::EvaluationContext,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
         if let Plan::Select {
             regclass_targets, ..
         } = &self.plan
@@ -178,8 +192,9 @@ impl PreparedStatement {
                 context.relations.unwrap_or(&names),
             )?;
         }
-        self.rebind_select(catalog)?
-            .execute_with_context(values, context)
+        Ok(self
+            .rebind_select(catalog)?
+            .execute_partial(values, context))
     }
 
     pub(super) fn revalidate(&self, catalog: &Catalog) -> Result<(), SqlError> {

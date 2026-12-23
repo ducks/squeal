@@ -197,9 +197,7 @@ def boundary_cases():
                     successful += 1
                 else:
                     errors += 1
-                    if outcomes[0][1] != outcomes[1][1]:
-                        partial_row_gaps.append({'sql': sql, 'postgres_rows': outcomes[0][1],
-                                                 'squeal_rows': outcomes[1][1]})
+                    assert outcomes[0][1] == outcomes[1][1], (sql, outcomes)
                 if sql.startswith(('CREATE', 'INSERT')):
                     assert outcomes[0][0] is None, (sql, outcomes)
             for client in clients:
@@ -305,7 +303,7 @@ def main():
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
     report['boundaries'] = boundary_cases()
-    report['limitations'] = ['partial rows before errors remain buffered', 'nextval in view expressions']
+    report['limitations'] = ['results remain buffered until execution ends', 'nextval in view expressions']
     print(json.dumps(report, indent=2))
 
 

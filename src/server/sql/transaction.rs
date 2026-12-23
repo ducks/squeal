@@ -475,12 +475,29 @@ impl Session {
         Ok(output)
     }
 
+    #[cfg(test)]
     pub async fn execute_bound(
         &mut self,
         statement: &super::PreparedStatement,
         values: &[super::Value],
         snapshot: Option<&super::SelectSnapshot>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
+        let (output, notice, failure) = self
+            .execute_bound_partial(statement, values, snapshot)
+            .await?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok((output, notice)),
+        }
+    }
+
+    pub async fn execute_bound_partial(
+        &mut self,
+        statement: &super::PreparedStatement,
+        values: &[super::Value],
+        snapshot: Option<&super::SelectSnapshot>,
+    ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
+        let mut failure = None;
         let result = async {
             statement.validate_parameters(values)?;
             match &statement.plan {
@@ -511,13 +528,16 @@ impl Session {
                         Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                             let relations = tx.working.relation_names();
                             statement
-                                .execute_select(
+                                .execute_select_partial(
                                     snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
                                     values,
                                     context.with_relations(&relations),
                                 )
                                 .inspect(|_| tx.executed = true)
-                                .map(|output| (output, None))
+                                .map(|(output, error)| {
+                                    failure = error;
+                                    (output, None)
+                                })
                         }
                         _ => Err(SqlError::new(
                             "XX000",
@@ -528,10 +548,10 @@ impl Session {
             }
         }
         .await;
-        if result.is_err() {
+        if result.is_err() || failure.is_some() {
             self.extended_error();
         }
-        result
+        result.map(|(output, notice)| (output, notice, failure))
     }
 
     #[cfg(test)]
@@ -749,7 +769,20 @@ impl Session {
         result
     }
 
+    #[cfg(test)]
     pub async fn query(&mut self, sql: &str) -> Result<(Output, Option<SqlError>), SqlError> {
+        let (output, notice, failure) = self.query_partial(sql).await?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok((output, notice)),
+        }
+    }
+
+    pub async fn query_partial(
+        &mut self,
+        sql: &str,
+    ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
+        let mut failure = None;
         let result = if matches!(self.ownership, Ownership::Implicit(_)) {
             Err(SqlError::new(
                 "0A000",
@@ -757,14 +790,17 @@ impl Session {
             ))
         } else {
             match self.parse_statement(sql).await {
-                Ok(statement) => self.execute_statement(statement).await,
+                Ok(statement) => {
+                    self.execute_statement_partial(statement, &mut failure)
+                        .await
+                }
                 Err(error) => Err(error),
             }
         };
-        if result.is_err() {
+        if result.is_err() || failure.is_some() {
             self.fail();
         }
-        result
+        result.map(|(output, notice)| (output, notice, failure))
     }
 
     pub async fn start_copy(
@@ -828,6 +864,21 @@ impl Session {
     async fn execute_statement(
         &mut self,
         statement: Statement,
+    ) -> Result<(Output, Option<SqlError>), SqlError> {
+        let mut failure = None;
+        let result = self
+            .execute_statement_partial(statement, &mut failure)
+            .await?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(result),
+        }
+    }
+
+    async fn execute_statement_partial(
+        &mut self,
+        statement: Statement,
+        failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         if matches!(statement, Statement::Empty) {
             return Ok((Output::command(""), None));
@@ -1024,10 +1075,26 @@ impl Session {
             None
         };
         let notice;
+        let select_rows = |select, catalog: &Catalog, failure: &mut Option<SqlError>| {
+            let plan = engine::prepare_select_with_parameters_with_context(
+                select,
+                catalog,
+                &[],
+                context.into(),
+            )?;
+            let (output, error) = plan.execute_partial(&[], context);
+            *failure = error;
+            Ok::<_, SqlError>(output)
+        };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
                 notice = notice_for(&tx.working);
+                if let Statement::Select(select) = statement {
+                    let output = select_rows(select, &tx.working, failure)?;
+                    tx.executed = true;
+                    return Ok((output, notice));
+                }
                 let output = tx
                     .committed
                     .execute_working(&mut tx.working, statement, context)?;
@@ -1038,6 +1105,9 @@ impl Session {
             Ownership::Idle => {
                 let mut catalog = self.lock().await?;
                 notice = notice_for(&catalog.catalog);
+                if let Statement::Select(select) = statement {
+                    return Ok((select_rows(select, &catalog.catalog, failure)?, notice));
+                }
                 if write {
                     let mut working = catalog.catalog.clone();
                     let output = catalog.execute_working(&mut working, statement, context)?;

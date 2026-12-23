@@ -373,3 +373,66 @@ checkpoint and WAL-only restoration, including joined deferred outputs that stop
 before an error with LIMIT 1 and encounter it with LIMIT 2. Full schema import
 and actual Discourse requests remain unqualified; partial-result protocol
 behavior is the next view gate.
+
+### Partial-result protocol contract
+
+`make test-partial-result-reference` pins four PostgreSQL-only conversations:
+simple Query and extended Execute, each with implicit and explicit transactions.
+A two-row view whose second cast fails sends the first DataRow before 22P02,
+without CommandComplete. After ReadyForQuery, implicit execution is idle;
+explicit execution remains failed, rejects another SELECT with 25P02, and
+recovers after ROLLBACK. Raw events are retained in the report.
+The initial run passed in `/tmp/squeal-partial-result-reference.log` on December 23.
+This earns no Squeal compatibility credit. Native implementation must preserve
+these outcomes through engine, transaction and protocol layers, including typed
+result encoding and the existing bounded result-memory limits.
+
+Native partial-result integration is now under qualification. The engine retains
+produced rows with a terminal error and no command tag. Simple Query and extended
+Execute propagate that outcome while failing the transaction normally; extended
+execution discards subsequent messages until Sync. `make test-partial-results`
+passes the same four reference cases on Squeal. Lint, 357 Rust tests and 22 Python
+tests pass in `/tmp/squeal-partial-both.log`. Broader view and SQL comparisons are
+recorded in `/tmp/squeal-partial-regressions.log`; this is not yet a completed gate.
+Single-view and volatile-join partial-row probes now match. The plain join suite
+stops on `SELECT l.id,v.value FROM left_rows l LEFT JOIN risky v ON l.id=v.id WHERE v.value=10`:
+both engines return 22P02, but PostgreSQL returns no rows and Squeal returns
+`1,10` first. Investigate reference join planning and null-rejecting outer-filter
+reduction before qualifying this path. The remaining targets, including full SQL,
+did not run after that failure.
+
+Reference EXPLAIN confirms that the null-rejecting `WHERE v.value=10` reduces the
+LEFT JOIN to a Hash Join, with the risky filter on its build input. The unfiltered
+reference uses a Merge Left Join. Squeal's conservative comparison-based
+null-rejection proof now also reduces the join to INNER, allowing the existing
+bounded equality lookup to build its input before output. This follows the
+outer-join reduction in PostgreSQL `prepjointree.c`, not a general cost-planner
+implementation. Qualification is running in `/tmp/squeal-partial-join-reduction.log`.
+
+The reduction qualification completed successfully: lint, unit tests and all four
+view suites pass with zero recorded partial-row gaps. Those probes now assert
+row equality on errors rather than merely reporting differences. Transaction-local
+bytea formatting exposed another boundary: failing the transaction rolls settings
+back before encoding buffered rows. Protocol delivery now uses the pre-command
+output context for a partial failure, while successful commands retain the current
+context. Both reference and native formatting checks pass in
+`/tmp/squeal-partial-final.log`; the full SQL run in that log is still active.
+The binary partial-row and discard-until-Sync cases added afterward require a
+fresh `make test-partial-result-reference test-partial-results` run.
+
+Full SQL qualification completed successfully: 2,074 differential statements and
+the formatter/protocol/script checks pass in `/tmp/squeal-partial-final.log`.
+The fresh binary and discard-until-Sync cases pass on PostgreSQL and Squeal in
+`/tmp/squeal-partial-binary.log`. Final strict view assertions and focused recovery
+are running in `/tmp/squeal-partial-recovery.log`. Partial output remains bounded
+and buffered until execution ends; this does not implement asynchronous streaming,
+portal suspension, or PostgreSQL's full planner.
+
+Final strict assertions and focused recovery completed successfully in
+`/tmp/squeal-partial-recovery.log`, including both WAL layouts and checkpoint
+intervals 1/1000. The partial-result checkpoint is qualified: 357 Rust/22 Python
+tests, all four view suites, both protocol modes with transaction recovery,
+transaction-local text formatting, binary rows, discard-until-Sync, and full SQL
+differential checks pass. Whole upstream tests and strict dump restore were not
+rerun for this checkpoint. Slice acceptance audit remains open; full import still
+requires primary keys and the later dump objects, and Discourse boot is unqualified.

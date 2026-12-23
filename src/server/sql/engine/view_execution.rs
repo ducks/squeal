@@ -60,7 +60,7 @@ pub(super) fn scan(
 }
 
 impl PreparedSelect<'_> {
-    fn visit_rows(
+    pub(super) fn visit_rows(
         &self,
         parameters: &[Value],
         context: EvaluationContext,

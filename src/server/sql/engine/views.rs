@@ -613,6 +613,39 @@ mod tests {
     }
 
     #[test]
+    fn partial_select_retains_rows_without_a_completion_tag() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE input (id int, value text)", &mut catalog).unwrap();
+        run("INSERT INTO input VALUES (1,'10'),(2,'bad')", &mut catalog).unwrap();
+        run(
+            "CREATE VIEW risky AS SELECT id,value::int AS value FROM input",
+            &mut catalog,
+        )
+        .unwrap();
+        for (sql, expected_rows, expected_error) in [
+            ("SELECT value FROM risky LIMIT 1", 1, None),
+            ("SELECT value FROM risky LIMIT 2", 1, Some("22P02")),
+            ("SELECT value FROM risky ORDER BY value", 0, Some("22P02")),
+        ] {
+            let Statement::Select(query) = crate::sql::parser::parse(sql).unwrap() else {
+                panic!()
+            };
+            let plan = prepare_select(query, &catalog).unwrap();
+            let (output, failure) = plan.execute_partial(&[], EvaluationContext::default());
+            assert_eq!(output.rows.len(), expected_rows, "{sql}");
+            assert_eq!(
+                failure.as_ref().map(|error| error.code),
+                expected_error,
+                "{sql}"
+            );
+            if expected_rows > 0 {
+                assert_eq!(output.rows[0], vec![Value::Integer(10)]);
+            }
+            assert_eq!(output.tag.is_empty(), expected_error.is_some());
+        }
+    }
+
+    #[test]
     fn joined_view_snapshots_deduplicate_dependencies_and_validate_each_spelling() {
         let mut catalog = catalog_with_view();
         run(

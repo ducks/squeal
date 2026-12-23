@@ -275,6 +275,7 @@ async fn send_reply(
             output,
             formats,
             notice,
+            failure,
         } => {
             if let Some(notice) = notice {
                 let fields = format!(
@@ -283,7 +284,7 @@ async fn send_reply(
                 );
                 send(stream, b'N', fields.as_bytes()).await?;
             }
-            if output.tag.is_empty() {
+            if output.tag.is_empty() && failure.is_none() {
                 return send(stream, b'I', &[]).await;
             }
             let context = context.with_relations(&output.relations);
@@ -302,7 +303,10 @@ async fn send_reply(
                 }
                 send(stream, b'D', &row).await?;
             }
-            send(stream, b'C', format!("{}\0", output.tag).as_bytes()).await
+            match failure {
+                Some(error) => sql_error(stream, error).await,
+                None => send(stream, b'C', format!("{}\0", output.tag).as_bytes()).await,
+            }
         }
     }
 }
@@ -327,13 +331,21 @@ async fn query(
             return ready(stream, session, idle).await;
         }
     };
+    let prior_context = session.evaluation_context();
     let result = match session.start_copy(text).await {
-        Ok(Some(input)) => receive_copy(stream, session, input).await?,
-        Ok(None) => session.query(text).await,
+        Ok(Some(input)) => receive_copy(stream, session, input)
+            .await?
+            .map(|(output, notice)| (output, notice, None)),
+        Ok(None) => session.query_partial(text).await,
         Err(failure) => Err(failure),
     };
     match result {
-        Ok((output, notice)) => {
+        Ok((output, notice, failure)) => {
+            let context = if failure.is_some() {
+                prior_context
+            } else {
+                session.evaluation_context()
+            };
             let formats = vec![0; output.columns.len()];
             if !output.columns.is_empty() {
                 description(stream, &output.columns, &formats).await?;
@@ -344,8 +356,9 @@ async fn query(
                     output,
                     formats,
                     notice,
+                    failure,
                 },
-                session.evaluation_context(),
+                context,
             )
             .await?;
         }
@@ -489,9 +502,21 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
                 ready(&mut stream, &session, &mut idle).await?;
             }
             (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {
+                let prior_context = session.evaluation_context();
                 match extended.handle(tag, &data, &mut session).await {
                     Ok(reply) => {
-                        send_reply(&mut stream, reply, session.evaluation_context()).await?
+                        let context = if matches!(
+                            &reply,
+                            extended::Reply::Executed {
+                                failure: Some(_),
+                                ..
+                            }
+                        ) {
+                            prior_context
+                        } else {
+                            session.evaluation_context()
+                        };
+                        send_reply(&mut stream, reply, context).await?
                     }
                     Err(failure) => {
                         extended.fail(&mut session);

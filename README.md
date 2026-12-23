@@ -19,7 +19,8 @@ The unchanged dump now creates all tables and the view and imports its data;
 the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
 is in progress: definition DDL, single-source reads, plain inner/left joins and
 publication recovery work; sorted volatile joined views now pass focused comparisons.
-Partial wire results remain unfinished. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
+Partial rows before errors now pass focused simple/prepared protocol comparisons;
+the slice's final audit remains open. The [view contract](docs/VIEW-CONTRACT.md) records the reference.
 
 ## What works
 
@@ -145,7 +146,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,074 statements matched PostgreSQL |
-| Rust / Python unit tests | 356 / 22 passed |
+| Rust / Python unit tests | 357 / 22 passed |
 | Storage and crash-recovery tests | 148 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |
 

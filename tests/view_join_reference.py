@@ -101,8 +101,7 @@ def observe():
                 outcomes.append({'sqlstate': error_code(events), 'rows': rows(events)})
             assert all(outcome['sqlstate'] == '22P02' for outcome in outcomes), outcomes
             report['partial_rows_before_error_gaps'] = []
-            if outcomes[0]['rows'] != outcomes[1]['rows']:
-                report['partial_rows_before_error_gaps'].append({'sql': sql, 'postgres': outcomes[0], 'squeal': outcomes[1]})
+            assert outcomes[0]['rows'] == outcomes[1]['rows'], (sql, outcomes)
             for sql, code, expected in [
                 ('SELECT l.id,v.value FROM left_rows l LEFT JOIN risky v ON false ORDER BY l.id', None, [['1', None], ['2', None], ['3', None]]),
                 ('SELECT l.id,v.value FROM left_rows l LEFT JOIN risky v ON l.id=v.id WHERE l.id=999', None, []),

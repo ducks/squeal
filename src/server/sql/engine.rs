@@ -1817,17 +1817,39 @@ impl PreparedSelect<'_> {
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
+        let (output, failure) = self.execute_partial(parameters, context);
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(output),
+        }
+    }
+
+    pub(super) fn execute_partial(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> (Output, Option<SqlError>) {
         let mut rows = Vec::new();
-        let relations = self.visit_materialized(parameters, context, &mut |row| {
-            rows.push(row);
-            Ok(true)
-        })?;
-        Ok(Output {
+        let relations = context.relations.unwrap_or(&self.relations).clone();
+        let context = context.with_relations(&relations);
+        let result = self.validate_execution(parameters, context).and_then(|()| {
+            self.visit_rows(parameters, context, &mut |row| {
+                rows.push(row.to_vec());
+                Ok(true)
+            })
+        });
+        let failure = result.err();
+        let output = Output {
             relations,
             columns: self.describe(),
-            tag: format!("SELECT {}", rows.len()),
+            tag: if failure.is_none() {
+                format!("SELECT {}", rows.len())
+            } else {
+                String::new()
+            },
             rows,
-        })
+        };
+        (output, failure)
     }
 
     fn visit_materialized(
@@ -1845,12 +1867,7 @@ impl PreparedSelect<'_> {
         Ok(rows.relations)
     }
 
-    fn materialized_rows<'a>(
-        &'a self,
-        parameters: &'a [Value],
-        context: EvaluationContext<'a>,
-    ) -> Result<materialized_select::Rows<'a>> {
-        let caller_context = context;
+    fn validate_execution(&self, parameters: &[Value], context: EvaluationContext) -> Result<()> {
         super::parameters::validate(self.parameter_types(), parameters)?;
         let registry = context.enums.unwrap_or(&self.relations.enums);
         for ty in self.parameter_types() {
@@ -1867,6 +1884,25 @@ impl PreparedSelect<'_> {
                 ));
             }
         }
+        let relations = context.relations.unwrap_or(&self.relations);
+        for value in parameters {
+            if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
+                return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
+            }
+            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
+                return Err(SqlError::new("22P02", "invalid enum parameter identity"));
+            }
+        }
+        Ok(())
+    }
+
+    fn materialized_rows<'a>(
+        &'a self,
+        parameters: &'a [Value],
+        context: EvaluationContext<'a>,
+    ) -> Result<materialized_select::Rows<'a>> {
+        let caller_context = context;
+        self.validate_execution(parameters, context)?;
         let Self {
             relations,
             parameter_types: _,
@@ -1883,14 +1919,6 @@ impl PreparedSelect<'_> {
             .cloned()
             .unwrap_or_else(|| relations.clone());
         let context = context.with_relations(&relations);
-        for value in parameters {
-            if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
-                return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
-            }
-            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
-                return Err(SqlError::new("22P02", "invalid enum parameter identity"));
-            }
-        }
         let deferred: Vec<_> = projections
             .iter()
             .enumerate()

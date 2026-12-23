@@ -71,8 +71,7 @@ def check():
                     report['row_comparisons'] += 1
                 else:
                     report['error_sqlstates'] += 1
-                    if outcomes[0]['rows'] != outcomes[1]['rows']:
-                        report['partial_rows_before_error_gaps'].append({'sql': sql, 'postgres': outcomes[0], 'squeal': outcomes[1]})
+                    assert outcomes[0]['rows'] == outcomes[1]['rows'], (sql, outcomes)
             for client in clients:
                 for name, expected_ids in [('tokens', ['1', '2']), ('limited', ['1']),
                                            ('offset_view', ['2']), ('nested', ['1', '2']),

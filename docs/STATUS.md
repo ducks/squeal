@@ -12,7 +12,7 @@ reads and restart, with Bind-time snapshot/result-shape checks. Nested plain vie
 also retain transitive snapshots and freeze wildcard columns across replacement.
 Limited/offset nonvolatile views now preserve early stopping, sorting boundaries
 and unused-output pruning. Boundary probes match successful rows and SQLSTATEs;
-partial rows sent before errors differ and remain explicitly unqualified.
+partial rows before errors now match the qualified simple/prepared conversations.
 Unlimited ordered and DISTINCT views now preserve safe filter pushdown, including
 prepared predicates, and retain outputs needed for duplicate elimination.
 Unsorted supported volatile expressions retain per-row values and unused output
@@ -31,9 +31,11 @@ ordered lookup before producing matches. Resumable view cursors now retain
 unsorted volatile values across join rescans and continue only when more rows
 are demanded. Joined sorted/DISTINCT volatile view bodies and direct volatile
 table functions now pass focused comparisons. General nextval expressions remain
-unsupported, and partial rows before errors remain a protocol gap.
+unsupported. Partial rows before errors now reach clients without a completion
+tag, preserving transaction recovery and pre-error output settings. Binary output
+and discard-until-Sync checks pass; results remain buffered until execution ends.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
-replay; ten malformed-definition cases refuse startup. Lint and 356 Rust/22 Python
+replay; ten malformed-definition cases refuse startup. Lint and 357 Rust/22 Python
 tests pass. View publication also passes 75 crash/I/O scenarios across both WAL
 layouts, with atomic definition/comment/base-row recovery and no premature success.
 

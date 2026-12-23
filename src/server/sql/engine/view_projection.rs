@@ -312,6 +312,11 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                     && (!matches!(kind, super::super::parser::JoinType::Left)
                         || rejects_null(&filter))
                 {
+                    // This WHERE clause rejects the null-extended row, so retaining
+                    // an outer join would preserve rows the caller always discards.
+                    if rejects_null(&filter) {
+                        *kind = super::super::parser::JoinType::Inner;
+                    }
                     let filter = local(&filter, &input.columns, width, input.columns.len())?;
                     push(right, filter)?;
                 }

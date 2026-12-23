@@ -63,6 +63,15 @@ test-view-join-boundaries:
 	python3 tests/view_join_boundaries.py
 
 .PHONY: test-view-join-volatile
+.PHONY: test-partial-result-reference
+test-partial-result-reference:
+	python3 tests/partial_result_reference.py
+
+.PHONY: test-partial-results
+test-partial-results:
+	cargo build --bin squeal
+	PYTHONPATH=tests python3 -c 'import json; from partial_result_reference import check; print(json.dumps(check(native=True), indent=2))'
+
 test-view-join-volatile:
 	cargo build --bin squeal
 	python3 tests/view_join_volatile.py
