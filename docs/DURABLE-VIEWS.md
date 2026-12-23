@@ -348,3 +348,28 @@ pass. Counts: 356 Rust/22 Python tests, 2,074 differential statements and 26,896
 formatter samples plus protocol/scripts. Log: `/tmp/squeal-view-cursor-qualified.log`.
 The unchanged dump and whole upstream schedule were not rerun; PRIMARY KEY and
 actual Discourse requests remain subsequent application gates.
+
+### Resumable sorted outputs
+
+Sorted selection now retains its materialized inputs and resumes deferred
+projection one row at a time. Joined sorted and DISTINCT volatile views no longer
+require the planner rejection, and direct volatile input-error table functions
+use the existing per-execution cursor cache.
+
+Live PostgreSQL comparisons pass for deferred versus nested volatile projections,
+sort-key and DISTINCT errors, OFFSET consumption, and repeated UUID values across
+join rescans. The expanded volatile suite records 9 row comparisons, 8 error
+SQLSTATE checks, 20 reuse checks and 12 prepared executions. Three cases still
+record partial rows before errors from PostgreSQL that Squeal buffers away.
+Lint and 356 Rust/22 Python tests passed; all four view read/join targets passed.
+Logs: `/tmp/squeal-sorted-volatile-checks.log` (the first live probe exposed the
+unsupported table-function alias syntax), `/tmp/squeal-sorted-volatile-live.log`
+(corrected qualified-name probe and all four live targets passed).
+Full SQL and focused recovery qualification passed in
+`/tmp/squeal-sorted-volatile-final.log`: `make test-sql` followed by
+`python3 tests/storage.py StorageTest.test_view_definitions_and_reads_survive_recovery`
+and the equivalent `PreallocatedTest` method. Both recovery methods cover
+checkpoint and WAL-only restoration, including joined deferred outputs that stop
+before an error with LIMIT 1 and encounter it with LIMIT 2. Full schema import
+and actual Discourse requests remain unqualified; partial-result protocol
+behavior is the next view gate.

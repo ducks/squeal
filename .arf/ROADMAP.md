@@ -19,9 +19,9 @@ identities advance unchanged restore to PRIMARY KEY at line 28985, after all
 transitive snapshots and focused recovery qualification. Single-source reads now
 preserve LIMIT, ordering, DISTINCT and volatile-output boundaries. Nonvolatile
 joined views also retain sorting, DISTINCT, pagination and source-free inputs.
-Unsorted volatile joined views now reuse values across resumable scans. Finish
-joined sorted/DISTINCT volatile bodies, direct volatile table functions and
-partial-result protocol behavior before completing this slice. View
+Volatile joined views now reuse values across resumable scans, including sorted
+and DISTINCT bodies and direct volatile table functions. Finish partial-result
+protocol behavior before completing this slice. View
 publication passes the crash/I/O matrix on both WAL layouts. Primary-key
 constraints are the observed subsequent restore blocker, not yet implemented.
 

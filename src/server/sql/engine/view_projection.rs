@@ -115,27 +115,9 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             || plan.order.iter().any(|(key, _)| matches!(key, super::super::order::Key::Expression(expr) if bind::volatile(expr)))
             || plan.plans.iter().any(volatile_source)
     }
-    fn unsupported_volatile_source(source: &SourcePlan<'_>) -> bool {
-        match &source.kind {
-            SourceKind::View(inner) => unsupported_volatile_plan(inner),
-            SourceKind::Join(a, b, ..) => {
-                unsupported_volatile_source(a) || unsupported_volatile_source(b)
-            }
-            _ => false,
-        }
-    }
-    fn unsupported_volatile_plan(plan: &PreparedSelect<'_>) -> bool {
-        ((plan.distinct || !plan.order.is_empty()) && volatile_plan(plan))
-            || plan.plans.iter().any(unsupported_volatile_source)
-    }
     fn source(input: SourcePlan<'_>) -> Result<(SourcePlan<'_>, Vec<Bound>, Option<Bound>)> {
-        let unsupported =
-            || SqlError::new("0A000", "joined view execution boundary is not implemented");
         match input.kind {
             SourceKind::View(mut inner) => {
-                if unsupported_volatile_plan(&inner) {
-                    return Err(unsupported());
-                }
                 if inner.offset.is_some()
                     || inner.count.is_some()
                     || inner.distinct
@@ -231,9 +213,6 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                     mapping,
                     None,
                 ))
-            }
-            SourceKind::InputErrorInfo(ref args) if args.iter().any(bind::volatile) => {
-                Err(unsupported())
             }
             kind => {
                 let mapping = column_mapping(&input.columns, 0);

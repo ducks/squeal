@@ -35,7 +35,7 @@ def observe():
         ('SELECT v.value FROM left_rows l JOIN risky v ON l.id=v.id WHERE l.id=2',
          '22P02', []),
     ]
-    report = {'scope': 'plain and unsorted volatile joins qualified; sorted volatile joins remain unsupported',
+    report = {'scope': 'plain joins; broader volatile joins qualified separately in view_join_volatile.py',
               'upstream_pass_credit': 0, 'cases': [], 'plain_or_inner_read_comparisons': 0,
               'outer_join_comparisons': 0}
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:

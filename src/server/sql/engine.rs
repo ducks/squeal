@@ -13,6 +13,7 @@ mod enum_catalog;
 mod extensions;
 #[cfg(test)]
 mod hstore_tests;
+mod materialized_select;
 #[cfg(test)]
 mod namespace_tests;
 #[cfg(test)]
@@ -1835,6 +1836,21 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
         consume: &mut dyn FnMut(Vec<Value>) -> Result<bool>,
     ) -> Result<super::regclass::RelationNames> {
+        let mut rows = self.materialized_rows(parameters, context)?;
+        while let Some(row) = rows.next()? {
+            if !consume(row)? {
+                break;
+            }
+        }
+        Ok(rows.relations)
+    }
+
+    fn materialized_rows<'a>(
+        &'a self,
+        parameters: &'a [Value],
+        context: EvaluationContext<'a>,
+    ) -> Result<materialized_select::Rows<'a>> {
+        let caller_context = context;
         super::parameters::validate(self.parameter_types(), parameters)?;
         let registry = context.enums.unwrap_or(&self.relations.enums);
         for ty in self.parameter_types() {
@@ -1976,25 +1992,18 @@ impl PreparedSelect<'_> {
         let length = count
             .unwrap_or(u64::MAX)
             .min((results.len() - start) as u64) as usize;
-        // OFFSET consumes projected rows too; LIMIT stops evaluation after its page.
-        for (index, (mut row, _, source)) in results.into_iter().take(start + length).enumerate() {
-            if let Some(source) = source {
-                for (index, expr) in projections.iter().enumerate() {
-                    if deferred[index] {
-                        let value = bind::evaluate(expr, &source, parameters, context)?;
-                        bytes = bytes
-                            .checked_sub(Value::Null.bytes())
-                            .and_then(|n| n.checked_add(value.bytes()))
-                            .filter(|n| *n <= MAX_BYTES)
-                            .ok_or_else(|| limit("query result memory limit exceeded"))?;
-                        row[index] = value;
-                    }
-                }
-            }
-            if index >= start && !consume(row)? {
-                break;
-            }
-        }
-        Ok(relations)
+        Ok(materialized_select::Rows {
+            relations,
+            projections,
+            parameters,
+            context: caller_context,
+            deferred,
+            input: results.into_iter(),
+            position: 0,
+            start,
+            end: start + length,
+            bytes,
+            failure: None,
+        })
     }
 }

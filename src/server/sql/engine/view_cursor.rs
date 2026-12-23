@@ -254,7 +254,7 @@ impl ViewCursor<'_> {
 }
 
 enum Selection<'a> {
-    Buffered(std::vec::IntoIter<Vec<Value>>),
+    Buffered(materialized_select::Rows<'a>),
     Streaming {
         plan: &'a PreparedSelect<'a>,
         input: Option<Box<Cursor<'a>>>,
@@ -276,13 +276,7 @@ impl<'a> Selection<'a> {
     ) -> Result<Self> {
         super::super::parameters::validate(plan.parameter_types(), parameters)?;
         if plan.distinct || !plan.order.is_empty() {
-            // Joined sorted volatile outputs stay unsupported until this buffer
-            // can retain unevaluated output expressions at its read frontier.
-            return Ok(Self::Buffered(
-                plan.execute_with_context(parameters, context)?
-                    .rows
-                    .into_iter(),
-            ));
+            return Ok(Self::Buffered(plan.materialized_rows(parameters, context)?));
         }
         let relations = context.relations.unwrap_or(&plan.relations);
         let context = context.with_relations(relations);
@@ -306,7 +300,7 @@ impl<'a> Selection<'a> {
 
     fn next(&mut self) -> Result<Option<Vec<Value>>> {
         match self {
-            Self::Buffered(rows) => Ok(rows.next()),
+            Self::Buffered(rows) => rows.next(),
             Self::Streaming {
                 plan,
                 input,

@@ -425,6 +425,8 @@ class StorageTest(unittest.TestCase):
                 self.assertEqual(len(self.ok(server, 'SELECT DISTINCT b.n,b.token FROM ledger_view a JOIN volatile_view b ON true').splitlines()), 2)
                 self.assertEqual(len(self.ok(server, 'SELECT DISTINCT b.n,b.token FROM ledger_view a,volatile_view b').splitlines()), 2)
                 self.assertEqual(self.ok(server, 'SELECT value FROM deferred_view LIMIT 1'), '10\n')
+                self.assertEqual(self.ok(server, 'SELECT a.n,b.value FROM ledger_view a LEFT JOIN deferred_view b ON true LIMIT 1'), '1|10\n')
+                self.assertNotEqual(server.query('SELECT a.n,b.value FROM ledger_view a LEFT JOIN deferred_view b ON true LIMIT 2').returncode, 0)
                 self.assertEqual(self.ok(server, 'SELECT a.n,b.n FROM ledger_view a JOIN outer_view b ON a.n=b.n ORDER BY a.n'), '1|1\n2|2\n')
                 self.assertEqual(self.ok(server, 'SELECT a.n,b.n,b.extra FROM ledger_view a LEFT JOIN outer_view b ON a.n=b.n AND a.n=1 ORDER BY a.n'), '1|1|7\n2||\n')
                 self.assertEqual(self.ok(server, 'SELECT a.n,b.extra FROM ledger_view a LEFT JOIN limited_view b ON a.n=b.n ORDER BY a.n'), '1|7\n2|\n')

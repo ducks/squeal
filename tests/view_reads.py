@@ -305,7 +305,7 @@ def main():
     report['dependencies'] = dependency_cases()
     report['nested'] = nested_cases()
     report['boundaries'] = boundary_cases()
-    report['limitations'] = ['joined sorted/DISTINCT volatile views and direct volatile table functions', 'nextval in view expressions']
+    report['limitations'] = ['partial rows before errors remain buffered', 'nextval in view expressions']
     print(json.dumps(report, indent=2))
 
 

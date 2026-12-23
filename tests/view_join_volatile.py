@@ -20,6 +20,14 @@ def check():
         'CREATE VIEW offset_view AS SELECT * FROM tokens OFFSET 1 LIMIT 1',
         'CREATE VIEW nested AS SELECT id,token FROM tokens WHERE id>0',
         "CREATE VIEW risky AS SELECT id,(CASE WHEN id=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM inputs",
+        'CREATE VIEW sorted_tokens AS SELECT * FROM tokens ORDER BY id',
+        'CREATE VIEW distinct_tokens AS SELECT DISTINCT id,token FROM tokens ORDER BY id',
+        'CREATE VIEW sorted_page AS SELECT * FROM sorted_tokens OFFSET 1 LIMIT 1',
+        'CREATE VIEW sorted_risky AS SELECT * FROM risky ORDER BY id',
+        "CREATE VIEW deferred_risky AS SELECT id,(CASE WHEN id=2 THEN gen_random_uuid()::text ELSE '10' END)::int AS value FROM inputs ORDER BY id",
+        'CREATE VIEW risky_sort_key AS SELECT * FROM risky ORDER BY value',
+        'CREATE VIEW distinct_risky AS SELECT DISTINCT id,value FROM risky',
+        'CREATE VIEW skipped_risky AS SELECT * FROM sorted_risky OFFSET 1',
     ]
     cases = [
         ('SELECT h.id,v.id,v.token=v.token FROM holders h JOIN tokens v ON true ORDER BY h.id,v.id', None),
@@ -31,6 +39,14 @@ def check():
         ('SELECT h.id,v.value FROM holders h LEFT JOIN risky v ON true WHERE v.id=1 ORDER BY h.id', None),
         ('SELECT h.id FROM holders h JOIN risky v ON true', '22P02'),
         ('SELECT h.id,v.value FROM holders h LEFT JOIN risky v ON true LIMIT 2', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN sorted_risky v ON true LIMIT 1', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN deferred_risky v ON true LIMIT 1', None),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN deferred_risky v ON true LIMIT 2', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN sorted_risky v ON true LIMIT 2', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN risky_sort_key v ON true LIMIT 1', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN distinct_risky v ON true LIMIT 1', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN skipped_risky v ON true LIMIT 1', '22P02'),
+        ('SELECT h.id,v.value FROM holders h LEFT JOIN sorted_risky v ON false ORDER BY h.id', None),
     ]
     report = {'upstream_pass_credit': 0, 'row_comparisons': 0, 'error_sqlstates': 0,
               'reuse_checks': 0, 'prepared_executions': 0, 'partial_rows_before_error_gaps': []}
@@ -59,7 +75,9 @@ def check():
                         report['partial_rows_before_error_gaps'].append({'sql': sql, 'postgres': outcomes[0], 'squeal': outcomes[1]})
             for client in clients:
                 for name, expected_ids in [('tokens', ['1', '2']), ('limited', ['1']),
-                                           ('offset_view', ['2']), ('nested', ['1', '2'])]:
+                                           ('offset_view', ['2']), ('nested', ['1', '2']),
+                                           ('sorted_tokens', ['1', '2']),
+                                           ('distinct_tokens', ['1', '2']), ('sorted_page', ['2'])]:
                     sql = f'SELECT h.id,v.id,v.token FROM holders h JOIN {name} v ON true ORDER BY h.id,v.id'
                     events = query(client, sql)
                     values = rows(events)
@@ -79,6 +97,12 @@ def check():
                 values = rows(events)
                 assert error_code(events) is None and [value[0] for value in values] == ['1', '2'], events
                 assert all(uuid.UUID(value[1]).version == 4 for value in values), values
+                report['reuse_checks'] += 1
+                events = query(client, "SELECT v.id,pg_input_error_info.message FROM sorted_tokens v JOIN pg_input_error_info(gen_random_uuid()::text,'int') ON true ORDER BY v.id")
+                values = rows(events)
+                assert error_code(events) is None and len(values) == 2, events
+                assert values[0][1] == values[1][1], values
+                assert uuid.UUID(values[0][1].split('"')[1]).version == 4, values
                 report['reuse_checks'] += 1
                 sql = 'SELECT h.id,v.id,v.token FROM holders h JOIN tokens v ON true WHERE v.id=$1 ORDER BY h.id'
                 assert error_code(client.named_parse(sql, 'tokens')) is None

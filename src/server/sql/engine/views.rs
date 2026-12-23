@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn joined_views_bound_physical_width_and_reject_volatile_rescans() {
+    fn joined_views_bound_physical_width_and_retain_volatile_filters() {
         let mut catalog = catalog_with_view();
         for suffix in ["LIMIT 1", "ORDER BY id", "OFFSET 0"] {
             run(
@@ -456,7 +456,7 @@ mod tests {
                 [vec![Value::Integer(1)]]
             );
         }
-        run("CREATE VIEW volatile_filter AS SELECT id FROM items WHERE gen_random_uuid()=gen_random_uuid() ORDER BY id", &mut catalog).unwrap();
+        run("CREATE VIEW volatile_filter AS SELECT id FROM items WHERE gen_random_uuid() IS NOT NULL ORDER BY id", &mut catalog).unwrap();
         run(
             "CREATE VIEW nested_volatile AS SELECT id FROM volatile_filter LIMIT 1",
             &mut catalog,
@@ -467,20 +467,18 @@ mod tests {
                 "SELECT v.id FROM nested_volatile v JOIN items i ON true",
                 &mut catalog
             )
-            .err()
             .unwrap()
-            .code,
-            "0A000"
+            .rows,
+            [vec![Value::Integer(1)]]
         );
         assert_eq!(
             run(
                 "SELECT v.id FROM volatile_filter v JOIN items i ON true",
                 &mut catalog
             )
-            .err()
             .unwrap()
-            .code,
-            "0A000"
+            .rows,
+            [vec![Value::Integer(1)]]
         );
         let columns = (0..128)
             .map(|i| format!("c{i} int"))
@@ -506,7 +504,7 @@ mod tests {
             &mut catalog,
         )
         .unwrap();
-        assert_eq!(run("SELECT a.id FROM projected a JOIN pg_input_error_info(gen_random_uuid()::text,'int') ON true", &mut catalog).err().unwrap().code, "0A000");
+        assert_eq!(run("SELECT a.id FROM projected a JOIN pg_input_error_info(gen_random_uuid()::text,'int') ON true LIMIT 1", &mut catalog).unwrap().rows, [vec![Value::Integer(0)]]);
         assert_eq!(
             run(
                 "SELECT a.id,b.marker FROM projected a LEFT JOIN projected b ON true LIMIT 1",

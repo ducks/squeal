@@ -29,8 +29,9 @@ LIMIT/OFFSET and source-free views now retain their execution boundaries.
 Same-typed column equality INNER joins in the view scan path build a bounded
 ordered lookup before producing matches. Resumable view cursors now retain
 unsorted volatile values across join rescans and continue only when more rows
-are demanded. Joined sorted/DISTINCT volatile view bodies, direct volatile table
-functions and general nextval expressions remain unsupported.
+are demanded. Joined sorted/DISTINCT volatile view bodies and direct volatile
+table functions now pass focused comparisons. General nextval expressions remain
+unsupported, and partial rows before errors remain a protocol gap.
 Focused view crash recovery passes both WAL layouts with checkpoints and WAL-only
 replay; ten malformed-definition cases refuse startup. Lint and 356 Rust/22 Python
 tests pass. View publication also passes 75 crash/I/O scenarios across both WAL
