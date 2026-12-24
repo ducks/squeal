@@ -78,6 +78,22 @@ def check():
                 assert error_code(client.named_execute()) is None
                 client.sync()
                 assert error_code(query(client, 'INSERT INTO prepared_key VALUES (1)')) is None
+                assert error_code(query(client, 'CREATE TABLE prepared_write (id int)')) is None
+                assert error_code(client.named_parse('INSERT INTO prepared_write VALUES ($1)', 'insert_key')) is None
+                client.sync()
+                assert error_code(query(client, 'ALTER TABLE prepared_write ADD PRIMARY KEY (id)')) is None
+                for expected in [None, '23505']:
+                    events = client.named_bind('insert_key', values=[b'1'])
+                    assert error_code(events) is None, events
+                    events = client.named_execute()
+                    assert error_code(events) == expected, events
+                    client.sync()
+                assert error_code(query(client, 'ALTER TABLE prepared_write DROP CONSTRAINT prepared_write_pkey')) is None
+                assert error_code(client.named_bind('insert_key', values=[b'1'])) is None
+                events = client.named_execute()
+                assert error_code(events) is None, events
+                client.sync()
+                assert rows(query(client, 'SELECT id FROM prepared_write ORDER BY id')) == [['1'], ['1']]
                 assert error_code(query(client, 'INSERT INTO prepared_key VALUES (1)')) == '23505'
                 assert error_code(client.named_parse('ALTER TABLE prepared_key DROP CONSTRAINT prepared_key_pkey', 'drop_key')) is None
                 assert error_code(client.named_bind('drop_key')) is None

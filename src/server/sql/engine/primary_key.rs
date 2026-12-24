@@ -204,6 +204,11 @@ impl Definition {
         }
         let mut keys = Keys::new(self.columns.clone(), table.columns.len())?;
         for index in &self.columns {
+            if table.columns[*index].ty == Type::Json {
+                return Err(limit(
+                    "stored primary key has no supported equality operator",
+                ));
+            }
             if !table.not_null.contains(index) {
                 return Err(limit("primary key column is not marked NOT NULL"));
             }
@@ -432,6 +437,25 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
         .as_mut()
         .unwrap();
     key.columns = vec![1];
+    assert!(restored.validate().is_err());
+}
+
+#[test]
+fn recovery_rejects_json_key_even_without_rows() {
+    let mut catalog = Catalog::default();
+    execute(
+        crate::sql::parser::parse("CREATE TABLE keyed (id json NOT NULL)").unwrap(),
+        &mut catalog,
+    )
+    .unwrap();
+    catalog.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
+        name: "keyed_pkey".into(),
+        columns: vec![0],
+    });
+    let oid = catalog.reserve_relation_oid().unwrap();
+    catalog.relation_oids.insert("keyed_pkey".into(), oid);
+    let encoded = serde_json::to_vec(&catalog).unwrap();
+    let restored: Catalog = serde_json::from_slice(&encoded).unwrap();
     assert!(restored.validate().is_err());
 }
 

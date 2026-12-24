@@ -22,8 +22,9 @@ the existing typed Value ordering. It rejects NULLs and duplicates and checks
 payload limits before cloning keys. Kernel tests cover scale-equivalent numeric
 values, NaN payloads, signed zero, duplicate column indices and unchanged state
 after rejected input. Optional key metadata is now stored on tables and included
-in snapshot/catalog memory accounting. Prepared writes detect key-definition
-changes and validate existing plus staged keys before publication. COPY uses that
+in snapshot/catalog memory accounting. Prepared writes use the current key
+definition and NOT NULL columns at execution and validate existing plus staged
+keys before publication. COPY uses that
 same write path. Catalog validation checks key names, columns, NOT NULL metadata
 and stored-row uniqueness independently of cached ordinary row validation.
 
@@ -33,6 +34,11 @@ qualified by kernel tests. Named/generated ALTER TABLE ADD PRIMARY KEY and
 primary-key DROP CONSTRAINT now execute through simple and prepared paths.
 Supporting index names have real relation OIDs, snapshot retention and drop cleanup.
 The live suite passes 42 row/SQLSTATE comparisons plus prepared lifecycle checks.
+Those checks include INSERT prepared before ADD PRIMARY KEY, reused to reject a
+duplicate, and reused after DROP CONSTRAINT to accept it. Column/default/CHECK
+schema changes retain their existing invalidation rules; replacement tables
+retain the existing NOT NULL schema checks. Recovery additionally rejects a
+stored JSON key definition even on an empty table.
 Both WAL layouts pass process-restart checks with checkpoint intervals 1/1000.
 Twelve malformed-definition/duplicate-row cases with valid checksums are rejected
 across append WAL and checkpoints. The full `make test-sql` suite passes 2074
