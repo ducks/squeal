@@ -118,6 +118,20 @@ pub(super) fn add(
             format!("relation \"{constraint}\" already exists"),
         ));
     }
+    if target.checks.contains_key(&constraint)
+        || target
+            .not_null_names
+            .as_ref()
+            .is_some_and(|names| names.values().any(|name| name == &constraint))
+    {
+        return Err(SqlError::new(
+            "42710",
+            format!(
+                "constraint \"{constraint}\" for relation \"{}\" already exists",
+                name.name
+            ),
+        ));
+    }
     let indexes = columns
         .iter()
         .map(|column| {

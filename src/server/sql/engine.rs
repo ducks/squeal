@@ -1100,7 +1100,9 @@ pub fn execute_with_context(
                         .hint("Use DROP SEQUENCE to remove a sequence."),
                 );
             }
-            table(catalog, &name)?;
+            if let Some(key) = &table(catalog, &name)?.primary_key {
+                catalog.require_no_view_dependents(&key.name)?;
+            }
             catalog.remove_owned_sequences(&name.name)?;
             if let Some(key) = catalog
                 .tables
