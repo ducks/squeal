@@ -30,6 +30,7 @@ class PreallocatedTest(unittest.TestCase):
     test_sequence_default_allocation_crash_keeps_rows_private = storage.StorageTest.test_sequence_default_allocation_crash_keeps_rows_private
     test_view_definitions_and_reads_survive_recovery = storage.StorageTest.test_view_definitions_and_reads_survive_recovery
     test_primary_keys_survive_recovery = storage.StorageTest.test_primary_keys_survive_recovery
+    test_primary_key_publication_faults = storage.StorageTest.test_primary_key_publication_faults
     test_view_transaction_publication_faults = storage.StorageTest.test_view_transaction_publication_faults
 
     def boundary(self, root):

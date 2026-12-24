@@ -35,13 +35,35 @@ Supporting index names have real relation OIDs, snapshot retention and drop clea
 The live suite passes 42 row/SQLSTATE comparisons plus prepared lifecycle checks.
 Both WAL layouts pass process-restart checks with checkpoint intervals 1/1000.
 Twelve malformed-definition/duplicate-row cases with valid checksums are rejected
-across append WAL and checkpoints. Publication fault injection and broader SQL
-qualification remain pending.
+across append WAL and checkpoints. The full `make test-sql` suite passes 2074
+differential statements plus its protocol, formatter and script comparisons.
+
+Publication fault injection now passes 50 ADD/DROP subscenarios across both WAL
+layouts, covering write/sync/checkpoint/publication boundaries and injected
+short writes, disk-full and sync errors. The tests fault COMMIT after identity
+reservation, require no premature success, check atomic key/row recovery,
+exercise recovered uniqueness enforcement and verify identity allocation and a
+second restart. Command inside Nix: `cargo build --bin squeal --features
+fault-injection --target-dir target/faults && python3 tests/storage.py
+StorageTest.test_primary_key_publication_faults && python3
+tests/preallocated_storage.py PreallocatedTest.test_primary_key_publication_faults`.
+
+The slice remains in progress pending the remaining naming/type/capacity and
+prepared-write contract audit; these checks do not establish general index support.
 
 The first strict dump replay timed out at 600 seconds before COPY or primary-key
-DDL, with no SQL error. It does not prove restore advancement. A new run with an
-1800-second diagnostic limit is active in `/tmp/squeal-primary-strict-1800.log`;
-its artifacts are under `evidence/runs/20261223-primary-keys/strict-1800`.
+DDL, with no SQL error. The subsequent 1800-second run completed without a
+timeout and advanced through the primary-key section. Its next blocker is
+`CREATE UNIQUE INDEX associated_accounts_provider_uid` at line 32016, SQLSTATE
+42601. It created 401 tables, 367 sequences, eight functions and one view,
+completed 401 COPY commands and 745 ALTER TABLE commands. Full restore remains
+unqualified. Raw report: `evidence/runs/20261223-primary-keys/strict-1800/report.json`.
+
+Command: `python3 tests/strict_restore.py --dump
+evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output
+evidence/runs/20261223-primary-keys/strict-1800 --timeout 1800` inside Nix.
+The dump SHA-256 is `caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688`;
+the tested binary SHA-256 is `1ecb699f1a4849c413174ed22086c9e4d0bc67a1172bb3392fe03b0c424bf414`.
 
 General indexes, foreign keys, deferred
 constraints and planner index scans are not implied by this slice. Unsupported

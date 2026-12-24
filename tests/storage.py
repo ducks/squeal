@@ -2355,6 +2355,95 @@ class StorageTest(unittest.TestCase):
                     self.assertEqual(self.ok(again, 'SELECT * FROM followup ORDER BY n'), expected)
                     again.kill()
 
+    def test_primary_key_publication_faults(self):
+        points = ['before_wal_write', 'after_wal_header', 'after_wal_write',
+                  'after_wal_sync', 'after_checkpoint_sync', 'after_checkpoint_rename',
+                  'after_checkpoint_directory_sync', 'after_wal_truncate', 'after_publish']
+        failures = ['short_write', 'disk_full', 'sync_failure']
+
+        def command(sock, sql):
+            sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+            events = until_ready(sock)
+            self.assertFalse(any(tag == b'E' for tag, _ in events), (sql, events))
+            return [row_values(body) for tag, body in events if tag == b'D']
+
+        def state(server):
+            rows = self.ok(server, 'SELECT n,label FROM ledger ORDER BY n')
+            identity = server.query("SELECT 'ledger_pkey'::regclass::oid")
+            if identity.returncode:
+                self.assertIn('does not exist', identity.stderr)
+                return rows, None
+            return rows, identity.stdout
+
+        for action in ['add', 'drop']:
+            base = self.copy(f'key-publication-{action}')
+            server = self.start(base)
+            if action == 'drop':
+                self.ok(server, 'ALTER TABLE ledger ADD PRIMARY KEY (n)')
+            old = state(server)
+            server.kill()
+            preallocated = self.file(base, 'wal').read_bytes()[:8] == b'SQWAL002'
+            selected = points + (['after_wal_boundary_write'] if preallocated else []) + failures
+            for point in selected:
+                with self.subTest(action=action, point=point):
+                    root = self.path / f'key-publication-{action}-{point}'
+                    shutil.copytree(base, root)
+                    server = self.start(root, binary=FAULTS, fault=point, checkpoint=1, defer_fault=True)
+                    with server.client() as sock:
+                        command(sock, 'BEGIN')
+                        if action == 'add':
+                            command(sock, 'ALTER TABLE ledger ADD PRIMARY KEY (n)')
+                            identity = command(sock, "SELECT 'ledger_pkey'::regclass::oid")[0][0].decode() + '\n'
+                            new_identity = identity
+                        else:
+                            identity = old[1]
+                            command(sock, 'ALTER TABLE ledger DROP CONSTRAINT ledger_pkey')
+                            new_identity = None
+                        command(sock, "INSERT INTO ledger VALUES (2,'candidate')")
+                        new = ('1|seed\n2|candidate\n', new_identity)
+                        # Arm after ADD's durable identity reservation to fault COMMIT itself.
+                        self.assertFalse(server.event.exists())
+                        server.arm_fault()
+                        sock.sendall(packet(b'Q', b'COMMIT\0'))
+                        if point in failures:
+                            events = until_ready(sock)
+                            self.assertTrue(any(tag == b'E' and b'C58030\0' in body for tag, body in events), events)
+                            self.assertFalse(any(tag in [b'D', b'C'] for tag, _ in events), events)
+                        else:
+                            server.pause()
+                            self.assertEqual(server.event.read_text(), point)
+                            sock.settimeout(0.05)
+                            with self.assertRaises(socket.timeout):
+                                while True:
+                                    tag, body = message(sock)
+                                    self.assertNotIn(tag, [b'D', b'C', b'E', b'Z'], (tag, body))
+                        server.kill()
+                    restored = self.start(root)
+                    actual = state(restored)
+                    if point in ['before_wal_write', 'after_wal_header', 'short_write', 'disk_full'] or (preallocated and point == 'after_wal_write'):
+                        self.assertEqual(actual, old)
+                    elif point in ['after_wal_write', 'after_wal_boundary_write', 'sync_failure']:
+                        self.assertIn(actual, [old, new])
+                    else:
+                        self.assertEqual(actual, new)
+                    with restored.client() as sock:
+                        command(sock, 'BEGIN')
+                        sock.sendall(packet(b'Q', b"INSERT INTO ledger VALUES (1,'duplicate')\0"))
+                        events = until_ready(sock)
+                        errors = [body for tag, body in events if tag == b'E']
+                        if actual[1] is None:
+                            self.assertFalse(errors, events)
+                        else:
+                            self.assertEqual(len(errors), 1, events)
+                            self.assertIn(b'C23505\0', errors[0])
+                        command(sock, 'ROLLBACK')
+                    self.ok(restored, 'CREATE TABLE followup (n integer)')
+                    self.assertGreater(int(self.ok(restored, "SELECT 'followup'::regclass::oid")), int(identity))
+                    restored.kill()
+                    again = self.start(root)
+                    self.assertEqual(state(again), actual)
+                    again.kill()
+
     def test_crash_boundaries(self):
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write', 'after_wal_sync',
                   'after_checkpoint_sync', 'after_checkpoint_rename',
