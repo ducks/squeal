@@ -21,5 +21,17 @@ Pinned PostgreSQL 18.7 reference probes demonstrate:
 - DROP TABLE removes ordinary index identities.
 
 Raw reference evidence: `evidence/runs/20261224-index-contract/reference.json`.
-These probes are reference-only, with no native compatibility credit. No
-unique-index implementation is claimed yet.
+These probes are reference-only, with no native compatibility credit.
+
+Native foundation now stores bounded unique-index definitions on tables and
+includes index identities in snapshot retention, validation and table cleanup.
+INSERT/COPY enforce stored definitions using typed composite keys and the chosen
+NULL policy. Primary and unique indexes share a bounded retained-key budget.
+Catalog validation rejects missing identities, malformed columns, unsupported
+JSON key types and rows violating retained uniqueness.
+
+Kernel tests exercise NULL-distinct/equal behavior, repeated index columns,
+combined memory bounds, serialized reload, atomic INSERT/COPY rejection and
+DROP TABLE cleanup. The current tests install definitions directly at the kernel
+boundary; CREATE UNIQUE INDEX syntax and real-process durability qualification
+are still pending. This is not a live unique-index SQL compatibility claim.

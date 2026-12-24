@@ -240,10 +240,37 @@ pub(super) struct Keys {
     columns: Vec<usize>,
     values: BTreeSet<Vec<Value>>,
     bytes: usize,
+    nulls: Nulls,
+}
+
+enum Nulls {
+    Reject,
+    Distinct,
+    Equal,
 }
 
 impl Keys {
     pub(super) fn new(columns: Vec<usize>, width: usize) -> Result<Self> {
+        Self::with_nulls(columns, width, Nulls::Reject)
+    }
+
+    pub(super) fn unique(
+        columns: Vec<usize>,
+        width: usize,
+        nulls_not_distinct: bool,
+    ) -> Result<Self> {
+        Self::with_nulls(
+            columns,
+            width,
+            if nulls_not_distinct {
+                Nulls::Equal
+            } else {
+                Nulls::Distinct
+            },
+        )
+    }
+
+    fn with_nulls(columns: Vec<usize>, width: usize, nulls: Nulls) -> Result<Self> {
         if columns.is_empty() || columns.len() > MAX_KEY_COLUMNS {
             return Err(limit("primary key column limit exceeded"));
         }
@@ -252,7 +279,7 @@ impl Keys {
             if *index >= width {
                 return Err(SqlError::new("42703", "primary key column does not exist"));
             }
-            if !used.insert(*index) {
+            if !used.insert(*index) && matches!(nulls, Nulls::Reject) {
                 return Err(SqlError::new("42701", "primary key column appears twice"));
             }
         }
@@ -260,22 +287,43 @@ impl Keys {
             columns,
             values: BTreeSet::new(),
             bytes: 0,
+            nulls,
         })
     }
 
     pub(super) fn insert(&mut self, row: &[Value]) -> Result<()> {
+        let mut retained = self.bytes;
+        self.insert_budgeted(row, &mut retained)
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub(super) fn insert_budgeted(&mut self, row: &[Value], retained: &mut usize) -> Result<()> {
         let mut bytes = 64usize;
+        let mut has_null = false;
         for index in &self.columns {
             let value = row
                 .get(*index)
                 .ok_or_else(|| limit("invalid primary key row width"))?;
             if *value == Value::Null {
-                return Err(SqlError::new("23502", "null value in primary key"));
+                if matches!(self.nulls, Nulls::Reject) {
+                    return Err(SqlError::new("23502", "null value in primary key"));
+                }
+                has_null = true;
             }
             bytes = bytes
                 .checked_add(value.bytes())
                 .ok_or_else(|| limit("primary key memory limit exceeded"))?;
         }
+        if has_null && matches!(self.nulls, Nulls::Distinct) {
+            return Ok(());
+        }
+        let retained_total = retained
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_BYTES)
+            .ok_or_else(|| limit("combined index key memory limit exceeded"))?;
         let total = self
             .bytes
             .checked_add(bytes)
@@ -294,6 +342,7 @@ impl Keys {
         }
         self.values.insert(key);
         self.bytes = total;
+        *retained = retained_total;
         Ok(())
     }
 }

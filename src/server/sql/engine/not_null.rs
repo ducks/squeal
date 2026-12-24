@@ -80,6 +80,11 @@ impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
             + self
+                .unique_indexes
+                .iter()
+                .map(unique_index::Definition::bytes)
+                .sum::<usize>()
+            + self
                 .primary_key
                 .as_ref()
                 .map_or(0, primary_key::Definition::bytes)

@@ -42,6 +42,7 @@ impl Namespaces {
         );
         Table {
             primary_key: None,
+            unique_indexes: Vec::new(),
             columns: vec![
                 Column {
                     qualifier: Some("pg_namespace".into()),

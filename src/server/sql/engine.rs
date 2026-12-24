@@ -21,6 +21,7 @@ mod primary_key;
 mod trigram_tests;
 #[cfg(test)]
 mod unaccent_tests;
+mod unique_index;
 #[cfg(test)]
 mod vector_tests;
 mod view_cursor;
@@ -220,6 +221,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[serde(deny_unknown_fields)]
 struct Table {
     #[serde(default)]
+    unique_indexes: Vec<unique_index::Definition>,
+    #[serde(default)]
     primary_key: Option<primary_key::Definition>,
     #[serde(default)]
     checks: BTreeMap<String, String>,
@@ -337,12 +340,8 @@ impl Catalog {
         // logical charge. Multiple aliases share one snapshot table.
         for name in &names {
             let table = table_with_path(self, name, path)?;
-            if let Some(key) = &table.primary_key {
-                charge(
-                    &mut bytes,
-                    relation_identity::entry_bytes(&key.name),
-                    budget,
-                )?;
+            for index in table.index_names() {
+                charge(&mut bytes, relation_identity::entry_bytes(index), budget)?;
             }
             if self.relation_format.is_some() {
                 charge(
@@ -442,12 +441,12 @@ impl Catalog {
             }
         }
         for name in names {
-            if let Some(key) = &table_with_path(self, name, path)?.primary_key {
+            for index in table_with_path(self, name, path)?.index_names() {
                 let oid = self
                     .relation_oids
-                    .get(&key.name)
-                    .ok_or_else(|| limit("primary key index identity missing"))?;
-                catalog.relation_oids.insert(key.name.clone(), *oid);
+                    .get(index)
+                    .ok_or_else(|| limit("index identity missing"))?;
+                catalog.relation_oids.insert(index.clone(), *oid);
             }
             if let Some(oid) = self.relation_oids.get(&name.name) {
                 catalog.relation_oids.insert(name.name.clone(), *oid);
@@ -474,6 +473,15 @@ impl Catalog {
         self.validate_views()?;
         if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
+        }
+        if self
+            .tables
+            .values()
+            .map(|table| table.unique_indexes.len())
+            .sum::<usize>()
+            > unique_index::MAX_INDEXES
+        {
+            return Err(limit("too many stored unique indexes"));
         }
         if self
             .tables
@@ -528,6 +536,12 @@ impl Catalog {
             table.validate_not_null_names()?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
+            }
+            if table.unique_indexes.len() > unique_index::MAX_INDEXES {
+                return Err(limit("too many stored unique indexes"));
+            }
+            for index in &table.unique_indexes {
+                index.keys(table)?;
             }
             let check_plan = checks::compile(&table.checks, &table.columns)?;
             if table
@@ -1074,6 +1088,7 @@ pub fn execute_with_context(
                 name,
                 Table {
                     primary_key: None,
+                    unique_indexes: Vec::new(),
                     checks,
                     columns,
                     rows: rows::Rows::default(),
@@ -1100,16 +1115,17 @@ pub fn execute_with_context(
                         .hint("Use DROP SEQUENCE to remove a sequence."),
                 );
             }
-            if let Some(key) = &table(catalog, &name)?.primary_key {
-                catalog.require_no_view_dependents(&key.name)?;
+            let indexes = table(catalog, &name)?
+                .index_names()
+                .cloned()
+                .collect::<Vec<_>>();
+            for index in &indexes {
+                catalog.require_no_view_dependents(index)?;
             }
             catalog.remove_owned_sequences(&name.name)?;
-            if let Some(key) = catalog
-                .tables
-                .remove(&name.name)
-                .and_then(|table| table.primary_key)
-            {
-                if let Some(oid) = catalog.relation_oids.remove(&key.name) {
+            catalog.tables.remove(&name.name);
+            for index in indexes {
+                if let Some(oid) = catalog.relation_oids.remove(&index) {
                     catalog.relation_comments.remove(&oid);
                 }
             }

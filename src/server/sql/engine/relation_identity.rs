@@ -99,12 +99,11 @@ impl Catalog {
                 Some(RelationKind::Sequence)
             } else if self.views.contains_key(&name.name) {
                 Some(RelationKind::View)
-            } else if self.tables.values().any(|table| {
-                table
-                    .primary_key
-                    .as_ref()
-                    .is_some_and(|key| key.name == name.name)
-            }) {
+            } else if self
+                .tables
+                .values()
+                .any(|table| table.index_names().any(|index| index == &name.name))
+            {
                 Some(RelationKind::Index)
             } else {
                 None
@@ -131,7 +130,7 @@ impl Catalog {
                 && self
                     .tables
                     .values()
-                    .all(|table| table.primary_key.is_none())
+                    .all(|table| table.index_names().next().is_none())
             {
                 Ok(())
             } else {
@@ -148,8 +147,8 @@ impl Catalog {
                     + self
                         .tables
                         .values()
-                        .filter(|table| table.primary_key.is_some())
-                        .count()
+                        .map(|table| table.index_names().count())
+                        .sum::<usize>()
         {
             return Err(invalid());
         }
@@ -164,12 +163,11 @@ impl Catalog {
                     .map(|name| (name, RelationKind::Sequence)),
             )
             .chain(self.views.keys().map(|name| (name, RelationKind::View)))
-            .chain(self.tables.values().filter_map(|table| {
-                table
-                    .primary_key
-                    .as_ref()
-                    .map(|key| (&key.name, RelationKind::Index))
-            }))
+            .chain(
+                self.tables
+                    .values()
+                    .flat_map(|table| table.index_names().map(|name| (name, RelationKind::Index))),
+            )
         {
             let identity = self
                 .relation_identity(&RelationName::new(Some("public".into()), name.clone()))
