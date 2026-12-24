@@ -15,8 +15,10 @@ See [current evidence](../docs/STATUS.md).
 
 011b85 is in progress on `feature/primary-keys`: durable typed primary-key
 constraints, atomic existing-row validation, INSERT/COPY enforcement, lifecycle
-and recovery. Reference behavior guides the implementation; no native key DDL
-is accepted yet.
+and recovery. Native DDL, prepared writes, COPY, typed equality and publication
+recovery are implemented and qualified in focused tests. Unchanged restore
+passes the primary-key section and stops at CREATE UNIQUE INDEX, line 32016.
+Final integration qualification remains before merge.
 
 011b84 is complete: real view definition DDL/comments and transactional
 identities advance unchanged restore to PRIMARY KEY at line 28985, after all

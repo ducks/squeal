@@ -33,7 +33,7 @@ multirow INSERT/COPY atomicity, and metadata-only WAL deltas. These additions ar
 qualified by kernel tests. Named/generated ALTER TABLE ADD PRIMARY KEY and
 primary-key DROP CONSTRAINT now execute through simple and prepared paths.
 Supporting index names have real relation OIDs, snapshot retention and drop cleanup.
-The live suite passes 57 row/SQLSTATE comparisons plus prepared lifecycle checks.
+The live suite passes 97 row/SQLSTATE comparisons plus prepared lifecycle checks.
 It covers CHECK/NOT NULL constraint-name collisions, repeated/missing key columns,
 and dependent views referencing the supporting index through regclass. Both
 DROP CONSTRAINT and DROP TABLE reject those dependencies before mutation.
@@ -57,9 +57,19 @@ fault-injection --target-dir target/faults && python3 tests/storage.py
 StorageTest.test_primary_key_publication_faults && python3
 tests/preallocated_storage.py PreallocatedTest.test_primary_key_publication_faults`.
 
-The slice remains in progress pending the remaining type/capacity and COPY
-contract audit; these checks do not establish general index support. Existing
-startup migration populates legacy NOT NULL names before accepting commands.
+COPY comparisons cover fragmented input, exact successful protocol frames,
+existing-row and same-batch duplicates, NULL keys, atomic publication, failed
+explicit transactions and rollback. Typed live probes cover numeric rounding,
+NaN, signed zero, JSONB numeric equality, array bounds, inet canonical forms,
+timestamptz offsets and bytea. The 1,024 table/sequence/view capacity excludes
+supporting indexes: each table permits at most one primary key, so identities
+remain bounded by 2,048 entries, and their metadata is charged to the catalog
+byte budget. A capacity test adds a key at the base-relation limit, reloads it
+and verifies enforcement while excess base relations still fail atomically.
+
+The slice remains in progress pending final integration qualification. These
+checks do not establish general index support. Existing startup migration
+populates legacy NOT NULL names before accepting commands.
 
 The first strict dump replay timed out at 600 seconds before COPY or primary-key
 DDL, with no SQL error. The subsequent 1800-second run completed without a

@@ -13,6 +13,9 @@ fn mixed_relation_boundary_is_atomic_and_recoverable() {
         run(&sql, &mut catalog).unwrap();
     }
     catalog.validate().unwrap();
+    run("ALTER TABLE item0 ADD PRIMARY KEY (v)", &mut catalog).unwrap();
+    assert_eq!(catalog.relation_oids.len(), MAX_RELATIONS + 1);
+    catalog.validate().unwrap();
     let before = serde_json::to_value(&catalog).unwrap();
     for sql in ["CREATE TABLE extra(v int)", "CREATE SEQUENCE extra"] {
         assert_eq!(run(sql, &mut catalog).err().unwrap().code, "54000");
@@ -27,6 +30,14 @@ fn mixed_relation_boundary_is_atomic_and_recoverable() {
     );
     let mut restored: Catalog = serde_json::from_value(before).unwrap();
     restored.validate().unwrap();
+    run("INSERT INTO item0 VALUES (7)", &mut restored).unwrap();
+    assert_eq!(
+        run("INSERT INTO item0 VALUES (7)", &mut restored)
+            .err()
+            .unwrap()
+            .code,
+        "23505"
+    );
     run("DROP SEQUENCE item1", &mut restored).unwrap();
     run("CREATE TABLE replacement(v int DEFAULT 42)", &mut restored).unwrap();
     run("INSERT INTO replacement DEFAULT VALUES", &mut restored).unwrap();

@@ -1,10 +1,17 @@
 # Implementation status
 
-Updated 2026-12-23. Read-only Discourse is the next application milestone.
+Updated 2026-12-24. Read-only Discourse is the next application milestone.
+
+011b85 [primary keys](PRIMARY-KEYS.md) is in final integration qualification.
+Native named/generated keys enforce uniqueness and NOT NULL across INSERT,
+prepared writes and COPY, including recovery. Focused checks include 97 live SQL
+comparisons, COPY/extended-protocol cases and 50 publication-fault subscenarios.
+Unchanged dump replay now passes the primary-key section and stops at
+CREATE UNIQUE INDEX on line 32016. Full restore and Discourse HTTP remain unqualified.
 
 011b84 [durable views](DURABLE-VIEWS.md) is complete within its bounded scope. Definition DDL, comments,
 identity reservations and rollback pass focused native/reference tests. An
-unchanged replay creates 401 tables, 367 sequences and the view, imports 6,302
+unchanged replay at that milestone creates 401 tables, 367 sequences and the view, imports 6,302
 rows, then fails on ADD CONSTRAINT PRIMARY KEY at line 28985. Neither full restore
 nor actual Discourse requests are qualified. Plain views now have
 native reads and dependency snapshots: the captured view matches through prepared

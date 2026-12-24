@@ -2,7 +2,7 @@
 import json
 import tempfile
 from pathlib import Path
-from copy_cases import query, error_code
+from copy_cases import query, error_code, copy, frames
 from search_path_reference import NamedClient, rows
 from storage import ROOT, Server
 from transaction_timeout_reference import reference
@@ -68,6 +68,24 @@ def check():
         ('ALTER TABLE generated DROP CONSTRAINT generated_pkey1', None),
         ('INSERT INTO generated VALUES (1)', None),
     ]
+    for i, (ty, first, equal, distinct) in enumerate([
+        ('float8', "'NaN'", "'NaN'", '1'),
+        ('float4', "'-0'", '0', '1'),
+        ('numeric(5,2)', '1.004', '1.00', '1.01'),
+        ('jsonb', "'{\"a\":1}'", "'{\"a\":1.0}'", "'{\"a\":2}'"),
+        ('int[]', "'{1,2}'", "'[1:2]={1,2}'", "'{2,1}'"),
+        ('inet', "'2001:db8::1'", "'2001:0db8:0:0:0:0:0:1'", "'2001:db8::2'"),
+        ('timestamptz', "'2026-01-01 00:00:00+00'", "'2025-12-31 19:00:00-05'", "'2026-01-02 00:00:00+00'"),
+        ('bytea', "'\\x6162'", "'ab'", "'ac'"),
+    ]):
+        name = f'typed_key_{i}'
+        cases.extend([
+            (f'CREATE TABLE {name} (v {ty})', None),
+            (f'ALTER TABLE {name} ADD PRIMARY KEY (v)', None),
+            (f'INSERT INTO {name} VALUES ({first})', None),
+            (f'INSERT INTO {name} VALUES ({equal})', '23505'),
+            (f'INSERT INTO {name} VALUES ({distinct})', None),
+        ])
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
         pg = reference(base)
@@ -93,6 +111,28 @@ def check():
                 assert error_code(client.named_execute()) is None
                 client.sync()
                 assert error_code(query(client, 'INSERT INTO prepared_key VALUES (1)')) is None
+            copy_results = []
+            for client in clients:
+                assert error_code(query(client, 'CREATE TABLE copy_keys (a int,b int)')) is None
+                assert error_code(query(client, 'ALTER TABLE copy_keys ADD PRIMARY KEY (a,b)')) is None
+                events = copy(client, 'copy_keys', b'1\t1\n1\t2\n', chunk=1)
+                assert error_code(events) is None, events
+                copy_results.append(frames(events))
+                for data, code in [(b'2\t1\n1\t1\n', '23505'),
+                                   (b'2\t1\n2\t1\n', '23505'),
+                                   (b'2\t1\n\\N\t3\n', '23502')]:
+                    events = copy(client, 'copy_keys', data, chunk=1)
+                    assert error_code(events) == code, events
+                    assert rows(query(client, 'SELECT * FROM copy_keys ORDER BY a,b')) == [['1', '1'], ['1', '2']]
+                assert error_code(query(client, 'BEGIN')) is None
+                assert error_code(copy(client, 'copy_keys', b'2\t1\n')) is None
+                assert error_code(copy(client, 'copy_keys', b'1\t1\n')) == '23505'
+                assert error_code(query(client, 'SELECT * FROM copy_keys')) == '25P02'
+                assert error_code(query(client, 'ROLLBACK')) is None
+                assert rows(query(client, 'SELECT * FROM copy_keys ORDER BY a,b')) == [['1', '1'], ['1', '2']]
+                assert error_code(copy(client, 'copy_keys', b'2\t1\n')) is None
+            assert copy_results[0] == copy_results[1], copy_results
+            for client in clients:
                 assert error_code(query(client, 'CREATE TABLE prepared_write (id int)')) is None
                 assert error_code(client.named_parse('INSERT INTO prepared_write VALUES ($1)', 'insert_key')) is None
                 client.sync()
