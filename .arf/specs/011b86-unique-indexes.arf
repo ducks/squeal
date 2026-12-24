@@ -1,0 +1,16 @@
+what = "Implement durable native unique indexes over bounded column keys"
+why = "The unchanged Discourse dump passes all primary keys and now stops at CREATE UNIQUE INDEX."
+how = "Retain identity-bound index definitions, validate existing rows atomically, enforce typed unique keys with correct NULL policy on INSERT/COPY, and preserve indexes through transactions and recovery."
+backup = "Reject unsupported access methods and expression/predicate forms explicitly; never accept index creation as a no-op."
+
+[context]
+id = "011b86-unique-indexes"
+status = "in_progress"
+branch = "feature/unique-indexes"
+depends_on = ["011b85-primary-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/catalog/index.c", "src/backend/access/nbtree/nbtinsert.c", "src/backend/parser/parse_utilcmd.c", "src/include/catalog/pg_index.h"]
+acceptance = ["Named and generated unique btree indexes resolve bounded single/composite column keys through native catalog and type rules.", "CREATE validates existing rows atomically and defines ordinary NULL-distinct and NULLS NOT DISTINCT uniqueness without imposing NOT NULL.", "INSERT and COPY enforce every applicable unique index against existing and same-command rows, with correct failed-transaction and prepared-write behavior.", "Index relation identities, collisions, table dependencies, DROP INDEX, rollback and DROP TABLE cleanup are durable and reference-qualified.", "WAL/checkpoint recovery preserves enforcement and rejects malformed index definitions and rows violating retained uniqueness.", "Differential, protocol, capacity and crash tests qualify the supported scope; unchanged dump replay records its actual next unsupported statement."]
+validation = ["make lint test", "unique-index reference/native comparisons", "both-layout recovery and publication fault tests", "make test-sql", "strict unchanged dump replay"]
+evidence = ["docs/UNIQUE-INDEXES.md"]

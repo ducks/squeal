@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b86 is in progress on `feature/unique-indexes`: durable unique btree column
+keys, NULL policy, write enforcement, lifecycle and recovery. The next real
+restore blocker is CREATE UNIQUE INDEX at line 32016. Reference probes are
+recorded; implementation is pending.
+
 011b85 is complete on `feature/primary-keys`: durable typed primary-key
 constraints, atomic existing-row validation, INSERT/COPY enforcement, lifecycle
 and recovery. Native DDL, prepared writes, COPY, typed equality and publication
