@@ -1,0 +1,110 @@
+"""Live unique-index rows/SQLSTATE comparisons against pinned PostgreSQL."""
+import json
+import tempfile
+from pathlib import Path
+from copy_cases import query, error_code, copy
+from search_path_reference import NamedClient, rows
+from storage import ROOT, Server
+from transaction_timeout_reference import reference
+
+
+def check():
+    cases = [
+        ('CREATE TABLE indexed (a int,b int)', None),
+        ('INSERT INTO indexed VALUES (1,NULL),(1,NULL),(NULL,2),(NULL,2)', None),
+        ('CREATE UNIQUE INDEX indexed_pair ON indexed USING btree (a,b)', None),
+        ('INSERT INTO indexed VALUES (1,2)', None),
+        ('INSERT INTO indexed VALUES (3,4),(1,2)', '23505'),
+        ('SELECT * FROM indexed ORDER BY a,b', None),
+        ('CREATE UNIQUE INDEX indexed_nnd ON indexed (a,b) NULLS NOT DISTINCT', '23505'),
+        ("SELECT 'indexed_nnd'::regclass", '42P01'),
+        ('BEGIN', None),
+        ('DROP INDEX indexed_pair', None),
+        ('INSERT INTO indexed VALUES (1,2)', None),
+        ('ROLLBACK', None),
+        ('INSERT INTO indexed VALUES (1,2)', '23505'),
+        ('CREATE TABLE indexed_pair (id int)', '42P07'),
+        ('CREATE UNIQUE INDEX indexed_pair ON indexed (b)', '42P07'),
+        ('CREATE UNIQUE INDEX missing_column ON indexed (missing)', '42703'),
+        ('CREATE TABLE null_keys (a int,b int)', None),
+        ('CREATE UNIQUE INDEX equal_nulls ON null_keys (a,b) NULLS NOT DISTINCT', None),
+        ('INSERT INTO null_keys VALUES (1,NULL),(2,NULL)', None),
+        ('INSERT INTO null_keys VALUES (1,NULL)', '23505'),
+        ('CREATE UNIQUE INDEX first_column ON null_keys (a)', None),
+        ('INSERT INTO null_keys VALUES (1,3)', '23505'),
+        ('DROP INDEX first_column', None),
+        ('INSERT INTO null_keys VALUES (1,3)', None),
+        ('CREATE TABLE repeated (a int)', None),
+        ('CREATE UNIQUE INDEX repeated_key ON repeated (a,a)', None),
+        ('INSERT INTO repeated VALUES (1),(NULL),(NULL)', None),
+        ('INSERT INTO repeated VALUES (1)', '23505'),
+        ('CREATE TABLE json_index (v json)', None),
+        ("INSERT INTO json_index VALUES ('1'),('1')", None),
+        ('CREATE UNIQUE INDEX json_key ON json_index (v)', '42704'),
+        ("CREATE VIEW index_reference AS SELECT 'indexed_pair'::regclass AS idx", None),
+        ('DROP INDEX indexed_pair', '2BP01'),
+        ('DROP TABLE indexed', '2BP01'),
+        ('DROP VIEW index_reference', None),
+        ('DROP TABLE indexed', None),
+        ("SELECT 'indexed_pair'::regclass", '42P01'),
+        ('CREATE TABLE primary_table (id int)', None),
+        ('ALTER TABLE primary_table ADD PRIMARY KEY (id)', None),
+        ('DROP INDEX primary_table_pkey', '2BP01'),
+        ('DROP INDEX primary_table', '42809'),
+    ]
+    with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
+        base = Path(temporary)
+        pg = reference(base)
+        sq = Server(base / 'squeal', base)
+        clients = [NamedClient(pg.port), NamedClient(sq.port)]
+        results = []
+        try:
+            for sql, code in cases:
+                actual = []
+                for client in clients:
+                    events = query(client, sql)
+                    actual.append(dict(sqlstate=error_code(events), rows=rows(events)))
+                assert all(result['sqlstate'] == code for result in actual), (sql, actual)
+                assert actual[0] == actual[1], (sql, actual)
+                results.append(dict(sql=sql, result=actual[1]))
+            for client in clients:
+                assert error_code(query(client, 'CREATE TABLE prepared_index (id int)')) is None
+                assert error_code(client.named_parse('INSERT INTO prepared_index VALUES ($1)', 'insert_row')) is None
+                client.sync()
+                assert error_code(client.named_parse('CREATE UNIQUE INDEX prepared_unique ON prepared_index (id)', 'create_index')) is None
+                client.sync()
+                assert error_code(query(client, "SELECT 'prepared_unique'::regclass")) == '42P01'
+                assert error_code(client.named_bind('create_index')) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                for code in [None, '23505']:
+                    assert error_code(client.named_bind('insert_row', values=[b'1'])) is None
+                    events = client.named_execute()
+                    assert error_code(events) == code, events
+                    client.sync()
+                assert error_code(copy(client, 'prepared_index', b'2\n2\n', chunk=1)) == '23505'
+                assert rows(query(client, 'SELECT id FROM prepared_index ORDER BY id')) == [['1']]
+                assert error_code(query(client, 'BEGIN')) is None
+                assert error_code(copy(client, 'prepared_index', b'2\n')) is None
+                assert error_code(copy(client, 'prepared_index', b'1\n')) == '23505'
+                assert error_code(query(client, 'SELECT 1')) == '25P02'
+                assert error_code(query(client, 'ROLLBACK')) is None
+                assert rows(query(client, 'SELECT id FROM prepared_index ORDER BY id')) == [['1']]
+                assert error_code(client.named_parse('DROP INDEX prepared_unique', 'drop_index')) is None
+                assert error_code(client.named_bind('drop_index')) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                assert error_code(client.named_bind('insert_row', values=[b'1'])) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                assert rows(query(client, 'SELECT id FROM prepared_index ORDER BY id')) == [['1'], ['1']]
+        finally:
+            for client in clients:
+                client.close()
+            sq.kill()
+            pg.kill()
+    return dict(comparisons=len(results), upstream_pass_credit=0, cases=results)
+
+
+if __name__ == '__main__':
+    print(json.dumps(check(), indent=2))

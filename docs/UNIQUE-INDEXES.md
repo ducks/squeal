@@ -32,6 +32,26 @@ JSON key types and rows violating retained uniqueness.
 
 Kernel tests exercise NULL-distinct/equal behavior, repeated index columns,
 combined memory bounds, serialized reload, atomic INSERT/COPY rejection and
-DROP TABLE cleanup. The current tests install definitions directly at the kernel
-boundary; CREATE UNIQUE INDEX syntax and real-process durability qualification
-are still pending. This is not a live unique-index SQL compatibility claim.
+DROP TABLE cleanup.
+
+Named `CREATE UNIQUE INDEX ... ON ... [USING btree] (columns)` now executes
+through simple and prepared protocols, with optional NULLS DISTINCT/NOT DISTINCT.
+DROP INDEX respects table/constraint/view dependencies, removes identity metadata
+and preserves transactional rollback. The normal durable identity reservation
+path is used, not a private index OID allocator.
+
+`make test-unique-indexes` passes 41 live SQL row/SQLSTATE comparisons plus
+prepared CREATE/DROP/INSERT and fragmented COPY checks. All 103 primary-key
+comparisons also pass. Real-process restart checks cover both NULL policies,
+checkpoint intervals 1/1000 and both append/preallocated WAL layouts, including
+uncommitted DROP/CREATE/write rollback and committed DROP persistence.
+
+Commands: `make lint test test-unique-indexes test-primary-keys`,
+`python3 tests/storage.py StorageTest.test_unique_indexes_survive_recovery`, and
+`python3 tests/preallocated_storage.py PreallocatedTest.test_unique_indexes_survive_recovery`,
+inside Nix. Logs: `/tmp/squeal-unique-ddl-units.log`,
+`/tmp/squeal-unique-ddl-live.log`, `/tmp/squeal-unique-ddl-recovery.log`.
+
+Generated names, broader syntax, corruption/publication-fault qualification,
+full regression and unchanged dump replay remain pending. General nonunique,
+partial and expression indexes are not implied by this checkpoint.

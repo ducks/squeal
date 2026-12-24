@@ -460,6 +460,46 @@ class StorageTest(unittest.TestCase):
                 self.ok(server, 'CREATE TABLE keyed_pkey (id int)')
                 server.kill()
 
+    def test_unique_indexes_survive_recovery(self):
+        for checkpoint in [1, 1000]:
+            for nulls_equal in [False, True]:
+                with self.subTest(checkpoint=checkpoint, nulls_equal=nulls_equal):
+                    root = self.copy(f'unique-{checkpoint}-{nulls_equal}')
+                    server = self.start(root, checkpoint=checkpoint)
+                    self.ok(server, 'CREATE TABLE indexed (a int,b int)')
+                    self.ok(server, 'INSERT INTO indexed VALUES (1,1)')
+                    suffix = ' NULLS NOT DISTINCT' if nulls_equal else ''
+                    self.ok(server, 'CREATE UNIQUE INDEX indexed_pair ON indexed (a,b)' + suffix)
+                    identity = self.ok(server, "SELECT 'indexed_pair'::regclass::oid")
+                    with server.client() as client:
+                        for sql in ['BEGIN', 'DROP INDEX indexed_pair',
+                                    'CREATE UNIQUE INDEX abandoned_index ON ledger (n)',
+                                    'INSERT INTO indexed VALUES (1,1)']:
+                            client.sendall(packet(b'Q', sql.encode() + b'\0'))
+                            events = until_ready(client)
+                            self.assertFalse(any(tag == b'E' for tag, _ in events), events)
+                        server.kill()
+                    server = self.start(root, checkpoint=checkpoint)
+                    self.assertEqual(self.ok(server, "SELECT 'indexed_pair'::regclass::oid"), identity)
+                    self.assertNotEqual(server.query("SELECT 'abandoned_index'::regclass").returncode, 0)
+                    self.assertEqual(self.ok(server, 'SELECT * FROM indexed'), '1|1\n')
+                    self.assertNotEqual(server.query('INSERT INTO indexed VALUES (2,2),(1,1)').returncode, 0)
+                    self.assertEqual(self.ok(server, 'SELECT * FROM indexed'), '1|1\n')
+                    self.ok(server, 'INSERT INTO indexed VALUES (1,NULL)')
+                    duplicate_null = server.query('INSERT INTO indexed VALUES (1,NULL)')
+                    self.assertEqual(duplicate_null.returncode == 0, not nulls_equal)
+                    server.kill()
+                    server = self.start(root, checkpoint=checkpoint)
+                    self.assertNotEqual(server.query('INSERT INTO indexed VALUES (1,1)').returncode, 0)
+                    self.assertEqual(server.query('INSERT INTO indexed VALUES (1,NULL)').returncode == 0, not nulls_equal)
+                    self.ok(server, 'DROP INDEX indexed_pair')
+                    server.kill()
+                    server = self.start(root, checkpoint=checkpoint)
+                    self.ok(server, 'INSERT INTO indexed VALUES (1,1),(1,NULL)')
+                    self.assertNotEqual(server.query("SELECT 'indexed_pair'::regclass").returncode, 0)
+                    self.ok(server, 'CREATE TABLE indexed_pair (id int)')
+                    server.kill()
+
     def test_view_definitions_and_reads_survive_recovery(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):

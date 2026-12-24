@@ -83,6 +83,8 @@ pub enum Statement {
     Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
     AlterDefault(RelationName, String, Option<Expr>),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
+    CreateUniqueIndex(RelationName, RelationName, Vec<String>, bool),
+    DropIndex(RelationName),
     DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
@@ -1512,6 +1514,43 @@ impl Parser<'_> {
             } else {
                 false
             };
+            if self.eat("unique") {
+                if replace {
+                    return Err(self.fail("CREATE OR REPLACE INDEX is not supported"));
+                }
+                self.expect("index")?;
+                let name = RelationName::new(None, self.identifier()?);
+                self.expect("on")?;
+                let table = self.relation_name()?;
+                if self.eat("using") && self.identifier()? != "btree" {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only btree unique indexes are supported",
+                    ));
+                }
+                self.expect("(")?;
+                let mut columns = Vec::new();
+                loop {
+                    columns.push(self.identifier()?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+                let nulls_not_distinct = if self.eat("nulls") {
+                    let not = self.eat("not");
+                    self.expect("distinct")?;
+                    not
+                } else {
+                    false
+                };
+                return Ok(Statement::CreateUniqueIndex(
+                    name,
+                    table,
+                    columns,
+                    nulls_not_distinct,
+                ));
+            }
             if self.eat("view") {
                 let name = self.relation_name()?;
                 let mut columns = Vec::new();
@@ -1913,6 +1952,11 @@ impl Parser<'_> {
             return Ok(Statement::Insert(name, columns, rows));
         }
         if self.eat("drop") {
+            if self.eat("index") {
+                let name = self.relation_name()?;
+                self.eat("restrict");
+                return Ok(Statement::DropIndex(name));
+            }
             if self.eat("view") {
                 let name = self.relation_name()?;
                 self.eat("restrict");
@@ -2278,6 +2322,8 @@ pub(super) fn validate_enum_references(
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
         | Statement::AddPrimaryKey(..)
+        | Statement::CreateUniqueIndex(..)
+        | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::CreateSchema(_)

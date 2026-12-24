@@ -908,6 +908,10 @@ pub fn execute_with_context(
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
+        Statement::CreateUniqueIndex(name, table, columns, nulls_not_distinct) => {
+            unique_index::create(catalog, name, table, columns, nulls_not_distinct, context)
+        }
+        Statement::DropIndex(name) => unique_index::drop(catalog, name, context),
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }

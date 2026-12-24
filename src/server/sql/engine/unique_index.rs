@@ -2,6 +2,106 @@ use super::*;
 
 pub(super) const MAX_INDEXES: usize = 1024;
 
+pub(super) fn create(
+    catalog: &mut Catalog,
+    name: RelationName,
+    relation: RelationName,
+    columns: Vec<String>,
+    nulls_not_distinct: bool,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&relation, context.search_path, "table")?;
+    require_writable(&name)?;
+    let target = table(catalog, &relation)?;
+    if catalog.relation_oids.contains_key(&name.name) {
+        return Err(SqlError::new(
+            "42P07",
+            format!("relation \"{}\" already exists", name.name),
+        ));
+    }
+    let columns = columns
+        .iter()
+        .map(|name| {
+            target
+                .columns
+                .iter()
+                .position(|column| &column.name == name)
+                .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for column in &columns {
+        if target.columns[*column].ty == Type::Json {
+            return Err(SqlError::new(
+                "42704",
+                "data type json has no default operator class for access method btree",
+            ));
+        }
+    }
+    let definition = Definition {
+        name: name.name.clone(),
+        columns,
+        nulls_not_distinct,
+    };
+    definition.keys(target)?;
+    let mut proposed = catalog.clone();
+    let oid = proposed.reserve_relation_oid()?;
+    proposed.relation_oids.insert(name.name, oid);
+    proposed
+        .tables
+        .get_mut(&relation.name)
+        .expect("resolved table")
+        .unique_indexes
+        .push(definition);
+    proposed.validate()?;
+    *catalog = proposed;
+    Ok(Output::command("CREATE INDEX"))
+}
+
+pub(super) fn drop(
+    catalog: &mut Catalog,
+    name: RelationName,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&name, context.search_path, "index")?;
+    let identity = catalog.relation_identity(&name)?;
+    if identity.kind != relation_identity::RelationKind::Index {
+        return Err(SqlError::new(
+            "42809",
+            format!("\"{}\" is not an index", name.name),
+        ));
+    }
+    let owner = catalog
+        .tables
+        .iter()
+        .find_map(|(table, definition)| {
+            definition
+                .unique_indexes
+                .iter()
+                .position(|index| index.name == name.name)
+                .map(|position| (table.clone(), position))
+        })
+        .ok_or_else(|| {
+            SqlError::new(
+                "2BP01",
+                "cannot drop index because a constraint requires it",
+            )
+        })?;
+    catalog.require_no_view_dependents(&name.name)?;
+    let mut proposed = catalog.clone();
+    proposed
+        .tables
+        .get_mut(&owner.0)
+        .expect("resolved table")
+        .unique_indexes
+        .remove(owner.1);
+    proposed.relation_oids.remove(&name.name);
+    proposed.relation_comments.remove(&identity.oid);
+    proposed.description_catalog.take();
+    proposed.validate()?;
+    *catalog = proposed;
+    Ok(Output::command("DROP INDEX"))
+}
+
 impl Table {
     pub(super) fn index_names(&self) -> impl Iterator<Item = &String> {
         self.primary_key
