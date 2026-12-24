@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b85 is in progress on `feature/primary-keys`: durable typed primary-key
+constraints, atomic existing-row validation, INSERT/COPY enforcement, lifecycle
+and recovery. Reference behavior guides the implementation; no native key DDL
+is accepted yet.
+
 011b84 is complete: real view definition DDL/comments and transactional
 identities advance unchanged restore to PRIMARY KEY at line 28985, after all
 401 tables and 6,302 rows. Plain and nested views now have bounded native reads,

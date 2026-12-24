@@ -22,6 +22,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
             Some(EXTENSIONS.get_or_init(|| extensions(super::super::enums::empty_registry())))
         }
         "pg_range" => Some(RANGES.get_or_init(|| Table {
+            primary_key: None,
             checks: Default::default(),
             not_null: Default::default(),
             not_null_format: Some(1),
@@ -52,6 +53,7 @@ fn type_catalog() -> Table {
     let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
+        primary_key: None,
         checks: Default::default(),
         not_null: Default::default(),
         not_null_format: Some(1),
@@ -180,6 +182,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
 
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
+        primary_key: None,
         checks: Default::default(),
         not_null: Default::default(),
         not_null_format: Some(1),
@@ -236,6 +239,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
+        primary_key: None,
         checks: Default::default(),
         not_null: Default::default(),
         not_null_format: Some(1),

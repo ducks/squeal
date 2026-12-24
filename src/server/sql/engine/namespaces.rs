@@ -41,6 +41,7 @@ impl Namespaces {
             }),
         );
         Table {
+            primary_key: None,
             columns: vec![
                 Column {
                     qualifier: Some("pg_namespace".into()),

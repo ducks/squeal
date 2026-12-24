@@ -100,6 +100,9 @@ impl Database {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
+            Statement::AddPrimaryKey(table, name, _) => {
+                Some((working.primary_key_name(table, name.as_deref())?, false))
+            }
             _ => None,
         };
         let new_hstore = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="hstore")
@@ -1056,6 +1059,8 @@ impl Session {
                 | Statement::CommentRelation(..)
                 | Statement::CreateEnum(..)
                 | Statement::AlterDefault(..)
+                | Statement::AddPrimaryKey(..)
+                | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Insert(..)
                 | Statement::Drop(..)

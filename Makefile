@@ -63,6 +63,15 @@ test-view-join-boundaries:
 	python3 tests/view_join_boundaries.py
 
 .PHONY: test-view-join-volatile
+.PHONY: test-primary-key-reference
+test-primary-key-reference:
+	python3 tests/primary_key_reference.py
+
+.PHONY: test-primary-keys
+test-primary-keys:
+	cargo build --bin squeal
+	python3 tests/primary_keys.py
+
 .PHONY: test-partial-result-reference
 test-partial-result-reference:
 	python3 tests/partial_result_reference.py

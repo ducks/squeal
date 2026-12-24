@@ -388,6 +388,78 @@ class StorageTest(unittest.TestCase):
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
 
+    def test_primary_key_corruption_rejected(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'key-corruption-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE keyed (id int)')
+            self.ok(server, 'INSERT INTO keyed VALUES (1),(2)')
+            self.ok(server, 'ALTER TABLE keyed ADD PRIMARY KEY (id)')
+            server.kill()
+            for case in ['empty', 'duplicate_column', 'missing_column', 'not_null', 'duplicate_row', 'missing_identity']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'key-corruption-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        table = catalog.get('tables', {}).get('keyed', {})
+                        key = table.get('primary_key')
+                        if key is None:
+                            return
+                        if case == 'empty':
+                            key['columns'] = []
+                        elif case == 'duplicate_column':
+                            key['columns'] = [0, 0]
+                        elif case == 'missing_column':
+                            key['columns'] = [1]
+                        elif case == 'not_null':
+                            table['not_null'] = []
+                            table['not_null_names'] = {}
+                        elif case == 'duplicate_row':
+                            table['rows'][1] = table['rows'][0]
+                        else:
+                            catalog['relation_oids'].pop('keyed_pkey')
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, '')
+
+    def test_primary_keys_survive_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'primary-keys-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE keyed (a int,b int)')
+                self.ok(server, 'INSERT INTO keyed VALUES (1,1),(1,2)')
+                self.ok(server, 'ALTER TABLE keyed ADD CONSTRAINT keyed_pkey PRIMARY KEY (a,b)')
+                identity = self.ok(server, "SELECT 'keyed_pkey'::regclass::oid")
+                client = server.client()
+                self.addCleanup(client.close)
+                for sql in ['BEGIN', 'ALTER TABLE keyed DROP CONSTRAINT keyed_pkey',
+                            'INSERT INTO keyed VALUES (1,1)']:
+                    client.sendall(packet(b'Q', sql.encode() + b'\0'))
+                    messages = until_ready(client)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'keyed_pkey'::regclass::oid"), identity)
+                self.assertEqual(self.ok(server, 'SELECT * FROM keyed ORDER BY a,b'), '1|1\n1|2\n')
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (2,1),(1,1)').returncode, 0)
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (NULL,3)').returncode, 0)
+                self.assertEqual(self.ok(server, 'SELECT * FROM keyed ORDER BY a,b'), '1|1\n1|2\n')
+                self.ok(server, 'INSERT INTO keyed VALUES (2,1)')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (2,1)').returncode, 0)
+                self.ok(server, 'ALTER TABLE keyed DROP CONSTRAINT keyed_pkey')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO keyed VALUES (2,1)')
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (NULL,1)').returncode, 0)
+                self.assertNotEqual(server.query("SELECT 'keyed_pkey'::regclass").returncode, 0)
+                self.ok(server, 'CREATE TABLE keyed_pkey (id int)')
+                server.kill()
+
     def test_view_definitions_and_reads_survive_recovery(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):
