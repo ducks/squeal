@@ -1,0 +1,538 @@
+use super::*;
+
+// PostgreSQL's default INDEX_MAX_KEYS bounds primary-key attributes too.
+const MAX_KEY_COLUMNS: usize = 32;
+
+impl Catalog {
+    pub(in super::super) fn primary_key_name(
+        &self,
+        table: &RelationName,
+        requested: Option<&str>,
+    ) -> Result<String> {
+        if let Some(name) = requested {
+            return Ok(name.into());
+        }
+        let mut used = self
+            .relation_oids
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>();
+        for table in self.tables.values() {
+            used.extend(table.checks.keys().map(String::as_str));
+            if let Some(names) = &table.not_null_names {
+                used.extend(names.values().map(String::as_str));
+            }
+            if let Some(key) = &table.primary_key {
+                used.insert(&key.name);
+            }
+        }
+        for attempt in 0..=used.len() {
+            let suffix = if attempt == 0 {
+                "_pkey".into()
+            } else {
+                format!("_pkey{attempt}")
+            };
+            let mut end = table.name.len().min(63 - suffix.len());
+            while !table.name.is_char_boundary(end) {
+                end -= 1;
+            }
+            let candidate = format!("{}{suffix}", &table.name[..end]);
+            if !used.contains(candidate.as_str()) {
+                return Ok(candidate);
+            }
+        }
+        Err(limit("primary key name search exhausted"))
+    }
+}
+
+pub(super) fn drop(
+    catalog: &mut Catalog,
+    name: RelationName,
+    constraint: String,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&name, context.search_path, "table")?;
+    let target = table(catalog, &name)?;
+    if target
+        .primary_key
+        .as_ref()
+        .is_none_or(|key| key.name != constraint)
+    {
+        if target.checks.contains_key(&constraint)
+            || target
+                .not_null_names
+                .as_ref()
+                .is_some_and(|names| names.values().any(|name| name == &constraint))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "dropping this constraint kind is not supported",
+            ));
+        }
+        return Err(SqlError::new(
+            "42704",
+            format!(
+                "constraint \"{constraint}\" of relation \"{}\" does not exist",
+                name.name
+            ),
+        ));
+    }
+    catalog.require_no_view_dependents(&constraint)?;
+    let mut proposed = catalog.clone();
+    proposed
+        .tables
+        .get_mut(&name.name)
+        .expect("resolved table")
+        .primary_key = None;
+    if let Some(oid) = proposed.relation_oids.remove(&constraint) {
+        proposed.relation_comments.remove(&oid);
+    }
+    proposed.description_catalog.take();
+    proposed.validate()?;
+    *catalog = proposed;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+pub(super) fn add(
+    catalog: &mut Catalog,
+    name: RelationName,
+    constraint: Option<String>,
+    columns: Vec<String>,
+    context: EvaluationContext,
+) -> Result<Output> {
+    require_writable_with_path(&name, context.search_path, "table")?;
+    let constraint = catalog.primary_key_name(&name, constraint.as_deref())?;
+    let mut target = table(catalog, &name)?.clone();
+    if target.primary_key.is_some() {
+        return Err(SqlError::new(
+            "42P16",
+            format!(
+                "multiple primary keys for table \"{}\" are not allowed",
+                name.name
+            ),
+        ));
+    }
+    if catalog.relation_oids.contains_key(&constraint) {
+        return Err(SqlError::new(
+            "42P07",
+            format!("relation \"{constraint}\" already exists"),
+        ));
+    }
+    if target.checks.contains_key(&constraint)
+        || target
+            .not_null_names
+            .as_ref()
+            .is_some_and(|names| names.values().any(|name| name == &constraint))
+    {
+        return Err(SqlError::new(
+            "42710",
+            format!(
+                "constraint \"{constraint}\" for relation \"{}\" already exists",
+                name.name
+            ),
+        ));
+    }
+    let indexes = columns
+        .iter()
+        .map(|column| {
+            target
+                .columns
+                .iter()
+                .position(|item| &item.name == column)
+                .ok_or_else(|| {
+                    SqlError::new("42703", format!("column \"{column}\" does not exist"))
+                })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut keys = Keys::new(indexes.clone(), target.columns.len())?;
+    for index in &indexes {
+        if target.columns[*index].ty == Type::Json {
+            return Err(SqlError::new(
+                "42704",
+                "data type json has no default operator class for access method btree",
+            ));
+        }
+    }
+    for row in &target.rows {
+        keys.insert(row)?;
+    }
+    let mut names = target.not_null_names.clone().unwrap_or_default();
+    let mut used = target
+        .checks
+        .keys()
+        .cloned()
+        .chain(names.values().cloned())
+        .collect::<BTreeSet<_>>();
+    used.insert(constraint.clone());
+    for index in &indexes {
+        if target.not_null.insert(*index) {
+            let chosen = not_null::choose(
+                &name.name,
+                &target.columns[*index].name,
+                None,
+                &mut BTreeSet::new(),
+                &mut used,
+                &names,
+            )?;
+            names.insert(*index, chosen);
+        }
+    }
+    target.not_null_format = Some(1);
+    target.not_null_names = Some(names);
+    let key = Definition {
+        name: constraint.clone(),
+        columns: indexes,
+    };
+    key.validate(&target)?;
+    target.primary_key = Some(key);
+    let mut proposed = catalog.clone();
+    let oid = proposed.reserve_relation_oid()?;
+    proposed.relation_oids.insert(constraint, oid);
+    proposed.tables.insert(name.name, target);
+    proposed.validate()?;
+    *catalog = proposed;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Definition {
+    pub(super) name: String,
+    pub(super) columns: Vec<usize>,
+}
+
+impl Definition {
+    pub(super) fn bytes(&self) -> usize {
+        self.name.len() + self.columns.len() * std::mem::size_of::<usize>() + 64
+    }
+
+    pub(super) fn validate(&self, table: &Table) -> Result<()> {
+        if self.name.is_empty()
+            || self.name.len() > 63
+            || self.name.contains('\0')
+            || table.checks.contains_key(&self.name)
+            || table
+                .not_null_names
+                .as_ref()
+                .is_some_and(|names| names.values().any(|name| name == &self.name))
+        {
+            return Err(limit("invalid stored primary key name"));
+        }
+        let mut keys = Keys::new(self.columns.clone(), table.columns.len())?;
+        for index in &self.columns {
+            if table.columns[*index].ty == Type::Json {
+                return Err(limit(
+                    "stored primary key has no supported equality operator",
+                ));
+            }
+            if !table.not_null.contains(index) {
+                return Err(limit("primary key column is not marked NOT NULL"));
+            }
+        }
+        for row in &table.rows {
+            keys.insert(row)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Keys {
+    columns: Vec<usize>,
+    values: BTreeSet<Vec<Value>>,
+    bytes: usize,
+}
+
+impl Keys {
+    pub(super) fn new(columns: Vec<usize>, width: usize) -> Result<Self> {
+        if columns.is_empty() || columns.len() > MAX_KEY_COLUMNS {
+            return Err(limit("primary key column limit exceeded"));
+        }
+        let mut used = BTreeSet::new();
+        for index in &columns {
+            if *index >= width {
+                return Err(SqlError::new("42703", "primary key column does not exist"));
+            }
+            if !used.insert(*index) {
+                return Err(SqlError::new("42701", "primary key column appears twice"));
+            }
+        }
+        Ok(Self {
+            columns,
+            values: BTreeSet::new(),
+            bytes: 0,
+        })
+    }
+
+    pub(super) fn insert(&mut self, row: &[Value]) -> Result<()> {
+        let mut bytes = 64usize;
+        for index in &self.columns {
+            let value = row
+                .get(*index)
+                .ok_or_else(|| limit("invalid primary key row width"))?;
+            if *value == Value::Null {
+                return Err(SqlError::new("23502", "null value in primary key"));
+            }
+            bytes = bytes
+                .checked_add(value.bytes())
+                .ok_or_else(|| limit("primary key memory limit exceeded"))?;
+        }
+        let total = self
+            .bytes
+            .checked_add(bytes)
+            .filter(|bytes| *bytes <= MAX_BYTES)
+            .ok_or_else(|| limit("primary key memory limit exceeded"))?;
+        let key = self
+            .columns
+            .iter()
+            .map(|index| row[*index].clone())
+            .collect::<Vec<_>>();
+        if self.values.contains(&key) {
+            return Err(SqlError::new("23505", "duplicate primary key"));
+        }
+        if self.values.len() >= MAX_ROWS {
+            return Err(limit("primary key row limit exceeded"));
+        }
+        self.values.insert(key);
+        self.bytes = total;
+        Ok(())
+    }
+}
+
+#[test]
+fn composite_keys_distinguish_components_and_preserve_state_on_failure() {
+    let mut keys = Keys::new(vec![0, 1], 2).unwrap();
+    keys.insert(&[Value::Integer(1), Value::Integer(1)])
+        .unwrap();
+    keys.insert(&[Value::Integer(1), Value::Integer(2)])
+        .unwrap();
+    let bytes = keys.bytes;
+    assert_eq!(
+        keys.insert(&[Value::Integer(1), Value::Integer(1)])
+            .unwrap_err()
+            .code,
+        "23505"
+    );
+    assert_eq!(
+        keys.insert(&[Value::Null, Value::Integer(3)])
+            .unwrap_err()
+            .code,
+        "23502"
+    );
+    assert_eq!(keys.bytes, bytes);
+    assert_eq!(keys.values.len(), 2);
+}
+
+#[test]
+fn key_columns_and_retained_work_are_bounded() {
+    assert_eq!(
+        Keys::new((0..33).collect(), 33).err().unwrap().code,
+        "54000"
+    );
+    assert_eq!(Keys::new(vec![0, 0], 1).err().unwrap().code, "42701");
+    assert_eq!(Keys::new(vec![1], 1).err().unwrap().code, "42703");
+    let mut keys = Keys::new(vec![0], 1).unwrap();
+    for value in 0..MAX_ROWS {
+        keys.insert(&[Value::Integer(value as i64)]).unwrap();
+    }
+    assert_eq!(
+        keys.insert(&[Value::Integer(MAX_ROWS as i64)])
+            .unwrap_err()
+            .code,
+        "54000"
+    );
+    assert_eq!(keys.values.len(), MAX_ROWS);
+}
+
+#[test]
+fn typed_equality_matches_numeric_scale_nan_and_signed_zero() {
+    use crate::sql::{float8::Float8, numeric};
+    for (first, duplicate) in [
+        (
+            Value::Numeric(numeric::input("1.0").unwrap()),
+            Value::Numeric(numeric::input("1.00").unwrap()),
+        ),
+        (
+            Value::Float8(Float8::new(-0.0)),
+            Value::Float8(Float8::new(0.0)),
+        ),
+        (
+            Value::Float8(Float8::new(f64::NAN)),
+            Value::Float8(Float8::from_bits(0x7ff8000000000001)),
+        ),
+    ] {
+        let mut keys = Keys::new(vec![0], 1).unwrap();
+        keys.insert(&[first]).unwrap();
+        assert_eq!(keys.insert(&[duplicate]).unwrap_err().code, "23505");
+        assert_eq!(keys.values.len(), 1);
+    }
+}
+
+#[test]
+fn oversized_key_does_not_change_retained_state() {
+    let mut keys = Keys::new(vec![0], 1).unwrap();
+    assert_eq!(
+        keys.insert(&[Value::Text("x".repeat(MAX_BYTES))])
+            .unwrap_err()
+            .code,
+        "54000"
+    );
+    assert!(keys.values.is_empty());
+    assert_eq!(keys.bytes, 0);
+    keys.insert(&[Value::Text("small".into())]).unwrap();
+}
+
+#[test]
+fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
+    fn run(sql: &str, catalog: &mut Catalog) -> Result<Output> {
+        execute(crate::sql::parser::parse(sql)?, catalog)
+    }
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE keyed (id int NOT NULL)", &mut catalog).unwrap();
+    run("INSERT INTO keyed VALUES (1)", &mut catalog).unwrap();
+    let definition = Definition {
+        name: "keyed_pkey".into(),
+        columns: vec![0],
+    };
+    catalog.tables.get_mut("keyed").unwrap().primary_key = Some(definition.clone());
+    let index_oid = catalog.reserve_relation_oid().unwrap();
+    catalog.relation_oids.insert("keyed_pkey".into(), index_oid);
+    catalog.validate().unwrap();
+    assert_eq!(
+        run("INSERT INTO keyed VALUES (2),(1)", &mut catalog)
+            .err()
+            .unwrap()
+            .code,
+        "23505"
+    );
+    assert_eq!(catalog.tables["keyed"].rows.len(), 1);
+    let encoded = serde_json::to_vec(&catalog).unwrap();
+    let mut restored: Catalog = serde_json::from_slice(&encoded).unwrap();
+    restored.validate().unwrap();
+    let copy = prepare_insert(
+        RelationName::new(None, "keyed".into()),
+        None,
+        vec![],
+        &restored,
+        &[],
+    )
+    .unwrap()
+    .with_copy_rows(
+        vec![vec![Some("2".into())], vec![Some("2".into())]],
+        &restored,
+    )
+    .unwrap();
+    assert_eq!(
+        copy.execute_with_context(&mut restored, &[], EvaluationContext::default())
+            .err()
+            .unwrap()
+            .code,
+        "23505"
+    );
+    assert_eq!(restored.tables["keyed"].rows.len(), 1);
+    assert_eq!(
+        run("INSERT INTO keyed VALUES (1)", &mut restored)
+            .err()
+            .unwrap()
+            .code,
+        "23505"
+    );
+    restored.tables.get_mut("keyed").unwrap().primary_key = None;
+    restored.relation_oids.remove("keyed_pkey");
+    run("INSERT INTO keyed VALUES (1)", &mut restored).unwrap();
+    restored.validate().unwrap();
+    restored.tables.get_mut("keyed").unwrap().primary_key = Some(definition);
+    restored
+        .relation_oids
+        .insert("keyed_pkey".into(), index_oid);
+    assert_eq!(restored.validate().unwrap_err().code, "23505");
+    let key = restored
+        .tables
+        .get_mut("keyed")
+        .unwrap()
+        .primary_key
+        .as_mut()
+        .unwrap();
+    key.columns = vec![1];
+    assert!(restored.validate().is_err());
+}
+
+#[test]
+fn json_operator_class_error_precedes_row_validation() {
+    for values in ["('1'),('1')", "(NULL)"] {
+        let mut catalog = Catalog::default();
+        crate::sql::run("CREATE TABLE keyed (id json)", &mut catalog).unwrap();
+        crate::sql::run(&format!("INSERT INTO keyed VALUES {values}"), &mut catalog).unwrap();
+        let before = serde_json::to_value(&catalog).unwrap();
+        assert_eq!(
+            crate::sql::run("ALTER TABLE keyed ADD PRIMARY KEY (id)", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "42704"
+        );
+        assert_eq!(serde_json::to_value(&catalog).unwrap(), before);
+    }
+}
+
+#[test]
+fn recovery_rejects_json_key_even_without_rows() {
+    let mut catalog = Catalog::default();
+    execute(
+        crate::sql::parser::parse("CREATE TABLE keyed (id json NOT NULL)").unwrap(),
+        &mut catalog,
+    )
+    .unwrap();
+    catalog.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
+        name: "keyed_pkey".into(),
+        columns: vec![0],
+    });
+    let oid = catalog.reserve_relation_oid().unwrap();
+    catalog.relation_oids.insert("keyed_pkey".into(), oid);
+    let encoded = serde_json::to_vec(&catalog).unwrap();
+    let restored: Catalog = serde_json::from_slice(&encoded).unwrap();
+    assert!(restored.validate().is_err());
+}
+
+#[test]
+fn delta_retains_keys_when_rows_are_shared() {
+    let mut before = Catalog::default();
+    execute(
+        crate::sql::parser::parse("CREATE TABLE keyed (id int NOT NULL)").unwrap(),
+        &mut before,
+    )
+    .unwrap();
+    execute(
+        crate::sql::parser::parse("INSERT INTO keyed VALUES (1)").unwrap(),
+        &mut before,
+    )
+    .unwrap();
+    let mut after = before.clone();
+    after.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
+        name: "keyed_pkey".into(),
+        columns: vec![0],
+    });
+    let oid = after.reserve_relation_oid().unwrap();
+    after.relation_oids.insert("keyed_pkey".into(), oid);
+    let delta = after.delta_from(&before, 7);
+    let decoded: delta::CatalogDelta =
+        serde_json::from_slice(&serde_json::to_vec(&delta).unwrap()).unwrap();
+    let recovered = decoded.apply(&before).unwrap();
+    recovered.validate().unwrap();
+    assert_eq!(
+        recovered
+            .relation_identity(&RelationName::new(None, "keyed_pkey".into()))
+            .unwrap()
+            .kind,
+        relation_identity::RelationKind::Index
+    );
+    let Statement::Select(query) = crate::sql::parser::parse("SELECT id FROM keyed").unwrap()
+    else {
+        panic!()
+    };
+    let snapshot = recovered.snapshot_for_select(&query, usize::MAX).unwrap();
+    snapshot.catalog().validate().unwrap();
+    assert_eq!(
+        serde_json::to_vec(&recovered).unwrap(),
+        serde_json::to_vec(&after).unwrap()
+    );
+}

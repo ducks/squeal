@@ -8,6 +8,7 @@ pub(in super::super) enum RelationKind {
     Table,
     Sequence,
     View,
+    Index,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -98,6 +99,13 @@ impl Catalog {
                 Some(RelationKind::Sequence)
             } else if self.views.contains_key(&name.name) {
                 Some(RelationKind::View)
+            } else if self.tables.values().any(|table| {
+                table
+                    .primary_key
+                    .as_ref()
+                    .is_some_and(|key| key.name == name.name)
+            }) {
+                Some(RelationKind::Index)
             } else {
                 None
             };
@@ -118,7 +126,13 @@ impl Catalog {
     pub(super) fn validate_relation_state(&self) -> Result<()> {
         let invalid = || limit("invalid stored relation identity state");
         if self.relation_format.is_none() {
-            return if self.next_relation_oid.is_none() && self.relation_oids.is_empty() {
+            return if self.next_relation_oid.is_none()
+                && self.relation_oids.is_empty()
+                && self
+                    .tables
+                    .values()
+                    .all(|table| table.primary_key.is_none())
+            {
                 Ok(())
             } else {
                 Err(invalid())
@@ -128,7 +142,14 @@ impl Catalog {
         if self.relation_format != Some(1)
             || !(FIRST_USER_OID..=EXHAUSTED).contains(&next)
             || self.relation_oids.len()
-                != self.tables.len() + self.sequences.len() + self.views.len()
+                != self.tables.len()
+                    + self.sequences.len()
+                    + self.views.len()
+                    + self
+                        .tables
+                        .values()
+                        .filter(|table| table.primary_key.is_some())
+                        .count()
         {
             return Err(invalid());
         }
@@ -143,6 +164,12 @@ impl Catalog {
                     .map(|name| (name, RelationKind::Sequence)),
             )
             .chain(self.views.keys().map(|name| (name, RelationKind::View)))
+            .chain(self.tables.values().filter_map(|table| {
+                table
+                    .primary_key
+                    .as_ref()
+                    .map(|key| (&key.name, RelationKind::Index))
+            }))
         {
             let identity = self
                 .relation_identity(&RelationName::new(Some("public".into()), name.clone()))

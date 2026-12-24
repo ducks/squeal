@@ -1,0 +1,16 @@
+what = "Enforce durable native primary-key constraints"
+why = "The unchanged Discourse dump now reaches ALTER TABLE ADD CONSTRAINT PRIMARY KEY after importing all tables and rows."
+how = "Implement bounded typed key definitions and supporting identities, validate existing rows atomically, enforce uniqueness and non-null keys on writes, and preserve constraints through transactions and recovery."
+backup = "Reject unsupported constraint/index forms explicitly; never accept primary-key DDL without enforcement."
+
+[context]
+id = "011b85-primary-keys"
+status = "complete"
+branch = "feature/primary-keys"
+depends_on = ["011b84-durable-views"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c", "src/backend/commands/tablecmds.c", "src/backend/catalog/index.c", "src/backend/access/nbtree/nbtinsert.c", "src/include/catalog/pg_constraint.h"]
+acceptance = ["Named and generated primary keys support bounded single and composite column keys through ordinary name/type resolution.", "Adding a key validates existing rows atomically, enforces NOT NULL and uniqueness, and rejects multiple keys or duplicate columns with reference-qualified errors.", "INSERT and COPY enforce keys against existing and same-command rows, retaining atomic publication and failed-transaction behavior.", "Constraint and supporting relation identities obey naming, collision, rollback and drop lifecycle rules without canned catalogs.", "WAL/checkpoint recovery preserves executable enforcement, validates malformed metadata and rejects invalid recovered rows.", "Reference comparisons cover typed equality, NULLs, composite keys, prepared writes, rollback and restart; unchanged dump replay records the actual subsequent blocker."]
+validation = ["make lint test", "live primary-key reference and native comparisons", "WAL/checkpoint recovery and corruption tests", "make test-sql", "strict unchanged dump replay"]
+evidence = ["docs/PRIMARY-KEYS.md"]

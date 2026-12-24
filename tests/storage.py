@@ -388,6 +388,78 @@ class StorageTest(unittest.TestCase):
                 server.kill()
                 self.assertEqual(self.latest_catalog(root, filename)['sequences'], {})
 
+    def test_primary_key_corruption_rejected(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'key-corruption-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE keyed (id int)')
+            self.ok(server, 'INSERT INTO keyed VALUES (1),(2)')
+            self.ok(server, 'ALTER TABLE keyed ADD PRIMARY KEY (id)')
+            server.kill()
+            for case in ['empty', 'duplicate_column', 'missing_column', 'not_null', 'duplicate_row', 'missing_identity']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'key-corruption-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        table = catalog.get('tables', {}).get('keyed', {})
+                        key = table.get('primary_key')
+                        if key is None:
+                            return
+                        if case == 'empty':
+                            key['columns'] = []
+                        elif case == 'duplicate_column':
+                            key['columns'] = [0, 0]
+                        elif case == 'missing_column':
+                            key['columns'] = [1]
+                        elif case == 'not_null':
+                            table['not_null'] = []
+                            table['not_null_names'] = {}
+                        elif case == 'duplicate_row':
+                            table['rows'][1] = table['rows'][0]
+                        else:
+                            catalog['relation_oids'].pop('keyed_pkey')
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, '')
+
+    def test_primary_keys_survive_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'primary-keys-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE keyed (a int,b int)')
+                self.ok(server, 'INSERT INTO keyed VALUES (1,1),(1,2)')
+                self.ok(server, 'ALTER TABLE keyed ADD CONSTRAINT keyed_pkey PRIMARY KEY (a,b)')
+                identity = self.ok(server, "SELECT 'keyed_pkey'::regclass::oid")
+                client = server.client()
+                self.addCleanup(client.close)
+                for sql in ['BEGIN', 'ALTER TABLE keyed DROP CONSTRAINT keyed_pkey',
+                            'INSERT INTO keyed VALUES (1,1)']:
+                    client.sendall(packet(b'Q', sql.encode() + b'\0'))
+                    messages = until_ready(client)
+                    self.assertFalse(any(tag == b'E' for tag, _ in messages), messages)
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'keyed_pkey'::regclass::oid"), identity)
+                self.assertEqual(self.ok(server, 'SELECT * FROM keyed ORDER BY a,b'), '1|1\n1|2\n')
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (2,1),(1,1)').returncode, 0)
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (NULL,3)').returncode, 0)
+                self.assertEqual(self.ok(server, 'SELECT * FROM keyed ORDER BY a,b'), '1|1\n1|2\n')
+                self.ok(server, 'INSERT INTO keyed VALUES (2,1)')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (2,1)').returncode, 0)
+                self.ok(server, 'ALTER TABLE keyed DROP CONSTRAINT keyed_pkey')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'INSERT INTO keyed VALUES (2,1)')
+                self.assertNotEqual(server.query('INSERT INTO keyed VALUES (NULL,1)').returncode, 0)
+                self.assertNotEqual(server.query("SELECT 'keyed_pkey'::regclass").returncode, 0)
+                self.ok(server, 'CREATE TABLE keyed_pkey (id int)')
+                server.kill()
+
     def test_view_definitions_and_reads_survive_recovery(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):
@@ -2281,6 +2353,95 @@ class StorageTest(unittest.TestCase):
                     self.assertEqual(state(again), actual)
                     expected = '1\n2\n' if actual == new else '1\n'
                     self.assertEqual(self.ok(again, 'SELECT * FROM followup ORDER BY n'), expected)
+                    again.kill()
+
+    def test_primary_key_publication_faults(self):
+        points = ['before_wal_write', 'after_wal_header', 'after_wal_write',
+                  'after_wal_sync', 'after_checkpoint_sync', 'after_checkpoint_rename',
+                  'after_checkpoint_directory_sync', 'after_wal_truncate', 'after_publish']
+        failures = ['short_write', 'disk_full', 'sync_failure']
+
+        def command(sock, sql):
+            sock.sendall(packet(b'Q', sql.encode() + b'\0'))
+            events = until_ready(sock)
+            self.assertFalse(any(tag == b'E' for tag, _ in events), (sql, events))
+            return [row_values(body) for tag, body in events if tag == b'D']
+
+        def state(server):
+            rows = self.ok(server, 'SELECT n,label FROM ledger ORDER BY n')
+            identity = server.query("SELECT 'ledger_pkey'::regclass::oid")
+            if identity.returncode:
+                self.assertIn('does not exist', identity.stderr)
+                return rows, None
+            return rows, identity.stdout
+
+        for action in ['add', 'drop']:
+            base = self.copy(f'key-publication-{action}')
+            server = self.start(base)
+            if action == 'drop':
+                self.ok(server, 'ALTER TABLE ledger ADD PRIMARY KEY (n)')
+            old = state(server)
+            server.kill()
+            preallocated = self.file(base, 'wal').read_bytes()[:8] == b'SQWAL002'
+            selected = points + (['after_wal_boundary_write'] if preallocated else []) + failures
+            for point in selected:
+                with self.subTest(action=action, point=point):
+                    root = self.path / f'key-publication-{action}-{point}'
+                    shutil.copytree(base, root)
+                    server = self.start(root, binary=FAULTS, fault=point, checkpoint=1, defer_fault=True)
+                    with server.client() as sock:
+                        command(sock, 'BEGIN')
+                        if action == 'add':
+                            command(sock, 'ALTER TABLE ledger ADD PRIMARY KEY (n)')
+                            identity = command(sock, "SELECT 'ledger_pkey'::regclass::oid")[0][0].decode() + '\n'
+                            new_identity = identity
+                        else:
+                            identity = old[1]
+                            command(sock, 'ALTER TABLE ledger DROP CONSTRAINT ledger_pkey')
+                            new_identity = None
+                        command(sock, "INSERT INTO ledger VALUES (2,'candidate')")
+                        new = ('1|seed\n2|candidate\n', new_identity)
+                        # Arm after ADD's durable identity reservation to fault COMMIT itself.
+                        self.assertFalse(server.event.exists())
+                        server.arm_fault()
+                        sock.sendall(packet(b'Q', b'COMMIT\0'))
+                        if point in failures:
+                            events = until_ready(sock)
+                            self.assertTrue(any(tag == b'E' and b'C58030\0' in body for tag, body in events), events)
+                            self.assertFalse(any(tag in [b'D', b'C'] for tag, _ in events), events)
+                        else:
+                            server.pause()
+                            self.assertEqual(server.event.read_text(), point)
+                            sock.settimeout(0.05)
+                            with self.assertRaises(socket.timeout):
+                                while True:
+                                    tag, body = message(sock)
+                                    self.assertNotIn(tag, [b'D', b'C', b'E', b'Z'], (tag, body))
+                        server.kill()
+                    restored = self.start(root)
+                    actual = state(restored)
+                    if point in ['before_wal_write', 'after_wal_header', 'short_write', 'disk_full'] or (preallocated and point == 'after_wal_write'):
+                        self.assertEqual(actual, old)
+                    elif point in ['after_wal_write', 'after_wal_boundary_write', 'sync_failure']:
+                        self.assertIn(actual, [old, new])
+                    else:
+                        self.assertEqual(actual, new)
+                    with restored.client() as sock:
+                        command(sock, 'BEGIN')
+                        sock.sendall(packet(b'Q', b"INSERT INTO ledger VALUES (1,'duplicate')\0"))
+                        events = until_ready(sock)
+                        errors = [body for tag, body in events if tag == b'E']
+                        if actual[1] is None:
+                            self.assertFalse(errors, events)
+                        else:
+                            self.assertEqual(len(errors), 1, events)
+                            self.assertIn(b'C23505\0', errors[0])
+                        command(sock, 'ROLLBACK')
+                    self.ok(restored, 'CREATE TABLE followup (n integer)')
+                    self.assertGreater(int(self.ok(restored, "SELECT 'followup'::regclass::oid")), int(identity))
+                    restored.kill()
+                    again = self.start(root)
+                    self.assertEqual(state(again), actual)
                     again.kill()
 
     def test_crash_boundaries(self):

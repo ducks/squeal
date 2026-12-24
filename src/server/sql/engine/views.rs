@@ -149,7 +149,10 @@ impl Catalog {
         }
         require_writable_with_path(&name, context.search_path, "view")?;
         let exists = self.views.contains_key(&name.name);
-        if self.tables.contains_key(&name.name) || self.sequences.contains_key(&name.name) {
+        if self.tables.contains_key(&name.name)
+            || self.sequences.contains_key(&name.name)
+            || (!exists && self.relation_oids.contains_key(&name.name))
+        {
             return Err(if replace {
                 SqlError::new("42809", format!("\"{}\" is not a view", name.name))
             } else {

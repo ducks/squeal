@@ -79,6 +79,10 @@ pub(super) fn choose(
 impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
+            + self
+                .primary_key
+                .as_ref()
+                .map_or(0, primary_key::Definition::bytes)
             + checks::bytes(&self.checks)
             + self
                 .not_null_names

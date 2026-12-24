@@ -197,6 +197,7 @@ impl Catalog {
             ("proretset", Type::Bool),
         ];
         Table {
+            primary_key: None,
             columns: fields
                 .iter()
                 .map(|(name, ty)| Column {

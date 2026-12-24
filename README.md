@@ -15,8 +15,11 @@ connections with trust authentication, serializes transactions behind a database
 lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
-The unchanged dump now creates all tables and the view and imports its data;
-the next restore blocker is adding a primary key. [Durable view integration](docs/DURABLE-VIEWS.md)
+The unchanged dump now creates all tables and the view, imports its data and
+adds primary keys; the next restore blocker is CREATE UNIQUE INDEX.
+[Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
+through INSERT, COPY, transactions and recovery.
+[Durable view integration](docs/DURABLE-VIEWS.md)
 is qualified within its bounded scope: definition DDL, native reads and joins,
 volatile evaluation, partial results, snapshots and publication recovery.
 The [view contract](docs/VIEW-CONTRACT.md) records the reference and

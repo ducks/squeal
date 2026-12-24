@@ -16,6 +16,7 @@ mod hstore_tests;
 mod materialized_select;
 #[cfg(test)]
 mod namespace_tests;
+mod primary_key;
 #[cfg(test)]
 mod trigram_tests;
 #[cfg(test)]
@@ -219,6 +220,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[serde(deny_unknown_fields)]
 struct Table {
     #[serde(default)]
+    primary_key: Option<primary_key::Definition>,
+    #[serde(default)]
     checks: BTreeMap<String, String>,
     columns: Vec<Column>,
     rows: rows::Rows,
@@ -334,6 +337,13 @@ impl Catalog {
         // logical charge. Multiple aliases share one snapshot table.
         for name in &names {
             let table = table_with_path(self, name, path)?;
+            if let Some(key) = &table.primary_key {
+                charge(
+                    &mut bytes,
+                    relation_identity::entry_bytes(&key.name),
+                    budget,
+                )?;
+            }
             if self.relation_format.is_some() {
                 charge(
                     &mut bytes,
@@ -432,6 +442,13 @@ impl Catalog {
             }
         }
         for name in names {
+            if let Some(key) = &table_with_path(self, name, path)?.primary_key {
+                let oid = self
+                    .relation_oids
+                    .get(&key.name)
+                    .ok_or_else(|| limit("primary key index identity missing"))?;
+                catalog.relation_oids.insert(key.name.clone(), *oid);
+            }
             if let Some(oid) = self.relation_oids.get(&name.name) {
                 catalog.relation_oids.insert(name.name.clone(), *oid);
             }
@@ -509,6 +526,9 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             table.validate_not_null_names()?;
+            if let Some(key) = &table.primary_key {
+                key.validate(table)?;
+            }
             let check_plan = checks::compile(&table.checks, &table.columns)?;
             if table
                 .not_null_names
@@ -868,6 +888,12 @@ pub fn execute_with_context(
             SqlError::new("0A000", "transaction control requires a session"),
         ),
         Statement::Empty => Ok(Output::command("")),
+        Statement::DropConstraint(name, constraint) => {
+            primary_key::drop(catalog, name, constraint, context)
+        }
+        Statement::AddPrimaryKey(name, constraint, columns) => {
+            primary_key::add(catalog, name, constraint, columns, context)
+        }
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }
@@ -904,6 +930,7 @@ pub fn execute_with_context(
             if catalog.tables.contains_key(&name)
                 || catalog.sequences.contains_key(&name)
                 || catalog.views.contains_key(&name)
+                || catalog.relation_oids.contains_key(&name)
             {
                 return Err(SqlError::new(
                     "42P07",
@@ -1046,6 +1073,7 @@ pub fn execute_with_context(
             catalog.tables.insert(
                 name,
                 Table {
+                    primary_key: None,
                     checks,
                     columns,
                     rows: rows::Rows::default(),
@@ -1072,9 +1100,19 @@ pub fn execute_with_context(
                         .hint("Use DROP SEQUENCE to remove a sequence."),
                 );
             }
-            table(catalog, &name)?;
+            if let Some(key) = &table(catalog, &name)?.primary_key {
+                catalog.require_no_view_dependents(&key.name)?;
+            }
             catalog.remove_owned_sequences(&name.name)?;
-            catalog.tables.remove(&name.name);
+            if let Some(key) = catalog
+                .tables
+                .remove(&name.name)
+                .and_then(|table| table.primary_key)
+            {
+                if let Some(oid) = catalog.relation_oids.remove(&key.name) {
+                    catalog.relation_comments.remove(&oid);
+                }
+            }
             if let Some(oid) = catalog.relation_oids.remove(&name.name) {
                 catalog.relation_comments.remove(&oid);
                 catalog.description_catalog.take();
@@ -1109,6 +1147,7 @@ pub fn execute_with_context(
             if catalog.tables.contains_key(&name.name)
                 || catalog.sequences.contains_key(&name.name)
                 || catalog.views.contains_key(&name.name)
+                || catalog.relation_oids.contains_key(&name.name)
             {
                 return Err(SqlError::new(
                     "42P07",

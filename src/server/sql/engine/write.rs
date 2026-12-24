@@ -4,12 +4,13 @@ mod effects;
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
+    target_oid: Option<u32>,
+    not_null: BTreeSet<usize>,
+    not_null_names: Option<BTreeMap<usize, String>>,
     target: RelationName,
     schema: Vec<(String, Type)>,
-    not_null: BTreeSet<usize>,
     checks: BTreeMap<String, String>,
     check_plan: Vec<(String, Bound)>,
-    not_null_names: Option<BTreeMap<usize, String>>,
     defaults: BTreeMap<usize, defaults::StoredDefault>,
     indexes: Vec<usize>,
     evaluation_order: Vec<usize>,
@@ -255,12 +256,13 @@ fn prepare_bound(
         initial_types.to_vec()
     };
     Ok(PreparedInsert {
+        target_oid: catalog.relation_oids.get(&name.name).copied(),
+        not_null: table.not_null.clone(),
+        not_null_names: table.not_null_names.clone(),
         regclass_targets: Vec::new(),
         target: name,
-        not_null: table.not_null.clone(),
         checks: table.checks.clone(),
         check_plan,
-        not_null_names: table.not_null_names.clone(),
         defaults: table.defaults.clone(),
         schema: table
             .columns
@@ -499,9 +501,10 @@ impl PreparedInsert {
         )?;
         require_writable(&self.target)?;
         let target = table(catalog, &self.target)?;
-        if target.checks != self.checks
-            || target.not_null_names != self.not_null_names
-            || target.not_null != self.not_null
+        let replaced = catalog.relation_oids.get(&self.target.name).copied() != self.target_oid;
+        if (replaced
+            && (target.not_null != self.not_null || target.not_null_names != self.not_null_names))
+            || target.checks != self.checks
             || target.defaults != self.defaults
             || target.columns.len() != self.schema.len()
             || target
@@ -553,6 +556,20 @@ impl PreparedInsert {
                 .map(|t| t.rows.bytes())
                 .sum::<usize>();
         let mut staged = Vec::with_capacity(self.rows.len());
+        let target = table(catalog, &self.target)?;
+        let not_null = target.not_null.clone();
+        let mut keys = target
+            .primary_key
+            .as_ref()
+            .map(|definition| {
+                let mut keys =
+                    primary_key::Keys::new(definition.columns.clone(), self.schema.len())?;
+                for row in &target.rows {
+                    keys.insert(row)?;
+                }
+                Ok::<_, SqlError>(keys)
+            })
+            .transpose()?;
         for input in self.rows {
             // Count NULL placeholders before allocating, then replace their charge per field.
             bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
@@ -563,7 +580,7 @@ impl PreparedInsert {
                 bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
                 row[*index] = value;
             }
-            for index in &self.not_null {
+            for index in &not_null {
                 if row[*index] == Value::Null {
                     return Err(SqlError::new(
                         "23502",
@@ -575,6 +592,9 @@ impl PreparedInsert {
                 }
             }
             checks::enforce(&self.check_plan, &row, &self.target.name)?;
+            if let Some(keys) = &mut keys {
+                keys.insert(&row)?;
+            }
             staged.push(row);
         }
         let count = staged.len();
@@ -606,6 +626,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
+    | Statement::AddPrimaryKey(name, ..)
+    | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::Drop(name)
     | Statement::CreateSequence(name, _)
@@ -638,6 +660,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CommentRelation(..)
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
+        | Statement::AddPrimaryKey(..)
+        | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
         | Statement::Drop(..)
         | Statement::CreateSequence(..)

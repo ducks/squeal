@@ -82,6 +82,8 @@ pub enum Statement {
     Select(Select),
     Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
     AlterDefault(RelationName, String, Option<Expr>),
+    AddPrimaryKey(RelationName, Option<String>, Vec<String>),
+    DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
@@ -1342,6 +1344,28 @@ impl Parser<'_> {
             self.expect("table")?;
             self.eat("only");
             let name = self.relation_name()?;
+            if self.eat("drop") {
+                self.expect("constraint")?;
+                let constraint = self.identifier()?;
+                self.eat("restrict");
+                return Ok(Statement::DropConstraint(name, constraint));
+            }
+            if self.eat("add") {
+                let constraint = if self.eat("constraint") {
+                    Some(self.identifier()?)
+                } else {
+                    None
+                };
+                self.expect("primary")?;
+                self.expect("key")?;
+                self.expect("(")?;
+                let mut columns = vec![self.identifier()?];
+                while self.eat(",") {
+                    columns.push(self.identifier()?);
+                }
+                self.expect(")")?;
+                return Ok(Statement::AddPrimaryKey(name, constraint, columns));
+            }
             self.expect("alter")?;
             self.eat("column");
             let column = self.identifier()?;
@@ -2253,6 +2277,8 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
+        | Statement::AddPrimaryKey(..)
+        | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::CreateSchema(_)
         | Statement::CreateFunction(..)
