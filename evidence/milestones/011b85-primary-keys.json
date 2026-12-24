@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-24",
+  "reference": "PostgreSQL 18.7",
+  "scope": "Bounded native ALTER TABLE primary keys, write enforcement and recovery",
+  "integration_source": "c347712",
+  "qualification": {
+    "rust_tests_passed_after_final_fix": 365,
+    "python_tests_passed": 22,
+    "live_sql_comparisons": 103,
+    "prepared_and_copy_protocol_checks": "passed",
+    "storage_tests_at_integration_source": 153,
+    "storage_suites": 21,
+    "primary_key_publication_fault_subscenarios": 50,
+    "malformed_recovery_cases": 12,
+    "sql_differential_statements_at_integration_source": 2074,
+    "lint": "passed"
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261224-primary-keys/strict-final/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "f238c1ba0c07073e39ad980b00125a863cd6d2fb3c483849e1920f41b52400c6",
+    "created_tables": 401,
+    "created_sequences": 367,
+    "created_functions": 8,
+    "created_views": 1,
+    "copy_commands": 401,
+    "copied_rows": 6302,
+    "primary_keys": 379,
+    "timed_out": false,
+    "next_blocker_line": 32016,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "CREATE UNIQUE INDEX associated_accounts_provider_uid",
+    "full_restore_qualified": false
+  },
+  "subsequent_fix": "JSON operator-class rejection precedes row validation; qualified by unit/live tests, not another full dump/storage/SQL run",
+  "evidence": "docs/PRIMARY-KEYS.md",
+  "limitations": [
+    "General indexes, foreign keys, deferred constraints and index planner scans remain separate work",
+    "Bounded ALTER TABLE syntax, not all PostgreSQL primary-key syntax",
+    "Full schema restore and Discourse HTTP remain unqualified",
+    "Whole upstream schedule not rerun; last measured result remains 2/235"
+  ],
+  "upstream_pass_credit": 0
+}

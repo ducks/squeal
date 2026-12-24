@@ -5,7 +5,7 @@ backup = "Reject unsupported constraint/index forms explicitly; never accept pri
 
 [context]
 id = "011b85-primary-keys"
-status = "in_progress"
+status = "complete"
 branch = "feature/primary-keys"
 depends_on = ["011b84-durable-views"]
 spec = ".arf/SPEC.md"

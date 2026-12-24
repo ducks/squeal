@@ -1,8 +1,8 @@
-# Primary keys, in progress
+# Durable primary keys
 
-Slice 011b85 follows the completed native-view integration. The unchanged dump
-currently stops at `ALTER TABLE ONLY public.access_control_lists ADD CONSTRAINT
-access_control_lists_pkey PRIMARY KEY (id)` on line 28985. It contains 379 named
+Slice 011b85 follows the completed native-view integration. At the start of this
+slice the unchanged dump stopped at `ALTER TABLE ONLY public.access_control_lists
+ADD CONSTRAINT access_control_lists_pkey PRIMARY KEY (id)` on line 28985. It contains 379 named
 primary-key additions, all single-column, but the native representation must
 support general bounded column lists rather than fixture names or shapes.
 
@@ -33,7 +33,7 @@ multirow INSERT/COPY atomicity, and metadata-only WAL deltas. These additions ar
 qualified by kernel tests. Named/generated ALTER TABLE ADD PRIMARY KEY and
 primary-key DROP CONSTRAINT now execute through simple and prepared paths.
 Supporting index names have real relation OIDs, snapshot retention and drop cleanup.
-The live suite passes 97 row/SQLSTATE comparisons plus prepared lifecycle checks.
+The live suite passes 103 row/SQLSTATE comparisons plus prepared lifecycle checks.
 It covers CHECK/NOT NULL constraint-name collisions, repeated/missing key columns,
 and dependent views referencing the supporting index through regclass. Both
 DROP CONSTRAINT and DROP TABLE reject those dependencies before mutation.
@@ -67,9 +67,45 @@ remain bounded by 2,048 entries, and their metadata is charged to the catalog
 byte budget. A capacity test adds a key at the base-relation limit, reloads it
 and verifies enforcement while excess base relations still fail atomically.
 
-The slice remains in progress pending final integration qualification. These
-checks do not establish general index support. Existing startup migration
+The bounded slice is complete. These checks do not establish general index
+support. Existing startup migration
 populates legacy NOT NULL names before accepting commands.
+
+The final audit fixed error precedence: ADD PRIMARY KEY on a JSON column now
+returns PostgreSQL 42704 before scanning duplicate or NULL rows. Both unit and
+live regression cases pass, with unchanged catalog state after rejection.
+Reference evidence:
+`evidence/runs/20261224-index-contract/reference.json`; native reproduction:
+`/tmp/squeal-primary-json-precedence-before.log`; passing checks:
+`/tmp/squeal-primary-json-order-units.log` and `/tmp/squeal-primary-json-order-live.log`.
+
+Final integration command `make test-storage test-sql` passed on the audited
+implementation: 153 storage tests across 21 suites and 2074 differential SQL
+statements plus protocol/formatter/script comparisons. Log:
+`/tmp/squeal-primary-final-integration.log`. The final unchanged dump replay at
+source checkpoint c347712 completed under
+`evidence/runs/20261224-primary-keys/strict-final`, reaching the unique-index
+statement at line 32016 without timeout. Its binary SHA-256 is
+`f238c1ba0c07073e39ad980b00125a863cd6d2fb3c483849e1920f41b52400c6`.
+The subsequent JSON-only error-precedence fix passed lint, 365 Rust tests,
+22 Python tests and all 103 live comparisons; it was not credited with a new
+full dump replay or full storage/SQL rerun.
+
+Acceptance evidence by contract:
+
+1. Named/generated single and composite keys: `tests/primary_keys.py`, including
+   supporting relation-name collisions and generated suffix selection.
+2. Atomic ADD validation, uniqueness, NOT NULL and malformed column lists:
+   live SQL comparisons plus `engine/primary_key.rs` kernel tests.
+3. INSERT/COPY atomicity and failed transactions: fragmented live COPY probes,
+   retained prepared INSERT probes, kernel batch checks and restart tests.
+4. Naming and lifecycle: live CHECK/NOT NULL collision tests, regclass identity,
+   dependent-view DROP rejection, rollback, name reuse and OID recovery tests.
+5. Recovery: both WAL layouts at checkpoint intervals 1/1000; 12 malformed
+   recovery cases; 50 ADD/DROP publication fault subscenarios; full storage suite.
+6. Typed equality and application progress: 103 SQL comparisons, prepared/COPY
+   conversations and unchanged restore to the unique-index statement. The
+   replay and subsequent focused fix have separately identified evidence above.
 
 The first strict dump replay timed out at 600 seconds before COPY or primary-key
 DDL, with no SQL error. The subsequent 1800-second run completed without a

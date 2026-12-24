@@ -13,12 +13,13 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b85 is in progress on `feature/primary-keys`: durable typed primary-key
+011b85 is complete on `feature/primary-keys`: durable typed primary-key
 constraints, atomic existing-row validation, INSERT/COPY enforcement, lifecycle
 and recovery. Native DDL, prepared writes, COPY, typed equality and publication
 recovery are implemented and qualified in focused tests. Unchanged restore
 passes the primary-key section and stops at CREATE UNIQUE INDEX, line 32016.
-Final integration qualification remains before merge.
+Final integration passes 153 storage tests and 2074 SQL comparisons; focused
+qualification includes 103 live comparisons, COPY and prepared writes.
 
 011b84 is complete: real view definition DDL/comments and transactional
 identities advance unchanged restore to PRIMARY KEY at line 28985, after all

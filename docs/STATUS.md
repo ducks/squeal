@@ -2,9 +2,9 @@
 
 Updated 2026-12-24. Read-only Discourse is the next application milestone.
 
-011b85 [primary keys](PRIMARY-KEYS.md) is in final integration qualification.
+011b85 [primary keys](PRIMARY-KEYS.md) is complete within its bounded scope.
 Native named/generated keys enforce uniqueness and NOT NULL across INSERT,
-prepared writes and COPY, including recovery. Focused checks include 97 live SQL
+prepared writes and COPY, including recovery. Focused checks include 103 live SQL
 comparisons, COPY/extended-protocol cases and 50 publication-fault subscenarios.
 Unchanged dump replay now passes the primary-key section and stops at
 CREATE UNIQUE INDEX on line 32016. Full restore and Discourse HTTP remain unqualified.

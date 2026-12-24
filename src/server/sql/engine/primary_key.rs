@@ -145,6 +145,14 @@ pub(super) fn add(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut keys = Keys::new(indexes.clone(), target.columns.len())?;
+    for index in &indexes {
+        if target.columns[*index].ty == Type::Json {
+            return Err(SqlError::new(
+                "42704",
+                "data type json has no default operator class for access method btree",
+            ));
+        }
+    }
     for row in &target.rows {
         keys.insert(row)?;
     }
@@ -157,12 +165,6 @@ pub(super) fn add(
         .collect::<BTreeSet<_>>();
     used.insert(constraint.clone());
     for index in &indexes {
-        if target.columns[*index].ty == Type::Json {
-            return Err(SqlError::new(
-                "42704",
-                "data type json has no default operator class for access method btree",
-            ));
-        }
         if target.not_null.insert(*index) {
             let chosen = not_null::choose(
                 &name.name,
@@ -452,6 +454,24 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
         .unwrap();
     key.columns = vec![1];
     assert!(restored.validate().is_err());
+}
+
+#[test]
+fn json_operator_class_error_precedes_row_validation() {
+    for values in ["('1'),('1')", "(NULL)"] {
+        let mut catalog = Catalog::default();
+        crate::sql::run("CREATE TABLE keyed (id json)", &mut catalog).unwrap();
+        crate::sql::run(&format!("INSERT INTO keyed VALUES {values}"), &mut catalog).unwrap();
+        let before = serde_json::to_value(&catalog).unwrap();
+        assert_eq!(
+            crate::sql::run("ALTER TABLE keyed ADD PRIMARY KEY (id)", &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "42704"
+        );
+        assert_eq!(serde_json::to_value(&catalog).unwrap(), before);
+    }
 }
 
 #[test]
