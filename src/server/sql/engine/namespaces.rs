@@ -44,6 +44,7 @@ impl Namespaces {
             primary_key: None,
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
+            gin_indexes: Vec::new(),
             columns: vec![
                 Column {
                     qualifier: Some("pg_namespace".into()),

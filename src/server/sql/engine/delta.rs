@@ -135,6 +135,9 @@ impl CatalogDelta {
                     continue;
                 }
             };
+            for index in &mut table.gin_indexes {
+                index.project_delta(previous, table.rows.len())?;
+            }
             for index in &mut table.ordered_indexes {
                 index.project_delta(previous, table.rows.len())?;
             }

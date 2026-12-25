@@ -65,6 +65,7 @@ pub struct Select {
 }
 #[derive(Clone, Debug)]
 pub enum IndexKind {
+    Gin,
     Ordinary,
     Unique { nulls_not_distinct: bool },
 }
@@ -1533,9 +1534,21 @@ impl Parser<'_> {
                 };
                 self.expect("on")?;
                 let table = self.relation_name()?;
-                if self.eat("using") && self.identifier()? != "btree" {
-                    return Err(SqlError::new("0A000", "only btree indexes are supported"));
-                }
+                let gin = if self.eat("using") {
+                    match self.identifier()?.as_str() {
+                        "btree" => false,
+                        "gin" if !unique => true,
+                        "gin" => {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "GIN does not support unique indexes",
+                            ));
+                        }
+                        _ => return Err(SqlError::new("0A000", "unsupported index access method")),
+                    }
+                } else {
+                    false
+                };
                 self.expect("(")?;
                 let mut columns = Vec::new();
                 loop {
@@ -1556,7 +1569,9 @@ impl Parser<'_> {
                     name,
                     table,
                     columns,
-                    if unique {
+                    if gin {
+                        IndexKind::Gin
+                    } else if unique {
                         IndexKind::Unique { nulls_not_distinct }
                     } else {
                         IndexKind::Ordinary

@@ -76,7 +76,7 @@ pub(super) fn create(
         })
         .collect::<Result<Vec<_>>>()?;
     for column in &columns {
-        if target.columns[*column].ty == Type::Json {
+        if !matches!(kind, IndexKind::Gin) && target.columns[*column].ty == Type::Json {
             return Err(SqlError::new(
                 "42704",
                 "data type json has no default operator class for access method btree",
@@ -91,6 +91,9 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
+        IndexKind::Gin => owner
+            .gin_indexes
+            .push(gin_array::Definition::build(name, &columns, target)?),
         IndexKind::Unique { nulls_not_distinct } => {
             let definition = Definition {
                 name,
@@ -129,13 +132,8 @@ pub(super) fn drop(
         .iter()
         .find(|(_, table)| {
             table
-                .unique_indexes
-                .iter()
-                .any(|index| index.name == name.name)
-                || table
-                    .ordered_indexes
-                    .iter()
-                    .any(|index| index.name == name.name)
+                .secondary_index_names()
+                .any(|index| index == &name.name)
         })
         .map(|(owner, _)| owner)
         .ok_or_else(|| {
@@ -147,6 +145,7 @@ pub(super) fn drop(
     catalog.require_no_view_dependents(&name.name)?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.gin_indexes.retain(|index| index.name != name.name);
     table.unique_indexes.retain(|index| index.name != name.name);
     table
         .ordered_indexes
@@ -164,7 +163,14 @@ impl Table {
         self.primary_key
             .iter()
             .map(|key| &key.name)
-            .chain(self.unique_indexes.iter().map(|index| &index.name))
+            .chain(self.secondary_index_names())
+    }
+
+    fn secondary_index_names(&self) -> impl Iterator<Item = &String> {
+        self.unique_indexes
+            .iter()
+            .map(|index| &index.name)
+            .chain(self.gin_indexes.iter().map(|index| &index.name))
             .chain(self.ordered_indexes.iter().map(|index| &index.name))
     }
 }
