@@ -9,7 +9,28 @@ from transaction_timeout_reference import reference
 
 
 def check():
+    table = 'é' * 30
+    column = 'ç' * 30
+    clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE auto_keys (a int, a1 int)', None),
+        ('CREATE TABLE auto_keys_a_idx (id int)', None),
+        ('BEGIN', None),
+        ('CREATE UNIQUE INDEX ON public.auto_keys USING btree (a)', None),
+        ("SELECT 'auto_keys_a_idx1'::regclass", None),
+        ('ROLLBACK', None),
+        ("SELECT 'auto_keys_a_idx1'::regclass", '42P01'),
+        ('CREATE UNIQUE INDEX ON auto_keys (a)', None),
+        ('CREATE UNIQUE INDEX ON auto_keys (a) NULLS NOT DISTINCT', None),
+        ("SELECT 'auto_keys_a_idx1'::regclass, 'auto_keys_a_idx2'::regclass", None),
+        ('INSERT INTO auto_keys VALUES (NULL,1),(NULL,2)', '23505'),
+        ('DROP INDEX auto_keys_a_idx2', None),
+        ('INSERT INTO auto_keys VALUES (NULL,1),(NULL,2)', None),
+        ('CREATE UNIQUE INDEX ON auto_keys (a,a1,a)', None),
+        ("SELECT 'auto_keys_a_a1_a2_idx'::regclass", None),
+        (f'CREATE TABLE "{table}" ("{column}" int)', None),
+        (f'CREATE UNIQUE INDEX ON "{table}" ("{column}")', None),
+        (f"""SELECT '"{clipped}_idx"'::regclass""", None),
         ('CREATE TABLE indexed (a int,b int)', None),
         ('INSERT INTO indexed VALUES (1,NULL),(1,NULL),(NULL,2),(NULL,2)', None),
         ('CREATE UNIQUE INDEX indexed_pair ON indexed USING btree (a,b)', None),

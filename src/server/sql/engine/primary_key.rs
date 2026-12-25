@@ -32,11 +32,8 @@ impl Catalog {
             } else {
                 format!("_pkey{attempt}")
             };
-            let mut end = table.name.len().min(63 - suffix.len());
-            while !table.name.is_char_boundary(end) {
-                end -= 1;
-            }
-            let candidate = format!("{}{suffix}", &table.name[..end]);
+            let prefix = clip_identifier(&table.name, 63 - suffix.len());
+            let candidate = format!("{prefix}{suffix}");
             if !used.contains(candidate.as_str()) {
                 return Ok(candidate);
             }

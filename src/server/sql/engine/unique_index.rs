@@ -2,21 +2,67 @@ use super::*;
 
 pub(super) const MAX_INDEXES: usize = 1024;
 
+impl Catalog {
+    pub(in super::super) fn unique_index_name(
+        &self,
+        table: &RelationName,
+        requested: Option<&str>,
+        columns: &[String],
+    ) -> Result<String> {
+        if let Some(name) = requested {
+            return Ok(name.into());
+        }
+        let mut used = BTreeSet::new();
+        let mut addition = String::new();
+        for column in columns {
+            let mut chosen = column.clone();
+            for suffix in 1..=used.len() + 1 {
+                if !used.contains(&chosen) {
+                    break;
+                }
+                let suffix = suffix.to_string();
+                chosen = format!("{}{}", clip_identifier(column, 63 - suffix.len()), suffix);
+            }
+            used.insert(chosen.clone());
+            if !addition.is_empty() {
+                addition.push('_');
+            }
+            addition.push_str(&chosen);
+            if addition.len() >= 64 {
+                break;
+            }
+        }
+        for attempt in 0..=self.relation_oids.len() {
+            let label = if attempt == 0 {
+                "idx".into()
+            } else {
+                format!("idx{attempt}")
+            };
+            let name = generated_object_name(&table.name, &addition, &label);
+            if !self.relation_oids.contains_key(&name) {
+                return Ok(name);
+            }
+        }
+        Err(limit("unique index name search exhausted"))
+    }
+}
+
 pub(super) fn create(
     catalog: &mut Catalog,
-    name: RelationName,
+    name: Option<String>,
     relation: RelationName,
     columns: Vec<String>,
     nulls_not_distinct: bool,
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&relation, context.search_path, "table")?;
-    require_writable(&name)?;
+    let name = catalog.unique_index_name(&relation, name.as_deref(), &columns)?;
+    require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
-    if catalog.relation_oids.contains_key(&name.name) {
+    if catalog.relation_oids.contains_key(&name) {
         return Err(SqlError::new(
             "42P07",
-            format!("relation \"{}\" already exists", name.name),
+            format!("relation \"{name}\" already exists"),
         ));
     }
     let columns = columns
@@ -38,14 +84,14 @@ pub(super) fn create(
         }
     }
     let definition = Definition {
-        name: name.name.clone(),
+        name: name.clone(),
         columns,
         nulls_not_distinct,
     };
     definition.keys(target)?;
     let mut proposed = catalog.clone();
     let oid = proposed.reserve_relation_oid()?;
-    proposed.relation_oids.insert(name.name, oid);
+    proposed.relation_oids.insert(name, oid);
     proposed
         .tables
         .get_mut(&relation.name)
@@ -189,6 +235,18 @@ fn combined_key_budget_rejects_before_retention() {
 }
 
 #[test]
+fn index_names_cannot_shadow_system_catalogs() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE indexed (a int)", &mut catalog).unwrap();
+    let error = run("CREATE UNIQUE INDEX pg_type ON indexed (a)", &mut catalog)
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "0A000");
+    assert!(!catalog.relation_oids.contains_key("pg_type"));
+}
+
+#[test]
 fn stored_indexes_enforce_batches_and_validate_recovery() {
     use crate::sql::run;
     let mut catalog = Catalog::default();
@@ -263,4 +321,35 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
     run("DROP TABLE indexed", &mut restored).unwrap();
     assert!(!restored.relation_oids.contains_key("indexed_pair"));
     restored.validate().unwrap();
+}
+
+#[test]
+fn index_capacity_is_atomic_and_reusable_across_tables() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE first_table (a int)", &mut catalog).unwrap();
+    run("CREATE TABLE second_table (b int)", &mut catalog).unwrap();
+    for i in 0..MAX_INDEXES {
+        let name = format!("idx_{i}");
+        let oid = catalog.reserve_relation_oid().unwrap();
+        catalog.relation_oids.insert(name.clone(), oid);
+        catalog
+            .tables
+            .get_mut("first_table")
+            .unwrap()
+            .unique_indexes
+            .push(Definition {
+                name,
+                columns: vec![0],
+                nulls_not_distinct: false,
+            });
+    }
+    catalog.validate().unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    let create = "CREATE UNIQUE INDEX ON second_table (b)";
+    assert_eq!(run(create, &mut catalog).err().unwrap().code, "54000");
+    assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    run("DROP INDEX idx_0", &mut catalog).unwrap();
+    run(create, &mut catalog).unwrap();
+    catalog.validate().unwrap();
 }

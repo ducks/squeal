@@ -52,6 +52,35 @@ Commands: `make lint test test-unique-indexes test-primary-keys`,
 inside Nix. Logs: `/tmp/squeal-unique-ddl-units.log`,
 `/tmp/squeal-unique-ddl-live.log`, `/tmp/squeal-unique-ddl-recovery.log`.
 
-Generated names, broader syntax, corruption/publication-fault qualification,
-full regression and unchanged dump replay remain pending. General nonunique,
-partial and expression indexes are not implied by this checkpoint.
+## Generated names and publication faults
+
+Omitting the name in `CREATE UNIQUE INDEX ON t (a,b)` produces `t_a_b_idx`.
+Repeated columns receive distinct labels, existing relations force numeric
+suffixes, and each component is clipped on UTF-8 boundaries within 63 bytes.
+The 59 live comparisons include collision handling, rollback and name reuse,
+repeated columns, multibyte clipping and enforcement after dropping one index.
+
+The recovery checks now use generated names for committed indexes. The fault
+tests exercise CREATE and DROP together with a row write at 12 fault points
+on append WAL and 13 on preallocated WAL. All 50 unique-index cases passed,
+as did the primary-key cases using the same harness. Each restart checks rows,
+index identity and duplicate enforcement. A second restart checks that the
+recovered state survives another catalog write.
+
+The full SQL differential run matched 2,074 statements. The known constant
+cast error timing difference remains (PostgreSQL Bind, Squeal Execute).
+
+Commands run inside Nix
+
+```sh
+make lint test test-unique-indexes
+make test-sql
+python3 tests/storage.py StorageTest.test_unique_indexes_survive_recovery
+python3 tests/preallocated_storage.py PreallocatedTest.test_unique_indexes_survive_recovery
+cargo build --bin squeal --features fault-injection --target-dir target/faults
+python3 tests/storage.py StorageTest.test_primary_key_publication_faults StorageTest.test_unique_index_publication_faults
+python3 tests/preallocated_storage.py PreallocatedTest.test_primary_key_publication_faults PreallocatedTest.test_unique_index_publication_faults
+```
+
+Broader syntax, on-disk corruption tests and unchanged dump replay remain
+pending. General nonunique, partial and expression indexes remain unsupported.

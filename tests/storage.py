@@ -460,6 +460,44 @@ class StorageTest(unittest.TestCase):
                 self.ok(server, 'CREATE TABLE keyed_pkey (id int)')
                 server.kill()
 
+    def test_unique_index_corruption_rejected(self):
+        for checkpoint in [1, 1000]:
+            filename = 'checkpoint' if checkpoint == 1 else 'wal'
+            base = self.copy(f'index-corruption-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE indexed (id int)')
+            self.ok(server, 'INSERT INTO indexed VALUES (1),(2),(NULL),(NULL)')
+            self.ok(server, 'CREATE UNIQUE INDEX ON indexed (id)')
+            server.kill()
+            for case in ['empty', 'missing_column', 'too_wide', 'duplicate_row',
+                         'equal_nulls', 'missing_identity', 'duplicate_index']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'index-corruption-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        table = catalog.get('tables', {}).get('indexed', {})
+                        if not table.get('unique_indexes'):
+                            return
+                        index = table['unique_indexes'][0]
+                        if case == 'empty':
+                            index['columns'] = []
+                        elif case == 'missing_column':
+                            index['columns'] = [1]
+                        elif case == 'too_wide':
+                            index['columns'] = [0] * 33
+                        elif case == 'duplicate_row':
+                            table['rows'][1] = table['rows'][0]
+                        elif case == 'equal_nulls':
+                            index['nulls_not_distinct'] = True
+                        elif case == 'missing_identity':
+                            catalog['relation_oids'].pop(index['name'])
+                        else:
+                            table['unique_indexes'].append(index)
+
+                    self.rewrite_catalog_records(root, filename, mutate)
+                    self.fails_startup(root, '')
+
     def test_unique_indexes_survive_recovery(self):
         for checkpoint in [1, 1000]:
             for nulls_equal in [False, True]:
@@ -469,10 +507,10 @@ class StorageTest(unittest.TestCase):
                     self.ok(server, 'CREATE TABLE indexed (a int,b int)')
                     self.ok(server, 'INSERT INTO indexed VALUES (1,1)')
                     suffix = ' NULLS NOT DISTINCT' if nulls_equal else ''
-                    self.ok(server, 'CREATE UNIQUE INDEX indexed_pair ON indexed (a,b)' + suffix)
-                    identity = self.ok(server, "SELECT 'indexed_pair'::regclass::oid")
+                    self.ok(server, 'CREATE UNIQUE INDEX ON indexed (a,b)' + suffix)
+                    identity = self.ok(server, "SELECT 'indexed_a_b_idx'::regclass::oid")
                     with server.client() as client:
-                        for sql in ['BEGIN', 'DROP INDEX indexed_pair',
+                        for sql in ['BEGIN', 'DROP INDEX indexed_a_b_idx',
                                     'CREATE UNIQUE INDEX abandoned_index ON ledger (n)',
                                     'INSERT INTO indexed VALUES (1,1)']:
                             client.sendall(packet(b'Q', sql.encode() + b'\0'))
@@ -480,7 +518,7 @@ class StorageTest(unittest.TestCase):
                             self.assertFalse(any(tag == b'E' for tag, _ in events), events)
                         server.kill()
                     server = self.start(root, checkpoint=checkpoint)
-                    self.assertEqual(self.ok(server, "SELECT 'indexed_pair'::regclass::oid"), identity)
+                    self.assertEqual(self.ok(server, "SELECT 'indexed_a_b_idx'::regclass::oid"), identity)
                     self.assertNotEqual(server.query("SELECT 'abandoned_index'::regclass").returncode, 0)
                     self.assertEqual(self.ok(server, 'SELECT * FROM indexed'), '1|1\n')
                     self.assertNotEqual(server.query('INSERT INTO indexed VALUES (2,2),(1,1)').returncode, 0)
@@ -492,12 +530,12 @@ class StorageTest(unittest.TestCase):
                     server = self.start(root, checkpoint=checkpoint)
                     self.assertNotEqual(server.query('INSERT INTO indexed VALUES (1,1)').returncode, 0)
                     self.assertEqual(server.query('INSERT INTO indexed VALUES (1,NULL)').returncode == 0, not nulls_equal)
-                    self.ok(server, 'DROP INDEX indexed_pair')
+                    self.ok(server, 'DROP INDEX indexed_a_b_idx')
                     server.kill()
                     server = self.start(root, checkpoint=checkpoint)
                     self.ok(server, 'INSERT INTO indexed VALUES (1,1),(1,NULL)')
-                    self.assertNotEqual(server.query("SELECT 'indexed_pair'::regclass").returncode, 0)
-                    self.ok(server, 'CREATE TABLE indexed_pair (id int)')
+                    self.assertNotEqual(server.query("SELECT 'indexed_a_b_idx'::regclass").returncode, 0)
+                    self.ok(server, 'CREATE TABLE indexed_a_b_idx (id int)')
                     server.kill()
 
     def test_view_definitions_and_reads_survive_recovery(self):
@@ -2396,6 +2434,15 @@ class StorageTest(unittest.TestCase):
                     again.kill()
 
     def test_primary_key_publication_faults(self):
+        self.check_key_publication('ledger_pkey', 'ALTER TABLE ledger ADD PRIMARY KEY (n)',
+                                   'ALTER TABLE ledger DROP CONSTRAINT ledger_pkey')
+
+    def test_unique_index_publication_faults(self):
+        self.check_key_publication('ledger_n_idx', 'CREATE UNIQUE INDEX ON ledger (n)',
+                                   'DROP INDEX ledger_n_idx')
+
+    def check_key_publication(self, name, create_sql, drop_sql):
+        identity_sql = f"SELECT '{name}'::regclass::oid"
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write',
                   'after_wal_sync', 'after_checkpoint_sync', 'after_checkpoint_rename',
                   'after_checkpoint_directory_sync', 'after_wal_truncate', 'after_publish']
@@ -2409,7 +2456,7 @@ class StorageTest(unittest.TestCase):
 
         def state(server):
             rows = self.ok(server, 'SELECT n,label FROM ledger ORDER BY n')
-            identity = server.query("SELECT 'ledger_pkey'::regclass::oid")
+            identity = server.query(identity_sql)
             if identity.returncode:
                 self.assertIn('does not exist', identity.stderr)
                 return rows, None
@@ -2419,7 +2466,7 @@ class StorageTest(unittest.TestCase):
             base = self.copy(f'key-publication-{action}')
             server = self.start(base)
             if action == 'drop':
-                self.ok(server, 'ALTER TABLE ledger ADD PRIMARY KEY (n)')
+                self.ok(server, create_sql)
             old = state(server)
             server.kill()
             preallocated = self.file(base, 'wal').read_bytes()[:8] == b'SQWAL002'
@@ -2432,16 +2479,16 @@ class StorageTest(unittest.TestCase):
                     with server.client() as sock:
                         command(sock, 'BEGIN')
                         if action == 'add':
-                            command(sock, 'ALTER TABLE ledger ADD PRIMARY KEY (n)')
-                            identity = command(sock, "SELECT 'ledger_pkey'::regclass::oid")[0][0].decode() + '\n'
+                            command(sock, create_sql)
+                            identity = command(sock, identity_sql)[0][0].decode() + '\n'
                             new_identity = identity
                         else:
                             identity = old[1]
-                            command(sock, 'ALTER TABLE ledger DROP CONSTRAINT ledger_pkey')
+                            command(sock, drop_sql)
                             new_identity = None
                         command(sock, "INSERT INTO ledger VALUES (2,'candidate')")
                         new = ('1|seed\n2|candidate\n', new_identity)
-                        # Arm after ADD's durable identity reservation to fault COMMIT itself.
+                        # Arm after durable identity reservation to fault COMMIT itself.
                         self.assertFalse(server.event.exists())
                         server.arm_fault()
                         sock.sendall(packet(b'Q', b'COMMIT\0'))

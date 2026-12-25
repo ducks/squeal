@@ -83,7 +83,7 @@ pub enum Statement {
     Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
     AlterDefault(RelationName, String, Option<Expr>),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
-    CreateUniqueIndex(RelationName, RelationName, Vec<String>, bool),
+    CreateUniqueIndex(Option<String>, RelationName, Vec<String>, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -1519,7 +1519,11 @@ impl Parser<'_> {
                     return Err(self.fail("CREATE OR REPLACE INDEX is not supported"));
                 }
                 self.expect("index")?;
-                let name = RelationName::new(None, self.identifier()?);
+                let name = if self.is("on") {
+                    None
+                } else {
+                    Some(self.identifier()?)
+                };
                 self.expect("on")?;
                 let table = self.relation_name()?;
                 if self.eat("using") && self.identifier()? != "btree" {

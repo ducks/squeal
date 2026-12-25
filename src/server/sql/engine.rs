@@ -783,6 +783,32 @@ fn table_with_path<'a>(
         .flatten()
         .ok_or_else(|| SqlError::new("42P01", format!("relation \"{name}\" does not exist")))
 }
+fn clip_identifier(value: &str, available: usize) -> &str {
+    let mut end = value.len().min(available);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+fn generated_object_name(table: &str, column: &str, label: &str) -> String {
+    let available = 63 - label.len() - 2;
+    let (mut left, mut right) = (table.len(), column.len());
+    while left + right > available {
+        if left > right {
+            left -= 1;
+        } else {
+            right -= 1;
+        }
+    }
+    format!(
+        "{}_{}_{}",
+        clip_identifier(table, left),
+        clip_identifier(column, right),
+        label
+    )
+}
+
 fn require_writable(name: &RelationName) -> Result<()> {
     name.require_public_write()?;
     if system_catalogs::is_reserved(&name.name) {
