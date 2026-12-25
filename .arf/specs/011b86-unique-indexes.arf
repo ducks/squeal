@@ -5,7 +5,7 @@ backup = "Reject unsupported access methods and expression/predicate forms expli
 
 [context]
 id = "011b86-unique-indexes"
-status = "in_progress"
+status = "complete"
 branch = "feature/unique-indexes"
 depends_on = ["011b85-primary-keys"]
 spec = ".arf/SPEC.md"

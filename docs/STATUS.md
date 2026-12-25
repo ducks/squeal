@@ -1,12 +1,16 @@
 # Implementation status
 
-Updated 2026-12-24. Read-only Discourse is the next application milestone.
+Updated 2026-12-25. Read-only Discourse is the next application milestone.
+
+011b86 [unique indexes](UNIQUE-INDEXES.md) is complete for bounded btree
+column keys. The unchanged dump creates three unique indexes and stops at
+`CREATE INDEX by_link` on line 32037. Full restore remains unqualified.
 
 011b85 [primary keys](PRIMARY-KEYS.md) is complete within its bounded scope.
 Native named/generated keys enforce uniqueness and NOT NULL across INSERT,
 prepared writes and COPY, including recovery. Focused checks include 103 live SQL
 comparisons, COPY/extended-protocol cases and 50 publication-fault subscenarios.
-Unchanged dump replay now passes the primary-key section and stops at
+At that milestone the unchanged dump passed the primary-key section and stopped at
 CREATE UNIQUE INDEX on line 32016. Full restore and Discourse HTTP remain unqualified.
 
 011b84 [durable views](DURABLE-VIEWS.md) is complete within its bounded scope. Definition DDL, comments,

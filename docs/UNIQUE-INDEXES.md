@@ -1,6 +1,6 @@
-# Unique indexes, in progress
+# Durable unique indexes
 
-Slice 011b86 follows durable primary keys. The unchanged dump stops at line
+Slice 011b86 follows durable primary keys. The prior dump replay stopped at line
 32016: `CREATE UNIQUE INDEX associated_accounts_provider_uid ON
 public.user_associated_accounts USING btree (provider_name, provider_uid)`.
 
@@ -82,5 +82,21 @@ python3 tests/storage.py StorageTest.test_primary_key_publication_faults Storage
 python3 tests/preallocated_storage.py PreallocatedTest.test_primary_key_publication_faults PreallocatedTest.test_unique_index_publication_faults
 ```
 
-Broader syntax, on-disk corruption tests and unchanged dump replay remain
-pending. General nonunique, partial and expression indexes remain unsupported.
+## Final qualification
+
+The catalog accepts 1,024 unique indexes across tables. Creating one more
+fails atomically with 54000. Dropping an index frees a slot. The per-index
+limit is 32 key columns. Recovery rejected 14 checksummed corruptions across
+append WAL snapshots and checkpoints, including invalid key lists, missing
+and duplicate identities, duplicate rows and conflicting NULL policy.
+
+The release build replayed the unchanged dump through 401 COPY commands
+(6,302 rows) and three unique indexes. psql exited 3 at line 32037 with
+42601 on `CREATE INDEX by_link ON public.topic_link_clicks USING btree
+(topic_link_id)`. The replay did not time out. Full restore, general
+nonunique indexes, expressions, predicates and planner index scans remain open.
+
+```sh
+make lint test test-storage
+cargo build --release --bin squeal && python3 tests/strict_restore.py --binary target/release/squeal --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output evidence/runs/20261225-unique-indexes/strict --timeout 1800
+```
