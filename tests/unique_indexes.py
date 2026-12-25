@@ -1,4 +1,4 @@
-"""Live unique-index rows/SQLSTATE comparisons against pinned PostgreSQL."""
+"""Live ordinary and unique index rows/SQLSTATE comparisons against pinned PostgreSQL."""
 import json
 import tempfile
 from pathlib import Path
@@ -13,6 +13,26 @@ def check():
     column = 'ç' * 30
     clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE clicks (link int, enabled boolean, id bigint)', None),
+        ('INSERT INTO clicks VALUES (1,true,1),(1,true,2),(NULL,false,3)', None),
+        ('CREATE INDEX by_link ON public.clicks USING btree (link)', None),
+        ('CREATE INDEX ON clicks (enabled,link)', None),
+        ("SELECT 'by_link'::regclass, 'clicks_enabled_link_idx'::regclass", None),
+        ('CREATE UNIQUE INDEX by_link ON clicks (id)', '42P07'),
+        ('CREATE UNIQUE INDEX click_id ON clicks (id)', None),
+        ('INSERT INTO clicks VALUES (1,true,4),(NULL,false,5)', None),
+        ('INSERT INTO clicks VALUES (1,true,6),(1,true,1)', '23505'),
+        ('SELECT * FROM clicks ORDER BY id', None),
+        ('BEGIN', None),
+        ('DROP INDEX by_link', None),
+        ('ROLLBACK', None),
+        ("CREATE VIEW click_ref AS SELECT 'by_link'::regclass AS idx", None),
+        ('DROP INDEX by_link', '2BP01'),
+        ('DROP TABLE clicks', '2BP01'),
+        ('DROP VIEW click_ref', None),
+        ('DROP INDEX by_link', None),
+        ('DROP TABLE clicks', None),
+        ("SELECT 'clicks_enabled_link_idx'::regclass", '42P01'),
         ('CREATE TABLE auto_keys (a int, a1 int)', None),
         ('CREATE TABLE auto_keys_a_idx (id int)', None),
         ('BEGIN', None),
@@ -89,6 +109,13 @@ def check():
                 assert actual[0] == actual[1], (sql, actual)
                 results.append(dict(sql=sql, result=actual[1]))
             for client in clients:
+                assert error_code(query(client, 'CREATE TABLE copied_index (id int)')) is None
+                assert error_code(client.named_parse('CREATE INDEX ON copied_index (id)', 'ordinary')) is None
+                assert error_code(client.named_bind('ordinary')) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                assert error_code(copy(client, 'copied_index', b'2\n2\n1\n', chunk=1)) is None
+                assert rows(query(client, 'SELECT id FROM copied_index ORDER BY id')) == [['1'], ['2'], ['2']]
                 assert error_code(query(client, 'CREATE TABLE prepared_index (id int)')) is None
                 assert error_code(client.named_parse('INSERT INTO prepared_index VALUES ($1)', 'insert_row')) is None
                 client.sync()

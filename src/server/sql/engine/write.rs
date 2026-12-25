@@ -557,6 +557,10 @@ impl PreparedInsert {
                 .sum::<usize>();
         let mut staged = Vec::with_capacity(self.rows.len());
         let target = table(catalog, &self.target)?;
+        bytes = budget(
+            bytes,
+            self.rows.len() * target.ordered_indexes.len() * std::mem::size_of::<usize>(),
+        )?;
         let not_null = target.not_null.clone();
         let mut keys = target
             .primary_key
@@ -608,12 +612,14 @@ impl PreparedInsert {
             staged.push(row);
         }
         let count = staged.len();
-        catalog
+        let table = catalog
             .tables
             .get_mut(&self.target.name)
-            .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?
-            .rows
-            .extend(staged);
+            .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?;
+        table.rows.extend(staged);
+        for index in &mut table.ordered_indexes {
+            index.rebuild(&table.rows);
+        }
         Ok(Output::command(format!("INSERT 0 {count}")))
     }
 }
@@ -637,7 +643,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
     | Statement::AddPrimaryKey(name, ..)
-    | Statement::CreateUniqueIndex(_, name, ..)
+    | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
@@ -673,7 +679,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
         | Statement::AddPrimaryKey(..)
-        | Statement::CreateUniqueIndex(..)
+        | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)

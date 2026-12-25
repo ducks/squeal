@@ -24,6 +24,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_range" => Some(RANGES.get_or_init(|| Table {
             primary_key: None,
             unique_indexes: Vec::new(),
+            ordered_indexes: Vec::new(),
             checks: Default::default(),
             not_null: Default::default(),
             not_null_format: Some(1),
@@ -56,6 +57,7 @@ fn type_catalog() -> Table {
     Table {
         primary_key: None,
         unique_indexes: Vec::new(),
+        ordered_indexes: Vec::new(),
         checks: Default::default(),
         not_null: Default::default(),
         not_null_format: Some(1),
@@ -186,6 +188,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
         primary_key: None,
         unique_indexes: Vec::new(),
+        ordered_indexes: Vec::new(),
         checks: Default::default(),
         not_null: Default::default(),
         not_null_format: Some(1),
@@ -244,6 +247,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
         primary_key: None,
         unique_indexes: Vec::new(),
+        ordered_indexes: Vec::new(),
         checks: Default::default(),
         not_null: Default::default(),
         not_null_format: Some(1),

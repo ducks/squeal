@@ -13,15 +13,16 @@ mod enum_catalog;
 mod extensions;
 #[cfg(test)]
 mod hstore_tests;
+mod index;
 mod materialized_select;
 #[cfg(test)]
 mod namespace_tests;
+mod ordered_index;
 mod primary_key;
 #[cfg(test)]
 mod trigram_tests;
 #[cfg(test)]
 mod unaccent_tests;
-mod unique_index;
 #[cfg(test)]
 mod vector_tests;
 mod view_cursor;
@@ -50,7 +51,7 @@ mod validation_perf_tests;
 mod wide_tests;
 mod write;
 use super::bind::{self, Bound, Column, Kind};
-use super::parser::{Expr, Item, Select, Source, Statement};
+use super::parser::{Expr, IndexKind, Item, Select, Source, Statement};
 use super::relation::RelationName;
 use super::types::*;
 use std::borrow::Cow;
@@ -221,7 +222,9 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[serde(deny_unknown_fields)]
 struct Table {
     #[serde(default)]
-    unique_indexes: Vec<unique_index::Definition>,
+    unique_indexes: Vec<index::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ordered_indexes: Vec<ordered_index::Definition>,
     #[serde(default)]
     primary_key: Option<primary_key::Definition>,
     #[serde(default)]
@@ -477,11 +480,11 @@ impl Catalog {
         if self
             .tables
             .values()
-            .map(|table| table.unique_indexes.len())
+            .map(|table| table.unique_indexes.len() + table.ordered_indexes.len())
             .sum::<usize>()
-            > unique_index::MAX_INDEXES
+            > index::MAX_INDEXES
         {
-            return Err(limit("too many stored unique indexes"));
+            return Err(limit("too many stored indexes"));
         }
         if self
             .tables
@@ -537,8 +540,8 @@ impl Catalog {
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
-            if table.unique_indexes.len() > unique_index::MAX_INDEXES {
-                return Err(limit("too many stored unique indexes"));
+            for index in &table.ordered_indexes {
+                index.validate(table)?;
             }
             for index in &table.unique_indexes {
                 index.keys(table)?;
@@ -934,10 +937,10 @@ pub fn execute_with_context(
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateUniqueIndex(name, table, columns, nulls_not_distinct) => {
-            unique_index::create(catalog, name, table, columns, nulls_not_distinct, context)
+        Statement::CreateIndex(name, table, columns, kind) => {
+            index::create(catalog, name, table, columns, kind, context)
         }
-        Statement::DropIndex(name) => unique_index::drop(catalog, name, context),
+        Statement::DropIndex(name) => index::drop(catalog, name, context),
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }
@@ -1119,6 +1122,7 @@ pub fn execute_with_context(
                 Table {
                     primary_key: None,
                     unique_indexes: Vec::new(),
+                    ordered_indexes: Vec::new(),
                     checks,
                     columns,
                     rows: rows::Rows::default(),

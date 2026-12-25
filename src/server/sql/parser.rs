@@ -64,6 +64,12 @@ pub struct Select {
     pub offset: Option<Expr>,
 }
 #[derive(Clone, Debug)]
+pub enum IndexKind {
+    Ordinary,
+    Unique { nulls_not_distinct: bool },
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
     CreateSchema(String),
     CreateFunction(RelationName, String, bool),
@@ -83,7 +89,7 @@ pub enum Statement {
     Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
     AlterDefault(RelationName, String, Option<Expr>),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
-    CreateUniqueIndex(Option<String>, RelationName, Vec<String>, bool),
+    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -1514,7 +1520,8 @@ impl Parser<'_> {
             } else {
                 false
             };
-            if self.eat("unique") {
+            let unique = self.eat("unique");
+            if unique || self.is("index") {
                 if replace {
                     return Err(self.fail("CREATE OR REPLACE INDEX is not supported"));
                 }
@@ -1527,10 +1534,7 @@ impl Parser<'_> {
                 self.expect("on")?;
                 let table = self.relation_name()?;
                 if self.eat("using") && self.identifier()? != "btree" {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only btree unique indexes are supported",
-                    ));
+                    return Err(SqlError::new("0A000", "only btree indexes are supported"));
                 }
                 self.expect("(")?;
                 let mut columns = Vec::new();
@@ -1541,18 +1545,22 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                let nulls_not_distinct = if self.eat("nulls") {
+                let nulls_not_distinct = if unique && self.eat("nulls") {
                     let not = self.eat("not");
                     self.expect("distinct")?;
                     not
                 } else {
                     false
                 };
-                return Ok(Statement::CreateUniqueIndex(
+                return Ok(Statement::CreateIndex(
                     name,
                     table,
                     columns,
-                    nulls_not_distinct,
+                    if unique {
+                        IndexKind::Unique { nulls_not_distinct }
+                    } else {
+                        IndexKind::Ordinary
+                    },
                 ));
             }
             if self.eat("view") {
@@ -2326,7 +2334,7 @@ pub(super) fn validate_enum_references(
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
         | Statement::AddPrimaryKey(..)
-        | Statement::CreateUniqueIndex(..)
+        | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)

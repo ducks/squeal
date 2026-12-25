@@ -114,9 +114,10 @@ impl CatalogDelta {
         for (name, change) in &self.rows {
             let table = partial.tables.get_mut(name).expect("checked keys");
             ensure!(table.rows.is_empty(), "delta metadata contains rows");
-            match change {
+            let previous = match change {
                 RowChange::Keep { expected_rows } => {
                     ensure!(*expected_rows <= MAX_ROWS, "invalid delta row count");
+                    *expected_rows
                 }
                 RowChange::Append {
                     expected_rows,
@@ -127,8 +128,15 @@ impl CatalogDelta {
                         "invalid delta append count"
                     );
                     table.rows = values.clone();
+                    *expected_rows
                 }
-                RowChange::Replace { values } => table.rows = values.clone(),
+                RowChange::Replace { values } => {
+                    table.rows = values.clone();
+                    continue;
+                }
+            };
+            for index in &mut table.ordered_indexes {
+                index.project_delta(previous, table.rows.len())?;
             }
         }
         partial

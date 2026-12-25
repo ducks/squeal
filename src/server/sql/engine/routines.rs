@@ -199,6 +199,7 @@ impl Catalog {
         Table {
             primary_key: None,
             unique_indexes: Vec::new(),
+            ordered_indexes: Vec::new(),
             columns: fields
                 .iter()
                 .map(|(name, ty)| Column {

@@ -3,7 +3,7 @@ use super::*;
 pub(super) const MAX_INDEXES: usize = 1024;
 
 impl Catalog {
-    pub(in super::super) fn unique_index_name(
+    pub(in super::super) fn index_name(
         &self,
         table: &RelationName,
         requested: Option<&str>,
@@ -43,7 +43,7 @@ impl Catalog {
                 return Ok(name);
             }
         }
-        Err(limit("unique index name search exhausted"))
+        Err(limit("index name search exhausted"))
     }
 }
 
@@ -52,11 +52,11 @@ pub(super) fn create(
     name: Option<String>,
     relation: RelationName,
     columns: Vec<String>,
-    nulls_not_distinct: bool,
+    kind: IndexKind,
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&relation, context.search_path, "table")?;
-    let name = catalog.unique_index_name(&relation, name.as_deref(), &columns)?;
+    let name = catalog.index_name(&relation, name.as_deref(), &columns)?;
     require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
     if catalog.relation_oids.contains_key(&name) {
@@ -83,21 +83,29 @@ pub(super) fn create(
             ));
         }
     }
-    let definition = Definition {
-        name: name.clone(),
-        columns,
-        nulls_not_distinct,
-    };
-    definition.keys(target)?;
     let mut proposed = catalog.clone();
     let oid = proposed.reserve_relation_oid()?;
-    proposed.relation_oids.insert(name, oid);
-    proposed
+    proposed.relation_oids.insert(name.clone(), oid);
+    let owner = proposed
         .tables
         .get_mut(&relation.name)
-        .expect("resolved table")
-        .unique_indexes
-        .push(definition);
+        .expect("resolved table");
+    match kind {
+        IndexKind::Unique { nulls_not_distinct } => {
+            let definition = Definition {
+                name,
+                columns,
+                nulls_not_distinct,
+            };
+            definition.keys(target)?;
+            owner.unique_indexes.push(definition);
+        }
+        IndexKind::Ordinary => {
+            owner
+                .ordered_indexes
+                .push(ordered_index::Definition::build(name, columns, target)?);
+        }
+    }
     proposed.validate()?;
     *catalog = proposed;
     Ok(Output::command("CREATE INDEX"))
@@ -119,13 +127,17 @@ pub(super) fn drop(
     let owner = catalog
         .tables
         .iter()
-        .find_map(|(table, definition)| {
-            definition
+        .find(|(_, table)| {
+            table
                 .unique_indexes
                 .iter()
-                .position(|index| index.name == name.name)
-                .map(|position| (table.clone(), position))
+                .any(|index| index.name == name.name)
+                || table
+                    .ordered_indexes
+                    .iter()
+                    .any(|index| index.name == name.name)
         })
+        .map(|(owner, _)| owner)
         .ok_or_else(|| {
             SqlError::new(
                 "2BP01",
@@ -134,12 +146,11 @@ pub(super) fn drop(
         })?;
     catalog.require_no_view_dependents(&name.name)?;
     let mut proposed = catalog.clone();
-    proposed
-        .tables
-        .get_mut(&owner.0)
-        .expect("resolved table")
-        .unique_indexes
-        .remove(owner.1);
+    let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.unique_indexes.retain(|index| index.name != name.name);
+    table
+        .ordered_indexes
+        .retain(|index| index.name != name.name);
     proposed.relation_oids.remove(&name.name);
     proposed.relation_comments.remove(&identity.oid);
     proposed.description_catalog.take();
@@ -154,6 +165,7 @@ impl Table {
             .iter()
             .map(|key| &key.name)
             .chain(self.unique_indexes.iter().map(|index| &index.name))
+            .chain(self.ordered_indexes.iter().map(|index| &index.name))
     }
 }
 
@@ -346,6 +358,8 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
     }
     catalog.validate().unwrap();
     let before = serde_json::to_vec(&catalog).unwrap();
+    let ordinary = "CREATE INDEX ON second_table (b)";
+    assert_eq!(run(ordinary, &mut catalog).err().unwrap().code, "54000");
     let create = "CREATE UNIQUE INDEX ON second_table (b)";
     assert_eq!(run(create, &mut catalog).err().unwrap().code, "54000");
     assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
