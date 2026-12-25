@@ -5,7 +5,7 @@ backup = "Reject unsupported types, methods, expressions, predicates and orderin
 
 [context]
 id = "011b87-btree-indexes"
-status = "in_progress"
+status = "complete"
 branch = "feature/btree-indexes"
 depends_on = ["011b86-unique-indexes"]
 spec = ".arf/SPEC.md"

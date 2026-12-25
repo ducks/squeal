@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b87 is in progress on `feature/btree-indexes`. The unchanged dump now
+011b87 is complete on `feature/btree-indexes`. The unchanged dump now
 creates ten indexes and stops at the first GIN index on line 32086.
 
 011b86 is complete on `feature/unique-indexes`. Named and generated unique

@@ -2,8 +2,13 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b87 [ordinary btree indexes](BTREE-INDEXES.md) maintains ordered row
+positions for integer and boolean keys through INSERT, COPY and restart.
+The unchanged dump creates ten indexes and stops at the first GIN index on
+line 32086. Planner index scans and full restore remain open.
+
 011b86 [unique indexes](UNIQUE-INDEXES.md) is complete for bounded btree
-column keys. The unchanged dump creates three unique indexes and stops at
+column keys. That replay created three unique indexes and stopped at
 `CREATE INDEX by_link` on line 32037. Full restore remains unqualified.
 
 011b85 [primary keys](PRIMARY-KEYS.md) is complete within its bounded scope.

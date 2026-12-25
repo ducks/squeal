@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "6438a82",
+  "scope": "Ordinary btree indexes on integer and boolean columns",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 371,
+    "python_tests_passed": 22,
+    "storage_tests": 163,
+    "storage_suites": 21,
+    "delta_corruption_cases": 5,
+    "publication_fault_subscenarios": 50,
+    "live_index_comparisons": 79,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-btree-indexes/strict-final/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "b523a16d6398259302ef641d3b6f8511aba722449557a56649f7104c2148d60e",
+    "created_indexes": 10,
+    "timed_out": false,
+    "next_blocker_line": 32086,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "CREATE INDEX idx_access_control_lists_allowed_group_ids USING gin",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/BTREE-INDEXES.md",
+  "upstream_pass_credit": 0
+}

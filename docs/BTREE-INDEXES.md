@@ -1,4 +1,4 @@
-# Nonunique btree indexes, in progress
+# Nonunique btree indexes
 
 The prior replay stopped at line 32037 on
 `CREATE INDEX by_link ON public.topic_link_clicks USING btree (topic_link_id)`.
@@ -39,16 +39,16 @@ make test-sql
 cargo build --release --bin squeal && python3 tests/strict_restore.py --binary target/release/squeal --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output evidence/runs/20261225-btree-indexes/strict-final --timeout 1800
 ```
 
-## Checkpoint results
+## Qualification
 
 Lint, 371 Rust tests and 22 Python tests passed. The live index suite matched
 79 statements against PostgreSQL 18.7 and checked prepared CREATE and fragmented
-COPY. The SQL differential suite matched 2,074 statements on the build before
+COPY. The SQL differential suite matched 2,074 statements after
 the delta recovery fix. The known constant-cast error timing gap remains.
 
-After the fix all 162 storage tests in 21 suites passed, including 50 ordinary
-CREATE/DROP fault cases on append and preallocated WAL. The five additional
-delta corruptions passed in a separate focused run.
+After the fix all 163 storage tests in 21 suites passed, including 50 ordinary
+CREATE/DROP fault cases on append and preallocated WAL. This includes all five
+checksummed delta corruption cases.
 
 The unchanged release replay created ten indexes, including both ordinary
 btree indexes, and exited 3 at line 32086 with 0A000 on
