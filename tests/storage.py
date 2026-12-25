@@ -498,6 +498,51 @@ class StorageTest(unittest.TestCase):
                     self.rewrite_catalog_records(root, filename, mutate)
                     self.fails_startup(root, '')
 
+    def test_ordered_index_delta_corruption(self):
+        base = self.copy('index-delta')
+        server = self.start(base, checkpoint=1000)
+        self.ok(server, 'CREATE INDEX ON ledger (n)')
+        self.ok(server, "INSERT INTO ledger VALUES (3,'last'),(0,'first')")
+        server.kill()
+        data, last, sequence, delta = self.last_delta(base)
+        index = delta['catalog']['tables']['ledger']['ordered_indexes'][0]
+        self.assertEqual(index['positions'], [2, 0, 1])
+        for positions, error in [
+            ([2, 1], 'invalid delta index length'),
+            ([2, 0, 0], 'invalid delta index position'),
+            ([2, 3, 1], 'invalid delta index position'),
+            ([1, 0, 2], 'invalid delta catalog'),
+            ([0, 2, 1], 'invalid replayed catalog'),
+        ]:
+            with self.subTest(positions=positions):
+                root = self.path / f'bad-index-{positions}'
+                shutil.copytree(base, root)
+                index['positions'] = positions
+                self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                self.fails_startup(root, error)
+
+    def test_ordered_index_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'ordered-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE visits (id int)')
+                self.ok(server, 'INSERT INTO visits VALUES (2),(NULL),(2)')
+                self.ok(server, 'CREATE INDEX ON visits (id)')
+                oid = self.ok(server, "SELECT 'visits_id_idx'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'visits_id_idx'::regclass::oid"), oid)
+                self.ok(server, 'INSERT INTO visits VALUES (1),(2)')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT id FROM visits ORDER BY id'), '1\n2\n2\n2\n\n')
+                self.ok(server, 'DROP INDEX visits_id_idx')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE visits_id_idx (id int)')
+                server.kill()
+
     def test_unique_indexes_survive_recovery(self):
         for checkpoint in [1, 1000]:
             for nulls_equal in [False, True]:
@@ -2441,7 +2486,11 @@ class StorageTest(unittest.TestCase):
         self.check_key_publication('ledger_n_idx', 'CREATE UNIQUE INDEX ON ledger (n)',
                                    'DROP INDEX ledger_n_idx')
 
-    def check_key_publication(self, name, create_sql, drop_sql):
+    def test_ordered_index_publication_faults(self):
+        self.check_key_publication('ledger_n_idx', 'CREATE INDEX ON ledger (n)',
+                                   'DROP INDEX ledger_n_idx', unique=False)
+
+    def check_key_publication(self, name, create_sql, drop_sql, unique=True):
         identity_sql = f"SELECT '{name}'::regclass::oid"
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write',
                   'after_wal_sync', 'after_checkpoint_sync', 'after_checkpoint_rename',
@@ -2518,7 +2567,7 @@ class StorageTest(unittest.TestCase):
                         sock.sendall(packet(b'Q', b"INSERT INTO ledger VALUES (1,'duplicate')\0"))
                         events = until_ready(sock)
                         errors = [body for tag, body in events if tag == b'E']
-                        if actual[1] is None:
+                        if actual[1] is None or not unique:
                             self.assertFalse(errors, events)
                         else:
                             self.assertEqual(len(errors), 1, events)

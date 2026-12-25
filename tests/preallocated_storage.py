@@ -30,6 +30,8 @@ class PreallocatedTest(unittest.TestCase):
     test_sequence_default_allocation_crash_keeps_rows_private = storage.StorageTest.test_sequence_default_allocation_crash_keeps_rows_private
     test_view_definitions_and_reads_survive_recovery = storage.StorageTest.test_view_definitions_and_reads_survive_recovery
     test_primary_keys_survive_recovery = storage.StorageTest.test_primary_keys_survive_recovery
+    test_ordered_index_publication_faults = storage.StorageTest.test_ordered_index_publication_faults
+    test_ordered_index_recovery = storage.StorageTest.test_ordered_index_recovery
     test_unique_indexes_survive_recovery = storage.StorageTest.test_unique_indexes_survive_recovery
     check_key_publication = storage.StorageTest.check_key_publication
     test_unique_index_publication_faults = storage.StorageTest.test_unique_index_publication_faults

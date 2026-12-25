@@ -65,9 +65,14 @@ impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
             + self
+                .ordered_indexes
+                .iter()
+                .map(ordered_index::Definition::bytes)
+                .sum::<usize>()
+            + self
                 .unique_indexes
                 .iter()
-                .map(unique_index::Definition::bytes)
+                .map(index::Definition::bytes)
                 .sum::<usize>()
             + self
                 .primary_key

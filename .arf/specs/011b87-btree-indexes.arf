@@ -1,0 +1,16 @@
+what = "Maintain durable nonunique btree column indexes"
+why = "Strict unchanged replay stops at CREATE INDEX by_link on line 32037."
+how = "Retain ordered row positions for bounded integer and boolean keys, share relation identity and lifecycle handling with unique indexes, and validate ordering through writes and recovery."
+backup = "Reject unsupported types, methods, expressions, predicates and ordering options explicitly. Planner selection remains separate."
+
+[context]
+id = "011b87-btree-indexes"
+status = "complete"
+branch = "feature/btree-indexes"
+depends_on = ["011b86-unique-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/access/nbtree/nbtinsert.c", "src/backend/access/nbtree/nbtcompare.c"]
+acceptance = ["Named and generated ordinary indexes preserve duplicate and NULL keys with default ascending NULLS LAST order.", "INSERT and COPY maintain ordered entries atomically with unique and primary key checks.", "CREATE, DROP, rollback and table cleanup preserve relation identity and dependencies.", "Restart validates retained entries, rejects corrupt order and references, and restores write behavior.", "Record native/reference comparisons, bounds, fault tests and the next strict dump blocker."]
+validation = ["make lint test", "live index comparisons", "both WAL layouts", "make test-sql", "unchanged strict restore"]
+evidence = ["docs/BTREE-INDEXES.md"]

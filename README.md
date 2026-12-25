@@ -15,9 +15,10 @@ connections with trust authentication, serializes transactions behind a database
 lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
-The unchanged dump now creates all tables and the view, imports its data and
-adds primary keys and creates three [unique indexes](docs/UNIQUE-INDEXES.md).
-The next restore blocker is a nonunique btree index at line 32037.
+The unchanged dump creates all tables and the view, imports the data, adds
+primary keys and creates eight [unique indexes](docs/UNIQUE-INDEXES.md) and
+two [ordinary btree indexes](docs/BTREE-INDEXES.md). The next restore blocker
+is a GIN index on a bigint array at line 32086.
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
 [Durable view integration](docs/DURABLE-VIEWS.md)
