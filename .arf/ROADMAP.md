@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b88 is in progress on `feature/gin-array-indexes` for single-column
+011b88 is complete on `feature/gin-array-indexes` for single-column
 integer array GIN indexes.
 
 011b87 is complete on `feature/btree-indexes`. The unchanged dump now

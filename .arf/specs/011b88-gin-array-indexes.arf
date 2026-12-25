@@ -5,7 +5,7 @@ backup = "Reject unsupported methods, unique GIN, other key types, expressions a
 
 [context]
 id = "011b88-gin-array-indexes"
-status = "in_progress"
+status = "complete"
 branch = "feature/gin-array-indexes"
 depends_on = ["011b87-btree-indexes"]
 spec = ".arf/SPEC.md"

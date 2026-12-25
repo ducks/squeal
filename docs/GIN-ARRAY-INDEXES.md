@@ -1,4 +1,4 @@
-# Integer array GIN indexes, in progress
+# Integer array GIN indexes
 
 The previous replay stopped at line 32086 on a bigint[] GIN index.
 PostgreSQL 18.7 ginarrayextract flattens dimensions. ginExtractEntries
@@ -47,3 +47,13 @@ WHERE clause of `idx_ai_api_audit_logs_failed_id`. This partial btree index
 uses response_status and response_tokens to decide which rows to include.
 Full restore remains open. The raw report is at
 `evidence/runs/20261225-gin-array-indexes/strict/report.json`.
+
+## Qualification
+
+Lint, 373 Rust tests, 22 Python tests and 168 storage tests passed.
+Storage coverage includes 50 GIN publication fault cases across both WAL
+layouts and 12 malformed checkpoint and delta cases. The live index suite
+matched 101 statements against PostgreSQL 18.7, including 22 new GIN cases,
+and exercised prepared CREATE and fragmented COPY. The wider differential
+suite matched 2,074 statements. The known constant-cast error timing gap
+remains. The unchanged upstream regression schedule was not rerun.
