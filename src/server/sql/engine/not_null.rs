@@ -17,22 +17,7 @@ fn generated(table: &str, column: &str, suffix: usize) -> String {
     } else {
         format!("not_null{suffix}")
     };
-    let available = 63 - label.len() - 2;
-    let (mut left, mut right) = (table.len(), column.len());
-    while left + right > available {
-        if left > right {
-            left -= 1;
-        } else {
-            right -= 1;
-        }
-    }
-    while !table.is_char_boundary(left) {
-        left -= 1;
-    }
-    while !column.is_char_boundary(right) {
-        right -= 1;
-    }
-    format!("{}_{}_{}", &table[..left], &column[..right], label)
+    generated_object_name(table, column, &label)
 }
 
 pub(super) fn choose(
@@ -79,6 +64,11 @@ pub(super) fn choose(
 impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
+            + self
+                .unique_indexes
+                .iter()
+                .map(unique_index::Definition::bytes)
+                .sum::<usize>()
             + self
                 .primary_key
                 .as_ref()

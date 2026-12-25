@@ -100,6 +100,10 @@ impl Database {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
+            Statement::CreateUniqueIndex(name, table, columns, _) => Some((
+                working.unique_index_name(table, name.as_deref(), columns)?,
+                false,
+            )),
             Statement::AddPrimaryKey(table, name, _) => {
                 Some((working.primary_key_name(table, name.as_deref())?, false))
             }
@@ -1060,6 +1064,8 @@ impl Session {
                 | Statement::CreateEnum(..)
                 | Statement::AlterDefault(..)
                 | Statement::AddPrimaryKey(..)
+                | Statement::CreateUniqueIndex(..)
+                | Statement::DropIndex(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Insert(..)

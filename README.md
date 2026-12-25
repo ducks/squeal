@@ -16,7 +16,8 @@ lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
 The unchanged dump now creates all tables and the view, imports its data and
-adds primary keys; the next restore blocker is CREATE UNIQUE INDEX.
+adds primary keys and creates three [unique indexes](docs/UNIQUE-INDEXES.md).
+The next restore blocker is a nonunique btree index at line 32037.
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
 [Durable view integration](docs/DURABLE-VIEWS.md)

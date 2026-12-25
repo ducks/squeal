@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b86 is complete on `feature/unique-indexes`. Named and generated unique
+btree column indexes enforce both NULL policies through writes and recovery.
+Unchanged replay creates three unique indexes and stops at the nonunique
+`CREATE INDEX by_link` on line 32037.
+
 011b85 is complete on `feature/primary-keys`: durable typed primary-key
 constraints, atomic existing-row validation, INSERT/COPY enforcement, lifecycle
 and recovery. Native DDL, prepared writes, COPY, typed equality and publication

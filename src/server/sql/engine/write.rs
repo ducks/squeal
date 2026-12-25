@@ -570,6 +570,13 @@ impl PreparedInsert {
                 Ok::<_, SqlError>(keys)
             })
             .transpose()?;
+        let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
+        let mut indexes = Vec::with_capacity(target.unique_indexes.len());
+        for index in &target.unique_indexes {
+            let keys = index.keys(target)?;
+            retained_keys = budget(retained_keys, keys.bytes())?;
+            indexes.push(keys);
+        }
         for input in self.rows {
             // Count NULL placeholders before allocating, then replace their charge per field.
             bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
@@ -593,7 +600,10 @@ impl PreparedInsert {
             }
             checks::enforce(&self.check_plan, &row, &self.target.name)?;
             if let Some(keys) = &mut keys {
-                keys.insert(&row)?;
+                keys.insert_budgeted(&row, &mut retained_keys)?;
+            }
+            for keys in &mut indexes {
+                keys.insert_budgeted(&row, &mut retained_keys)?;
             }
             staged.push(row);
         }
@@ -627,6 +637,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
     | Statement::AddPrimaryKey(name, ..)
+    | Statement::CreateUniqueIndex(_, name, ..)
+    | Statement::DropIndex(name)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::Drop(name)
@@ -661,6 +673,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
         | Statement::AddPrimaryKey(..)
+        | Statement::CreateUniqueIndex(..)
+        | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
         | Statement::Drop(..)

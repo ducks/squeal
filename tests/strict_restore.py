@@ -14,6 +14,7 @@ from storage import PSQL, ROOT, Server
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dump', required=True, type=Path)
+    parser.add_argument('--binary', type=Path, default=ROOT / 'target/debug/squeal')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--timeout', type=int, default=180)
     args = parser.parse_args()
@@ -22,13 +23,13 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     report = {
         'dump_sha256': hashlib.sha256(args.dump.read_bytes()).hexdigest(),
-        'squeal_sha256': hashlib.sha256((ROOT / 'target/debug/squeal').read_bytes()).hexdigest(),
+        'squeal_sha256': hashlib.sha256(args.binary.read_bytes()).hexdigest(),
         'timeout_seconds': args.timeout,
         'timed_out': False,
     }
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
-        server = Server(base / 'store', base)
+        server = Server(base / 'store', base, binary=args.binary.resolve())
         try:
             with (args.output / 'stdout.log').open('w') as stdout, (args.output / 'stderr.log').open('w') as stderr:
                 command = [str(PSQL), '-X', '-w', '-At', '-v', 'ON_ERROR_STOP=1',

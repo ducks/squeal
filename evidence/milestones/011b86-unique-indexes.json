@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "dc3182f",
+  "scope": "Bounded native unique btree column indexes",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 370,
+    "python_tests_passed": 22,
+    "storage_tests": 158,
+    "storage_suites": 21,
+    "malformed_recovery_cases": 14,
+    "unique_index_publication_fault_subscenarios": 50,
+    "live_sql_comparisons": 59,
+    "prepared_and_copy_protocol_checks": "passed",
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-unique-indexes/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "b863c3c39cde0addbd620a97156932a948ee181ee04bb01109e062f1eb40ea07",
+    "created_tables": 401,
+    "copied_rows": 6302,
+    "unique_indexes": 3,
+    "timed_out": false,
+    "next_blocker_line": 32037,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "CREATE INDEX by_link",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/UNIQUE-INDEXES.md",
+  "upstream_pass_credit": 0
+}
