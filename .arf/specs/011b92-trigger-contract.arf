@@ -1,0 +1,16 @@
+what = "Exercise the five captured Discourse trigger attachments on pinned PostgreSQL"
+why = "The prior contract inventories these triggers but tests generic attachments. The actual WHEN, UPDATE OF and function combinations need executable expectations before native integration."
+how = "Apply the original function and trigger statements on reduced tables and assert row outcomes, command tags, errors, dependencies and rollback."
+backup = "Keep reference evidence separate from native execution, recovery and full dump restore."
+
+[context]
+id = "011b92-trigger-contract"
+status = "complete"
+branch = "feature/trigger-contract"
+depends_on = ["011b75-durable-trigger-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/trigger.c", "src/backend/commands/copyfrom.c", "src/backend/executor/nodeModifyTable.c", "src/include/catalog/pg_trigger.h"]
+acceptance = ["Run all five original trigger declarations with their original routines against the pinned PostgreSQL server.", "Check read-only guards, firing order, column targeting, skipped and retained rows, INSERT and fragmented COPY atomicity, dependencies and transaction rollback.", "Record reproducible reference evidence and remaining native gaps with no compatibility credit."]
+validation = ["make check", "python3 tests/trigger_attachment_reference.py --dump PATH", "python3 -m unittest discover -s tests -p test_specs.py"]
+evidence = ["docs/TRIGGER-ATTACHMENT-CONTRACT.md"]
