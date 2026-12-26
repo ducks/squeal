@@ -5,7 +5,7 @@ backup = "Leave expression keys and floating point comparisons in predicates out
 
 [context]
 id = "011b99-float-btree-keys"
-status = "in_progress"
+status = "complete"
 branch = "feature/float-btree-keys"
 depends_on = ["011b98-date-btree-keys"]
 spec = ".arf/SPEC.md"

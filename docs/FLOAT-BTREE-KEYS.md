@@ -23,3 +23,15 @@ cargo build --bin squeal && python3 tests/date_btree.py
 make lint test test-unique-indexes
 cargo build --release --bin squeal && python3 tests/strict_restore.py --binary target/release/squeal --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output evidence/runs/20261225-float-btree-keys/strict --timeout 1800
 ```
+
+## Qualification
+
+Lint, 386 Rust tests and 22 Python tests passed. Six Rust tests were
+ignored. The live index suite matched 243 statements and 32 stored
+position comparisons, split evenly between dates and floats.
+
+Strict replay created 269 indexes, including six tsvector GIN indexes
+and the partial unique indexes with text casts. At line 33899 the first
+BRIN index, `index_browser_pageview_events_on_created_at`, raised 0A000.
+The psql exit code was 3 with no timeout. Full restore remains open.
+This slice did not rerun the full storage, SQL or upstream schedules.
