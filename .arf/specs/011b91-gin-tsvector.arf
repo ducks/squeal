@@ -1,0 +1,16 @@
+what = "Maintain single-column tsvector GIN indexes"
+why = "Six captured search tables have GIN indexes on tsvector columns."
+how = "Index canonical lexeme text once per row, retain empty and NULL categories, and validate postings against rows during recovery."
+backup = "Reject unsupported GIN clauses and key types. Keep planner scans and text-search query support separate."
+
+[context]
+id = "011b91-gin-tsvector"
+status = "complete"
+branch = "feature/gin-tsvector"
+depends_on = ["011b88-gin-array-indexes", "011b32-tsvector-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tsginidx.c", "src/backend/access/gin/ginutil.c", "src/include/access/ginblock.h"]
+acceptance = ["Use distinct canonical lexemes without positions or weights, with separate empty and NULL postings.", "Budget lexeme bytes and posting storage across indexes before changing rows.", "Compare CREATE, INSERT, COPY, rollback and DROP against pinned PostgreSQL.", "Verify recovery on both WAL layouts and reject corrupted postings."]
+validation = ["make lint test", "make test-unique-indexes", "python3 tests/gin_tsvector.py"]
+evidence = ["docs/GIN-TSVECTOR.md"]
