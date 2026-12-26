@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     Now = 1299,
+    TextLeft = 3060,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
     NumericIn = 1701,
@@ -44,6 +45,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
+    ("left", Function::TextLeft),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
     ("numeric_in", Function::NumericIn),
@@ -148,6 +150,25 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
 }
 
+pub(super) fn text_left(mut text: String, count: i32) -> String {
+    let end = if count < 0 {
+        text.char_indices()
+            .rev()
+            .nth(count.unsigned_abs() as usize - 1)
+            .map_or(0, |(offset, _)| offset)
+    } else {
+        text.char_indices()
+            .nth(count as usize)
+            .map_or(text.len(), |(offset, _)| offset)
+    };
+    if end < text.len() {
+        text.truncate(end);
+        // Retained text is charged by length, including in projected index keys.
+        text.shrink_to_fit();
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +196,7 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::EnumIn => format!("SELECT {name}(NULL,0)"),
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),
@@ -191,12 +213,29 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::TextLeft => vec![Value::Text("aé".into())],
                 Function::BoolEq => vec![Value::Bool(false)],
                 Function::BoolNe | Function::InputIsValid => vec![Value::Bool(true)],
                 Function::InputErrorInfo => vec![Value::Null; 4],
                 _ => vec![Value::Null],
             };
             assert_eq!(run(&sql, &mut catalog).unwrap().rows, vec![expected]);
+        }
+    }
+
+    #[test]
+    fn left_counts_unicode_scalars_at_both_ends() {
+        for (count, expected) in [
+            (i32::MIN, ""),
+            (-4, ""),
+            (-3, "a"),
+            (-1, "aé雪"),
+            (0, ""),
+            (2, "aé"),
+            (4, "aé雪𐐀"),
+            (i32::MAX, "aé雪𐐀"),
+        ] {
+            assert_eq!(text_left("aé雪𐐀".into(), count), expected);
         }
     }
 
