@@ -240,6 +240,7 @@ pub(super) enum Expression {
     Lower,
     Md5,
     Date,
+    Coalesce(i32),
 }
 
 pub(super) struct Keys {
@@ -318,6 +319,13 @@ impl Keys {
                 return Err(limit("overlapping index expressions"));
             }
             match (expression, schema[*index].ty) {
+                (Expression::Coalesce(_), Type::Int4) => (),
+                (Expression::Coalesce(_), _) => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "COALESCE index keys require an int4 column",
+                    ));
+                }
                 (Expression::Date, Type::Timestamp(_))
                 | (Expression::Md5 | Expression::Lower, Type::Text | Type::Varchar(_)) => (),
                 (Expression::Date, Type::Timestamptz(_)) => {
@@ -360,7 +368,7 @@ impl Keys {
             let value = row
                 .get(*index)
                 .ok_or_else(|| limit("invalid primary key row width"))?;
-            if *value == Value::Null {
+            if *value == Value::Null && !matches!(expression, Expression::Coalesce(_)) {
                 if matches!(self.nulls, Nulls::Reject) {
                     return Err(SqlError::new("23502", "null value in primary key"));
                 }
@@ -368,6 +376,7 @@ impl Keys {
             }
             let charge = match (expression, value) {
                 (Expression::Column, _)
+                | (Expression::Coalesce(_), Value::Integer(_))
                 | (Expression::Date, Value::Timestamp(_))
                 | (_, Value::Null)
                 | (Expression::Lower, Value::Text(_)) => value.bytes(),
@@ -395,6 +404,9 @@ impl Keys {
             .columns
             .iter()
             .map(|(index, expression)| match (expression, &row[*index]) {
+                (Expression::Coalesce(fallback), Value::Null) => {
+                    Value::Integer(i64::from(*fallback))
+                }
                 (Expression::Date, Value::Timestamp(t)) => {
                     Value::Date(crate::sql::date::from_timestamp(*t))
                 }

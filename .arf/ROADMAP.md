@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b108 is complete on `feature/coalesce-unique-keys` for category uniqueness.
+
 011b107 is complete on `feature/left-btree-keys` for text prefix keys.
 
 011b106 is complete on `feature/text-left` for the left function.

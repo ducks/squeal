@@ -22,6 +22,11 @@ impl Catalog {
                 {
                     "lower"
                 }
+                IndexKind::Unique { coalesce_keys, .. }
+                    if coalesce_keys.iter().any(|(key, _)| *key == position) =>
+                {
+                    "coalesce"
+                }
                 IndexKind::Unique { lower_keys, .. } if lower_keys.contains(&position) => "lower",
                 IndexKind::Unique { md5_keys, .. } if md5_keys.contains(&position) => "md5",
                 _ => column.as_str(),
@@ -127,6 +132,7 @@ pub(super) fn create(
             lower_keys,
             md5_keys,
             date_keys,
+            coalesce_keys,
             nulls_not_distinct,
             predicate,
         } => {
@@ -134,6 +140,8 @@ pub(super) fn create(
                 name,
                 columns,
                 nulls_not_distinct,
+                coalesce_keys: (!coalesce_keys.is_empty())
+                    .then(|| coalesce_keys.into_boxed_slice()),
                 date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
@@ -239,6 +247,8 @@ pub(super) struct Definition {
     md5_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     date_keys: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coalesce_keys: Option<Box<[(usize, i32)]>>,
 }
 
 impl Definition {
@@ -255,6 +265,10 @@ impl Definition {
             .flatten()
             .map(|keys| std::mem::size_of_val(keys) + 16)
             .sum::<usize>()
+            + self
+                .coalesce_keys
+                .as_deref()
+                .map_or(0, |keys| std::mem::size_of_val(keys) + 16)
             + self.predicate.as_ref().map_or(0, |sql| sql.len() + 16)
     }
 
@@ -272,6 +286,18 @@ impl Definition {
         )?;
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
+        }
+        if let Some(entries) = &self.coalesce_keys {
+            if entries.is_empty() || entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+                return Err(limit("invalid COALESCE key positions"));
+            }
+            for &(position, fallback) in entries.iter() {
+                keys.set_expression(
+                    &[position],
+                    &table.columns,
+                    primary_key::Expression::Coalesce(fallback),
+                )?;
+            }
         }
         if let Some(positions) = &self.date_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Date)?;
@@ -295,6 +321,40 @@ impl Definition {
             }
         }
         Ok((predicate, keys))
+    }
+}
+
+#[test]
+fn coalesce_recovery_revalidates_fallbacks_against_existing_rows() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE categories (id int, label text)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO categories VALUES (NULL,'a'),(7,'a')",
+        &mut catalog,
+    )
+    .unwrap();
+    run(
+        "CREATE UNIQUE INDEX ON categories (coalesce(id,-1), label)",
+        &mut catalog,
+    )
+    .unwrap();
+    let encoded = serde_json::to_vec(&catalog).unwrap();
+    for entries in [
+        vec![],
+        vec![(0, 7)],
+        vec![(0, 0), (0, 1)],
+        vec![(1, 0)],
+        vec![(2, 0)],
+    ] {
+        let mut restored: Catalog = serde_json::from_slice(&encoded).unwrap();
+        restored
+            .tables
+            .get_mut("categories")
+            .unwrap()
+            .unique_indexes[0]
+            .coalesce_keys = Some(entries.into());
+        assert!(restored.validate().is_err());
     }
 }
 
@@ -450,6 +510,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             lower_keys: None,
             md5_keys: None,
             date_keys: None,
+            coalesce_keys: None,
             predicate: None,
         });
     let oid = catalog.reserve_relation_oid().unwrap();
@@ -531,6 +592,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 lower_keys: None,
                 md5_keys: None,
                 date_keys: None,
+                coalesce_keys: None,
                 predicate: None,
             });
     }
