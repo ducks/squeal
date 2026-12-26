@@ -1,0 +1,16 @@
+what = "Maintain ordinary btree positions for JSONB field extraction and boolean expressions"
+why = "Unchanged replay stops on the notification display_username index at line 35775. Other notification indexes sort by boolean expressions."
+how = "Bind bounded stored expressions against the target schema, filter by predicate before evaluating keys, and compare temporary projected keys while sorting and validating positions."
+backup = "Reject unsupported expressions, non-immutable functions and oversized temporary keys. Keep planner selection separate."
+
+[context]
+id = "011b105-expression-btree-keys"
+status = "in_progress"
+branch = "feature/jsonb-btree-keys"
+depends_on = ["011b103-lower-ordinary-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/executor/execIndexing.c", "src/backend/utils/adt/jsonfuncs.c"]
+acceptance = ["Support direct JSONB field extraction in keys and predicates and bounded boolean keys with direction and NULL placement.", "Verify sorted positions against PostgreSQL and preserve staged INSERT and COPY atomicity.", "Reject invalid stored expressions and order on checkpoint and WAL recovery.", "Replay the unchanged dump and record the next blocker."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/EXPRESSION-BTREE-KEYS.md"]

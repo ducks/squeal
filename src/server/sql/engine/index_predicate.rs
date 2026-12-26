@@ -8,12 +8,7 @@ impl Predicate {
         let Some(sql) = sql else {
             return Ok(Self(None));
         };
-        if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
-            return Err(limit("invalid or oversized index predicate"));
-        }
-        let expr = parser::stored_expression(sql)?;
-        supported(&expr, columns, 0)?;
-        let predicate = bind::boolean_expr(bind::bind(&expr, columns)?)?;
+        let predicate = bind::boolean_expr(compile(sql, columns)?)?;
         Ok(Self(Some(predicate)))
     }
 
@@ -23,6 +18,23 @@ impl Predicate {
         };
         Ok(bind::evaluate(predicate, row, &[], EvaluationContext::default())? == Value::Bool(true))
     }
+}
+
+fn compile(sql: &str, columns: &[Column]) -> Result<Bound> {
+    if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
+        return Err(limit("invalid or oversized index expression"));
+    }
+    let expr = parser::stored_expression(sql)?;
+    supported(&expr, columns, 0)?;
+    bind::bind(&expr, columns)
+}
+
+pub(super) fn key(sql: &str, columns: &[Column]) -> Result<Bound> {
+    let bound = compile(sql, columns)?;
+    if !matches!(bound.ty, Type::Bool | Type::Text) {
+        return Err(SqlError::new("0A000", "unsupported index expression type"));
+    }
+    Ok(bound)
 }
 
 fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
@@ -50,6 +62,33 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
             ) =>
         {
             child(inner)
+        }
+        ExprKind::Binary(op, left, right) if op == "->>" => {
+            let input = match &left.kind {
+                ExprKind::Cast(inner, Type::Jsonb, ..)
+                    if matches!(inner.kind, ExprKind::Column(..))
+                        && matches!(
+                            bind::bind(inner, columns)?.ty,
+                            Type::Jsonb | Type::Text | Type::Varchar(_)
+                        ) =>
+                {
+                    true
+                }
+                ExprKind::Column(..) => bind::bind(left, columns)?.ty == Type::Jsonb,
+                _ => false,
+            };
+            let field = match &right.kind {
+                ExprKind::Cast(inner, Type::Text, ..) => &inner.kind,
+                other => other,
+            };
+            if input && matches!(field, ExprKind::Literal(Value::Text(_), Type::Unknown)) {
+                Ok(())
+            } else {
+                Err(SqlError::new(
+                    "0A000",
+                    "JSONB index expressions require a column and a literal field name",
+                ))
+            }
         }
         ExprKind::Is(inner, _, _, true) if matches!(inner.kind, ExprKind::Column(..)) => Ok(()),
         ExprKind::Is(inner, ..)

@@ -79,6 +79,7 @@ pub enum IndexKind {
     Ordinary {
         predicate: Option<String>,
         order: Vec<IndexOrder>,
+        expressions: Vec<(usize, String)>,
     },
     Unique {
         nulls_not_distinct: bool,
@@ -1574,11 +1575,34 @@ impl Parser<'_> {
                 self.expect("(")?;
                 let mut columns = Vec::new();
                 let mut order = Vec::new();
+                let mut expressions = Vec::new();
                 let mut lower_keys = Vec::new();
                 let mut md5_keys = Vec::new();
                 let mut date_keys = Vec::new();
                 loop {
-                    if unique && self.eat("(") {
+                    if ordinary && self.eat("(") {
+                        let start = self
+                            .tokens
+                            .get(self.cursor)
+                            .ok_or_else(|| self.fail("expected index expression"))?
+                            .position
+                            - 1;
+                        let expr = self.expr(0)?;
+                        let end = self
+                            .tokens
+                            .get(self.cursor)
+                            .ok_or_else(|| self.fail("expected )"))?
+                            .position
+                            - 1;
+                        self.expect(")")?;
+                        if let ExprKind::Column(None, name) = expr.kind {
+                            columns.push(name);
+                        } else {
+                            expressions
+                                .push((columns.len(), self.source[start..end].iter().collect()));
+                            columns.push("expr".into());
+                        }
+                    } else if unique && self.eat("(") {
                         let key = self.expr(0)?;
                         self.expect(")")?;
                         let ExprKind::Cast(inner, Type::Date, ..) = key.kind else {
@@ -1731,7 +1755,11 @@ impl Parser<'_> {
                             predicate,
                         }
                     } else {
-                        IndexKind::Ordinary { predicate, order }
+                        IndexKind::Ordinary {
+                            predicate,
+                            order,
+                            expressions,
+                        }
                     },
                 ));
             }

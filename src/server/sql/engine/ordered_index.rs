@@ -14,6 +14,9 @@ pub(super) struct Definition {
     order: Option<Box<[IndexOrder]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     predicate: Option<Box<str>>,
+    // Expression slots follow the physical columns in the comparison row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expressions: Option<Box<[String]>>,
     positions: Vec<usize>,
 }
 
@@ -63,6 +66,7 @@ impl Definition {
         mut columns: Vec<usize>,
         order: Vec<IndexOrder>,
         predicate: Option<String>,
+        expressions: Vec<String>,
         table: &Table,
     ) -> Result<Self> {
         let include = (columns.len() > order.len()).then(|| {
@@ -80,25 +84,35 @@ impl Definition {
                 .any(|key| *key != IndexOrder::default())
                 .then(|| order.into_boxed_slice()),
             predicate: predicate.map(String::into_boxed_str),
+            expressions: (!expressions.is_empty()).then(|| expressions.into_boxed_slice()),
             positions: Vec::new(),
         };
         index.check_columns(table)?;
-        index.positions = index.matching_rows(&table.columns, &table.rows, 0)?;
+        let mut positions = index.matching_rows(&table.columns, &table.rows, 0)?;
         if let Some(include) = &index.include {
             let mut available = MAX_BYTES;
-            include.charge(&table.rows, &index.positions, 0, &mut available)?;
+            include.charge(&table.rows, &positions, 0, &mut available)?;
         }
-        index.sort(&table.rows);
+        index.sort(table, &[], &mut positions)?;
+        index.positions = positions;
+        index.refresh_payloads(&table.rows);
         Ok(index)
     }
 
     pub(super) fn bytes(&self) -> usize {
+        // Keep the original catalog charge for stores without expression metadata.
+        let base = std::mem::size_of::<Self>() - std::mem::size_of_val(&self.expressions);
         self.name.len()
             + self.include.as_deref().map_or(0, Included::bytes)
             + self.order.as_deref().map_or(0, std::mem::size_of_val)
+            + self.expressions.as_deref().map_or(0, |sql| {
+                std::mem::size_of_val(&self.expressions)
+                    + std::mem::size_of_val(sql)
+                    + sql.iter().map(String::len).sum::<usize>()
+            })
             + self.predicate.as_deref().map_or(0, str::len)
             + (self.columns.len() + self.positions.len()) * std::mem::size_of::<usize>()
-            + std::mem::size_of::<Self>()
+            + base
     }
 
     fn check_columns(&self, table: &Table) -> Result<()> {
@@ -121,7 +135,20 @@ impl Definition {
                 return Err(limit("invalid btree INCLUDE columns"));
             }
         }
+        let mut next_slot = table.columns.len();
         for (position, &column) in self.columns.iter().enumerate() {
+            if column >= table.columns.len() {
+                if column != next_slot
+                    || self
+                        .order
+                        .as_ref()
+                        .is_some_and(|order| order[position].lower)
+                {
+                    return Err(limit("invalid btree expression slot"));
+                }
+                next_slot += 1;
+                continue;
+            }
             let key = table
                 .columns
                 .get(column)
@@ -158,6 +185,12 @@ impl Definition {
                 ));
             }
         }
+        let expressions = self.expressions.as_deref();
+        if expressions.is_some_and(|sql| sql.is_empty())
+            || next_slot - table.columns.len() != expressions.map_or(0, |sql| sql.len())
+        {
+            return Err(limit("invalid btree expression count"));
+        }
         Ok(())
     }
 
@@ -180,16 +213,57 @@ impl Definition {
         Ok(positions)
     }
 
-    fn sort(&mut self, rows: &[Vec<Value>]) {
-        self.positions.sort_unstable_by(|&a, &b| {
+    fn keys<'a>(
+        &self,
+        table: &'a Table,
+        staged: &'a [Vec<Value>],
+        positions: &[usize],
+    ) -> Result<KeyRows<'a>> {
+        let mut rows = KeyRows {
+            existing: &table.rows,
+            staged,
+            projected: Vec::new(),
+        };
+        let Some(expressions) = &self.expressions else {
+            return Ok(rows);
+        };
+        let keys = expressions
+            .iter()
+            .map(|sql| index_predicate::key(sql, &table.columns))
+            .collect::<Result<Vec<_>>>()?;
+        let count = table.rows.len() + staged.len();
+        let mut available = MAX_BYTES
+            .checked_sub(count * std::mem::size_of::<Vec<Value>>())
+            .ok_or_else(|| limit("btree projection budget exceeded"))?;
+        rows.projected.resize_with(count, Vec::new);
+        for &position in positions {
+            for key in &keys {
+                let value =
+                    bind::evaluate(key, rows.row(position), &[], EvaluationContext::default())?;
+                available = available
+                    .checked_sub(value.bytes())
+                    .ok_or_else(|| limit("btree projection budget exceeded"))?;
+                rows.projected[position].push(value);
+            }
+        }
+        Ok(rows)
+    }
+
+    fn sort(&self, table: &Table, staged: &[Vec<Value>], positions: &mut [usize]) -> Result<()> {
+        let rows = self.keys(table, staged, positions)?;
+        positions.sort_unstable_by(|&a, &b| {
             compare(
                 &self.columns,
                 self.order.as_deref().unwrap_or_default(),
-                rows,
+                &rows,
                 a,
                 b,
             )
         });
+        Ok(())
+    }
+
+    fn refresh_payloads(&mut self, rows: &[Vec<Value>]) {
         if let Some(include) = &mut self.include {
             include.payloads.clear();
             include
@@ -253,22 +327,25 @@ impl Definition {
             || rows.iter().any(|row| row.len() != table.columns.len())
             || self.positions.iter().any(|&i| i >= rows.len())
             || self.columns.iter().any(|&c| {
-                table.columns[c].ty == Type::Inet
+                table.columns.get(c).is_some_and(|col| col.ty == Type::Inet)
                     && rows
                         .iter()
                         .any(|row| !stored_value_valid(&row[c], Type::Inet))
             })
-            || self.positions.windows(2).any(|pair| {
-                !compare(
-                    &self.columns,
-                    self.order.as_deref().unwrap_or_default(),
-                    rows,
-                    pair[0],
-                    pair[1],
-                )
-                .is_lt()
-            })
         {
+            return Err(limit("invalid btree index positions"));
+        }
+        let keys = self.keys(table, &[], &self.positions)?;
+        if self.positions.windows(2).any(|pair| {
+            !compare(
+                &self.columns,
+                self.order.as_deref().unwrap_or_default(),
+                &keys,
+                pair[0],
+                pair[1],
+            )
+            .is_lt()
+        }) {
             return Err(limit("invalid btree index positions"));
         }
         if let Some(include) = &self.include {
@@ -319,28 +396,51 @@ pub(super) fn stage(
             if let Some(include) = &index.include {
                 include.charge(rows, &positions, table.rows.len(), available)?;
             }
-            Ok(positions)
+            let mut combined = index.positions.clone();
+            combined.extend(positions);
+            index.sort(table, rows, &mut combined)?;
+            Ok(combined)
         })
         .collect()
 }
 
 pub(super) fn publish(table: &mut Table, additions: Vec<Vec<usize>>) {
     for (index, positions) in table.ordered_indexes.iter_mut().zip(additions) {
-        index.positions.extend(positions);
-        index.sort(&table.rows);
+        index.positions = positions;
+        index.refresh_payloads(&table.rows);
+    }
+}
+
+struct KeyRows<'a> {
+    existing: &'a [Vec<Value>],
+    staged: &'a [Vec<Value>],
+    projected: Vec<Vec<Value>>,
+}
+
+impl KeyRows<'_> {
+    fn row(&self, position: usize) -> &[Value] {
+        self.existing
+            .get(position)
+            .unwrap_or_else(|| &self.staged[position - self.existing.len()])
+    }
+
+    fn value(&self, position: usize, column: usize) -> &Value {
+        let row = self.row(position);
+        row.get(column)
+            .unwrap_or_else(|| &self.projected[position][column - row.len()])
     }
 }
 
 fn compare(
     columns: &[usize],
     ordering: &[IndexOrder],
-    rows: &[Vec<Value>],
+    rows: &KeyRows<'_>,
     a: usize,
     b: usize,
 ) -> Ordering {
     for (key, &column) in columns.iter().enumerate() {
         let options = ordering.get(key).copied().unwrap_or_default();
-        let (left, right) = (&rows[a][column], &rows[b][column]);
+        let (left, right) = (rows.value(a, column), rows.value(b, column));
         let order = match (left, right) {
             (Value::Null, Value::Null) => Ordering::Equal,
             (Value::Null, _) if options.nulls_first => Ordering::Less,

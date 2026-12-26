@@ -78,7 +78,13 @@ pub(super) fn create(
     }
     let columns = columns
         .iter()
-        .map(|name| {
+        .enumerate()
+        .map(|(position, name)| {
+            if let IndexKind::Ordinary { expressions, .. } = &kind {
+                if let Some(slot) = expressions.iter().position(|(key, _)| *key == position) {
+                    return Ok(target.columns.len() + slot);
+                }
+            }
             target
                 .columns
                 .iter()
@@ -92,7 +98,11 @@ pub(super) fn create(
         IndexKind::Gin | IndexKind::Brin => 0,
     };
     for column in columns.iter().take(btree_keys) {
-        if target.columns[*column].ty == Type::Json {
+        if target
+            .columns
+            .get(*column)
+            .is_some_and(|c| c.ty == Type::Json)
+        {
             return Err(SqlError::new(
                 "42704",
                 "data type json has no default operator class for access method btree",
@@ -132,9 +142,18 @@ pub(super) fn create(
             definition.keys(target)?;
             owner.unique_indexes.push(definition);
         }
-        IndexKind::Ordinary { predicate, order } => {
+        IndexKind::Ordinary {
+            predicate,
+            order,
+            expressions,
+        } => {
             owner.ordered_indexes.push(ordered_index::Definition::build(
-                name, columns, order, predicate, target,
+                name,
+                columns,
+                order,
+                predicate,
+                expressions.into_iter().map(|(_, sql)| sql).collect(),
+                target,
             )?);
         }
     }
