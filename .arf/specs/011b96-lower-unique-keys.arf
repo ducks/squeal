@@ -5,7 +5,7 @@ backup = "Reject other expressions, non-text inputs, and ordinary expression ind
 
 [context]
 id = "011b96-lower-unique-keys"
-status = "in_progress"
+status = "complete"
 branch = "feature/lower-unique-keys"
 depends_on = ["011b95-partial-unique-indexes"]
 spec = ".arf/SPEC.md"

@@ -33,3 +33,9 @@ cargo build --release --bin squeal && python3 tests/strict_restore.py --binary t
 The unchanged dump created 116 indexes and stopped on line 32828 with
 SQLSTATE 0A000. The second key of `idx_leaderboard_scores_lb_date` is a
 date column. The psql exit code was 3 and the run did not time out.
+
+Lint, 384 Rust tests, 22 Python tests and 193 storage tests across 21
+suites passed. The live comparisons matched 183 existing index statements
+and 37 lower key statements. The broader SQL suite matched 2,074 statements.
+Known error phase and COALESCE metadata differences remain. The upstream
+regression schedule was not rerun.
