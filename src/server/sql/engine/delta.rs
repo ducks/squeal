@@ -27,7 +27,7 @@ enum RowChange {
 
 // SQL equality intentionally equates distinct stored representations, including
 // signed zero, NaN payloads and JSONB numeric scales. WAL must preserve them.
-fn stored_equal(left: &Value, right: &Value) -> bool {
+pub(super) fn stored_equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Float4(a), Value::Float4(b)) => a.bits() == b.bits(),
         (Value::Float8(a), Value::Float8(b)) => a.bits() == b.bits(),

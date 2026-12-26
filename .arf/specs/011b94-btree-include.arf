@@ -1,0 +1,16 @@
+what = "Maintain non-key INCLUDE values in ordinary btree indexes"
+why = "Unchanged replay stops at idx_bpe_crawler_created_at_covering on line 32226."
+how = "Bind included columns separately from sort keys, retain typed payloads only for matching rows, charge their bytes before writes and verify payloads against restored rows."
+backup = "Reject unsupported access methods, unique INCLUDE, expressions and ordering on included columns. Keep planner index-only scans separate."
+
+[context]
+id = "011b94-btree-include"
+status = "in_progress"
+branch = "feature/btree-include"
+depends_on = ["011b90-btree-key-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/catalog/index.c", "src/backend/access/nbtree/nbtutils.c"]
+acceptance = ["Ordinary full and partial indexes retain typed INCLUDE values without changing sort order.", "Names account for included columns, repeats and collisions. Enforce 32 total columns and reject invalid forms.", "INSERT and COPY stage payload costs atomically, including predicates and duplicate keys.", "Both WAL layouts preserve payloads and ordering through restart. Reject malformed stored payloads.", "Record differential, protocol, fault checks and the next strict unchanged restore blocker."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/BTREE-INCLUDE.md"]

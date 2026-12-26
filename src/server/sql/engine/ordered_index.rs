@@ -5,7 +5,9 @@ use std::cmp::Ordering;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
-    pub(super) name: String,
+    pub(super) name: Box<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    include: Option<Box<Included>>,
     columns: Box<[usize]>,
     // Legacy definitions omit ordering and use ASC NULLS LAST for every key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15,16 +17,63 @@ pub(super) struct Definition {
     positions: Vec<usize>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Included {
+    columns: Box<[usize]>,
+    // The nth payload belongs to positions[n], regardless of key direction.
+    payloads: Vec<Vec<Value>>,
+}
+
+impl Included {
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + std::mem::size_of_val(&*self.columns)
+            + self.payloads.len() * std::mem::size_of::<Vec<Value>>()
+            + self
+                .payloads
+                .iter()
+                .flatten()
+                .map(Value::bytes)
+                .sum::<usize>()
+    }
+
+    fn charge(
+        &self,
+        rows: &[Vec<Value>],
+        positions: &[usize],
+        offset: usize,
+        available: &mut usize,
+    ) -> Result<()> {
+        for &position in positions {
+            let row = &rows[position - offset];
+            let bytes = std::mem::size_of::<Vec<Value>>()
+                + self.columns.iter().map(|&c| row[c].bytes()).sum::<usize>();
+            *available = available
+                .checked_sub(bytes)
+                .ok_or_else(|| limit("btree INCLUDE payload budget exceeded"))?;
+        }
+        Ok(())
+    }
+}
+
 impl Definition {
     pub(super) fn build(
         name: String,
-        columns: Vec<usize>,
+        mut columns: Vec<usize>,
         order: Vec<IndexOrder>,
         predicate: Option<String>,
         table: &Table,
     ) -> Result<Self> {
+        let include = (columns.len() > order.len()).then(|| {
+            Box::new(Included {
+                columns: columns.split_off(order.len()).into(),
+                payloads: Vec::new(),
+            })
+        });
         let mut index = Self {
-            name,
+            name: name.into(),
+            include,
             columns: columns.into(),
             order: order
                 .iter()
@@ -35,12 +84,17 @@ impl Definition {
         };
         index.check_columns(table)?;
         index.positions = index.matching_rows(&table.columns, &table.rows, 0)?;
+        if let Some(include) = &index.include {
+            let mut available = MAX_BYTES;
+            include.charge(&table.rows, &index.positions, 0, &mut available)?;
+        }
         index.sort(&table.rows);
         Ok(index)
     }
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
+            + self.include.as_deref().map_or(0, Included::bytes)
             + self.order.as_deref().map_or(0, std::mem::size_of_val)
             + self.predicate.as_deref().map_or(0, str::len)
             + (self.columns.len() + self.positions.len()) * std::mem::size_of::<usize>()
@@ -59,6 +113,14 @@ impl Definition {
         {
             return Err(limit("invalid btree index definition"));
         }
+        if let Some(include) = &self.include {
+            if include.columns.is_empty()
+                || self.columns.len() + include.columns.len() > 32
+                || include.columns.iter().any(|&c| c >= table.columns.len())
+            {
+                return Err(limit("invalid btree INCLUDE columns"));
+            }
+        }
         for &column in &self.columns {
             let key = table
                 .columns
@@ -74,6 +136,7 @@ impl Definition {
                     | Type::Varchar(_)
                     | Type::Timestamp(_)
                     | Type::Timestamptz(_)
+                    | Type::Inet
             ) {
                 return Err(SqlError::new(
                     "0A000",
@@ -120,6 +183,18 @@ impl Definition {
                 b,
             )
         });
+        if let Some(include) = &mut self.include {
+            include.payloads.clear();
+            include
+                .payloads
+                .extend(self.positions.iter().map(|&position| {
+                    include
+                        .columns
+                        .iter()
+                        .map(|&c| rows[position][c].clone())
+                        .collect()
+                }));
+        }
     }
 
     // A delta carries the full index but only the new rows. Check the
@@ -139,6 +214,21 @@ impl Definition {
             );
             seen[position] = true;
         }
+        if let Some(include) = &mut self.include {
+            anyhow::ensure!(
+                include.payloads.len() == self.positions.len()
+                    && include
+                        .payloads
+                        .iter()
+                        .all(|values| values.len() == include.columns.len()),
+                "invalid delta INCLUDE length"
+            );
+            let mut positions = self.positions.iter();
+            include.payloads.retain(|_| {
+                let position = positions.next().expect("equal payload and position counts");
+                *position >= previous
+            });
+        }
         self.positions.retain_mut(|position| {
             if *position < previous {
                 return false;
@@ -155,6 +245,12 @@ impl Definition {
         if self.positions.len() > rows.len()
             || rows.iter().any(|row| row.len() != table.columns.len())
             || self.positions.iter().any(|&i| i >= rows.len())
+            || self.columns.iter().any(|&c| {
+                table.columns[c].ty == Type::Inet
+                    && rows
+                        .iter()
+                        .any(|row| !stored_value_valid(&row[c], Type::Inet))
+            })
             || self.positions.windows(2).any(|pair| {
                 !compare(
                     &self.columns,
@@ -167,6 +263,22 @@ impl Definition {
             })
         {
             return Err(limit("invalid btree index positions"));
+        }
+        if let Some(include) = &self.include {
+            if include.payloads.len() != self.positions.len() {
+                return Err(limit("invalid btree INCLUDE length"));
+            }
+            for (&position, payload) in self.positions.iter().zip(&include.payloads) {
+                if payload.len() != include.columns.len()
+                    || payload.iter().zip(&include.columns).any(|(value, &c)| {
+                        !stored_value_valid(value, table.columns[c].ty)
+                            || !stored_value_valid(&rows[position][c], table.columns[c].ty)
+                            || !delta::stored_equal(value, &rows[position][c])
+                    })
+                {
+                    return Err(limit("invalid btree INCLUDE payload"));
+                }
+            }
         }
         // Strict order rules out duplicates. Verify membership separately
         // because a partial index can omit any number of rows.
@@ -235,6 +347,9 @@ pub(super) fn stage(
             *available = available
                 .checked_sub(std::mem::size_of_val(positions.as_slice()))
                 .ok_or_else(|| limit("btree position budget exceeded"))?;
+            if let Some(include) = &index.include {
+                include.charge(rows, &positions, table.rows.len(), available)?;
+            }
             Ok(positions)
         })
         .collect()
@@ -420,4 +535,98 @@ fn invalid_order_does_not_publish_an_index() {
         assert!(run(sql, &mut catalog).is_err(), "{sql}");
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
+}
+
+#[test]
+fn included_values_follow_positions_and_do_not_sort_ties() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE visits (id int, label text, keep boolean)",
+        &mut catalog,
+    )
+    .unwrap();
+    run(
+        "INSERT INTO visits VALUES (1,'z',true),(9,'excluded',false),(1,'a',true)",
+        &mut catalog,
+    )
+    .unwrap();
+    run(
+        "CREATE INDEX ON visits (id DESC) INCLUDE (label,id,label) WHERE keep",
+        &mut catalog,
+    )
+    .unwrap();
+    run(
+        "INSERT INTO visits VALUES (2,NULL,true),(3,'unknown',NULL)",
+        &mut catalog,
+    )
+    .unwrap();
+    catalog.validate().unwrap();
+    let index = &catalog.tables["visits"].ordered_indexes[0];
+    assert_eq!(index.positions, [3, 0, 2]);
+    let include = index.include.as_ref().unwrap();
+    assert_eq!(&*include.columns, &[1, 0, 1]);
+    assert_eq!(
+        include.payloads,
+        [
+            vec![Value::Null, Value::Integer(2), Value::Null],
+            vec![
+                Value::Text("z".into()),
+                Value::Integer(1),
+                Value::Text("z".into())
+            ],
+            vec![
+                Value::Text("a".into()),
+                Value::Integer(1),
+                Value::Text("a".into())
+            ]
+        ]
+    );
+}
+
+#[test]
+fn included_bytes_are_charged_only_for_matching_rows() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE visits (id int, label text)", &mut catalog).unwrap();
+    run(
+        "CREATE INDEX ON visits (id) INCLUDE (label) WHERE id > 0",
+        &mut catalog,
+    )
+    .unwrap();
+    let table = &catalog.tables["visits"];
+    let rows = vec![
+        vec![Value::Integer(1), Value::Text("one".into())],
+        vec![Value::Integer(0), Value::Text("unused".into())],
+    ];
+    let bytes =
+        std::mem::size_of::<usize>() + std::mem::size_of::<Vec<Value>>() + rows[0][1].bytes();
+    let mut short = bytes - 1;
+    assert_eq!(stage(table, &rows, &mut short).unwrap_err().code, "54000");
+    let mut exact = bytes;
+    assert_eq!(stage(table, &rows, &mut exact).unwrap(), [vec![0]]);
+    assert_eq!(exact, 0);
+}
+
+#[test]
+fn malformed_inet_key_cannot_reach_network_comparison() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE nets (address inet)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO nets VALUES ('10.0.0.1'),('10.0.0.2')",
+        &mut catalog,
+    )
+    .unwrap();
+    run("CREATE INDEX ON nets (address)", &mut catalog).unwrap();
+    let mut json = serde_json::to_value(&catalog).unwrap();
+    for row in json["tables"]["nets"]["rows"].as_array_mut().unwrap() {
+        row[0]["Inet"]["bits"] = 255.into();
+    }
+    assert!(
+        serde_json::from_value::<Catalog>(json)
+            .unwrap()
+            .validate()
+            .is_err()
+    );
 }

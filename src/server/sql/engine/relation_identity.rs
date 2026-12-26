@@ -102,7 +102,7 @@ impl Catalog {
             } else if self
                 .tables
                 .values()
-                .any(|table| table.index_names().any(|index| index == &name.name))
+                .any(|table| table.index_names().any(|index| index == name.name))
             {
                 Some(RelationKind::Index)
             } else {
@@ -156,13 +156,17 @@ impl Catalog {
         for (name, expected_kind) in self
             .tables
             .keys()
-            .map(|name| (name, RelationKind::Table))
+            .map(|name| (name.as_str(), RelationKind::Table))
             .chain(
                 self.sequences
                     .keys()
-                    .map(|name| (name, RelationKind::Sequence)),
+                    .map(|name| (name.as_str(), RelationKind::Sequence)),
             )
-            .chain(self.views.keys().map(|name| (name, RelationKind::View)))
+            .chain(
+                self.views
+                    .keys()
+                    .map(|name| (name.as_str(), RelationKind::View)),
+            )
             .chain(
                 self.tables
                     .values()
@@ -170,7 +174,7 @@ impl Catalog {
             )
         {
             let identity = self
-                .relation_identity(&RelationName::new(Some("public".into()), name.clone()))
+                .relation_identity(&RelationName::new(Some("public".into()), name.to_owned()))
                 .map_err(|_| invalid())?;
             if identity.kind != expected_kind
                 || u64::from(identity.oid) < FIRST_USER_OID

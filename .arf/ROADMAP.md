@@ -13,6 +13,14 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b94 is in progress on `feature/btree-include` for non-key payloads in
+ordinary btree indexes.
+
+011b92 and 011b93 record PostgreSQL trigger attachment and foreign key
+contracts. Native attachment and foreign key enforcement remain open.
+
+011b91 implements single-column GIN indexes on tsvector lexemes.
+
 011b90 is complete on `feature/btree-key-order` for per-column direction
 and NULL placement in ordinary btree indexes.
 
