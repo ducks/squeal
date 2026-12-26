@@ -134,6 +134,7 @@ impl Definition {
                     | Type::Bool
                     | Type::Text
                     | Type::Varchar(_)
+                    | Type::Date
                     | Type::Timestamp(_)
                     | Type::Timestamptz(_)
                     | Type::Inet
@@ -584,4 +585,27 @@ fn malformed_inet_key_cannot_reach_network_comparison() {
             .validate()
             .is_err()
     );
+}
+
+#[test]
+fn date_keys_validate_sentinel_order() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE days (d date)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO days VALUES ('infinity'),(NULL),('0001-01-01 BC')",
+        &mut catalog,
+    )
+    .unwrap();
+    run("CREATE INDEX ON days (d DESC NULLS LAST)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO days VALUES ('-infinity'),('2000-01-01')",
+        &mut catalog,
+    )
+    .unwrap();
+    catalog.validate().unwrap();
+    let positions = &mut catalog.tables.get_mut("days").unwrap().ordered_indexes[0].positions;
+    assert_eq!(*positions, [0, 4, 2, 3, 1]);
+    positions.swap(2, 3);
+    assert!(catalog.validate().is_err());
 }
