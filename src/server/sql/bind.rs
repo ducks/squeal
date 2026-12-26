@@ -807,6 +807,19 @@ fn bind_depth(
             if ["and", "or"].contains(&op.as_str()) {
                 a = boolean_expr(a)?;
                 b = boolean_expr(child(b_expr)?)?;
+            } else if op == "~~" {
+                b = child(b_expr)?;
+                if ![a.ty, b.ty]
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown))
+                {
+                    return Err(
+                        SqlError::new("42883", "operator does not exist for these types")
+                            .at(expr.position),
+                    );
+                }
+                a = coerce_with_context(a, Type::Text, context)?;
+                b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
                 if matches!(op.as_str(), "->" | "?" | "@>" | "<@" | "||") {
@@ -1395,6 +1408,13 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "~~" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Text(text), Value::Text(pattern)) => {
+                        Value::Bool(super::text_like::matches(&text, &pattern)?)
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid LIKE operands")),
+                },
                 "->>" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Jsonb(document), Value::Text(key)) => {
