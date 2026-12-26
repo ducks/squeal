@@ -2,8 +2,14 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b98 [date keys](DATE-BTREE-KEYS.md) and 011b97 [text casts in
+predicates](INDEX-PREDICATE-TEXT.md) are integrated with unique lower
+keys. The combined replay created 137 indexes before reaching the double
+precision score in `idx_reviewables_score_desc_created_at_desc` at line
+32975. The cast predicates later in the dump have separate live coverage.
+
 011b96 [unique lower keys](LOWER-UNIQUE-KEYS.md) enforce C-locale
-uniqueness. The unchanged dump creates 116 indexes and stops on a date
+uniqueness. That replay created 116 indexes and stopped on a date
 key at line 32828.
 
 011b95 [partial unique indexes](PARTIAL-UNIQUE-INDEXES.md) checks only

@@ -33,3 +33,16 @@ All 16 position comparisons across four restart configurations passed.
 Lint, 384 Rust tests and 22 Python unit tests passed on this branch. The
 standard command ignored six Rust tests. Full storage, SQL differential,
 dump replay and upstream regression suites were outside this focused run.
+
+## Combined replay
+
+On the merged engine at `4488bba`, lint, 386 Rust tests and 22 Python tests
+passed. The index target matched 243 statements and 16 date order checks.
+The combined case verifies atomic writes under a date and lower expression
+key with a text-cast predicate. Strict replay created 137 indexes and
+stopped on the double precision score at line 32975 (0A000, psql exit 3).
+
+```sh
+make lint test test-unique-indexes
+cargo build --release --bin squeal && python3 tests/strict_restore.py --binary target/release/squeal --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output evidence/runs/20261225-index-replay-011b98/strict --timeout 1800
+```

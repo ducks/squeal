@@ -16,13 +16,14 @@ lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
 The unchanged dump creates all tables and the view, imports the data, adds
-primary keys and creates 116 indexes. These include 47 [unique indexes](docs/UNIQUE-INDEXES.md),
-four [GIN array indexes](docs/GIN-ARRAY-INDEXES.md) and 65 [ordinary btree indexes](docs/BTREE-INDEXES.md).
+primary keys and creates 137 indexes. These include 58 [unique indexes](docs/UNIQUE-INDEXES.md),
+four [GIN array indexes](docs/GIN-ARRAY-INDEXES.md) and 75 [ordinary btree indexes](docs/BTREE-INDEXES.md).
 Ordinary indexes support [partial predicates](docs/PARTIAL-BTREE-INDEXES.md),
 [key ordering](docs/BTREE-KEY-ORDER.md) and [INCLUDE columns](docs/BTREE-INCLUDE.md).
 [Partial unique indexes](docs/PARTIAL-UNIQUE-INDEXES.md) enforce keys on matching rows.
 [Unique lower keys](docs/LOWER-UNIQUE-KEYS.md) support text and varchar.
-Replay now stops on a date key at line 32828.
+[Date keys](docs/DATE-BTREE-KEYS.md) and [text casts in predicates](docs/INDEX-PREDICATE-TEXT.md)
+are supported. Replay stops at a double precision key on line 32975.
 
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.

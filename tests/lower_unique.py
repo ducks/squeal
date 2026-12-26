@@ -55,6 +55,14 @@ def observe(port):
         sql("INSERT INTO labels VALUES ('RED')", '23505')
         sql('CREATE UNIQUE INDEX ON labels (lower(name),lower(name))', '23505')
 
+        sql('CREATE TABLE daily (d date, name varchar, category varchar)')
+        sql("CREATE INDEX ON daily (d DESC) WHERE category::text = 'live'::text")
+        sql("CREATE UNIQUE INDEX ON daily (d,lower(name::text)) WHERE category::text = 'live'::text")
+        sql("INSERT INTO daily VALUES ('2026-01-01','A','live'),('2026-01-01','a','draft')")
+        sql("INSERT INTO daily VALUES ('2026-01-02','A','live'),('2026-01-01','a','live')", '23505')
+        sql("INSERT INTO daily VALUES ('2026-01-02','A','live')")
+        sql('SELECT * FROM daily ORDER BY d,category')
+
         sql('CREATE TABLE emails (name text)')
         assert error_code(client.named_parse('INSERT INTO emails VALUES ($1)', 'add_email')) is None
         client.sync()
