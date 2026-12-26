@@ -2,9 +2,20 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b94 [btree INCLUDE](BTREE-INCLUDE.md) retains typed non-key values
+through writes and recovery. The unchanged dump creates 59 indexes and
+stops on a partial unique index at line 32429.
+
+011b92 and 011b93 record PostgreSQL reference behavior for
+[trigger attachments](TRIGGER-ATTACHMENT-CONTRACT.md) and
+[foreign keys](FOREIGN-KEY-CONTRACT.md). Native enforcement remains open.
+
+011b91 [tsvector GIN indexes](GIN-TSVECTOR.md) maintains canonical lexeme
+postings. Planner support remains open.
+
 011b90 [btree key ordering](BTREE-KEY-ORDER.md) supports ASC, DESC and
-per-column NULL placement in ordinary and partial indexes. Unchanged replay
-creates 30 indexes and stops at INCLUDE on line 32226.
+per-column NULL placement in ordinary and partial indexes. That replay
+created 30 indexes and stopped at INCLUDE on line 32226.
 
 011b89 [ordinary partial btree indexes](PARTIAL-BTREE-INDEXES.md) filters
 row positions through bounded immutable predicates. That replay created

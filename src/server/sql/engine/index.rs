@@ -75,8 +75,13 @@ pub(super) fn create(
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
         })
         .collect::<Result<Vec<_>>>()?;
-    for column in &columns {
-        if !matches!(kind, IndexKind::Gin) && target.columns[*column].ty == Type::Json {
+    let btree_keys = match &kind {
+        IndexKind::Ordinary { order, .. } => order.len(),
+        IndexKind::Unique { .. } => columns.len(),
+        IndexKind::Gin => 0,
+    };
+    for column in columns.iter().take(btree_keys) {
+        if target.columns[*column].ty == Type::Json {
             return Err(SqlError::new(
                 "42704",
                 "data type json has no default operator class for access method btree",
@@ -133,7 +138,7 @@ pub(super) fn drop(
         .find(|(_, table)| {
             table
                 .secondary_index_names()
-                .any(|index| index == &name.name)
+                .any(|index| index == name.name)
         })
         .map(|(owner, _)| owner)
         .ok_or_else(|| {
@@ -149,7 +154,7 @@ pub(super) fn drop(
     table.unique_indexes.retain(|index| index.name != name.name);
     table
         .ordered_indexes
-        .retain(|index| index.name != name.name);
+        .retain(|index| index.name.as_ref() != name.name);
     proposed.relation_oids.remove(&name.name);
     proposed.relation_comments.remove(&identity.oid);
     proposed.description_catalog.take();
@@ -159,19 +164,19 @@ pub(super) fn drop(
 }
 
 impl Table {
-    pub(super) fn index_names(&self) -> impl Iterator<Item = &String> {
+    pub(super) fn index_names(&self) -> impl Iterator<Item = &str> {
         self.primary_key
             .iter()
-            .map(|key| &key.name)
+            .map(|key| key.name.as_str())
             .chain(self.secondary_index_names())
     }
 
-    fn secondary_index_names(&self) -> impl Iterator<Item = &String> {
+    fn secondary_index_names(&self) -> impl Iterator<Item = &str> {
         self.unique_indexes
             .iter()
-            .map(|index| &index.name)
-            .chain(self.gin_indexes.iter().map(|index| &index.name))
-            .chain(self.ordered_indexes.iter().map(|index| &index.name))
+            .map(|index| index.name.as_str())
+            .chain(self.gin_indexes.iter().map(|index| index.name.as_str()))
+            .chain(self.ordered_indexes.iter().map(|index| index.name.as_ref()))
     }
 }
 

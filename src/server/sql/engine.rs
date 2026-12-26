@@ -452,7 +452,7 @@ impl Catalog {
                     .relation_oids
                     .get(index)
                     .ok_or_else(|| limit("index identity missing"))?;
-                catalog.relation_oids.insert(index.clone(), *oid);
+                catalog.relation_oids.insert(index.to_owned(), *oid);
             }
             if let Some(oid) = self.relation_oids.get(&name.name) {
                 catalog.relation_oids.insert(name.name.clone(), *oid);
@@ -1160,7 +1160,7 @@ pub fn execute_with_context(
             }
             let indexes = table(catalog, &name)?
                 .index_names()
-                .cloned()
+                .map(str::to_owned)
                 .collect::<Vec<_>>();
             for index in &indexes {
                 catalog.require_no_view_dependents(index)?;

@@ -13,6 +13,29 @@ def check():
     column = 'ç' * 30
     clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE covers (k int, v int, label text, meta json, addr inet, ids int[])', None),
+        ("INSERT INTO covers VALUES (1,3,'z','1','10.1.2.3',NULL),(1,2,'a','2',NULL,'{}')", None),
+        ('CREATE INDEX ON covers (k DESC) INCLUDE (v,label) WHERE v > 2', None),
+        ("SELECT 'covers_k_v_label_idx'::regclass", None),
+        ('CREATE INDEX ON covers (k) INCLUDE (v,v)', None),
+        ("SELECT 'covers_k_v_v1_idx'::regclass", None),
+        ('CREATE INDEX ON covers (k) INCLUDE (k)', None),
+        ("SELECT 'covers_k_k1_idx'::regclass", None),
+        ('CREATE INDEX covered ON covers (addr,k) INCLUDE (meta,ids)', None),
+        ('CREATE INDEX invalid ON covers (k) INCLUDE (missing)', '42703'),
+        ('CREATE INDEX invalid ON covers (k) INCLUDE (v DESC)', '42P17'),
+        ('CREATE INDEX invalid ON covers (k) INCLUDE (v NULLS FIRST)', '42P17'),
+        ('CREATE INDEX invalid ON covers (k) INCLUDE ((v+1))', '0A000'),
+        ('CREATE INDEX invalid ON covers USING gin (ids) INCLUDE (v)', '0A000'),
+        ('CREATE INDEX invalid ON covers (k) INCLUDE (' + ','.join(['v'] * 32) + ')', '54011'),
+        ("SELECT 'invalid'::regclass", '42P01'),
+        ('CREATE INDEX max_count ON covers (k) INCLUDE (' + ','.join(['v'] * 31) + ')', None),
+        ('BEGIN', None),
+        ('DROP INDEX covered', None),
+        ('ROLLBACK', None),
+        ("SELECT 'covered'::regclass", None),
+        ('DROP TABLE covers', None),
+        ("SELECT 'covered'::regclass", '42P01'),
         ('CREATE TABLE key_order (id bigint, ts timestamp, tags int[])', None),
         ("INSERT INTO key_order VALUES (1,NULL,NULL),(2,'2026-01-01',NULL)", None),
         ('CREATE INDEX ON key_order (ts DESC, id DESC) WHERE tags IS NULL', None),
@@ -166,6 +189,15 @@ def check():
                 assert actual[0] == actual[1], (sql, actual)
                 results.append(dict(sql=sql, result=actual[1]))
             for client in clients:
+                assert error_code(query(client, 'CREATE TABLE covering_copy (id int, label text)')) is None
+                sql = 'CREATE INDEX ON covering_copy (id DESC) INCLUDE (label) WHERE id > 0'
+                assert error_code(client.named_parse(sql, 'covering')) is None
+                assert error_code(client.named_bind('covering')) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                assert error_code(copy(client, 'covering_copy', b'1\tz\n1\ta\n0\tx\n', chunk=1)) is None
+                assert error_code(copy(client, 'covering_copy', b'2\tb\nbad\tc\n', chunk=1)) == '22P02'
+                assert rows(query(client, 'SELECT label FROM covering_copy ORDER BY label')) == [['a'], ['x'], ['z']]
                 assert error_code(query(client, 'CREATE TABLE filtered (id int)')) is None
                 assert error_code(client.named_parse('CREATE INDEX ON filtered (id) WHERE -id > 0', 'partial')) is None
                 assert error_code(client.named_bind('partial')) is None

@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "8f5fb50",
+  "scope": "Ordinary btree INCLUDE payloads and inet keys",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 382,
+    "python_tests_passed": 22,
+    "storage_tests": 184,
+    "storage_suites": 21,
+    "additional_inet_order_comparison": "passed",
+    "corruption_cases": 14,
+    "publication_fault_subscenarios": 50,
+    "live_index_comparisons": 159,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-btree-include/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "811cba416be902c65957df1e2a8d6f5619d8300f40dede30423e9a37bcac87b0",
+    "created_indexes": 59,
+    "timed_out": false,
+    "next_blocker_line": 32429,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "Partial unique index idx_dwf_call_runs_on_child_execution_id",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/BTREE-INCLUDE.md",
+  "upstream_pass_credit": 0
+}

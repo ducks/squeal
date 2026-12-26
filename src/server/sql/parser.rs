@@ -1597,6 +1597,45 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
+                // Generated names use the complete list. Only key columns have order entries.
+                if self.eat("include") {
+                    if gin || unique {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "INCLUDE requires an ordinary btree index",
+                        ));
+                    }
+                    self.expect("(")?;
+                    loop {
+                        if self.is("(") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "INCLUDE expressions are not supported",
+                            ));
+                        }
+                        columns.push(self.identifier()?);
+                        if self.is("asc")
+                            || self.is("desc")
+                            || self.is("nulls")
+                            || self.is("collate")
+                        {
+                            return Err(SqlError::new(
+                                "42P17",
+                                "included columns cannot specify ordering or collation",
+                            ));
+                        }
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                    if columns.len() > 32 {
+                        return Err(SqlError::new(
+                            "54011",
+                            "cannot use more than 32 columns in an index",
+                        ));
+                    }
+                }
                 let nulls_not_distinct = if unique && self.eat("nulls") {
                     let not = self.eat("not");
                     self.expect("distinct")?;

@@ -617,6 +617,103 @@ class StorageTest(unittest.TestCase):
         self.check_key_publication('subset', 'CREATE INDEX subset ON ledger (n) WHERE n > 1',
                                    'DROP INDEX subset', unique=False)
 
+    def test_include_inet_order_against_postgres(self):
+        from copy_cases import copy as copy_rows, error_code, query
+        from search_path_reference import NamedClient, rows
+        from transaction_timeout_reference import reference
+
+        pg = reference(self.path)
+        self.addCleanup(pg.kill)
+        root = self.copy('include-inet')
+        server = self.start(root, checkpoint=1)
+        for port in [pg.port, server.port]:
+            client = NamedClient(port)
+            self.addCleanup(client.close)
+            for sql in [
+                'CREATE TABLE nets (pos int, address inet, label text)',
+                "INSERT INTO nets VALUES (0,'::1','z'),(1,'10.2.3.4/8','net'),(2,NULL,'none')",
+                'CREATE INDEX covering ON nets (address) INCLUDE (pos,label)',
+            ]:
+                self.assertIsNone(error_code(query(client, sql)))
+            data = b'3\t10.0.0.1\thost\n4\t::1\ta\n5\t10.0.0.0/8\tother\n'
+            self.assertIsNone(error_code(copy_rows(client, 'nets', data, chunk=1)))
+            if port == pg.port:
+                events = query(client, 'SELECT pos,label FROM nets ORDER BY address,pos')
+                self.assertIsNone(error_code(events))
+                expected = rows(events)
+        server.kill()
+        index = self.latest_catalog(root, 'checkpoint')['tables']['nets']['ordered_indexes'][0]
+        self.assertEqual(index['positions'], [int(pos) for pos, _ in expected])
+        self.assertEqual(index['include']['payloads'],
+                         [[{'Integer': int(pos)}, {'Text': label}] for pos, label in expected])
+
+    def test_include_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'include-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE visits (k int, label text, address inet, score int)')
+                self.ok(server, "INSERT INTO visits VALUES (2,'z','10.0.0.1',65),(1,NULL,NULL,55)")
+                self.ok(server, 'CREATE INDEX ON visits (k DESC) INCLUDE (label,address) WHERE score > 55')
+                oid = self.ok(server, "SELECT 'visits_k_label_address_idx'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'visits_k_label_address_idx'::regclass::oid"), oid)
+                self.ok(server, "INSERT INTO visits VALUES (3,NULL,'::1',60),(2,'a',NULL,66),(4,'x',NULL,NULL)")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT k FROM visits ORDER BY k'), '1\n2\n2\n3\n4\n')
+                self.ok(server, 'DROP INDEX visits_k_label_address_idx')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE visits_k_label_address_idx (id int)')
+                server.kill()
+
+    def test_include_corruption(self):
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'include-corruption-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE INDEX covering ON ledger (n DESC) INCLUDE (label) WHERE n > 0')
+            self.ok(server, "INSERT INTO ledger VALUES (0,'skip'),(2,'next')")
+            server.kill()
+            for case in ['old', 'new', 'reordered', 'length', 'width', 'column', 'empty']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'include-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['ledger']['ordered_indexes'][0]
+                        self.assertEqual(index['positions'], [2, 0])
+                        included = index['include']
+                        values = included['payloads']
+                        self.assertEqual(values, [[{'Text': 'next'}], [{'Text': 'seed'}]])
+                        if case == 'old':
+                            values[1][0]['Text'] = 'changed'
+                        elif case == 'new':
+                            values[0][0]['Text'] = 'changed'
+                        elif case == 'reordered':
+                            values.reverse()
+                        elif case == 'length':
+                            values.pop()
+                        elif case == 'width':
+                            values[0].append('Null')
+                        elif case == 'column':
+                            included['columns'] = [2]
+                        else:
+                            included['columns'] = []
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        data, last, sequence, delta = self.last_delta(root)
+                        mutate(delta['catalog'])
+                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                    self.fails_startup(root, 'INCLUDE')
+
+    def test_include_publication_faults(self):
+        self.check_key_publication('covering', 'CREATE INDEX covering ON ledger (n DESC) INCLUDE (label)',
+                                   'DROP INDEX covering', unique=False)
+
     def test_btree_key_order_against_postgres(self):
         from copy_cases import query, copy as copy_rows, error_code
         from search_path_reference import NamedClient, rows
