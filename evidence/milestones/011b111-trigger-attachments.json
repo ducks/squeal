@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "scope": "BEFORE row triggers on INSERT and COPY",
+  "comparisons": 56,
+  "restart_cases": 4,
+  "update_execution": false,
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261226-trigger-attachments-011b111/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "86f7294668f6d25bfd79f474fe962c673727b88f7960cf6e8821ab0d485a48a8",
+    "created_indexes": 904,
+    "created_triggers": 5,
+    "timed_out": false,
+    "psql_exit": 3,
+    "next_blocker_line": 38380,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "FOREIGN KEY fk_rails_1d362f2e97",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/TRIGGER-ATTACHMENTS.md",
+  "upstream_pass_credit": 0
+}

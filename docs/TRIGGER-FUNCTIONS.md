@@ -21,8 +21,7 @@ SELECT 'routines.guard'::regproc::text;
 ```
 
 The registry invokes the [native body interpreter](NATIVE-TRIGGER-BODY.md) by
-identity. Trigger attachment and the row-writer callback remain unfinished, so
-SQL cannot yet invoke this function as a trigger. Direct scalar calls fail with
+identity during [INSERT and COPY](TRIGGER-ATTACHMENTS.md). Direct scalar calls fail with
 0A000, as they do in PostgreSQL. A nonexistent function instead fails resolution.
 Qualified call syntax retains separate schema and name identifiers, including
 quoted identifiers containing dots.
@@ -79,6 +78,6 @@ Checksum-valid catalog corruption is rejected separately.
 
 This milestone moved the unchanged Discourse dump through all eight functions
 to default_tablespace at line 216. Subsequent [storage-setting support](DEFAULT-STORAGE-SETTINGS.md)
-moves it further into table creation. Trigger attachment, complete
+moves it further into table creation. Complete
 schema restore and actual Discourse boot remain unqualified. This milestone does
 not add a whole upstream regression-file pass.

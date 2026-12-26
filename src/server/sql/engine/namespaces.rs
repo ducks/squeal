@@ -42,6 +42,7 @@ impl Namespaces {
         );
         Table {
             primary_key: None,
+            triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
             brin_indexes: Vec::new(),

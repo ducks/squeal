@@ -14,7 +14,8 @@ See [current evidence](../docs/STATUS.md).
 ## Active queue toward read-only Discourse
 
 The [combined replay](../docs/INDEX-REPLAY.md) creates all 904 explicit indexes.
-The next blocker is trigger attachment on line 38344.
+011b111 is complete on `feature/trigger-attachments` for BEFORE row triggers
+on INSERT and COPY. The next blocker is the first foreign key on line 38380.
 
 011b110 is complete on `feature/text-like` for text pattern predicates.
 

@@ -4,6 +4,7 @@ mod effects;
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
+    copy_from: bool,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -256,6 +257,7 @@ fn prepare_bound(
         initial_types.to_vec()
     };
     Ok(PreparedInsert {
+        copy_from: false,
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
         not_null_names: table.not_null_names.clone(),
@@ -423,14 +425,16 @@ impl PreparedInsert {
                     .collect()
             })
             .collect();
-        prepare_insert_with_context(
+        let mut plan = prepare_insert_with_context(
             self.target,
             Some(columns),
             inputs,
             catalog,
             &[],
             context.into(),
-        )
+        )?;
+        plan.copy_from = true;
+        Ok(plan)
     }
 
     pub fn parameter_types(&self) -> &[Type] {
@@ -474,7 +478,9 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
-        if self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len()) {
+        if target.triggers.is_empty()
+            && self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len())
+        {
             return Err(limit("table row limit exceeded"));
         }
         let relations = catalog.relation_names();
@@ -557,6 +563,8 @@ impl PreparedInsert {
                 .sum::<usize>();
         let mut staged = Vec::with_capacity(self.rows.len());
         let target = table(catalog, &self.target)?;
+        let has_triggers = !target.triggers.is_empty();
+        let remaining = MAX_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
         let mut keys = target
             .primary_key
@@ -578,6 +586,7 @@ impl PreparedInsert {
             indexes.push((predicate, keys));
         }
         for input in self.rows {
+            let before_row = bytes;
             // Count NULL placeholders before allocating, then replace their charge per field.
             bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
             let mut row = vec![Value::Null; self.schema.len()];
@@ -586,6 +595,16 @@ impl PreparedInsert {
                 let value = effects::evaluate(expr, catalog, values, context, allocate)?;
                 bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
                 row[*index] = value;
+            }
+            if has_triggers {
+                let target = table(catalog, &self.target)?;
+                if !triggers::retain(catalog, target, &row, context)? {
+                    bytes = before_row;
+                    continue;
+                }
+                if staged.len() >= remaining {
+                    return Err(limit("table row limit exceeded"));
+                }
             }
             for index in &not_null {
                 if row[*index] == Value::Null {
@@ -610,6 +629,14 @@ impl PreparedInsert {
             staged.push(row);
         }
         let count = staged.len();
+        let output = Output::command(if self.copy_from {
+            format!("COPY {count}")
+        } else {
+            format!("INSERT 0 {count}")
+        });
+        if staged.is_empty() {
+            return Ok(output);
+        }
         let table = catalog
             .tables
             .get_mut(&self.target.name)
@@ -621,7 +648,7 @@ impl PreparedInsert {
         table.brin_indexes = brin;
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
-        Ok(Output::command(format!("INSERT 0 {count}")))
+        Ok(output)
     }
 }
 
@@ -674,6 +701,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSchema(..)
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
+        | Statement::CreateTrigger(..)
+        | Statement::DropTrigger(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)

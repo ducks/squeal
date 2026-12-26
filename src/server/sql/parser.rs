@@ -91,8 +91,50 @@ pub enum IndexKind {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TriggerWhen {
+    NotNull(String),
+    AnyInt(String, Vec<i32>),
+}
+
+impl TriggerWhen {
+    fn from_expr(expr: Expr) -> Result<Self> {
+        let unsupported = || SqlError::new("0A000", "unsupported trigger WHEN condition");
+        let field = |expr: Expr| match expr.kind {
+            ExprKind::Column(Some(row), name) if row == "new" => Ok(name),
+            _ => Err(unsupported()),
+        };
+        match expr.kind {
+            ExprKind::Is(value, None, true, true) => Ok(Self::NotNull(field(*value)?)),
+            ExprKind::ScalarArray(op, left, right, false) if op == "=" => {
+                let name = field(*left)?;
+                let ExprKind::Array(elements, None) = right.kind else {
+                    return Err(unsupported());
+                };
+                if elements.is_empty() {
+                    return Err(unsupported());
+                }
+                if elements.len() > 128 {
+                    return Err(SqlError::new("54000", "trigger WHEN array limit exceeded"));
+                }
+                let mut values = Vec::with_capacity(elements.len());
+                for element in elements {
+                    let ExprKind::Literal(Value::Integer(n), Type::Int4) = element.kind else {
+                        return Err(unsupported());
+                    };
+                    values.push(i32::try_from(n).map_err(|_| unsupported())?);
+                }
+                Ok(Self::AnyInt(name, values))
+            }
+            _ => Err(unsupported()),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
+    CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
+    DropTrigger(String, RelationName),
     CreateSchema(String),
     CreateFunction(RelationName, String, bool),
     DropFunction(RelationName),
@@ -1917,6 +1959,32 @@ impl Parser<'_> {
                     "only function and view replacement is supported",
                 ));
             }
+            if self.eat("trigger") {
+                let name = self.identifier()?;
+                self.expect("before")?;
+                self.expect("insert")?;
+                self.expect("or")?;
+                self.expect("update")?;
+                self.expect("of")?;
+                let column = self.identifier()?;
+                self.expect("on")?;
+                let table = self.relation_name()?;
+                self.expect("for")?;
+                self.expect("each")?;
+                self.expect("row")?;
+                self.expect("when")?;
+                self.expect("(")?;
+                let condition = TriggerWhen::from_expr(self.expr(0)?)?;
+                self.expect(")")?;
+                self.expect("execute")?;
+                self.expect("function")?;
+                let function = self.relation_name()?;
+                self.expect("(")?;
+                self.expect(")")?;
+                return Ok(Statement::CreateTrigger(
+                    name, table, column, condition, function,
+                ));
+            }
             if self.eat("extension") {
                 let if_not_exists = if self.eat("if") {
                     self.expect("not")?;
@@ -2235,6 +2303,13 @@ impl Parser<'_> {
             return Ok(Statement::Insert(name, columns, rows));
         }
         if self.eat("drop") {
+            if self.eat("trigger") {
+                let name = self.identifier()?;
+                self.expect("on")?;
+                let table = self.relation_name()?;
+                self.eat("restrict");
+                return Ok(Statement::DropTrigger(name, table));
+            }
             if self.eat("index") {
                 let name = self.relation_name()?;
                 self.eat("restrict");
@@ -2612,6 +2687,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateSchema(_)
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
+        | Statement::CreateTrigger(..)
+        | Statement::DropTrigger(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::CreateExtension(..)
@@ -2747,6 +2824,76 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::InferredParameter(_, _)
         | ExprKind::Parameter(_, None)
         | ExprKind::Column(_, _) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod trigger_tests {
+    use super::*;
+
+    fn create(condition: &str) -> String {
+        format!(
+            r#"CREATE TRIGGER guard BEFORE INSERT OR UPDATE OF "Src" ON public.events
+            FOR EACH ROW WHEN (({condition})) EXECUTE FUNCTION rules.check_row();"#
+        )
+    }
+
+    #[test]
+    fn parses_row_trigger_names_and_predicates() {
+        for (condition, expected) in [
+            ("new.flag IS NOT NULL", TriggerWhen::NotNull("flag".into())),
+            (
+                r#"NEW."Src" = ANY (ARRAY[-1, 2])"#,
+                TriggerWhen::AnyInt("Src".into(), vec![-1, 2]),
+            ),
+        ] {
+            let Statement::CreateTrigger(name, table, column, when, function) =
+                parse(&create(condition)).unwrap()
+            else {
+                panic!("expected CREATE TRIGGER");
+            };
+            assert_eq!(name, "guard");
+            assert_eq!(column, "Src");
+            assert_eq!(when, expected);
+            assert_eq!(
+                function,
+                RelationName::new(Some("rules".into()), "check_row".into())
+            );
+            assert_eq!(
+                table,
+                RelationName::new(Some("public".into()), "events".into())
+            );
+            assert!(matches!(parse("DROP TRIGGER guard ON public.events"),
+                Ok(Statement::DropTrigger(n, t)) if n == name && t == table));
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_trigger_shapes() {
+        for condition in [
+            "old.flag IS NOT NULL",
+            "flag IS NOT NULL",
+            "new.flag IS NOT UNKNOWN",
+            "new.flag = ALL (ARRAY[1])",
+            "new.flag = ANY (ARRAY[])",
+            "new.flag = ANY (ARRAY[NULL])",
+            "new.flag = ANY (ARRAY[2147483648])",
+            "new.flag = ANY (ARRAY[$1])",
+        ] {
+            assert_eq!(parse(&create(condition)).unwrap_err().code, "0A000");
+        }
+        let long = format!("new.flag = ANY (ARRAY[{}1])", "1,".repeat(128));
+        assert_eq!(parse(&create(&long)).unwrap_err().code, "54000");
+        let sql = create("new.flag IS NOT NULL");
+        for (before, after) in [
+            ("BEFORE", "AFTER"),
+            ("EACH ROW", "EACH STATEMENT"),
+            ("check_row()", "check_row(1)"),
+            ("UPDATE OF", "DELETE OF"),
+        ] {
+            assert!(parse(&sql.replace(before, after)).is_err());
+        }
+        assert!(parse("DROP TRIGGER guard ON events CASCADE").is_err());
     }
 }
 

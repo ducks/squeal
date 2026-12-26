@@ -17,12 +17,13 @@ Including their backing indexes brings the count to 1,283 of 1,283.
 This inventory covers application DDL in the dump and excludes system
 catalog and extension internals.
 
-## First error
+## First error at 011b110
 
 On line 38344, psql stopped with SQLSTATE 42601 at
 `CREATE TRIGGER category_settings_require_reply_approval_readonly`.
 This is the first of five [trigger attachments](TRIGGER-ATTACHMENT-CONTRACT.md).
-The psql exit was 3 without a timeout. Full restore remains open.
+The psql exit was 3 without a timeout. The [next replay](TRIGGER-ATTACHMENTS.md)
+passed all five declarations and stopped on a foreign key.
 
 ## Reproduce
 

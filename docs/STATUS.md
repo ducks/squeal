@@ -2,9 +2,11 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
-The [unchanged dump](INDEX-REPLAY.md) now creates all 904 explicit indexes
-and 379 primary keys. Replay stops at the first of five
-[trigger attachments](TRIGGER-ATTACHMENT-CONTRACT.md) on line 38344.
+011b111 [row triggers](TRIGGER-ATTACHMENTS.md) enforce guards and row
+suppression on INSERT and COPY. UPDATE remains unsupported. The unchanged
+dump creates all 379 primary keys, [904 explicit indexes](INDEX-REPLAY.md)
+and five triggers. The first of 32 [foreign keys](FOREIGN-KEY-CONTRACT.md)
+stops replay on line 38380.
 
 011b108 through 011b110 cover [integer COALESCE keys](COALESCE-UNIQUE-KEYS.md),
 [character counts](CHAR-LENGTH-PREDICATE.md) and [LIKE predicates](TEXT-LIKE.md).

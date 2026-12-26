@@ -64,7 +64,6 @@ impl Registry {
         Ok(())
     }
 
-    #[allow(dead_code)] // Consumed by the following trigger/writer integration.
     pub(super) fn invoke(
         &self,
         oid: u32,

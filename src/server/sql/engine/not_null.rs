@@ -65,6 +65,11 @@ impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
             + self
+                .triggers
+                .iter()
+                .map(triggers::Definition::bytes)
+                .sum::<usize>()
+            + self
                 .brin_indexes
                 .iter()
                 .map(brin::Definition::bytes)

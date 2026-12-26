@@ -851,15 +851,14 @@ impl Session {
         let context = self.command_context();
         let result = async {
             let (plan, rows) = input.finish()?;
-            let count = rows.len();
             let plan = self
                 .prepare_extended(|catalog| {
                     plan.with_copy_rows_with_context(rows, catalog, context)
                 })
                 .await?;
-            self.execute_prepared_insert(plan, &[]).await?;
+            let output = self.execute_prepared_insert(plan, &[]).await?;
             self.sync().await?;
-            Ok(Output::command(format!("COPY {count}")))
+            Ok(output)
         }
         .await;
         if result.is_err() {
@@ -1058,6 +1057,8 @@ impl Session {
                 | Statement::CreateSchema(..)
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
+                | Statement::CreateTrigger(..)
+                | Statement::DropTrigger(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
