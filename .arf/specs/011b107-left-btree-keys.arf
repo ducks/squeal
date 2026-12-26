@@ -1,0 +1,16 @@
+what = "Sort ordinary btree keys by a text prefix"
+why = "Discourse indexes post custom fields by name and left(value, 200)."
+how = "Bind left on direct text or varchar and a signed int4 constant and evaluate it through the ordinary expression key path."
+backup = "Reject computed lengths, non-text columns and unique prefix indexes."
+
+[context]
+id = "011b107-left-btree-keys"
+status = "complete"
+branch = "feature/left-btree-keys"
+depends_on = ["011b105-expression-btree-keys", "011b106-text-left"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/utils/adt/varlena.c"]
+acceptance = ["Compare stored positions with PostgreSQL on multibyte prefixes, negative lengths and NULLs.", "Exercise composite keys, INCLUDE, generated names, COPY and restart.", "Record unchanged restore progress and remaining gaps."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/LEFT-BTREE-KEYS.md"]

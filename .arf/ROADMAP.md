@@ -13,6 +13,10 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b107 is complete on `feature/left-btree-keys` for text prefix keys.
+
+011b106 is complete on `feature/text-left` for the left function.
+
 011b105 is complete on `feature/jsonb-btree-keys` for ordinary expression keys.
 
 011b104 is complete on `feature/jsonb-field-text` for JSONB field extraction.

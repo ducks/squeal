@@ -1605,7 +1605,11 @@ impl Parser<'_> {
                         } else {
                             expressions
                                 .push((columns.len(), self.source[start..end].iter().collect()));
-                            columns.push("expr".into());
+                            let label = match expr.kind {
+                                ExprKind::Call(name, _) => name,
+                                _ => "expr".into(),
+                            };
+                            columns.push(label);
                         }
                     } else if unique && self.eat("(") {
                         let key = self.expr(0)?;
@@ -1626,7 +1630,16 @@ impl Parser<'_> {
                         columns.push(column);
                     } else {
                         let name = self.identifier()?;
-                        if ((non_btree.is_none() && name == "lower") || (unique && name == "md5"))
+                        if ordinary && name == "left" && self.is("(") {
+                            let start = self.tokens[self.cursor - 1].position - 1;
+                            self.expect("(")?;
+                            self.arguments()?;
+                            let end = self.tokens[self.cursor - 1].position;
+                            expressions
+                                .push((columns.len(), self.source[start..end].iter().collect()));
+                            columns.push(name);
+                        } else if ((non_btree.is_none() && name == "lower")
+                            || (unique && name == "md5"))
                             && self.eat("(")
                         {
                             let arg = self.expr(0)?;

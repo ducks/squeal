@@ -63,6 +63,23 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
         {
             child(inner)
         }
+        ExprKind::Call(name, args) if name == "left" => {
+            if let [column, count] = args.as_slice() {
+                if matches!(column.kind, ExprKind::Column(None, _))
+                    && matches!(
+                        bind::bind(column, columns)?.ty,
+                        Type::Text | Type::Varchar(_)
+                    )
+                    && matches!(count.kind, ExprKind::Literal(Value::Integer(_), Type::Int4))
+                {
+                    return Ok(());
+                }
+            }
+            Err(SqlError::new(
+                "0A000",
+                "left index expressions require a text column and an integer literal",
+            ))
+        }
         ExprKind::Binary(op, left, right) if op == "->>" => {
             let input = match &left.kind {
                 ExprKind::Cast(inner, Type::Jsonb, ..)
