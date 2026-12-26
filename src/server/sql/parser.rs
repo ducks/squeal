@@ -68,6 +68,8 @@ pub struct Select {
 pub struct IndexOrder {
     pub descending: bool,
     pub nulls_first: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lower: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1575,7 +1577,9 @@ impl Parser<'_> {
                 let mut md5_keys = Vec::new();
                 loop {
                     let name = self.identifier()?;
-                    if unique && matches!(name.as_str(), "lower" | "md5") && self.eat("(") {
+                    if ((non_btree.is_none() && name == "lower") || (unique && name == "md5"))
+                        && self.eat("(")
+                    {
                         let arg = self.expr(0)?;
                         self.expect(")")?;
                         let arg = match arg.kind {
@@ -1621,6 +1625,7 @@ impl Parser<'_> {
                         order.push(IndexOrder {
                             descending,
                             nulls_first,
+                            lower: lower_keys.last() == Some(&order.len()),
                         });
                     }
                     if self.eat(")") {

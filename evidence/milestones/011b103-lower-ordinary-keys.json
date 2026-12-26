@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "scope": "Ordinary btree lower keys on text and varchar under the C locale",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 391,
+    "rust_tests_ignored": 6,
+    "python_tests_passed": 22,
+    "focused_tests_passed": 2,
+    "orders_compared_per_layout": 4,
+    "native_restarts": ["append WAL", "preallocated checkpoint"],
+    "corruption_cases": 6
+  },
+  "evidence": "docs/LOWER-ORDINARY-KEYS.md",
+  "upstream_pass_credit": 0
+}
