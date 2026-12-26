@@ -16,10 +16,12 @@ lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
 The unchanged dump creates all tables and the view, imports the data, adds
-primary keys and creates eight [unique indexes](docs/UNIQUE-INDEXES.md) and
-two [ordinary btree indexes](docs/BTREE-INDEXES.md). Both access control
-[GIN array indexes](docs/GIN-ARRAY-INDEXES.md) also succeed. With [partial btree indexes](docs/PARTIAL-BTREE-INDEXES.md)
-the dump reaches 29 indexes and stops on descending keys at line 32219.
+primary keys and creates 30 indexes. These include 14 [unique indexes](docs/UNIQUE-INDEXES.md),
+two [GIN array indexes](docs/GIN-ARRAY-INDEXES.md) and 14 [ordinary btree indexes](docs/BTREE-INDEXES.md),
+seven of them [partial](docs/PARTIAL-BTREE-INDEXES.md). With
+[descending keys and NULL ordering](docs/BTREE-KEY-ORDER.md), replay now
+stops on INCLUDE at line 32226.
+
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
 [Durable view integration](docs/DURABLE-VIEWS.md)

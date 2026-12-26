@@ -63,11 +63,23 @@ pub struct Select {
     pub limit: Option<Expr>,
     pub offset: Option<Expr>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexOrder {
+    pub descending: bool,
+    pub nulls_first: bool,
+}
+
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Gin,
-    Ordinary { predicate: Option<String> },
-    Unique { nulls_not_distinct: bool },
+    Ordinary {
+        predicate: Option<String>,
+        order: Vec<IndexOrder>,
+    },
+    Unique {
+        nulls_not_distinct: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1551,8 +1563,35 @@ impl Parser<'_> {
                 };
                 self.expect("(")?;
                 let mut columns = Vec::new();
+                let mut order = Vec::new();
                 loop {
                     columns.push(self.identifier()?);
+                    if (gin || unique) && (self.is("asc") || self.is("desc") || self.is("nulls")) {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "key ordering is only supported for ordinary btree indexes",
+                        ));
+                    }
+                    if !gin && !unique {
+                        let descending = self.eat("desc");
+                        if !descending {
+                            self.eat("asc");
+                        }
+                        let nulls_first = if self.eat("nulls") {
+                            if self.eat("first") {
+                                true
+                            } else {
+                                self.expect("last")?;
+                                false
+                            }
+                        } else {
+                            descending
+                        };
+                        order.push(IndexOrder {
+                            descending,
+                            nulls_first,
+                        });
+                    }
                     if self.eat(")") {
                         break;
                     }
@@ -1590,7 +1629,7 @@ impl Parser<'_> {
                         } else {
                             None
                         };
-                        IndexKind::Ordinary { predicate }
+                        IndexKind::Ordinary { predicate, order }
                     },
                 ));
             }

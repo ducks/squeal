@@ -103,9 +103,9 @@ pub(super) fn create(
             definition.keys(target)?;
             owner.unique_indexes.push(definition);
         }
-        IndexKind::Ordinary { predicate } => {
+        IndexKind::Ordinary { predicate, order } => {
             owner.ordered_indexes.push(ordered_index::Definition::build(
-                name, columns, predicate, target,
+                name, columns, order, predicate, target,
             )?);
         }
     }

@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "9c4407b",
+  "scope": "Per-column direction and NULL ordering for ordinary btree indexes",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 378,
+    "python_tests_passed": 22,
+    "storage_tests": 179,
+    "storage_suites": 21,
+    "ordering_comparisons": 16,
+    "corruption_cases": 8,
+    "publication_fault_subscenarios": 50,
+    "live_index_comparisons": 136,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-btree-key-order/strict-final/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "18ed2c4a3660693ae9fb49764fa7e42234e3c2cce148dc5a5a832bb43b393511",
+    "created_indexes": 30,
+    "timed_out": false,
+    "next_blocker_line": 32226,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "INCLUDE on idx_bpe_crawler_created_at_covering",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/BTREE-KEY-ORDER.md",
+  "upstream_pass_credit": 0
+}
