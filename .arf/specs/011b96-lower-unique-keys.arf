@@ -1,0 +1,16 @@
+what = "Enforce unique btree expression keys for lower on text and varchar"
+why = "Unchanged replay stops at lower((name)::text) on line 32478."
+how = "Bind the source column, persist transformed key positions, and lowercase ASCII in each retained key under the pinned C locale."
+backup = "Reject other expressions, non-text inputs, and ordinary expression indexes until their behavior is implemented."
+
+[context]
+id = "011b96-lower-unique-keys"
+status = "in_progress"
+branch = "feature/lower-unique-keys"
+depends_on = ["011b95-partial-unique-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/utils/adt/formatting.c", "src/backend/utils/adt/oracle_compat.c"]
+acceptance = ["Match PostgreSQL on names, NULL policies, composite keys, duplicates and partial indexes.", "Check staged writes and COPY without modifying stored row values.", "Recover both WAL layouts and reject corrupt key definitions.", "Record unchanged dump progress and next blocker."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/LOWER-UNIQUE-KEYS.md"]

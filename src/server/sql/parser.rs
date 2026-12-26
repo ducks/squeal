@@ -79,6 +79,7 @@ pub enum IndexKind {
     },
     Unique {
         nulls_not_distinct: bool,
+        lower_keys: Vec<usize>,
         predicate: Option<String>,
     },
 }
@@ -1565,8 +1566,27 @@ impl Parser<'_> {
                 self.expect("(")?;
                 let mut columns = Vec::new();
                 let mut order = Vec::new();
+                let mut lower_keys = Vec::new();
                 loop {
-                    columns.push(self.identifier()?);
+                    let name = self.identifier()?;
+                    if unique && name == "lower" && self.eat("(") {
+                        let arg = self.expr(0)?;
+                        self.expect(")")?;
+                        let arg = match arg.kind {
+                            ExprKind::Cast(inner, Type::Text, ..) => inner.kind,
+                            other => other,
+                        };
+                        let ExprKind::Column(None, column) = arg else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "lower index keys require a text column",
+                            ));
+                        };
+                        lower_keys.push(columns.len());
+                        columns.push(column);
+                    } else {
+                        columns.push(name);
+                    }
                     if (gin || unique) && (self.is("asc") || self.is("desc") || self.is("nulls")) {
                         return Err(SqlError::new(
                             "0A000",
@@ -1668,6 +1688,7 @@ impl Parser<'_> {
                         IndexKind::Gin
                     } else if unique {
                         IndexKind::Unique {
+                            lower_keys,
                             nulls_not_distinct,
                             predicate,
                         }

@@ -33,6 +33,7 @@ class PreallocatedTest(unittest.TestCase):
     test_ordered_index_publication_faults = storage.StorageTest.test_ordered_index_publication_faults
     test_gin_array_recovery = storage.StorageTest.test_gin_array_recovery
     test_gin_array_publication_faults = storage.StorageTest.test_gin_array_publication_faults
+    test_lower_unique_index_recovery = storage.StorageTest.test_lower_unique_index_recovery
     test_partial_unique_index_recovery = storage.StorageTest.test_partial_unique_index_recovery
     test_partial_unique_index_publication_faults = storage.StorageTest.test_partial_unique_index_publication_faults
     test_partial_index_recovery = storage.StorageTest.test_partial_index_recovery

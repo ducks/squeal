@@ -8,14 +8,19 @@ impl Catalog {
         table: &RelationName,
         requested: Option<&str>,
         columns: &[String],
+        kind: &IndexKind,
     ) -> Result<String> {
         if let Some(name) = requested {
             return Ok(name.into());
         }
         let mut used = BTreeSet::new();
         let mut addition = String::new();
-        for column in columns {
-            let mut chosen = column.clone();
+        for (position, column) in columns.iter().enumerate() {
+            let column = match kind {
+                IndexKind::Unique { lower_keys, .. } if lower_keys.contains(&position) => "lower",
+                _ => column.as_str(),
+            };
+            let mut chosen = column.to_owned();
             for suffix in 1..=used.len() + 1 {
                 if !used.contains(&chosen) {
                     break;
@@ -56,7 +61,7 @@ pub(super) fn create(
     context: EvaluationContext,
 ) -> Result<Output> {
     require_writable_with_path(&relation, context.search_path, "table")?;
-    let name = catalog.index_name(&relation, name.as_deref(), &columns)?;
+    let name = catalog.index_name(&relation, name.as_deref(), &columns, &kind)?;
     require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
     if catalog.relation_oids.contains_key(&name) {
@@ -100,6 +105,7 @@ pub(super) fn create(
             .gin_indexes
             .push(gin_array::Definition::build(name, &columns, target)?),
         IndexKind::Unique {
+            lower_keys,
             nulls_not_distinct,
             predicate,
         } => {
@@ -107,6 +113,7 @@ pub(super) fn create(
                 name,
                 columns,
                 nulls_not_distinct,
+                lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
             definition.keys(target)?;
@@ -192,6 +199,8 @@ pub(super) struct Definition {
     pub(super) nulls_not_distinct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     predicate: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lower_keys: Option<Box<[usize]>>,
 }
 
 impl Definition {
@@ -199,6 +208,10 @@ impl Definition {
         self.name.len()
             + self.columns.len() * std::mem::size_of::<usize>()
             + 64
+            + self
+                .lower_keys
+                .as_deref()
+                .map_or(0, |keys| std::mem::size_of_val(keys) + 16)
             + self.predicate.as_ref().map_or(0, |sql| sql.len() + 16)
     }
 
@@ -214,6 +227,9 @@ impl Definition {
             table.columns.len(),
             self.nulls_not_distinct,
         )?;
+        if let Some(positions) = &self.lower_keys {
+            keys.set_lower_keys(positions, &table.columns)?;
+        }
         for column in &self.columns {
             if table.columns[*column].ty == Type::Json {
                 return Err(limit("unsupported stored unique index key type"));
@@ -230,6 +246,25 @@ impl Definition {
             }
         }
         Ok((predicate, keys))
+    }
+}
+
+#[test]
+fn lower_keys_reject_unsupported_inputs_before_publication() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE labels (id int, name text)", &mut catalog).unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    for key in [
+        "lower(id::text)",
+        "lower(lower(name))",
+        "lower(name::varchar(2))",
+        "lower('constant')",
+        "lower($1)",
+    ] {
+        let sql = format!("CREATE UNIQUE INDEX invalid ON labels ({key})");
+        assert!(run(&sql, &mut catalog).is_err(), "{sql}");
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
 }
 
@@ -340,6 +375,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             name: "indexed_pair".into(),
             columns: vec![0, 1],
             nulls_not_distinct: false,
+            lower_keys: None,
             predicate: None,
         });
     let oid = catalog.reserve_relation_oid().unwrap();
@@ -418,6 +454,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 name,
                 columns: vec![0],
                 nulls_not_distinct: false,
+                lower_keys: None,
                 predicate: None,
             });
     }
