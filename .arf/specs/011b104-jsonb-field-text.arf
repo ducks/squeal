@@ -1,0 +1,16 @@
+what = "Extract JSONB object fields as SQL text with ->>"
+why = "The captured notification index expressions and predicates select JSONB fields from cast columns."
+how = "Parse ->> at operator precedence, bind jsonb and text inputs, search canonical object keys and render only the selected value."
+backup = "Reject unsupported operator overloads including integer array subscripts and json inputs. Leave index maintenance separate."
+
+[context]
+id = "011b104-jsonb-field-text"
+status = "complete"
+branch = "feature/jsonb-field-text"
+depends_on = ["011b15-jsonb"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/jsonfuncs.c", "src/backend/utils/adt/jsonb_util.c", "src/include/catalog/pg_operator.dat"]
+acceptance = ["Return unquoted strings and canonical text for numbers, booleans, arrays and objects.", "Return SQL NULL for missing keys, JSON null, SQL NULL inputs or non-object documents.", "Compare PostgreSQL queries, casts, prepared parameters and the captured predicate. Check unsupported inputs explicitly."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/jsonb_field_text.py"]
+evidence = ["docs/JSONB-FIELD-TEXT.md"]

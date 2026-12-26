@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "scope": "JSONB object field extraction as text",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 394,
+    "rust_tests_ignored": 6,
+    "python_tests_passed": 22,
+    "sql_rows_and_sqlstates": 44,
+    "constant_cast_error_timing_gaps": 1,
+    "prepared_conversations": 10
+  },
+  "evidence": "docs/JSONB-FIELD-TEXT.md",
+  "upstream_pass_credit": 0
+}

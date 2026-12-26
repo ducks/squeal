@@ -285,6 +285,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 symbol.push(chars[i]);
                 i += 1;
             }
+            if symbol == "->" && chars.get(i) == Some(&'>') {
+                symbol.push('>');
+                i += 1;
+            }
             TokenKind::Symbol(symbol)
         };
         tokens.push(Token { kind, position });
@@ -997,7 +1001,8 @@ impl Parser<'_> {
                 continue;
             }
             let operator = [
-                "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "?", "@>", "<@", "||",
+                "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
+                "||",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1008,7 +1013,7 @@ impl Parser<'_> {
             let precedence = match operator {
                 "or" => 1,
                 "and" => 2,
-                "->" | "?" | "@>" | "<@" | "||" => 5,
+                "->" | "->>" | "?" | "@>" | "<@" | "||" => 5,
                 _ => 4,
             };
             if precedence < minimum {
