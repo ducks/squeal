@@ -1,6 +1,12 @@
 use super::types::*;
 
 pub fn require_concrete(ty: Type) -> Result<()> {
+    if ty == Type::Array(super::array::Element::Json) {
+        return Err(SqlError::new(
+            "42883",
+            "could not identify an equality operator for type json",
+        ));
+    }
     if matches!(ty, Type::AnyArray | Type::AnyRange | Type::AnyEnum) {
         return Err(SqlError::new(
             "0A000",
@@ -163,7 +169,7 @@ mod tests {
             "SELECT NULLIF(array_in('{1}',23,-1), array_in('{1}',23,-1))",
             "SELECT GREATEST(array_in('{1}',23,-1))",
             "SELECT array_in('{1}',23,-1) IN (array_in('{1}',23,-1))",
-            "SELECT '{}'::bool[]",
+            "SELECT '{}'::regclass[]",
         ] {
             assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000", "{sql}");
         }

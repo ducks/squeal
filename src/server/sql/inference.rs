@@ -260,7 +260,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
-        | Kind::VarcharInput(args)
+        | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)

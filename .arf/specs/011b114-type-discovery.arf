@@ -1,0 +1,16 @@
+what = "Expose executable input procedures and expand native range, array and bit type discovery"
+why = "The boot trace sees an empty type-input join and incomplete scalar, range and element inventories."
+how = "Derive pg_proc input identities from registered functions, add typed codecs, and compare every supported built-in type and input procedure to pinned PostgreSQL."
+backup = "Report remaining raw catalog differences without copying PostgreSQL-only metadata or assigning captured OIDs."
+
+[context]
+id = "011b114-type-discovery"
+status = "complete"
+branch = "feature/type-discovery"
+depends_on = ["011b113-discourse-boot-replay"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat", "src/backend/utils/adt/arrayfuncs.c", "src/backend/utils/adt/rangetypes.c", "src/backend/utils/adt/varbit.c"]
+acceptance = ["Every exposed type resolves through the native input procedure join.", "Exercise arrays, bit strings and range types through SQL, wire and restart tests.", "Report all four remaining inventory differences in strict boot replay."]
+validation = ["make lint test test-type-discovery", "make test-sql test-storage", "discourse-env python3 tests/discourse_boot.py --active-record"]
+evidence = ["docs/TYPE-DISCOVERY.md"]

@@ -382,7 +382,6 @@ mod tests {
             "SELECT to_tsvector('cat')",
             "SELECT 'cat'::tsquery",
             "SELECT NULL::tsvector::int",
-            "CREATE TABLE a (v tsvector[])",
         ] {
             assert!(run(sql, &mut catalog).is_err(), "{sql}");
         }

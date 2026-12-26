@@ -68,24 +68,36 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_extension" => {
             Some(EXTENSIONS.get_or_init(|| extensions(super::super::enums::empty_registry())))
         }
-        "pg_range" => Some(RANGES.get_or_init(|| Table {
-            primary_key: None,
-            foreign_keys: Vec::new(),
-            triggers: Vec::new(),
-            unique_indexes: Vec::new(),
-            ordered_indexes: Vec::new(),
-            brin_indexes: Vec::new(),
-            gin_indexes: Vec::new(),
-            checks: Default::default(),
-            not_null: Default::default(),
-            not_null_format: Some(1),
-            not_null_names: Some(Default::default()),
-            defaults: Default::default(),
-            columns: columns(
-                "pg_range",
-                &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
-            ),
-            rows: vec![vec![Value::Integer(3904), Value::Integer(23)]].into(),
+        "pg_range" => Some(RANGES.get_or_init(|| {
+            Table {
+                primary_key: None,
+                foreign_keys: Vec::new(),
+                triggers: Vec::new(),
+                unique_indexes: Vec::new(),
+                ordered_indexes: Vec::new(),
+                brin_indexes: Vec::new(),
+                gin_indexes: Vec::new(),
+                checks: Default::default(),
+                not_null: Default::default(),
+                not_null_format: Some(1),
+                not_null_names: Some(Default::default()),
+                defaults: Default::default(),
+                columns: columns(
+                    "pg_range",
+                    &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
+                ),
+                rows: std::iter::once((3904, 23))
+                    .chain(
+                        super::super::ranges::KINDS
+                            .into_iter()
+                            .map(|kind| (kind as i32, kind.subtype().oid())),
+                    )
+                    .map(|(oid, subtype)| {
+                        vec![Value::Integer(oid.into()), Value::Integer(subtype.into())]
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            }
         })),
         _ => None,
     }
@@ -136,10 +148,12 @@ fn type_catalog() -> Table {
                 let kind = match ty {
                     Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum => b'p',
                     Type::Enum(_) => b'e',
-                    Type::Int4Range => b'r',
+                    Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
                     | Type::Json
                     | Type::Jsonb
+                    | Type::Bit(_)
+                    | Type::Varbit(_)
                     | Type::Bytea
                     | Type::Date
                     | Type::Inet
@@ -380,7 +394,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 34);
+        assert_eq!(types.rows.len(), 64);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -401,9 +415,11 @@ mod tests {
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 700, 701, 869, 1003, 1007, 1009, 1015,
-                1016, 1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3500, 3614, 3802,
-                3831, 3904
+                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 199, 700, 701, 869, 1000, 1001, 1002,
+                1003, 1005, 1007, 1009, 1015, 1016, 1021, 1022, 1028, 1041, 1043, 1082, 1114, 1115,
+                1182, 1184, 1185, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275, 2277, 2950, 2951,
+                3500, 3614, 3643, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911,
+                3912, 3913, 3926, 3927
             ]
             .into_iter()
             .collect()
@@ -426,7 +442,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            29
+            54
         );
         assert_eq!(
             types
@@ -449,7 +465,14 @@ mod tests {
         let ranges = table("pg_range").unwrap();
         assert_eq!(
             ranges.rows.as_ref(),
-            &[vec![Value::Integer(3904), Value::Integer(23)]]
+            &[
+                vec![Value::Integer(3904), Value::Integer(23)],
+                vec![Value::Integer(3906), Value::Integer(1700)],
+                vec![Value::Integer(3908), Value::Integer(1114)],
+                vec![Value::Integer(3910), Value::Integer(1184)],
+                vec![Value::Integer(3912), Value::Integer(1082)],
+                vec![Value::Integer(3926), Value::Integer(20)]
+            ]
         );
         assert_eq!(ranges.columns.len(), 2);
         assert!(ranges.columns.iter().all(|column| column.ty == Type::Oid));

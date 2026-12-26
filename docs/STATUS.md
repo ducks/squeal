@@ -2,6 +2,8 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b114 [type discovery](TYPE-DISCOVERY.md) verifies 64 built-in types and their input routines against PostgreSQL. All six ranges are present. Four captured inventories still differ.
+
 011b113 [boot connection replay](DISCOURSE-BOOT-REPLAY.md) verifies all
 401 live table counts after restart. ActiveRecord can discover and read
 restored tables. All 25 queries from the first connection execute and 21

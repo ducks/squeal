@@ -186,6 +186,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22008", "date out of range"));
                 }
             }
+            (ty, Value::Bits(s)) if super::bits::valid(s, *ty) => {}
             (Type::Bytea, Value::Bytes(data)) => {
                 if data.len() > 1024 * 1024 {
                     return Err(SqlError::new(
@@ -206,6 +207,8 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
             | (Type::Char, Value::Byte(_)) => {}
+            (Type::Range(kind), Value::Range(v)) if v.kind == *kind => {}
+            (Type::AnyRange, Value::Range(_)) => {}
             (Type::Hstore(oid), Value::Hstore(id, value)) if oid == id && value.valid() => {}
             (Type::Halfvec(dim), Value::Halfvec(value)) => {
                 value.check_dimensions(dim.dimensions)?;

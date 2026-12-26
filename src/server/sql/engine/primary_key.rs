@@ -160,6 +160,7 @@ pub(super) fn add(
         .collect::<Result<Vec<_>>>()?;
     let mut keys = Keys::new(indexes.clone(), target.columns.len())?;
     for index in &indexes {
+        super::super::array_cast::require_concrete(target.columns[*index].ty)?;
         if target.columns[*index].ty == Type::Json {
             return Err(SqlError::new(
                 "42704",
@@ -235,6 +236,7 @@ impl Definition {
         }
         let mut keys = Keys::new(self.columns.clone(), table.columns.len())?;
         for index in &self.columns {
+            super::super::array_cast::require_concrete(table.columns[*index].ty)?;
             if table.columns[*index].ty == Type::Json {
                 return Err(limit(
                     "stored primary key has no supported equality operator",

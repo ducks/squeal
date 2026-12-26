@@ -93,6 +93,7 @@ impl Catalog {
         }
         candidate.enums = Some(registry);
         candidate.enum_type_catalog.take();
+        candidate.routine_catalog.take();
         candidate.extension_catalog.take();
         candidate.description_catalog.take();
         candidate.validate()?;
@@ -158,6 +159,7 @@ impl Catalog {
                 .max(u64::from(*ids.iter().max().expect("checked identities")) + 1),
         );
         self.enum_type_catalog.take();
+        self.routine_catalog.take();
         self.extension_catalog.take();
         self.description_catalog.take();
         self.validate()
@@ -226,6 +228,7 @@ impl Catalog {
                 .max(u64::from(*ids.iter().max().expect("checked identities")) + 1),
         );
         self.enum_type_catalog.take();
+        self.routine_catalog.take();
         self.extension_catalog.take();
         self.description_catalog.take();
         self.validate()

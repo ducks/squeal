@@ -316,6 +316,7 @@ impl Definition {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
         }
         for column in &self.columns {
+            super::super::array_cast::require_concrete(table.columns[*column].ty)?;
             if table.columns[*column].ty == Type::Json {
                 return Err(limit("unsupported stored unique index key type"));
             }

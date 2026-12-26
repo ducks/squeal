@@ -35,7 +35,7 @@ pub enum Kind {
     CurrentSchemas(Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
-    VarcharInput(Vec<Bound>),
+    StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
@@ -128,7 +128,7 @@ pub(super) fn validate_enum_references(
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
-        | Kind::VarcharInput(args)
+        | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
@@ -186,7 +186,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
-        | Kind::VarcharInput(args)
+        | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
@@ -314,6 +314,7 @@ pub fn coerce_mode_with_context(
     if expr.ty.is_numeric() || target.is_numeric() {
         super::numeric::validate_cast(expr.ty, target)?;
     }
+    super::bits::validate_cast(expr.ty, target)?;
     super::uuid::validate_cast(expr.ty, target)?;
     super::halfvec_cast::validate_cast(expr.ty, target)?;
     super::vector_cast::validate_cast(expr.ty, target)?;
@@ -419,6 +420,15 @@ pub fn common_type(
                 Type::Array(super::array::Element::Int8),
                 Type::Array(super::array::Element::Int4),
             ) => Type::Array(super::array::Element::Int8),
+            (a, b) if a.is_bits() && b.is_bits() => {
+                if a == b {
+                    a
+                } else if matches!((a, b), (Type::Bit(_), Type::Bit(_))) {
+                    Type::Bit(None)
+                } else {
+                    Type::Varbit(None)
+                }
+            }
             (Type::Name, Type::Text) | (Type::Text, Type::Name) => target,
             (Type::Name, Type::Varchar(_)) | (Type::Varchar(_), Type::Name) => Type::Name,
             (Type::Varchar(_), Type::Text | Type::Varchar(_)) | (Type::Text, Type::Varchar(_)) => {
@@ -462,6 +472,8 @@ pub fn common_type(
     if matches!(
         target,
         Type::Varchar(_)
+            | Type::Bit(_)
+            | Type::Varbit(_)
             | Type::Timestamp(_)
             | Type::Timestamptz(_)
             | Type::Array(_)
@@ -919,6 +931,7 @@ fn bind_depth(
                         Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8,
                         Type::Float8,
                     ) => Type::Float8,
+                    (x, y) if x.is_bits() && y.is_bits() => Type::Varbit(None),
                     (Type::Unknown, Type::Unknown) => Type::Text,
                     (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
                         Type::Halfvec(a.with_dimensions(None))
@@ -1203,6 +1216,8 @@ fn bind_depth(
                 named(name),
                 Some(
                     Function::NumericIn
+                        | Function::BitIn
+                        | Function::VarbitIn
                         | Function::VarcharIn
                         | Function::TimestampIn
                         | Function::TimestamptzIn
@@ -1249,9 +1264,13 @@ fn bind_depth(
                     } else if timestamp {
                         Kind::TimestampInput(values)
                     } else {
-                        Kind::VarcharInput(values)
+                        Kind::StringInput(values)
                     },
-                    ty: if range {
+                    ty: if named(name) == Some(Function::BitIn) {
+                        Type::Bit(None)
+                    } else if named(name) == Some(Function::VarbitIn) {
+                        Type::Varbit(None)
+                    } else if range {
                         Type::AnyRange
                     } else if numeric {
                         Type::Numeric
@@ -1558,6 +1577,12 @@ pub fn evaluate(
             } else if let [Value::Text(text), Value::Integer(oid), Value::Integer(_)] =
                 values.as_slice()
             {
+                if let Some(kind) = super::ranges::KINDS
+                    .into_iter()
+                    .find(|kind| *kind as i64 == *oid)
+                {
+                    return kind.input(text, context);
+                }
                 if *oid != 3904 {
                     return Err(SqlError::new(
                         "0A000",
@@ -1583,14 +1608,20 @@ pub fn evaluate(
             ] = values.as_slice()
             {
                 use super::array::Element;
-                let element = match oid {
-                    23 => Element::Int4,
-                    20 => Element::Int8,
-                    19 => Element::Name,
-                    25 => Element::Text,
-                    1043 => Element::Varchar((*typmod >= 4).then_some((*typmod - 4) as u32)),
-                    869 => Element::Inet,
-                    _ => {
+                let element = match Element::from_element_oid(*oid) {
+                    Some(Element::Varchar(_)) => {
+                        Element::Varchar((*typmod >= 4).then_some((*typmod - 4) as u32))
+                    }
+                    Some(Element::Timestamp | Element::Timestamptz | Element::Numeric)
+                        if *typmod >= 0 =>
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "array element modifier is not supported",
+                        ));
+                    }
+                    Some(element) => element,
+                    None => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("array element type OID {oid} is not supported"),
@@ -1604,7 +1635,7 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
         }
-        Kind::VarcharInput(args) => {
+        Kind::StringInput(args) => {
             let values = args
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
@@ -1614,13 +1645,23 @@ pub fn evaluate(
             } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
                 values.as_slice()
             {
-                Value::Text(super::varchar::input(
-                    text.clone(),
-                    (*typmod >= 4).then_some((*typmod - 4) as u32),
-                    false,
-                )?)
+                if expr.ty.is_bits() {
+                    let width = (*typmod > 0).then_some(*typmod as u32);
+                    let ty = if matches!(expr.ty, Type::Bit(_)) {
+                        Type::Bit(width)
+                    } else {
+                        Type::Varbit(width)
+                    };
+                    super::bits::input(text, ty, false)?
+                } else {
+                    Value::Text(super::varchar::input(
+                        text.clone(),
+                        (*typmod >= 4).then_some((*typmod - 4) as u32),
+                        false,
+                    )?)
+                }
             } else {
-                return Err(SqlError::new("XX000", "invalid varchar input arguments"));
+                return Err(SqlError::new("XX000", "invalid string input arguments"));
             }
         }
         Kind::VectorInput(kind, oid, function, args) => {

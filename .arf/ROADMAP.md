@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b114 [type discovery](../docs/TYPE-DISCOVERY.md) verifies 64 built-in types and their input routines against PostgreSQL. All six ranges are present. Four captured inventories still differ.
+
 011b113 is complete on `feature/discourse-boot-replay` for pg_class,
 current_schemas and the [first boot connection](../docs/DISCOURSE-BOOT-REPLAY.md).
 The pg_type and pg_proc results still differ on four queries.

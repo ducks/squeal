@@ -92,15 +92,28 @@ def check_protocol(reference_port, squeal_port):
         assert not any(e['tag'] == 'E' for e in events), events
         rows = [[bytes.fromhex(v).decode() for v in e['value_hex']]
                 for e in events if e['tag'] == 'D']
-        assert rows == [['16', 'bool'], ['17', 'bytea'], ['18', 'char'], ['19', 'name'], ['20', 'int8'], ['21', 'int2'],
-                        ['23', 'int4'], ['24', 'regproc'], ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['700', 'float4'], ['701', 'float8'],
-                        ['869', 'inet'], ['1003', '_name'], ['1007', '_int4'], ['1009', '_text'], ['1015', '_varchar'],
-                        ['1016', '_int8'], ['1041', '_inet'], ['1043', 'varchar'], ['1082', 'date'],
-                        ['1114', 'timestamp'], ['1184', 'timestamptz'], ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2277', 'anyarray'], ['2950', 'uuid'], ['3500', 'anyenum'], ['3614', 'tsvector'], ['3802', 'jsonb'], ['3831', 'anyrange'], ['3904', 'int4range']], rows
+        assert rows == [
+            ['16', 'bool'], ['17', 'bytea'], ['18', 'char'], ['19', 'name'],
+            ['20', 'int8'], ['21', 'int2'], ['23', 'int4'], ['24', 'regproc'],
+            ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['199', '_json'],
+            ['700', 'float4'], ['701', 'float8'], ['869', 'inet'], ['1000', '_bool'],
+            ['1001', '_bytea'], ['1002', '_char'], ['1003', '_name'], ['1005', '_int2'],
+            ['1007', '_int4'], ['1009', '_text'], ['1015', '_varchar'], ['1016', '_int8'],
+            ['1021', '_float4'], ['1022', '_float8'], ['1028', '_oid'], ['1041', '_inet'],
+            ['1043', 'varchar'], ['1082', 'date'], ['1114', 'timestamp'], ['1115', '_timestamp'],
+            ['1182', '_date'], ['1184', 'timestamptz'], ['1185', '_timestamptz'], ['1231', '_numeric'],
+            ['1560', 'bit'], ['1561', '_bit'], ['1562', 'varbit'], ['1563', '_varbit'],
+            ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2277', 'anyarray'],
+            ['2950', 'uuid'], ['2951', '_uuid'], ['3500', 'anyenum'], ['3614', 'tsvector'],
+            ['3643', '_tsvector'], ['3802', 'jsonb'], ['3807', '_jsonb'], ['3831', 'anyrange'],
+            ['3904', 'int4range'], ['3905', '_int4range'], ['3906', 'numrange'], ['3907', '_numrange'],
+            ['3908', 'tsrange'], ['3909', '_tsrange'], ['3910', 'tstzrange'], ['3911', '_tstzrange'],
+            ['3912', 'daterange'], ['3913', '_daterange'], ['3926', 'int8range'], ['3927', '_int8range'],
+        ], rows
         squeal.send('Q', b'SELECT rngtypid, rngsubtype FROM pg_range\0')
         events = squeal.read_until({'Z'})
         assert not any(e['tag'] == 'E' for e in events), events
-        assert [[bytes.fromhex(v).decode() for v in e['value_hex']] for e in events if e['tag']=='D'] == [['3904','23']], events
+        assert [[bytes.fromhex(v).decode() for v in e['value_hex']] for e in events if e['tag']=='D'] == [['3904', '23'], ['3906', '1700'], ['3908', '1114'], ['3910', '1184'], ['3912', '1082'], ['3926', '20']], events
     finally:
         reference.close()
         squeal.close()

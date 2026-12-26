@@ -319,6 +319,10 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                 )
                 | (Type::Float4, Type::Float8)
                 | (Type::Float8, Type::Float4)
+                | (
+                    Type::Bit(_) | Type::Varbit(_),
+                    Type::Bit(_) | Type::Varbit(_)
+                )
                 | (Type::Timestamp(_), Type::Timestamp(_))
                 | (Type::Halfvec(_), Type::Halfvec(_))
                 | (Type::Vector(_), Type::Vector(_))
