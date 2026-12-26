@@ -506,9 +506,27 @@ fn write_node(node: &Node, out: &mut String) {
         }
     }
 }
+pub fn field_text(value: &Jsonb, key: &str) -> Option<String> {
+    let Node::Object(pairs) = &value.root else {
+        return None;
+    };
+    let position = pairs
+        .binary_search_by(|(name, _)| key_order(name, key))
+        .ok()?;
+    match &pairs[position].1 {
+        Node::Null => None,
+        Node::String(text) => Some(text.clone()),
+        node => Some(render(node)),
+    }
+}
+
 pub fn output(value: &Jsonb) -> String {
-    let mut result = String::with_capacity(rendered_len(&value.root, 0));
-    write_node(&value.root, &mut result);
+    render(&value.root)
+}
+
+fn render(node: &Node) -> String {
+    let mut result = String::with_capacity(rendered_len(node, 0));
+    write_node(node, &mut result);
     result
 }
 
@@ -620,6 +638,44 @@ impl<'de> Deserialize<'de> for Jsonb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_predicate_extracts_a_field_from_varchar() {
+        use crate::sql::{
+            bind, parser,
+            types::{EvaluationContext, Type, Value},
+        };
+        let expr =
+            parser::stored_expression("(((data)::jsonb ->> 'display_username'::text) IS NOT NULL)")
+                .unwrap();
+        let columns = [bind::Column {
+            name: "data".into(),
+            qualifier: None,
+            ty: Type::Varchar(None),
+        }];
+        let bound = bind::bind(&expr, &columns).unwrap();
+        for (document, expected) in [
+            (r#"{"display_username":"a"}"#, true),
+            (r#"{"display_username":null}"#, false),
+            (r#"{"other":"a"}"#, false),
+            ("[]", false),
+        ] {
+            let row = [Value::Text(document.into())];
+            assert_eq!(
+                bind::evaluate(&bound, &row, &[], EvaluationContext::default()).unwrap(),
+                Value::Bool(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn reject_unsupported_field_operator_overloads() {
+        use crate::sql::{Catalog, run};
+        let mut catalog = Catalog::default();
+        for sql in ["SELECT '[0]'::jsonb ->> 0", "SELECT '{}'::json ->> 'key'"] {
+            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000");
+        }
+    }
 
     #[test]
     fn exact_decimal_normalization_preserves_scale_without_float_conversion() {

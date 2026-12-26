@@ -87,6 +87,9 @@ test-unique-indexes:
 	python3 tests/date_unique.py
 	python3 tests/index_predicate_text.py
 	python3 tests/date_btree.py
+	python3 tests/jsonb_field_text.py
+	python3 tests/jsonb_btree.py
+	python3 tests/expression_index_storage.py
 
 .PHONY: test-partial-result-reference
 test-partial-result-reference:

@@ -13,6 +13,10 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b105 is complete on `feature/jsonb-btree-keys` for ordinary expression keys.
+
+011b104 is complete on `feature/jsonb-field-text` for JSONB field extraction.
+
 011b103 is complete on `feature/lower-ordinary-keys` for C-locale lower ordering.
 
 011b102 is complete on `feature/date-unique-keys` for daily uniqueness.
