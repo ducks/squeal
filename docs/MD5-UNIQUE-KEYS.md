@@ -32,3 +32,9 @@ are unique. Another 379 primary key constraints have backing indexes.
 Strict replay created 361 explicit indexes and stopped at line 34543 on
 the timestamp-to-date expression in the Kanban board history index.
 The SQLSTATE was 42601, psql exited 3 and the run did not time out.
+
+Lint, 389 Rust tests, 22 Python tests and 202 storage tests passed.
+The live suite matched 303 index statements including 30 md5 cases
+and 32 stored order checks. Both WAL layouts rejected the 24 corruption
+cases. The SQL suite matched 2,074 statements. Known planning differences
+remain. The upstream regression schedule was not rerun.

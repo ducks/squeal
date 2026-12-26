@@ -5,7 +5,7 @@ backup = "Keep arbitrary expressions, ordinary expression indexes and general SE
 
 [context]
 id = "011b101-md5-unique-keys"
-status = "in_progress"
+status = "complete"
 branch = "feature/md5-unique-keys"
 depends_on = ["011b96-lower-unique-keys"]
 spec = ".arf/SPEC.md"

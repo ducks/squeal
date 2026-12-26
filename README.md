@@ -16,16 +16,17 @@ lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
 The unchanged dump creates all tables and the view, imports the data, adds
-primary keys and creates 310 indexes. These include 128 [unique indexes](docs/UNIQUE-INDEXES.md),
+all 379 primary keys and creates 361 of 904 explicit indexes. These include 141 [unique indexes](docs/UNIQUE-INDEXES.md),
 four [GIN array indexes](docs/GIN-ARRAY-INDEXES.md), six [tsvector GIN indexes](docs/GIN-TSVECTOR.md),
-170 [ordinary btree indexes](docs/BTREE-INDEXES.md) and two [timestamp BRIN indexes](docs/BRIN-TIMESTAMPS.md).
+208 [ordinary btree indexes](docs/BTREE-INDEXES.md) and two [timestamp BRIN indexes](docs/BRIN-TIMESTAMPS.md).
 Ordinary indexes support [partial predicates](docs/PARTIAL-BTREE-INDEXES.md),
 [key ordering](docs/BTREE-KEY-ORDER.md) and [INCLUDE columns](docs/BTREE-INCLUDE.md).
 [Partial unique indexes](docs/PARTIAL-UNIQUE-INDEXES.md) enforce keys on matching rows.
 [Unique lower keys](docs/LOWER-UNIQUE-KEYS.md) support text and varchar.
 [Date keys](docs/DATE-BTREE-KEYS.md) and [text casts in predicates](docs/INDEX-PREDICATE-TEXT.md)
 are supported, along with [floating-point keys](docs/FLOAT-BTREE-KEYS.md).
-Replay stops at a unique expression key using `md5((url)::text)` on line 34186.
+[Unique md5 keys](docs/MD5-UNIQUE-KEYS.md) support text and varchar columns.
+Replay stops at a timestamp-to-date key on line 34543.
 
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
