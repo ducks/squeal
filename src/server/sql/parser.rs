@@ -68,6 +68,8 @@ pub struct Select {
 pub struct IndexOrder {
     pub descending: bool,
     pub nulls_first: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lower: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1576,7 +1578,7 @@ impl Parser<'_> {
                 let mut md5_keys = Vec::new();
                 let mut date_keys = Vec::new();
                 loop {
-                    let name = if unique && self.eat("(") {
+                    if unique && self.eat("(") {
                         let key = self.expr(0)?;
                         self.expect(")")?;
                         let ExprKind::Cast(inner, Type::Date, ..) = key.kind else {
@@ -1592,31 +1594,33 @@ impl Parser<'_> {
                             ));
                         };
                         date_keys.push(columns.len());
-                        column
-                    } else {
-                        self.identifier()?
-                    };
-                    if unique && matches!(name.as_str(), "lower" | "md5") && self.eat("(") {
-                        let arg = self.expr(0)?;
-                        self.expect(")")?;
-                        let arg = match arg.kind {
-                            ExprKind::Cast(inner, Type::Text, ..) => inner.kind,
-                            other => other,
-                        };
-                        let ExprKind::Column(None, column) = arg else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                format!("{name} index keys require a text column"),
-                            ));
-                        };
-                        if name == "md5" {
-                            md5_keys.push(columns.len());
-                        } else {
-                            lower_keys.push(columns.len());
-                        }
                         columns.push(column);
                     } else {
-                        columns.push(name);
+                        let name = self.identifier()?;
+                        if ((non_btree.is_none() && name == "lower") || (unique && name == "md5"))
+                            && self.eat("(")
+                        {
+                            let arg = self.expr(0)?;
+                            self.expect(")")?;
+                            let arg = match arg.kind {
+                                ExprKind::Cast(inner, Type::Text, ..) => inner.kind,
+                                other => other,
+                            };
+                            let ExprKind::Column(None, column) = arg else {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    format!("{name} index keys require a text column"),
+                                ));
+                            };
+                            if name == "md5" {
+                                md5_keys.push(columns.len());
+                            } else {
+                                lower_keys.push(columns.len());
+                            }
+                            columns.push(column);
+                        } else {
+                            columns.push(name);
+                        }
                     }
                     if !ordinary && (self.is("asc") || self.is("desc") || self.is("nulls")) {
                         return Err(SqlError::new(
@@ -1642,6 +1646,7 @@ impl Parser<'_> {
                         order.push(IndexOrder {
                             descending,
                             nulls_first,
+                            lower: lower_keys.last() == Some(&order.len()),
                         });
                     }
                     if self.eat(")") {

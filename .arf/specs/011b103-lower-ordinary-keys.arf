@@ -1,0 +1,16 @@
+what = "Order ordinary btree expression keys on lower(text) and lower(varchar)"
+why = "Captured email login codes and four other tables have ordinary indexes using lower with a text cast."
+how = "Persist the key positions using lower, compare ASCII-folded UTF-8 bytes in the pinned C locale, and validate expressions and positions on recovery."
+backup = "Reject other inputs, computed arguments, and unsupported access methods."
+
+[context]
+id = "011b103-lower-ordinary-keys"
+status = "complete"
+branch = "feature/lower-ordinary-keys"
+depends_on = ["011b94-btree-include", "011b96-lower-unique-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/utils/adt/formatting.c", "src/backend/utils/adt/oracle_compat.c"]
+acceptance = ["Compare persisted order with PostgreSQL for composite lower keys, repeated names, NULLs and DESC.", "Keep original rows and INCLUDE payloads after INSERT and COPY, charging expression metadata and matching positions.", "Recover both WAL layouts and reject invalid expression definitions and order."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/lower_ordinary.py"]
+evidence = ["docs/LOWER-ORDINARY-KEYS.md"]

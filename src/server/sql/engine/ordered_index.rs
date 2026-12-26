@@ -121,11 +121,22 @@ impl Definition {
                 return Err(limit("invalid btree INCLUDE columns"));
             }
         }
-        for &column in &self.columns {
+        for (position, &column) in self.columns.iter().enumerate() {
             let key = table
                 .columns
                 .get(column)
                 .ok_or_else(|| limit("invalid btree index column"))?;
+            if self
+                .order
+                .as_ref()
+                .is_some_and(|order| order[position].lower)
+                && !matches!(key.ty, Type::Text | Type::Varchar(_))
+            {
+                return Err(SqlError::new(
+                    "42883",
+                    "lower index keys require text or varchar",
+                ));
+            }
             if !matches!(
                 key.ty,
                 Type::Int2
@@ -336,6 +347,16 @@ fn compare(
             (Value::Null, _) => Ordering::Greater,
             (_, Value::Null) if options.nulls_first => Ordering::Greater,
             (_, Value::Null) => Ordering::Less,
+            (Value::Text(a), Value::Text(b)) if options.lower => {
+                // In the C locale lower() folds ASCII only. Compare without allocating folded rows.
+                let fold = |byte: u8| byte.to_ascii_lowercase();
+                let order = a.bytes().map(fold).cmp(b.bytes().map(fold));
+                if options.descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            }
             _ if options.descending => right.cmp(left),
             _ => left.cmp(right),
         };
@@ -610,4 +631,56 @@ fn date_keys_validate_sentinel_order() {
     assert_eq!(*positions, [0, 4, 2, 3, 1]);
     positions.swap(2, 3);
     assert!(catalog.validate().is_err());
+}
+
+#[test]
+fn lower_key_budget_counts_metadata_and_matching_positions() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE labels (name text, keep bool)", &mut catalog).unwrap();
+    run(
+        "CREATE INDEX ON labels (lower(name)) WHERE keep",
+        &mut catalog,
+    )
+    .unwrap();
+    let table = &catalog.tables["labels"];
+    let index = &table.ordered_indexes[0];
+    let mut plain = index.clone();
+    plain.order = None;
+    assert_eq!(
+        index.bytes(),
+        plain.bytes() + std::mem::size_of::<IndexOrder>()
+    );
+    let rows = vec![
+        vec![Value::Text("ABC".into()), Value::Bool(true)],
+        vec![Value::Text("xyz".into()), Value::Bool(false)],
+    ];
+    let mut available = std::mem::size_of::<usize>() - 1;
+    assert_eq!(
+        stage(table, &rows, &mut available).unwrap_err().code,
+        "54000"
+    );
+    let mut available = std::mem::size_of::<usize>();
+    assert_eq!(stage(table, &rows, &mut available).unwrap(), [vec![0]]);
+    assert_eq!(available, 0);
+}
+
+#[test]
+fn lower_keys_reject_unsupported_expressions_before_publication() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE labels (id int, name text)", &mut catalog).unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    for key in [
+        "lower(id::text)",
+        "lower(lower(name))",
+        "lower(name::varchar(1))",
+        "lower('x')",
+        "lower($1)",
+        "md5(name)",
+    ] {
+        let sql = format!("CREATE INDEX invalid ON labels ({key})");
+        assert!(run(&sql, &mut catalog).is_err(), "{sql}");
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    }
 }

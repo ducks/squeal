@@ -17,6 +17,11 @@ impl Catalog {
         let mut addition = String::new();
         for (position, column) in columns.iter().enumerate() {
             let column = match kind {
+                IndexKind::Ordinary { order, .. }
+                    if order.get(position).is_some_and(|key| key.lower) =>
+                {
+                    "lower"
+                }
                 IndexKind::Unique { lower_keys, .. } if lower_keys.contains(&position) => "lower",
                 IndexKind::Unique { md5_keys, .. } if md5_keys.contains(&position) => "md5",
                 _ => column.as_str(),
