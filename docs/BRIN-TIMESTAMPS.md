@@ -39,3 +39,24 @@ difference. Unrecognized bare alphabetic words now raise 22007.
 Relative date keywords remain explicitly unsupported. The original
 one-byte COPY probe checks that a bad second row aborts the entire
 batch. Additional direct casts exercise the same error classification.
+
+## Qualification
+
+Lint, 388 Rust tests and 22 Python tests passed. Six Rust tests were
+ignored. The live checks matched 30 BRIN statements, 243 other index
+statements and 32 ordering comparisons. Prepared creation, index identity,
+rollback and fragmented COPY were also checked.
+The SQL suite matched 2,074 differential statements. Existing error phase
+and COALESCE result metadata differences remain.
+
+All 198 storage tests across 21 suites passed. After the timestamp
+error fix the five focused storage tests passed again, covering 16
+checksummed corruption cases and 50 CREATE and DROP fault scenarios.
+Four restart configurations check the exact bounds and NULL flags on
+both sides of the first 128-row boundary.
+
+Strict replay created 310 indexes. Both pageview BRIN definitions
+succeeded. At line 34186 the parser returned 42601 on the expression
+`md5((url)::text)` in a composite unique index. The psql exit code was
+3 with no timeout. Full restore remains open. The upstream regression
+schedule was not rerun.

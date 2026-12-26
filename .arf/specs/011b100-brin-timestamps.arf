@@ -5,7 +5,7 @@ backup = "Support one timestamp or timestamptz column. Reject options, predicate
 
 [context]
 id = "011b100-brin-timestamps"
-status = "in_progress"
+status = "complete"
 branch = "feature/brin-timestamps"
 depends_on = ["011b99-float-btree-keys"]
 spec = ".arf/SPEC.md"

@@ -1,9 +1,13 @@
 # Implementation status
 
-Updated 2026-12-25. Read-only Discourse is the next application milestone.
+Updated 2026-12-26. Read-only Discourse is the next application milestone.
+
+011b100 [timestamp BRIN](BRIN-TIMESTAMPS.md) maintains minmax summaries
+and NULL flags over native row ranges. Unchanged replay creates 310
+indexes and stops on the unique `md5((url)::text)` key at line 34186.
 
 011b99 [floating-point keys](FLOAT-BTREE-KEYS.md) support real and double
-precision columns. Unchanged replay creates 269 indexes and stops on line
+precision columns. That replay created 269 indexes and stopped on line
 33899 at the BRIN index on `browser_pageview_events.created_at`.
 
 011b98 [date keys](DATE-BTREE-KEYS.md) and 011b97 [text casts in
