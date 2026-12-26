@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "scope": "Native left(text, int4) scalar function",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 393,
+    "rust_tests_ignored": 6,
+    "python_tests_passed": 22,
+    "live_sql_comparisons": 36,
+    "live_protocol_comparisons": 2
+  },
+  "strict_unchanged_dump_rerun": false,
+  "evidence": "docs/TEXT-LEFT.md",
+  "upstream_pass_credit": 0
+}

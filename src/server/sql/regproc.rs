@@ -40,7 +40,7 @@ pub fn output(value: u32) -> String {
         "-".into()
     } else {
         super::functions::name_for_oid(value)
-            .map(str::to_owned)
+            .map(super::regclass::quote)
             .unwrap_or_else(|| value.to_string())
     }
 }
