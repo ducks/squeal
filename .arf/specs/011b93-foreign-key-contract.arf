@@ -1,0 +1,16 @@
+what = "Establish the PostgreSQL foreign-key contract for the Discourse capture"
+why = "The dump adds foreign keys after loading rows, creating indexes and attaching triggers. Native implementation needs validation and lifecycle evidence before accepting that DDL."
+how = "Inventory the captured ALTER TABLE ONLY forms and run isolated PostgreSQL probes for key eligibility, existing rows, writes, transactions, dependencies and referential actions."
+backup = "Reject unknown dump forms during inventory. Keep reference observations separate from native compatibility and durability."
+
+[context]
+id = "011b93-foreign-key-contract"
+status = "complete"
+branch = "feature/foreign-key-contract"
+depends_on = ["011b85-primary-keys", "011b86-unique-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c", "src/backend/utils/adt/ri_triggers.c", "src/backend/catalog/dependency.c", "src/include/catalog/pg_constraint.h"]
+acceptance = ["Count captured foreign keys and identify parent keys, key types and delete actions.", "Verify SQLSTATEs and surviving rows for ALTER, INSERT, COPY, NULL, rollback, dependency drops and delete actions on pinned PostgreSQL.", "Document exact commands, native gaps and zero native pass credit."]
+validation = ["python3 tests/foreign_key_reference.py --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql", "make check", "python3 -m unittest discover -s tests -p test_specs.py"]
+evidence = ["docs/FOREIGN-KEY-CONTRACT.md"]
