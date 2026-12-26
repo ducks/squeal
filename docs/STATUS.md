@@ -2,9 +2,13 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b101 [unique md5 keys](MD5-UNIQUE-KEYS.md) support composite media
+indexes. Replay created 361 of 904 explicit indexes and reached the
+timestamp-to-date cast on line 34543.
+
 011b100 [timestamp BRIN](BRIN-TIMESTAMPS.md) maintains minmax summaries
-and NULL flags over native row ranges. Unchanged replay creates 310
-indexes and stops on the unique `md5((url)::text)` key at line 34186.
+and NULL flags over native row ranges. That replay created 310
+indexes and stopped on the unique `md5((url)::text)` key at line 34186.
 
 011b99 [floating-point keys](FLOAT-BTREE-KEYS.md) support real and double
 precision columns. That replay created 269 indexes and stopped on line

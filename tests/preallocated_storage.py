@@ -15,6 +15,8 @@ class PreallocatedTest(unittest.TestCase):
     file = storage.StorageTest.file
     catalog_records = storage.StorageTest.catalog_records
     latest_catalog = storage.StorageTest.latest_catalog
+    record = storage.StorageTest.record
+    rewrite_catalog_records = storage.StorageTest.rewrite_catalog_records
     fails_startup = storage.StorageTest.fails_startup
 
     def start(self, path, **kwargs):
@@ -38,6 +40,8 @@ class PreallocatedTest(unittest.TestCase):
     test_gin_array_recovery = storage.StorageTest.test_gin_array_recovery
     test_gin_array_publication_faults = storage.StorageTest.test_gin_array_publication_faults
     test_lower_unique_index_recovery = storage.StorageTest.test_lower_unique_index_recovery
+    test_md5_unique_index_recovery = storage.StorageTest.test_md5_unique_index_recovery
+    test_md5_unique_index_corruption = storage.StorageTest.test_md5_unique_index_corruption
     test_partial_unique_index_recovery = storage.StorageTest.test_partial_unique_index_recovery
     test_partial_unique_index_publication_faults = storage.StorageTest.test_partial_unique_index_publication_faults
     test_partial_index_recovery = storage.StorageTest.test_partial_index_recovery
@@ -65,6 +69,19 @@ class PreallocatedTest(unittest.TestCase):
         data[40:64] = struct.pack('!QQQ', base, sequence, end)
         data[64:96] = hashlib.sha256(data[:64]).digest()
         path.write_bytes(data)
+
+    def rewrite_last_delta(self, root, mutate):
+        base, sequence, end = self.boundary(root)
+        _, last, actual, delta = storage.StorageTest.last_delta(self, root, offset=96, end=end)
+        self.assertEqual(actual, sequence)
+        mutate(delta['catalog'])
+        record = self.record(b'SQDEL001', sequence, delta)
+        path = self.file(root, 'wal')
+        self.assertLessEqual(last + len(record), path.stat().st_size)
+        with path.open('r+b') as wal:
+            wal.seek(last)
+            wal.write(record)
+        self.rewrite_boundary(root, base, sequence, last + len(record))
 
     def test_reuse_ignores_stale_tail_and_recovers_repeated_resets(self):
         root = self.copy('reuse')

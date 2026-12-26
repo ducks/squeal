@@ -1,0 +1,34 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "8ddbdb1",
+  "scope": "Unique md5 expression keys",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 389,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 303,
+    "date_position_comparisons": 16,
+    "float_position_comparisons": 16,
+    "md5_comparisons": 30,
+    "storage_tests": 202,
+    "storage_suites": 21,
+    "sql_differential_statements": 2074,
+    "corruption_cases": 24
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261226-md5-unique-keys/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "069396c37c277132bc7e2b692a4526c662a7cb6ce0c61e36eeac3f5cfcc87a83",
+    "created_indexes": 361,
+    "timed_out": false,
+    "next_blocker_line": 34543,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "Timestamp-to-date expression in board history index",
+    "full_restore_qualified": false,
+    "total_indexes": 904,
+    "primary_keys": 379
+  },
+  "evidence": "docs/MD5-UNIQUE-KEYS.md",
+  "upstream_pass_credit": 0
+}
