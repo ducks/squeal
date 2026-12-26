@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "921a54f",
+  "scope": "Single-column integer array GIN indexes",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 373,
+    "python_tests_passed": 22,
+    "storage_tests": 168,
+    "storage_suites": 21,
+    "corruption_cases": 12,
+    "publication_fault_subscenarios": 50,
+    "live_index_comparisons": 101,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-gin-array-indexes/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "d3ce3e4706ed878d4733043100096a0c1203efd278abfd0c031e764fd34e9532",
+    "created_indexes": 12,
+    "timed_out": false,
+    "next_blocker_line": 32100,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "Partial btree index idx_ai_api_audit_logs_failed_id",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/GIN-ARRAY-INDEXES.md",
+  "upstream_pass_credit": 0
+}

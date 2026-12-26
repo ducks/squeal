@@ -498,6 +498,68 @@ class StorageTest(unittest.TestCase):
                     self.rewrite_catalog_records(root, filename, mutate)
                     self.fails_startup(root, '')
 
+    def test_gin_array_corruption(self):
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'gin-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE lists (ids bigint[])')
+            self.ok(server, "INSERT INTO lists VALUES ('{1,1}')")
+            self.ok(server, 'CREATE INDEX ON lists USING gin (ids)')
+            self.ok(server, "INSERT INTO lists VALUES ('{2,NULL}'),('{}'),(NULL)")
+            server.kill()
+            for case in ['missing', 'out_of_range', 'duplicate', 'old_key', 'new_key', 'column']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'gin-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['lists']['gin_indexes'][0]
+                        entries = index['postings']
+                        self.assertEqual(entries, [[{'Integer': 1}, 0], [{'Integer': 2}, 1],
+                                                   ['NullElement', 1], ['EmptyArray', 2], ['NullArray', 3]])
+                        if case == 'missing':
+                            entries.pop()
+                        elif case == 'out_of_range':
+                            entries[-1][1] = 4
+                        elif case == 'duplicate':
+                            entries.append(entries[-1])
+                        elif case == 'old_key':
+                            entries[0][0]['Integer'] = 0
+                        elif case == 'new_key':
+                            entries[1][0]['Integer'] = 3
+                        else:
+                            index['column'] = 1
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        data, last, sequence, delta = self.last_delta(root)
+                        mutate(delta['catalog'])
+                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                    self.fails_startup(root, 'GIN')
+
+    def test_gin_array_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'gin-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE lists (ids bigint[])')
+                self.ok(server, "INSERT INTO lists VALUES ('{4,4,NULL}'),('{}'),(NULL)")
+                self.ok(server, 'CREATE INDEX ON lists USING gin (ids)')
+                oid = self.ok(server, "SELECT 'lists_ids_idx'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'lists_ids_idx'::regclass::oid"), oid)
+                self.ok(server, "INSERT INTO lists VALUES ('{1,4}')")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT ids FROM lists ORDER BY ids'), '{}\n{1,4}\n{4,4,NULL}\n\n')
+                self.ok(server, 'DROP INDEX lists_ids_idx')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE lists_ids_idx (id int)')
+                server.kill()
+
     def test_ordered_index_delta_corruption(self):
         base = self.copy('index-delta')
         server = self.start(base, checkpoint=1000)
@@ -2490,7 +2552,11 @@ class StorageTest(unittest.TestCase):
         self.check_key_publication('ledger_n_idx', 'CREATE INDEX ON ledger (n)',
                                    'DROP INDEX ledger_n_idx', unique=False)
 
-    def check_key_publication(self, name, create_sql, drop_sql, unique=True):
+    def test_gin_array_publication_faults(self):
+        self.check_key_publication('ledger_ids_idx', 'CREATE INDEX ON ledger USING gin (ids)',
+                                   'DROP INDEX ledger_ids_idx', unique=False, array_key=True)
+
+    def check_key_publication(self, name, create_sql, drop_sql, unique=True, array_key=False):
         identity_sql = f"SELECT '{name}'::regclass::oid"
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write',
                   'after_wal_sync', 'after_checkpoint_sync', 'after_checkpoint_rename',
@@ -2514,6 +2580,10 @@ class StorageTest(unittest.TestCase):
         for action in ['add', 'drop']:
             base = self.copy(f'key-publication-{action}')
             server = self.start(base)
+            if array_key:
+                self.ok(server, 'DROP TABLE ledger')
+                self.ok(server, 'CREATE TABLE ledger (n int, label text, ids bigint[])')
+                self.ok(server, "INSERT INTO ledger VALUES (1,'seed','{1,1}')")
             if action == 'drop':
                 self.ok(server, create_sql)
             old = state(server)
@@ -2535,7 +2605,8 @@ class StorageTest(unittest.TestCase):
                             identity = old[1]
                             command(sock, drop_sql)
                             new_identity = None
-                        command(sock, "INSERT INTO ledger VALUES (2,'candidate')")
+                        command(sock, "INSERT INTO ledger VALUES (2,'candidate','{2,NULL}')" if array_key
+                                else "INSERT INTO ledger VALUES (2,'candidate')")
                         new = ('1|seed\n2|candidate\n', new_identity)
                         # Arm after durable identity reservation to fault COMMIT itself.
                         self.assertFalse(server.event.exists())
@@ -2564,7 +2635,7 @@ class StorageTest(unittest.TestCase):
                         self.assertEqual(actual, new)
                     with restored.client() as sock:
                         command(sock, 'BEGIN')
-                        sock.sendall(packet(b'Q', b"INSERT INTO ledger VALUES (1,'duplicate')\0"))
+                        sock.sendall(packet(b'Q', b"INSERT INTO ledger (n,label) VALUES (1,'duplicate')\0"))
                         events = until_ready(sock)
                         errors = [body for tag, body in events if tag == b'E']
                         if actual[1] is None or not unique:

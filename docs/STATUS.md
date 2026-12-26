@@ -2,9 +2,13 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b88 [integer array GIN indexes](GIN-ARRAY-INDEXES.md) stores postings
+for single integer[] and bigint[] columns. Strict replay creates 12 indexes
+and stops at a partial btree index on line 32100.
+
 011b87 [ordinary btree indexes](BTREE-INDEXES.md) maintains ordered row
 positions for integer and boolean keys through INSERT, COPY and restart.
-The unchanged dump creates ten indexes and stops at the first GIN index on
+That replay created ten indexes and stopped at the first GIN index on
 line 32086. Planner index scans and full restore remain open.
 
 011b86 [unique indexes](UNIQUE-INDEXES.md) is complete for bounded btree

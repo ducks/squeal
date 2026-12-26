@@ -1,0 +1,16 @@
+what = "Maintain single-column integer array GIN indexes"
+why = "Unchanged replay stops at the access_control_lists bigint array index at line 32086."
+how = "Store sorted element and row postings, deduplicate within a row, distinguish NULL items, empty items and NULL elements, and validate postings through WAL and checkpoint recovery."
+backup = "Reject unsupported methods, unique GIN, other key types, expressions and predicates explicitly. Planner scans remain separate."
+
+[context]
+id = "011b88-gin-array-indexes"
+status = "complete"
+branch = "feature/gin-array-indexes"
+depends_on = ["011b87-btree-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/gin/ginarrayproc.c", "src/backend/access/gin/ginutil.c", "src/include/access/ginblock.h"]
+acceptance = ["Build integer[] and bigint[] inverted entries with row-local deduplication and distinct NULL and empty categories.", "Maintain postings atomically with INSERT and COPY and enforce shared bounds.", "Verify index naming, identity, rollback and DROP dependencies.", "Validate entries and reject malformed references in snapshots and WAL.", "Record live comparisons, restart and fault checks, and the next unchanged dump blocker."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/GIN-ARRAY-INDEXES.md"]

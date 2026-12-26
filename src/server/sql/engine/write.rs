@@ -616,6 +616,7 @@ impl PreparedInsert {
             .tables
             .get_mut(&self.target.name)
             .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?;
+        gin_array::append(table, &staged, MAX_BYTES - bytes)?;
         table.rows.extend(staged);
         for index in &mut table.ordered_indexes {
             index.rebuild(&table.rows);

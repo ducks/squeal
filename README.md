@@ -17,8 +17,9 @@ PostgreSQL or ready for production data.
 
 The unchanged dump creates all tables and the view, imports the data, adds
 primary keys and creates eight [unique indexes](docs/UNIQUE-INDEXES.md) and
-two [ordinary btree indexes](docs/BTREE-INDEXES.md). The next restore blocker
-is a GIN index on a bigint array at line 32086.
+two [ordinary btree indexes](docs/BTREE-INDEXES.md). Both access control
+[GIN array indexes](docs/GIN-ARRAY-INDEXES.md) also succeed. The next restore
+blocker is a partial btree index at line 32100.
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
 [Durable view integration](docs/DURABLE-VIEWS.md)

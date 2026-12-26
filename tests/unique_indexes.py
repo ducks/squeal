@@ -13,6 +13,28 @@ def check():
     column = 'ç' * 30
     clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE lists (id int, ids bigint[])', None),
+        ("INSERT INTO lists VALUES (1,'{4,4,NULL}'),(2,'{}'),(3,NULL)", None),
+        ('CREATE INDEX ON lists USING gin (ids)', None),
+        ("SELECT 'lists_ids_idx'::regclass", None),
+        ('CREATE UNIQUE INDEX ON lists USING gin (ids)', '0A000'),
+        ('CREATE INDEX ON lists USING gin (id)', '42704'),
+        ('CREATE INDEX lists_ids_idx ON lists USING gin (ids)', '42P07'),
+        ('CREATE INDEX missing_ids ON lists USING gin (missing)', '42703'),
+        ('CREATE UNIQUE INDEX lists_key ON lists (id)', None),
+        ("INSERT INTO lists VALUES (4,'{1}'),(1,'{2}')", '23505'),
+        ("INSERT INTO lists VALUES (5,'{{4,-1},{4,-1}}')", None),
+        ('SELECT * FROM lists ORDER BY id', None),
+        ('BEGIN', None),
+        ('DROP INDEX lists_ids_idx', None),
+        ('ROLLBACK', None),
+        ("CREATE VIEW list_ref AS SELECT 'lists_ids_idx'::regclass AS idx", None),
+        ('DROP INDEX lists_ids_idx', '2BP01'),
+        ('DROP VIEW list_ref', None),
+        ('DROP INDEX lists_ids_idx', None),
+        ('CREATE INDEX lists_ids_idx ON public.lists USING gin (ids)', None),
+        ('DROP TABLE lists', None),
+        ("SELECT 'lists_ids_idx'::regclass", '42P01'),
         ('CREATE TABLE clicks (link int, enabled boolean, id bigint)', None),
         ('INSERT INTO clicks VALUES (1,true,1),(1,true,2),(NULL,false,3)', None),
         ('CREATE INDEX by_link ON public.clicks USING btree (link)', None),
@@ -109,6 +131,13 @@ def check():
                 assert actual[0] == actual[1], (sql, actual)
                 results.append(dict(sql=sql, result=actual[1]))
             for client in clients:
+                assert error_code(query(client, 'CREATE TABLE groups_copy (ids int[])')) is None
+                assert error_code(client.named_parse('CREATE INDEX ON groups_copy USING gin (ids)', 'gin_idx')) is None
+                assert error_code(client.named_bind('gin_idx')) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                assert error_code(copy(client, 'groups_copy', b'{1,1,NULL}\n{}\n\\N\n', chunk=1)) is None
+                assert rows(query(client, 'SELECT ids FROM groups_copy ORDER BY ids')) == [['{}'], ['{1,1,NULL}'], [None]]
                 assert error_code(query(client, 'CREATE TABLE copied_index (id int)')) is None
                 assert error_code(client.named_parse('CREATE INDEX ON copied_index (id)', 'ordinary')) is None
                 assert error_code(client.named_bind('ordinary')) is None
