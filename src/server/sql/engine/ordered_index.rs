@@ -784,3 +784,37 @@ fn lower_keys_reject_unsupported_expressions_before_publication() {
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
 }
+
+#[test]
+fn expression_keys_bind_before_rows_and_fail_before_publication() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE events (data text, active bool)", &mut catalog).unwrap();
+    run("CREATE INDEX ON events (active)", &mut catalog).unwrap();
+    let empty = serde_json::to_vec(&catalog).unwrap();
+    for key in [
+        "CURRENT_TIMESTAMP IS NULL",
+        "missing IS NOT NULL",
+        "data::jsonb ->> data",
+        "data::jsonb ->> $1",
+    ] {
+        let create = format!("CREATE INDEX bad ON events (({key}))");
+        assert!(run(&create, &mut catalog).is_err(), "{create}");
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), empty);
+    }
+    run(
+        "CREATE INDEX ON events ((data::jsonb ->> 'key')) WHERE active",
+        &mut catalog,
+    )
+    .unwrap();
+    run("INSERT INTO events VALUES ('bad',false)", &mut catalog).unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    let error = run(
+        "INSERT INTO events VALUES ('{}',true),('bad',true)",
+        &mut catalog,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.code, "22P02");
+    assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+}
