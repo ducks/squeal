@@ -16,9 +16,9 @@ lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
 The unchanged dump creates all tables and the view, imports the data, adds
-all 379 primary keys and creates [537 of 904 explicit indexes](docs/INDEX-REPLAY.md).
-These include 208 [unique indexes](docs/UNIQUE-INDEXES.md),
-317 [ordinary btree indexes](docs/BTREE-INDEXES.md),
+all 379 primary keys and creates [all 904 explicit indexes](docs/INDEX-REPLAY.md).
+These include 339 [unique indexes](docs/UNIQUE-INDEXES.md),
+553 [ordinary btree indexes](docs/BTREE-INDEXES.md),
 four [GIN array indexes](docs/GIN-ARRAY-INDEXES.md),
 six [tsvector GIN indexes](docs/GIN-TSVECTOR.md)
 and two [timestamp BRIN indexes](docs/BRIN-TIMESTAMPS.md).
@@ -31,7 +31,11 @@ are supported, along with [floating-point keys](docs/FLOAT-BTREE-KEYS.md).
 [Unique md5 keys](docs/MD5-UNIQUE-KEYS.md) support text and varchar columns.
 [Daily unique keys](docs/DATE-UNIQUE-KEYS.md) and
 [ordinary lower keys](docs/LOWER-ORDINARY-KEYS.md) are supported.
-Replay stops at a JSONB expression index on line 35775.
+The dump also uses [JSONB expression keys](docs/EXPRESSION-BTREE-KEYS.md),
+[text prefixes](docs/LEFT-BTREE-KEYS.md) and
+[integer COALESCE keys](docs/COALESCE-UNIQUE-KEYS.md).
+Replay stops at the first [trigger attachment](docs/TRIGGER-ATTACHMENT-CONTRACT.md)
+on line 38344.
 
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.

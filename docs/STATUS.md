@@ -2,11 +2,20 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+The [unchanged dump](INDEX-REPLAY.md) now creates all 904 explicit indexes
+and 379 primary keys. Replay stops at the first of five
+[trigger attachments](TRIGGER-ATTACHMENT-CONTRACT.md) on line 38344.
+
+011b108 through 011b110 cover [integer COALESCE keys](COALESCE-UNIQUE-KEYS.md),
+[character counts](CHAR-LENGTH-PREDICATE.md) and [LIKE predicates](TEXT-LIKE.md).
+Earlier runs reached 578 indexes with 011b104 and 011b105
+[JSONB extraction](JSONB-FIELD-TEXT.md) and [expression keys](EXPRESSION-BTREE-KEYS.md),
+then 718 with 011b106 and 011b107 [left](TEXT-LEFT.md) and
+[text prefix keys](LEFT-BTREE-KEYS.md).
+
 011b102 [daily unique keys](DATE-UNIQUE-KEYS.md) and 011b103
-[ordinary lower keys](LOWER-ORDINARY-KEYS.md) bring the combined
-[unchanged replay](INDEX-REPLAY.md) to 537 of 904 explicit indexes.
-The next blocker is a JSONB expression used in both the index key and
-its predicate on line 35775.
+[ordinary lower keys](LOWER-ORDINARY-KEYS.md) reached 537 indexes
+before the JSONB expression index on line 35775.
 
 011b101 [unique md5 keys](MD5-UNIQUE-KEYS.md) support composite media
 indexes. Replay created 361 of 904 explicit indexes and reached the
