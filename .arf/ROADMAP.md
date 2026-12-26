@@ -13,6 +13,13 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+The [combined replay](../docs/INDEX-REPLAY.md) creates all 904 explicit indexes.
+The next blocker is trigger attachment on line 38344.
+
+011b110 is complete on `feature/text-like` for text pattern predicates.
+
+011b109 is complete on `feature/char-length-predicate` for partial indexes.
+
 011b108 is complete on `feature/coalesce-unique-keys` for category uniqueness.
 
 011b107 is complete on `feature/left-btree-keys` for text prefix keys.

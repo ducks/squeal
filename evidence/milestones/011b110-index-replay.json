@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "4c7db7a",
+  "scope": "Merged JSONB and text prefix indexes, integer COALESCE unique keys, character counts and LIKE predicates",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 400,
+    "rust_tests_ignored": 6,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 513,
+    "storage_tests": 202,
+    "storage_suites": 21,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261226-index-replay-011b110/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "e187ba55d71a2f154857ad472b7fe72b4a0dff101f2b63aa019985daa45cfb0e",
+    "created_indexes": 904,
+    "timed_out": false,
+    "next_blocker_line": 38344,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "CREATE TRIGGER category_settings_require_reply_approval_readonly",
+    "full_restore_qualified": false,
+    "total_indexes": 904,
+    "primary_keys": 379,
+    "psql_exit": 3,
+    "created_by_kind": {
+      "ordinary_btree": 553,
+      "unique_btree": 339,
+      "gin": 10,
+      "brin": 2
+    }
+  },
+  "evidence": "docs/INDEX-REPLAY.md",
+  "upstream_pass_credit": 0
+}
