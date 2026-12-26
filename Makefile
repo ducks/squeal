@@ -83,6 +83,7 @@ test-unique-indexes:
 	python3 tests/unique_indexes.py
 	python3 tests/lower_unique.py
 	python3 tests/md5_unique.py
+	python3 tests/date_unique.py
 	python3 tests/index_predicate_text.py
 	python3 tests/date_btree.py
 

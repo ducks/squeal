@@ -1,0 +1,16 @@
+what = "Enforce unique keys on timestamp columns cast to date"
+why = "The board history index at line 34543 limits daily qualifying rows by a date expression."
+how = "Bind immutable timestamp-to-date projections per key position and reuse native day conversion for stored and staged keys."
+backup = "Reject timestamptz casts that depend on session time zone and unsupported input types."
+
+[context]
+id = "011b102-date-unique-keys"
+status = "complete"
+branch = "feature/date-unique-keys"
+depends_on = ["011b101-md5-unique-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/utils/adt/date.c"]
+acceptance = ["Match daily uniqueness across epoch boundaries, infinity, NULL and partial rows.", "Validate generated names, write atomicity, immutable inputs and recovery.", "Replay the unchanged dump."]
+validation = ["make lint test test-unique-indexes", "strict unchanged dump replay"]
+evidence = ["docs/DATE-UNIQUE-KEYS.md"]
