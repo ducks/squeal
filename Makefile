@@ -152,6 +152,12 @@ test-default-storage-settings:
 	cargo build --bin squeal
 	python3 tests/default_storage_settings.py
 
+.PHONY: test-foreign-keys
+test-foreign-keys:
+	cargo build --bin squeal
+	python3 tests/foreign_keys.py
+	python3 tests/foreign_key_storage.py
+
 test-routines:
 	cargo build --bin squeal
 	python3 tests/routine_integration.py
@@ -268,6 +274,7 @@ test-storage:
 	python3 tests/pg_trgm_storage.py
 	python3 tests/unaccent_storage.py
 	python3 tests/routine_storage.py
+	python3 tests/foreign_key_storage.py
 	python3 tests/relation_comments_storage.py
 
 .PHONY: build-pgvector-reference test-halfvec

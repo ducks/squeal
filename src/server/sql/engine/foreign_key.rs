@@ -1,0 +1,243 @@
+use super::super::{SearchPath, parser::DeleteAction};
+use super::*;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Definition {
+    pub(super) name: String,
+    column: usize,
+    parent: u32,
+    parent_column: usize,
+    key: u32,
+    on_delete: DeleteAction,
+}
+
+impl Definition {
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.name.len()
+    }
+
+    fn parent<'a>(&self, catalog: &'a Catalog) -> Result<(&'a str, &'a Table)> {
+        catalog
+            .tables
+            .iter()
+            .find(|(name, _)| catalog.relation_oids.get(*name) == Some(&self.parent))
+            .map(|(name, table)| (name.as_str(), table))
+            .ok_or_else(|| limit("invalid foreign key parent"))
+    }
+
+    fn check_rows(
+        &self,
+        child: &str,
+        field: &str,
+        rows: &[Vec<Value>],
+        parent: &str,
+        target: &Table,
+        staged: &[Vec<Value>],
+    ) -> Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // A self-reference can point forward within the same INSERT or COPY.
+        let mut keys = BTreeSet::new();
+        for row in target.rows.iter().chain(staged) {
+            if let Value::Integer(value) = row[self.parent_column] {
+                keys.insert(value);
+            }
+        }
+        for row in rows {
+            let value = match row[self.column] {
+                Value::Null => continue,
+                Value::Integer(value) => value,
+                _ => return Err(limit("invalid foreign key value")),
+            };
+            if !keys.contains(&value) {
+                let mut error = SqlError::new("23503", format!("insert or update on table \"{child}\" violates foreign key constraint \"{}\"", self.name))
+                    .detail(format!("Key ({field})=({value}) is not present in table \"{parent}\"."));
+                error.constraint = Some(self.name.clone().into_boxed_str());
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn column(table: &Table, name: &str) -> Result<usize> {
+    table
+        .columns
+        .iter()
+        .position(|col| col.name == name)
+        .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
+}
+
+fn supporting_keys<'a>(
+    catalog: &'a Catalog,
+    table: &'a Table,
+    column: usize,
+) -> impl Iterator<Item = u32> + 'a {
+    table
+        .primary_key
+        .iter()
+        .filter(move |pk| pk.columns == [column])
+        .map(|pk| &pk.name)
+        .chain(
+            table
+                .unique_indexes
+                .iter()
+                .filter(move |idx| idx.supports_reference(column))
+                .map(|idx| &idx.name),
+        )
+        .filter_map(|name| catalog.relation_oids.get(name).copied())
+}
+
+pub(super) fn add(
+    catalog: &mut Catalog,
+    child: RelationName,
+    name: String,
+    source: String,
+    (parent, target): (RelationName, String),
+    on_delete: DeleteAction,
+    path: SearchPath,
+) -> Result<Output> {
+    require_writable_with_path(&child, path, "table")?;
+    require_writable_with_path(&parent, path, "table")?;
+    let owner = table_with_path(catalog, &child, path)?;
+    let referenced = table_with_path(catalog, &parent, path)?;
+    let parent_column = column(referenced, &target)?;
+    let key = supporting_keys(catalog, referenced, parent_column)
+        .next()
+        .ok_or_else(|| {
+            SqlError::new(
+                "42830",
+                format!(
+                    "there is no unique constraint matching given keys for referenced table \"{}\"",
+                    parent.name
+                ),
+            )
+        })?;
+    let definition = Definition {
+        name,
+        column: column(owner, &source)?,
+        parent: *catalog
+            .relation_oids
+            .get(&parent.name)
+            .ok_or_else(|| limit("missing parent identity"))?,
+        parent_column,
+        key,
+        on_delete,
+    };
+    let mut proposed = catalog.clone();
+    proposed
+        .tables
+        .get_mut(&child.name)
+        .expect("resolved child table")
+        .foreign_keys
+        .push(definition);
+    proposed.validate()?;
+    *catalog = proposed;
+    Ok(Output::command("ALTER TABLE"))
+}
+
+pub(super) fn validate_metadata(catalog: &Catalog) -> Result<()> {
+    for (child, table) in &catalog.tables {
+        if table.foreign_keys.len() > MAX_COLUMNS {
+            return Err(limit("too many foreign keys on table"));
+        }
+        let mut names = BTreeSet::new();
+        for fk in &table.foreign_keys {
+            if fk.name.is_empty() || fk.name.contains('\0') {
+                return Err(limit("invalid foreign key name"));
+            }
+            if !names.insert(&fk.name)
+                || table.checks.contains_key(&fk.name)
+                || table
+                    .primary_key
+                    .as_ref()
+                    .is_some_and(|pk| pk.name == fk.name)
+                || table
+                    .not_null_names
+                    .as_ref()
+                    .is_some_and(|nn| nn.values().any(|name| name == &fk.name))
+            {
+                return Err(SqlError::new(
+                    "42710",
+                    format!(
+                        "constraint \"{}\" for relation \"{child}\" already exists",
+                        fk.name
+                    ),
+                ));
+            }
+            let (_, target) = fk.parent(catalog)?;
+            if !supporting_keys(catalog, target, fk.parent_column).any(|oid| oid == fk.key) {
+                return Err(limit("invalid supporting index for foreign key"));
+            }
+            for col in [
+                table.columns.get(fk.column),
+                target.columns.get(fk.parent_column),
+            ] {
+                let col = col.ok_or_else(|| limit("invalid foreign key column"))?;
+                if !matches!(col.ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                    return Err(SqlError::new(
+                        "42804",
+                        format!(
+                            "foreign key constraint \"{}\" cannot be implemented",
+                            fk.name
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn enforce(
+    catalog: &Catalog,
+    child: &str,
+    staged: &[Vec<Value>],
+    pending: bool,
+) -> Result<()> {
+    for fk in &catalog.tables[child].foreign_keys {
+        let (parent, table) = fk.parent(catalog)?;
+        let extra = if pending && parent == child {
+            staged
+        } else {
+            &[]
+        };
+        fk.check_rows(
+            child,
+            &catalog.tables[child].columns[fk.column].name,
+            staged,
+            parent,
+            table,
+            extra,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn require_unreferenced(
+    catalog: &Catalog,
+    name: &str,
+    dropping_table: bool,
+) -> Result<()> {
+    let Some(&oid) = catalog.relation_oids.get(name) else {
+        return Ok(());
+    };
+    for (child, table) in &catalog.tables {
+        if dropping_table && child == name {
+            continue;
+        }
+        if table
+            .foreign_keys
+            .iter()
+            .any(|fk| fk.parent == oid || fk.key == oid)
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop {name} because other objects depend on it"),
+            ));
+        }
+    }
+    Ok(())
+}

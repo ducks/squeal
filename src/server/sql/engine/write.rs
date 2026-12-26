@@ -628,6 +628,7 @@ impl PreparedInsert {
             }
             staged.push(row);
         }
+        foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
         let count = staged.len();
         let output = Output::command(if self.copy_from {
             format!("COPY {count}")
@@ -670,6 +671,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
+    | Statement::AddForeignKey(name, ..)
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
@@ -708,6 +710,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CommentRelation(..)
         | Statement::CreateEnum(..)
         | Statement::AlterDefault(..)
+        | Statement::AddForeignKey(..)
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)

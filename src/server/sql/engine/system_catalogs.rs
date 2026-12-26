@@ -23,6 +23,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         }
         "pg_range" => Some(RANGES.get_or_init(|| Table {
             primary_key: None,
+            foreign_keys: Vec::new(),
             triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
@@ -59,6 +60,7 @@ fn type_catalog() -> Table {
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
         primary_key: None,
+        foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
@@ -193,6 +195,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
         primary_key: None,
+        foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
@@ -255,6 +258,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
         primary_key: None,
+        foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),

@@ -20,6 +20,7 @@ impl Catalog {
             .collect::<BTreeSet<_>>();
         for table in self.tables.values() {
             used.extend(table.checks.keys().map(String::as_str));
+            used.extend(table.foreign_keys.iter().map(|fk| fk.name.as_str()));
             if let Some(names) = &table.not_null_names {
                 used.extend(names.values().map(String::as_str));
             }
@@ -51,6 +52,19 @@ pub(super) fn drop(
 ) -> Result<Output> {
     require_writable_with_path(&name, context.search_path, "table")?;
     let target = table(catalog, &name)?;
+    if let Some(position) = target
+        .foreign_keys
+        .iter()
+        .position(|fk| fk.name == constraint)
+    {
+        catalog
+            .tables
+            .get_mut(&name.name)
+            .expect("resolved table")
+            .foreign_keys
+            .remove(position);
+        return Ok(Output::command("ALTER TABLE"));
+    }
     if target
         .primary_key
         .as_ref()
@@ -76,6 +90,7 @@ pub(super) fn drop(
         ));
     }
     catalog.require_no_view_dependents(&constraint)?;
+    foreign_key::require_unreferenced(catalog, &constraint, false)?;
     let mut proposed = catalog.clone();
     proposed
         .tables
@@ -117,6 +132,7 @@ pub(super) fn add(
         ));
     }
     if target.checks.contains_key(&constraint)
+        || target.foreign_keys.iter().any(|fk| fk.name == constraint)
         || target
             .not_null_names
             .as_ref()
@@ -160,6 +176,7 @@ pub(super) fn add(
         .keys()
         .cloned()
         .chain(names.values().cloned())
+        .chain(target.foreign_keys.iter().map(|fk| fk.name.clone()))
         .collect::<BTreeSet<_>>();
     used.insert(constraint.clone());
     for index in &indexes {

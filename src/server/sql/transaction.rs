@@ -1064,6 +1064,7 @@ impl Session {
                 | Statement::CommentRelation(..)
                 | Statement::CreateEnum(..)
                 | Statement::AlterDefault(..)
+                | Statement::AddForeignKey(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)

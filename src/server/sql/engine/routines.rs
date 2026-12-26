@@ -208,6 +208,7 @@ impl Catalog {
         ];
         Table {
             primary_key: None,
+            foreign_keys: Vec::new(),
             triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),

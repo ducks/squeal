@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/debug/squeal')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--timeout', type=int, default=180)
+    parser.add_argument('--restart-query', help='Compare deterministic query output before and after a process restart')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('--timeout must be positive')
@@ -44,6 +45,20 @@ def main():
                 except subprocess.TimeoutExpired:
                     report['psql_exit'] = None
                     report['timed_out'] = True
+            if args.restart_query and report['psql_exit'] == 0:
+                before = server.query(args.restart_query)
+                server.kill()
+                server = Server(base / 'store', base, binary=args.binary.resolve())
+                after = server.query(args.restart_query)
+                report['restart'] = {
+                    'query': args.restart_query,
+                    'before_exit': before.returncode,
+                    'after_exit': after.returncode,
+                    'result_sha256': hashlib.sha256(before.stdout.encode()).hexdigest(),
+                    'result_lines': len(before.stdout.splitlines()),
+                    'matched': before.returncode == after.returncode == 0 and before.stdout == after.stdout,
+                    'stderr': before.stderr + after.stderr,
+                }
         finally:
             server.kill()
     report['command_tags'] = dict(collections.Counter(
@@ -56,6 +71,8 @@ def main():
     report['full_restore_qualified'] = report['psql_exit'] == 0 and not report['timed_out']
     (args.output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
+    if 'restart' in report and not report['restart']['matched']:
+        return 1
     return 124 if report['timed_out'] else report['psql_exit']
 
 
