@@ -1,0 +1,16 @@
+what = "Maintain ordinary btree indexes on DATE columns"
+why = "The captured leaderboard index on line 32828 uses a date after an integer key."
+how = "Admit native date values to the existing ordered key comparator. Use signed day order for finite dates and infinity sentinels."
+backup = "Keep expression indexes, new predicate forms and planner index scans separate."
+
+[context]
+id = "011b98-date-btree-keys"
+status = "complete"
+branch = "feature/date-btree-keys"
+depends_on = ["011b11-date", "011b90-btree-key-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c", "src/include/utils/date.h"]
+acceptance = ["Compare stored single and composite date key order with PostgreSQL for NULLs, duplicate dates, BC dates and infinities.", "Maintain keys through build, INSERT and fragmented COPY.", "Recover from WAL and checkpoints, maintaining index identity and order through subsequent writes."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/date_btree.py"]
+evidence = ["docs/DATE-BTREE-KEYS.md"]
