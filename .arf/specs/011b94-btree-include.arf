@@ -5,7 +5,7 @@ backup = "Reject unsupported access methods, unique INCLUDE, expressions and ord
 
 [context]
 id = "011b94-btree-include"
-status = "in_progress"
+status = "complete"
 branch = "feature/btree-include"
 depends_on = ["011b90-btree-key-order"]
 spec = ".arf/SPEC.md"

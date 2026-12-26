@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b94 is in progress on `feature/btree-include` for non-key payloads in
+011b94 is complete on `feature/btree-include` for non-key payloads in
 ordinary btree indexes.
 
 011b92 and 011b93 record PostgreSQL trigger attachment and foreign key

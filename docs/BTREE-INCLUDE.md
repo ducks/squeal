@@ -1,4 +1,4 @@
-# Btree INCLUDE columns, in progress
+# Btree INCLUDE columns
 
 The previous replay stopped at line 32226. Four indexes in the capture use
 INCLUDE, all ordinary btrees. Three also have a WHERE predicate. The first
@@ -51,3 +51,16 @@ the WHERE clause of `idx_dwf_call_runs_on_child_execution_id`. It is a
 unique index on child_execution_id restricted to non-NULL values. psql
 exited 3 without a timeout. Full restore remains open. The raw report is
 in `evidence/runs/20261225-btree-include/strict/report.json`.
+
+## Qualification
+
+Lint, 382 Rust tests, 22 Python tests and 184 storage tests passed. Storage
+coverage includes 14 malformed checkpoint and delta cases and 50 publication
+fault scenarios across both WAL layouts. A separate check compared stored
+inet order and payloads against PostgreSQL after fragmented COPY.
+The live index suite matched 159 statements and the broader SQL suite
+matched 2,074. The constant-cast error timing difference remains.
+
+The merged tsvector GIN tests passed. The trigger and foreign key probes
+passed 81 and 62 reference checks respectively, with zero native credit.
+The upstream regression schedule was not rerun.
