@@ -31,6 +31,7 @@ pub enum Kind {
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
+    CharLength(Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
     VarcharInput(Vec<Bound>),
@@ -112,6 +113,7 @@ pub(super) fn validate_enum_references(
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
         Kind::Cast(e, _)
+        | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -169,6 +171,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::RandomUuid(_) => true,
         Kind::Cast(e, _)
+        | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -1120,6 +1123,26 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if named(name) == Some(Function::CharLength) {
+                let invalid = || {
+                    SqlError::new("42883", "char_length requires a text argument").at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                if !matches!(
+                    input.ty.string_cast_type(),
+                    Type::Unknown | Type::Text | Type::Name | Type::Char
+                ) {
+                    return Err(invalid());
+                }
+                return Ok(Bound {
+                    kind: Kind::CharLength(Box::new(coerce(input, Type::Text)?)),
+                    ty: Type::Int4,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::EnumIn) {
                 if args.len() != 2 {
                     return Err(SqlError::new("42883", "enum_in requires cstring, oid"));
@@ -1624,6 +1647,11 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::CharLength(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Text(text) => Value::Integer(text.chars().count() as i64),
+            _ => return Err(SqlError::new("XX000", "invalid char_length argument")),
+        },
         Kind::TextLeft(text, count) => match (
             evaluate(text, row, parameters, context)?,
             evaluate(count, row, parameters, context)?,

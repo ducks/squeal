@@ -1,0 +1,16 @@
+what = "Evaluate char_length on text and varchar and allow direct column calls in index predicates"
+why = "The topic custom fields index on line 38211 of the unchanged capture selects non-NULL values shorter than 400 characters."
+how = "Bind a text input and return its UTF-8 character count as int4. Permit direct text and varchar column arguments in the bounded index validator."
+backup = "Reject unsupported signatures and computed index arguments. Keep the bpchar overload outside the executable inventory."
+
+[context]
+id = "011b109-char-length-predicate"
+status = "complete"
+branch = "feature/char-length-predicate"
+depends_on = ["011b106-text-left", "011b95-partial-unique-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat", "src/backend/utils/adt/varlena.c", "src/backend/utils/adt/regproc.c"]
+acceptance = ["Compare scalar behavior, NULLs, UTF-8, prepared parameters and type metadata against PostgreSQL.", "Verify ordinary membership and partial uniqueness at 399, 400 and 401 characters after creation and writes.", "Recover the captured predicate in both WAL layouts and reject unsupported index arguments."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/char_length.py"]
+evidence = ["docs/CHAR-LENGTH-PREDICATE.md", "evidence/milestones/011b109-char-length-predicate.json"]

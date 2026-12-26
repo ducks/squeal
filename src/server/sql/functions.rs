@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     Now = 1299,
+    CharLength = 1381,
     TextLeft = 3060,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
@@ -45,6 +46,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
+    ("char_length", Function::CharLength),
     ("left", Function::TextLeft),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
@@ -196,6 +198,7 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::CharLength => format!("SELECT {name}('aé雪')"),
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::EnumIn => format!("SELECT {name}(NULL,0)"),
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
@@ -213,6 +216,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::CharLength => vec![Value::Integer(3)],
                 Function::TextLeft => vec![Value::Text("aé".into())],
                 Function::BoolEq => vec![Value::Bool(false)],
                 Function::BoolNe | Function::InputIsValid => vec![Value::Bool(true)],

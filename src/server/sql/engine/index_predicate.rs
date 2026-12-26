@@ -52,6 +52,18 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
         {
             Ok(())
         }
+        ExprKind::Call(name, args) if name == "char_length" => match args.as_slice() {
+            [arg]
+                if matches!(arg.kind, ExprKind::Column(..))
+                    && matches!(bind::bind(arg, columns)?.ty, Type::Text | Type::Varchar(_)) =>
+            {
+                child(arg)
+            }
+            _ => Err(SqlError::new(
+                "0A000",
+                "char_length index predicates require a text or varchar column",
+            )),
+        },
         ExprKind::Cast(inner, Type::Text, ..)
             if matches!(
                 inner.kind,
@@ -153,6 +165,23 @@ fn text_casts_require_direct_text_inputs() {
             run(&sql, &mut catalog).err().unwrap().code,
             "0A000",
             "{predicate}"
+        );
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    }
+}
+
+#[test]
+fn char_length_predicates_require_direct_text_columns() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE fields (id int, value text)", &mut catalog).unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    for argument in ["id", "value::text", "'constant'", "left(value,2)", "$1"] {
+        let sql = format!("CREATE INDEX bad ON fields (id) WHERE char_length({argument}) < 400");
+        assert_eq!(
+            run(&sql, &mut catalog).err().unwrap().code,
+            "0A000",
+            "{sql}"
         );
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
