@@ -773,6 +773,36 @@ fn bind_depth(
             let mut a = child(a)?;
             let b_expr = b;
             let mut b;
+            if op == "->>" {
+                b = child(b_expr)?;
+                match (a.ty, b.ty) {
+                    (Type::Jsonb, Type::Text | Type::Varchar(_) | Type::Unknown) => {
+                        b = coerce_with_context(b, Type::Text, context)?;
+                        return Ok(Bound {
+                            kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                            ty: Type::Text,
+                            label: "?column?".into(),
+                        });
+                    }
+                    (Type::Json | Type::Jsonb, Type::Int2 | Type::Int4)
+                    | (Type::Json, Type::Unknown | Type::Text | Type::Varchar(_)) => {
+                        return Err(SqlError::new("0A000", "only jsonb ->> text is supported")
+                            .at(expr.position));
+                    }
+                    (Type::Unknown, Type::Unknown | Type::Text | Type::Varchar(_) | Type::Int4) => {
+                        return Err(
+                            SqlError::new("42725", "operator ->> is not unique").at(expr.position)
+                        );
+                    }
+                    _ => {
+                        return Err(SqlError::new(
+                            "42883",
+                            "operator does not exist for these types",
+                        )
+                        .at(expr.position));
+                    }
+                }
+            }
             if ["and", "or"].contains(&op.as_str()) {
                 a = boolean_expr(a)?;
                 b = boolean_expr(child(b_expr)?)?;
@@ -1343,6 +1373,13 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "->>" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Jsonb(document), Value::Text(key)) => {
+                        super::jsonb::field_text(&document, &key).map_or(Value::Null, Value::Text)
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid jsonb field extraction")),
+                },
                 "and" if a == Value::Bool(false) => Value::Bool(false),
                 "or" if a == Value::Bool(true) => Value::Bool(true),
                 "and" | "or" => {
