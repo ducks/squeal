@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b103 is complete on `feature/lower-ordinary-keys` for C-locale lower ordering.
+
 011b102 is complete on `feature/date-unique-keys` for daily uniqueness.
 
 011b101 is complete on `feature/md5-unique-keys` for md5 expression keys.
