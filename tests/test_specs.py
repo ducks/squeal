@@ -32,7 +32,9 @@ class SpecsTest(unittest.TestCase):
         self.first.write_text(self.first.read_text().replace(old, new))
 
     def test_valid_specs(self):
-        self.assertEqual(validator.validate(self.root), 141)
+        count = validator.validate(self.root)
+        self.assertGreaterEqual(count, 141)
+        self.assertEqual(count, len(list((self.root / '.arf/specs').glob('*.arf'))))
 
     def test_missing_dependency(self):
         self.replace("depends_on = []", 'depends_on = ["absent"]')

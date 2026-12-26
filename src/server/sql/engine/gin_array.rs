@@ -1,14 +1,34 @@
 use super::*;
 use crate::sql::array::Element;
 
-#[derive(
-    Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
+struct Word(String);
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 enum Key {
     Integer(i64),
+    // A thin pointer keeps existing array postings at their original size.
+    Lexeme(Box<Word>),
     NullElement,
-    EmptyArray,
-    NullArray,
+    // Preserve the original array-only encoding for existing stores.
+    #[serde(rename = "EmptyArray")]
+    EmptyItem,
+    #[serde(rename = "NullArray")]
+    NullItem,
+}
+
+impl Key {
+    fn lexeme(word: &str) -> Self {
+        Self::Lexeme(Box::new(Word(word.into())))
+    }
+
+    fn bytes(&self) -> usize {
+        std::mem::size_of::<Posting>()
+            + match self {
+                Self::Lexeme(word) => std::mem::size_of::<Word>() + word.0.len(),
+                _ => 0,
+            }
+    }
 }
 
 type Posting = (Key, usize);
@@ -24,7 +44,7 @@ pub(super) struct Definition {
 impl Definition {
     pub(super) fn build(name: String, columns: &[usize], table: &Table) -> Result<Self> {
         let &[column] = columns else {
-            return Err(SqlError::new("0A000", "GIN requires one array column"));
+            return Err(SqlError::new("0A000", "GIN requires one supported column"));
         };
         let mut index = Self {
             name,
@@ -32,7 +52,8 @@ impl Definition {
             postings: Vec::new(),
         };
         index.check_column(table)?;
-        index.postings = extract(column, &table.rows, 0, MAX_BYTES)?;
+        let mut budget = MAX_BYTES;
+        index.postings = extract(column, &table.rows, 0, &mut budget)?;
         Ok(index)
     }
 
@@ -41,14 +62,14 @@ impl Definition {
             return Err(limit("invalid stored GIN index name"));
         }
         match table.columns.get(self.column).map(|c| c.ty) {
-            Some(Type::Array(Element::Int4 | Element::Int8)) => Ok(()),
+            Some(Type::TsVector | Type::Array(Element::Int4 | Element::Int8)) => Ok(()),
             Some(Type::Int2 | Type::Int4 | Type::Int8) => Err(SqlError::new(
                 "42704",
                 "no default operator class for GIN on an integer",
             )),
             Some(_) => Err(SqlError::new(
                 "0A000",
-                "only integer array GIN indexes are supported",
+                "only integer array and tsvector GIN indexes are supported",
             )),
             None => Err(limit("invalid stored GIN column")),
         }
@@ -57,19 +78,24 @@ impl Definition {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.name.len()
-            + std::mem::size_of_val(self.postings.as_slice())
+            + self
+                .postings
+                .iter()
+                .map(|(key, _)| key.bytes())
+                .sum::<usize>()
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         self.check_column(table)?;
-        if self.postings != extract(self.column, &table.rows, 0, MAX_BYTES)? {
+        let mut budget = MAX_BYTES;
+        if self.postings != extract(self.column, &table.rows, 0, &mut budget)? {
             return Err(limit("invalid stored GIN postings"));
         }
         Ok(())
     }
 
     pub(super) fn project_delta(&mut self, previous: usize, appended: usize) -> anyhow::Result<()> {
-        // Every row has at least one posting, including empty and NULL arrays.
+        // Every row has at least one posting, including empty and NULL items.
         let mut seen = vec![false; previous + appended];
         anyhow::ensure!(
             self.postings.windows(2).all(|p| p[0] < p[1]),
@@ -95,20 +121,32 @@ fn extract(
     column: usize,
     rows: &[Vec<Value>],
     offset: usize,
-    available: usize,
+    available: &mut usize,
 ) -> Result<Vec<Posting>> {
     let mut postings = Vec::new();
-    let mut keys = BTreeSet::new();
     for (position, row) in rows.iter().enumerate() {
-        keys.clear();
+        let mut push = |key: Key| -> Result<()> {
+            *available = available
+                .checked_sub(key.bytes())
+                .ok_or_else(|| limit("GIN posting memory limit exceeded"))?;
+            postings.push((key, position + offset));
+            Ok(())
+        };
         match row.get(column) {
-            Some(Value::Null) => {
-                keys.insert(Key::NullArray);
+            Some(Value::Null) => push(Key::NullItem)?,
+            Some(Value::TsVector(vector)) => {
+                // Canonical vectors already contain one entry per distinct lexeme.
+                let words = vector.lexemes();
+                if words.len() == 0 {
+                    push(Key::EmptyItem)?;
+                }
+                for word in words {
+                    push(Key::lexeme(word))?;
+                }
             }
-            Some(Value::Array(array)) if array.values.is_empty() => {
-                keys.insert(Key::EmptyArray);
-            }
+            Some(Value::Array(array)) if array.values.is_empty() => push(Key::EmptyItem)?,
             Some(Value::Array(array)) => {
+                let mut keys = BTreeSet::new();
                 for value in &array.values {
                     keys.insert(match value {
                         Value::Integer(n) => Key::Integer(*n),
@@ -116,13 +154,12 @@ fn extract(
                         _ => return Err(limit("invalid GIN array element")),
                     });
                 }
+                for key in keys {
+                    push(key)?;
+                }
             }
-            _ => return Err(limit("invalid GIN array row")),
+            _ => return Err(limit("invalid GIN row")),
         }
-        if postings.len() + keys.len() > available / std::mem::size_of::<Posting>() {
-            return Err(limit("GIN posting memory limit exceeded"));
-        }
-        postings.extend(keys.iter().map(|&key| (key, position + offset)));
     }
     postings.sort_unstable();
     Ok(postings)
@@ -132,8 +169,7 @@ fn extract(
 pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usize) -> Result<()> {
     let mut additions = Vec::with_capacity(table.gin_indexes.len());
     for index in &table.gin_indexes {
-        let entries = extract(index.column, rows, table.rows.len(), available)?;
-        available -= std::mem::size_of_val(entries.as_slice());
+        let entries = extract(index.column, rows, table.rows.len(), &mut available)?;
         additions.push(entries);
     }
     for (index, entries) in table.gin_indexes.iter_mut().zip(additions) {
@@ -163,8 +199,8 @@ fn gin_postings_distinguish_placeholders_and_deduplicate_per_row() {
             (Key::Integer(4), 0),
             (Key::Integer(4), 3),
             (Key::NullElement, 0),
-            (Key::EmptyArray, 1),
-            (Key::NullArray, 2)
+            (Key::EmptyItem, 1),
+            (Key::NullItem, 2)
         ]
     );
     table.gin_indexes[0].postings[0].0 = Key::Integer(-2);
@@ -189,6 +225,40 @@ fn gin_posting_budget_is_shared_and_atomic() {
         table
             .gin_indexes
             .iter()
-            .all(|i| i.postings == [(Key::NullArray, 0)])
+            .all(|i| i.postings == [(Key::NullItem, 0)])
     );
+}
+
+#[test]
+fn gin_tsvector_extracts_distinct_lexemes_and_charges_utf8_bytes() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE docs (v tsvector)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO docs VALUES ('été:1A alpha:3B été:2D'),(''),(NULL)",
+        &mut catalog,
+    )
+    .unwrap();
+    run("CREATE INDEX ON docs USING gin (v)", &mut catalog).unwrap();
+    run("INSERT INTO docs VALUES ('alpha:2A,3B')", &mut catalog).unwrap();
+    let table = catalog.tables.get_mut("docs").unwrap();
+    let index = &table.gin_indexes[0];
+    assert_eq!(
+        index.postings,
+        [
+            (Key::lexeme("alpha"), 0),
+            (Key::lexeme("alpha"), 3),
+            (Key::lexeme("été"), 0),
+            (Key::EmptyItem, 1),
+            (Key::NullItem, 2),
+        ]
+    );
+    let before = index.postings.clone();
+    let rows = vec![table.rows[0].clone()];
+    let bytes =
+        (std::mem::size_of::<Posting>() + std::mem::size_of::<Word>()) * 2 + "alphaété".len();
+    assert_eq!(append(table, &rows, bytes - 1).unwrap_err().code, "54000");
+    assert_eq!(table.gin_indexes[0].postings, before);
+    append(table, &rows, bytes).unwrap();
+    assert_eq!(table.gin_indexes[0].postings.len(), before.len() + 2);
 }

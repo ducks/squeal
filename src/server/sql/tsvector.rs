@@ -186,6 +186,10 @@ pub fn input(original: &str) -> Result<TsVector> {
 }
 
 impl TsVector {
+    pub(super) fn lexemes(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.0.iter().map(|entry| entry.word.as_str())
+    }
+
     pub fn output(&self) -> String {
         self.0
             .iter()
