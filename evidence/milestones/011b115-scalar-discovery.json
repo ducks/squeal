@@ -1,0 +1,150 @@
+{
+  "trace_sha256": "e693d62a52c41b474fc4e290733512c0a9a3e5f22e34142b30fc3174ffd156f2",
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "tables": 401,
+  "rows": 6302,
+  "queries": 25,
+  "differences": [
+    {
+      "line": 55,
+      "commands": [
+        "SELECT 38"
+      ],
+      "reference": [
+        "SELECT 38"
+      ],
+      "rows_match": false,
+      "tags_match": true,
+      "sqlstate": null,
+      "type_differences": {
+        "reference_rows": 38,
+        "actual_rows": 38,
+        "matching_rows": 38,
+        "shared_names": 38,
+        "mismatched_names": [],
+        "unexpected_names": [],
+        "missing_count": 0,
+        "missing_sample": []
+      }
+    },
+    {
+      "line": 102,
+      "commands": [
+        "SELECT 8"
+      ],
+      "reference": [
+        "SELECT 13"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null,
+      "type_differences": {
+        "reference_rows": 13,
+        "actual_rows": 8,
+        "matching_rows": 8,
+        "shared_names": 8,
+        "mismatched_names": [],
+        "unexpected_names": [],
+        "missing_count": 5,
+        "missing_sample": [
+          "cardinal_number",
+          "character_data",
+          "sql_identifier",
+          "time_stamp",
+          "yes_or_no"
+        ]
+      }
+    },
+    {
+      "line": 124,
+      "commands": [
+        "SELECT 48"
+      ],
+      "reference": [
+        "SELECT 58"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null,
+      "type_differences": {
+        "reference_rows": 58,
+        "actual_rows": 48,
+        "matching_rows": 48,
+        "shared_names": 48,
+        "mismatched_names": [],
+        "unexpected_names": [],
+        "missing_count": 10,
+        "missing_sample": [
+          "_ai_moderation_setting_type",
+          "_cardinal_number",
+          "_character_data",
+          "_hotlinked_media_status",
+          "_hstore",
+          "_sql_identifier",
+          "_time_stamp",
+          "_yes_or_no",
+          "int2vector",
+          "oidvector"
+        ]
+      }
+    },
+    {
+      "line": 228,
+      "commands": [
+        "SELECT 97"
+      ],
+      "reference": [
+        "SELECT 1441"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null,
+      "type_differences": {
+        "reference_rows": 1441,
+        "actual_rows": 97,
+        "matching_rows": 97,
+        "shared_names": 97,
+        "mismatched_names": [],
+        "unexpected_names": [],
+        "missing_count": 1343,
+        "missing_sample": [
+          "__pg_foreign_data_wrappers",
+          "__pg_foreign_servers",
+          "__pg_foreign_table_columns",
+          "__pg_foreign_tables",
+          "__pg_user_mappings",
+          "_access_control_lists",
+          "_aclitem",
+          "_ad_plugin_house_ads",
+          "_ad_plugin_house_ads_categories",
+          "_ad_plugin_house_ads_groups",
+          "_ad_plugin_house_ads_routes",
+          "_ad_plugin_impressions",
+          "_admin_dashboard_reports",
+          "_admin_dashboard_sections",
+          "_admin_notices",
+          "_administrable_role_authorizations",
+          "_ai_agent_mcp_servers",
+          "_ai_agents",
+          "_ai_api_audit_logs",
+          "_ai_api_request_stats"
+        ]
+      }
+    }
+  ],
+  "adapter": {
+    "active_record": "8.1.4.1",
+    "tables": [
+      "site_settings",
+      "schema_migrations",
+      "themes",
+      "flags"
+    ],
+    "migrations": 2608,
+    "flags": 8
+  },
+  "binary_sha256": "0952c3d16bc3e04018ea0d132b85b5d98dbb9a94fdfc3335bab02a45050039e8",
+  "builtin_types_compared": 92,
+  "upstream_pass_credit": 0,
+  "strict_exit": 1
+}

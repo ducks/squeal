@@ -159,6 +159,10 @@ test-type-discovery:
 	python3 tests/discovery_arrays.py
 	python3 tests/discovery_ranges.py
 	python3 tests/discovery_bits.py
+	python3 tests/discovery_geometry.py
+	python3 tests/discovery_address_money.py
+	python3 tests/discovery_clock.py
+	python3 tests/discovery_scalar_arrays.py
 
 .PHONY: test-pg-class
 test-pg-class:

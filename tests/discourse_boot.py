@@ -1,5 +1,6 @@
 """Replay a pinned, read-only Discourse boot connection."""
 import argparse
+from collections import Counter, defaultdict
 from contextlib import closing
 import hashlib
 import json
@@ -14,7 +15,7 @@ from storage import ROOT, PSQL, Server
 from wire_server import packet, until_ready
 
 sys.path.insert(0, str(ROOT / 'scripts/discourse_capture'))
-from summarize import messages
+from summarize import messages, row_fields
 from snapshot import inventory
 
 CAPTURE = ROOT / 'evidence/runs/20261202-discourse-capture/squeal_capture'
@@ -52,22 +53,62 @@ def connection():
             if active or not payload.startswith('"') or not payload.endswith('"'):
                 raise ValueError('unexpected query framing')
             active = (line, payload[1:-1], [], [])
+            columns = []
         elif active and direction == 'B':
-            if kind == 'DataRow':
+            if kind == 'RowDescription':
+                columns = [field['name'] for field in row_fields(payload)]
+            elif kind == 'DataRow':
                 active[2].append(data_row(payload))
             elif kind == 'CommandComplete':
                 active[3].append(payload.strip('"'))
             elif kind == 'ReadyForQuery':
-                yield active
+                yield (*active, columns)
                 active = None
-            elif kind not in ('ParameterStatus', 'RowDescription'):
+            elif kind != 'ParameterStatus':
                 raise ValueError(f'unexpected response {kind}')
+
+
+def type_inventory(rows):
+    # pg_type names can repeat across namespaces. Preserve multiplicity and all
+    # remaining field lengths, NULLs and bytes, including other OID columns.
+    by_name = defaultdict(Counter)
+    for body in rows:
+        count, size = struct.unpack_from('!Hi', body)
+        if count < 2 or size < 1:
+            raise ValueError('missing type identity')
+        oid = body[6:6 + size]
+        name_size, = struct.unpack_from('!i', body, 6 + size)
+        start = 10 + size
+        if name_size < 1 or start + name_size > len(body):
+            raise ValueError('invalid type name')
+        name = body[start:start + name_size].decode()
+        # FirstNormalObjectId is the boundary between fixed and local OIDs.
+        identity = None if int(oid) >= 16384 else oid
+        by_name[name][count, identity, body[start + name_size:]] += 1
+    return by_name
+
+
+def type_differences(expected, rows):
+    reference = type_inventory(expected)
+    actual = type_inventory(rows)
+    shared = reference.keys() & actual.keys()
+    missing = reference.keys() - actual.keys()
+    return dict(
+        reference_rows=len(expected),
+        actual_rows=len(rows),
+        matching_rows=sum((reference[n] & actual[n]).total() for n in shared),
+        shared_names=len(shared),
+        mismatched_names=sorted(n for n in shared if reference[n] != actual[n]),
+        unexpected_names=sorted(actual.keys() - reference.keys()),
+        missing_count=len(missing),
+        missing_sample=sorted(missing)[:20],
+    )
 
 
 def probe(server):
     results = []
     with closing(server.client()) as client:
-        for line, sql, expected, commands in connection():
+        for line, sql, expected, commands, columns in connection():
             client.sendall(packet(b'Q', sql.encode() + b'\0'))
             events = until_ready(client)
             rows = [body for tag, body in events if tag == b'D']
@@ -77,6 +118,8 @@ def probe(server):
             results.append(dict(line=line, commands=tags, reference=commands,
                                 rows_match=rows == expected, tags_match=tags == commands,
                                 sqlstate=errors[0]['C'] if errors else None))
+            if not results[-1]['rows_match'] and columns[:2] == ['oid', 'typname']:
+                results[-1]['type_differences'] = type_differences(expected, rows)
             if errors:
                 break
     return results

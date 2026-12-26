@@ -90,6 +90,9 @@ fn expand_formats(formats: &[i16], count: usize) -> Result<Vec<i16>> {
 }
 
 fn type_oid(oid: i32) -> Result<Type> {
+    if let Some(k) = sql::discovery::KINDS.into_iter().find(|k| k.oid() == oid) {
+        return Ok(Type::Scalar(k));
+    }
     if let Some(element) = sql::array::Element::ALL.iter().find(|e| e.oid() == oid) {
         return Ok(Type::Array(*element));
     }
@@ -262,6 +265,7 @@ fn decode_with_relations(
         (Type::Array(element), _) => {
             Ok(Value::Array(Box::new(sql::array::decode(bytes, element)?)))
         }
+        (Type::Scalar(_), _) => Err(SqlError::new("0A000", "binary scalar input is unsupported")),
         (Type::Inet, _) => Ok(Value::Inet(sql::inet::decode(bytes)?)),
         (Type::Json, _) => sql::decode_text_value(text(bytes)?, ty),
         (Type::Jsonb, _) => {
@@ -380,6 +384,12 @@ pub(super) fn encode(
         ));
     }
     Ok(match (value, ty) {
+        (Value::Scalar(..), _) => {
+            return Err(SqlError::new(
+                "0A000",
+                "binary scalar output is unsupported",
+            ));
+        }
         (Value::Null, _) => None,
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
         (Value::Byte(value), Type::Char) => Some(vec![*value]),
@@ -944,6 +954,14 @@ impl State {
                     && portal.formats.iter().any(|format| ![0, 1].contains(format))
                 {
                     return Err(SqlError::new("22023", "unsupported result format code"));
+                }
+                for (index, (column, format)) in
+                    output.columns.iter().zip(&portal.formats).enumerate()
+                {
+                    if *format == 1 && !output.rows.is_empty() && (matches!(column.ty, Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_)))
+                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_)))))) {
+                        return Err(SqlError::new("0A000","binary result format is unsupported for this type"));
+                    }
                 }
                 if !output.rows.is_empty()
                     && output

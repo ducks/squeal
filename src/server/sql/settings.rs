@@ -94,6 +94,7 @@ impl Settings {
             timezone: super::timezone::TimeZone::from_name(&self.timezone)
                 .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
+            iso_interval: self.interval_style == "iso_8601",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
                 .extra_float_digits

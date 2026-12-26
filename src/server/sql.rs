@@ -1,3 +1,4 @@
+mod address_money;
 pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
@@ -7,10 +8,12 @@ mod bytea;
 mod case;
 mod char_type;
 pub(crate) mod clock;
+mod clock_types;
 pub(crate) mod copy_input;
 mod cstring;
 pub(crate) mod date;
 mod decimal;
+pub(crate) mod discovery;
 mod engine;
 pub(crate) mod enums;
 #[cfg(test)]
@@ -19,6 +22,7 @@ pub(crate) mod extensions;
 pub(crate) mod float4;
 pub(crate) mod float8;
 mod functions;
+mod geometry;
 pub(crate) mod halfvec;
 mod halfvec_cast;
 pub(crate) mod halfvec_type;

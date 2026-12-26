@@ -1,0 +1,16 @@
+what = "Implement the remaining named scalar types observed during adapter discovery"
+why = "Fourteen named types were absent and the raw comparison could not distinguish missing rows from local identities or ordering."
+how = "Expose bounded native text codecs and array types through the ordinary registry, validate stored values and compare supported metadata alongside raw replay."
+backup = "Keep strict replay independent of name-based diagnostics and reject unsupported operators and binary formats."
+
+[context]
+id = "011b115-scalar-discovery"
+status = "complete"
+branch = "feature/scalar-discovery"
+depends_on = ["011b114-type-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat", "src/backend/utils/adt/geo_ops.c", "src/backend/utils/adt/cash.c", "src/backend/utils/adt/varchar.c", "src/backend/utils/adt/date.c", "src/backend/utils/adt/timestamp.c", "src/backend/utils/adt/network.c", "src/backend/utils/adt/mac.c", "src/backend/utils/adt/xml.c"]
+acceptance = ["Resolve all 38 named types with matching projected metadata by name.", "Check scalar and array input, recovery and binary rejection on live connections.", "Report raw boot inventory differences separately."]
+validation = ["make lint test test-type-discovery", "make test-sql test-storage", "discourse-env make test-activerecord", "discourse-env python3 tests/discourse_boot.py --active-record"]
+evidence = ["docs/TYPE-DISCOVERY.md"]
