@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "4488bba",
+  "scope": "Merged lower keys, text-cast predicates and date keys",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 386,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 243,
+    "date_position_comparisons": 16
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-index-replay-011b98/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "0143dc99b9af7dd51431eb239863a0a4d73a000936d089203a8a45a6d16a1831",
+    "created_indexes": 137,
+    "timed_out": false,
+    "next_blocker_line": 32975,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "Double precision score in idx_reviewables_score_desc_created_at_desc",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/DATE-BTREE-KEYS.md",
+  "upstream_pass_credit": 0
+}
