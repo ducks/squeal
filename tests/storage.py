@@ -560,6 +560,63 @@ class StorageTest(unittest.TestCase):
                 self.ok(server, 'CREATE TABLE lists_ids_idx (id int)')
                 server.kill()
 
+    def test_partial_index_corruption(self):
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'partial-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE INDEX subset ON ledger (n) WHERE n > 0')
+            self.ok(server, "INSERT INTO ledger VALUES (0,'excluded'),(2,'included')")
+            server.kill()
+            for case in ['missing_old', 'missing_new', 'extra', 'predicate', 'volatile']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'partial-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['ledger']['ordered_indexes'][0]
+                        self.assertEqual(index['positions'], [0, 2])
+                        if case == 'missing_old':
+                            index['positions'] = [2]
+                        elif case == 'missing_new':
+                            index['positions'] = [0]
+                        elif case == 'extra':
+                            index['positions'] = [1, 0, 2]
+                        elif case == 'predicate':
+                            index['predicate'] = 'n < 0'
+                        else:
+                            index['predicate'] = 'CURRENT_TIMESTAMP IS NOT NULL'
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        data, last, sequence, delta = self.last_delta(root)
+                        mutate(delta['catalog'])
+                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                    self.fails_startup(root, 'immutable' if case == 'volatile' else 'membership')
+
+    def test_partial_index_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'partial-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE visits (id int, status int)')
+                self.ok(server, 'INSERT INTO visits VALUES (2,NULL),(1,400),(3,200)')
+                self.ok(server, 'CREATE INDEX ON visits (id) WHERE status >= 400')
+                oid = self.ok(server, "SELECT 'visits_id_idx'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'visits_id_idx'::regclass::oid"), oid)
+                self.ok(server, 'INSERT INTO visits VALUES (4,503),(0,NULL)')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, 'SELECT id FROM visits ORDER BY id'), '0\n1\n2\n3\n4\n')
+                self.ok(server, 'DROP INDEX visits_id_idx')
+                server.kill()
+
+    def test_partial_index_publication_faults(self):
+        self.check_key_publication('subset', 'CREATE INDEX subset ON ledger (n) WHERE n > 1',
+                                   'DROP INDEX subset', unique=False)
+
     def test_ordered_index_delta_corruption(self):
         base = self.copy('index-delta')
         server = self.start(base, checkpoint=1000)

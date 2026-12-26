@@ -66,7 +66,7 @@ pub struct Select {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Gin,
-    Ordinary,
+    Ordinary { predicate: Option<String> },
     Unique { nulls_not_distinct: bool },
 }
 
@@ -1574,7 +1574,23 @@ impl Parser<'_> {
                     } else if unique {
                         IndexKind::Unique { nulls_not_distinct }
                     } else {
-                        IndexKind::Ordinary
+                        let predicate = if self.eat("where") {
+                            let start = self
+                                .tokens
+                                .get(self.cursor)
+                                .ok_or_else(|| self.fail("expected index predicate"))?
+                                .position
+                                - 1;
+                            self.expr(0)?;
+                            let end = self
+                                .tokens
+                                .get(self.cursor)
+                                .map_or(self.source.len(), |token| token.position - 1);
+                            Some(self.source[start..end].iter().collect())
+                        } else {
+                            None
+                        };
+                        IndexKind::Ordinary { predicate }
                     },
                 ));
             }
@@ -2297,7 +2313,7 @@ pub fn parse_with_path(
     Ok(result)
 }
 
-pub(super) fn check_expression(sql: &str) -> Result<Expr> {
+pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
     let mut parser = Parser {
         enums: None,
         search_path: super::SearchPath::Public,
@@ -2310,7 +2326,7 @@ pub(super) fn check_expression(sql: &str) -> Result<Expr> {
     if parser.cursor != parser.tokens.len() {
         return Err(SqlError::new(
             "0A000",
-            "unsupported CHECK expression syntax",
+            "unsupported stored expression syntax",
         ));
     }
     Ok(expr)

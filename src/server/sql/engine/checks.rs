@@ -120,7 +120,7 @@ pub(super) fn compile(
             {
                 return Err(limit("invalid or oversized CHECK definition"));
             }
-            let expr = parser::check_expression(sql)?;
+            let expr = parser::stored_expression(sql)?;
             supported(&expr, columns, 0)?;
             let bound = bind::bind(&expr, columns)?;
             let ty = bound.ty;
