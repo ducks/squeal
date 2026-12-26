@@ -1,0 +1,16 @@
+what = "Enforce partial unique btree indexes"
+why = "Unchanged replay stops at idx_dwf_call_runs_on_child_execution_id on line 32429."
+how = "Share immutable btree predicate binding and evaluation. Only true rows participate in unique key checks during build, staged writes and recovery."
+backup = "Reject unsupported expressions, unique INCLUDE and partial GIN. Leave planner scans separate."
+
+[context]
+id = "011b95-partial-unique-indexes"
+status = "complete"
+branch = "feature/partial-unique-indexes"
+depends_on = ["011b86-unique-indexes", "011b89-partial-btree-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/executor/execIndexing.c", "src/backend/access/nbtree/nbtinsert.c"]
+acceptance = ["Build checks existing matching keys and permits duplicates outside the predicate.", "INSERT, prepared writes and COPY check qualifying rows atomically under both NULL policies.", "Both WAL layouts recover membership and reject malformed predicates and conflicting keys.", "Record differential, protocol, fault checks and the next strict unchanged restore blocker."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/PARTIAL-UNIQUE-INDEXES.md"]

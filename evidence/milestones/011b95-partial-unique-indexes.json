@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "413113e",
+  "scope": "Partial unique btree indexes",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 383,
+    "python_tests_passed": 22,
+    "storage_tests": 190,
+    "storage_suites": 21,
+    "corruption_cases": 10,
+    "publication_fault_subscenarios": 50,
+    "live_index_comparisons": 183,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-partial-unique-indexes/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "dbb5ee4dbccff2109795b5fdc7bf0220e62f5dfe1824c6ceb397906930669db2",
+    "created_indexes": 66,
+    "timed_out": false,
+    "next_blocker_line": 32478,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "Expression key lower((name)::text) in idx_dwf_data_tables_on_lower_name",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/PARTIAL-UNIQUE-INDEXES.md",
+  "upstream_pass_credit": 0
+}

@@ -79,6 +79,7 @@ pub enum IndexKind {
     },
     Unique {
         nulls_not_distinct: bool,
+        predicate: Option<String>,
     },
 }
 
@@ -1643,6 +1644,22 @@ impl Parser<'_> {
                 } else {
                     false
                 };
+                let predicate = if !gin && self.eat("where") {
+                    let start = self
+                        .tokens
+                        .get(self.cursor)
+                        .ok_or_else(|| self.fail("expected index predicate"))?
+                        .position
+                        - 1;
+                    self.expr(0)?;
+                    let end = self
+                        .tokens
+                        .get(self.cursor)
+                        .map_or(self.source.len(), |token| token.position - 1);
+                    Some(self.source[start..end].iter().collect())
+                } else {
+                    None
+                };
                 return Ok(Statement::CreateIndex(
                     name,
                     table,
@@ -1650,24 +1667,11 @@ impl Parser<'_> {
                     if gin {
                         IndexKind::Gin
                     } else if unique {
-                        IndexKind::Unique { nulls_not_distinct }
+                        IndexKind::Unique {
+                            nulls_not_distinct,
+                            predicate,
+                        }
                     } else {
-                        let predicate = if self.eat("where") {
-                            let start = self
-                                .tokens
-                                .get(self.cursor)
-                                .ok_or_else(|| self.fail("expected index predicate"))?
-                                .position
-                                - 1;
-                            self.expr(0)?;
-                            let end = self
-                                .tokens
-                                .get(self.cursor)
-                                .map_or(self.source.len(), |token| token.position - 1);
-                            Some(self.source[start..end].iter().collect())
-                        } else {
-                            None
-                        };
                         IndexKind::Ordinary { predicate, order }
                     },
                 ));

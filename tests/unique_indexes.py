@@ -13,6 +13,30 @@ def check():
     column = 'ç' * 30
     clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE jobs (id int, active bool)', None),
+        ('CREATE UNIQUE INDEX bad ON jobs (id) WHERE missing', '42703'),
+        ('CREATE UNIQUE INDEX bad ON jobs (id) WHERE id', '42804'),
+        ('CREATE UNIQUE INDEX bad ON jobs (id) WHERE CURRENT_TIMESTAMP IS NULL', '42P17'),
+        ('INSERT INTO jobs VALUES (1,false),(1,false),(1,NULL),(1,true),(NULL,true),(NULL,true)', None),
+        ('CREATE UNIQUE INDEX bad ON jobs (id) WHERE NOT active', '23505'),
+        ('CREATE UNIQUE INDEX bad ON jobs (id) NULLS NOT DISTINCT WHERE active', '23505'),
+        ("SELECT 'bad'::regclass", '42P01'),
+        ('CREATE UNIQUE INDEX live_jobs ON jobs (id) WHERE active', None),
+        ('CREATE UNIQUE INDEX unknown_jobs ON jobs (id) NULLS NOT DISTINCT WHERE active IS NULL', None),
+        ('INSERT INTO jobs VALUES (1,false),(NULL,true),(NULL,NULL)', None),
+        ('INSERT INTO jobs VALUES (NULL,NULL)', '23505'),
+        ('INSERT INTO jobs VALUES (2,true),(1,true)', '23505'),
+        ('INSERT INTO jobs VALUES (2,true),(2,false),(2,NULL)', None),
+        ('BEGIN', None),
+        ('DROP INDEX live_jobs', None),
+        ('INSERT INTO jobs VALUES (1,true)', None),
+        ('ROLLBACK', None),
+        ('INSERT INTO jobs VALUES (1,true)', '23505'),
+        ('SELECT id,active FROM jobs ORDER BY id,active', None),
+        ('CREATE TABLE calls (parent_id bigint, child_id bigint)', None),
+        ('CREATE UNIQUE INDEX ON calls USING btree (parent_id,child_id) WHERE (child_id IS NOT NULL)', None),
+        ('INSERT INTO calls VALUES (1,NULL),(1,NULL),(1,2),(2,2)', None),
+        ('INSERT INTO calls VALUES (1,2)', '23505'),
         ('CREATE TABLE covers (k int, v int, label text, meta json, addr inet, ids int[])', None),
         ("INSERT INTO covers VALUES (1,3,'z','1','10.1.2.3',NULL),(1,2,'a','2',NULL,'{}')", None),
         ('CREATE INDEX ON covers (k DESC) INCLUDE (v,label) WHERE v > 2', None),
@@ -189,6 +213,17 @@ def check():
                 assert actual[0] == actual[1], (sql, actual)
                 results.append(dict(sql=sql, result=actual[1]))
             for client in clients:
+                assert error_code(query(client, 'CREATE TABLE scoped (id int)')) is None
+                assert error_code(client.named_parse('INSERT INTO scoped VALUES ($1)', 'scoped_insert')) is None
+                client.sync()
+                assert error_code(query(client, 'CREATE UNIQUE INDEX ON scoped (id) WHERE id > 0')) is None
+                for value, code in [(b'0', None), (b'0', None), (b'1', None), (b'1', '23505')]:
+                    assert error_code(client.named_bind('scoped_insert', values=[value])) is None
+                    assert error_code(client.named_execute()) == code
+                    client.sync()
+                assert error_code(copy(client, 'scoped', b'0\n2\n2\n', chunk=1)) == '23505'
+                assert error_code(copy(client, 'scoped', b'0\n2\n', chunk=1)) is None
+                assert rows(query(client, 'SELECT id FROM scoped ORDER BY id')) == [['0']] * 3 + [['1'], ['2']]
                 assert error_code(query(client, 'CREATE TABLE covering_copy (id int, label text)')) is None
                 sql = 'CREATE INDEX ON covering_copy (id DESC) INCLUDE (label) WHERE id > 0'
                 assert error_code(client.named_parse(sql, 'covering')) is None

@@ -99,11 +99,15 @@ pub(super) fn create(
         IndexKind::Gin => owner
             .gin_indexes
             .push(gin_array::Definition::build(name, &columns, target)?),
-        IndexKind::Unique { nulls_not_distinct } => {
+        IndexKind::Unique {
+            nulls_not_distinct,
+            predicate,
+        } => {
             let definition = Definition {
                 name,
                 columns,
                 nulls_not_distinct,
+                predicate: predicate.map(String::into_boxed_str),
             };
             definition.keys(target)?;
             owner.unique_indexes.push(definition);
@@ -186,14 +190,22 @@ pub(super) struct Definition {
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
     pub(super) nulls_not_distinct: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    predicate: Option<Box<str>>,
 }
 
 impl Definition {
     pub(super) fn bytes(&self) -> usize {
-        self.name.len() + self.columns.len() * std::mem::size_of::<usize>() + 64
+        self.name.len()
+            + self.columns.len() * std::mem::size_of::<usize>()
+            + 64
+            + self.predicate.as_ref().map_or(0, |sql| sql.len() + 16)
     }
 
-    pub(super) fn keys(&self, table: &Table) -> Result<primary_key::Keys> {
+    pub(super) fn keys(
+        &self,
+        table: &Table,
+    ) -> Result<(index_predicate::Predicate, primary_key::Keys)> {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid stored unique index name"));
         }
@@ -207,11 +219,51 @@ impl Definition {
                 return Err(limit("unsupported stored unique index key type"));
             }
         }
+        let predicate =
+            index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
         for row in &table.rows {
-            keys.insert(row)?;
+            if row.len() != table.columns.len() {
+                return Err(limit("invalid stored row width"));
+            }
+            if predicate.matches(row)? {
+                keys.insert(row)?;
+            }
         }
-        Ok(keys)
+        Ok((predicate, keys))
     }
+}
+
+#[test]
+fn partial_unique_keys_charge_only_matching_rows() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE jobs (id int, active bool)", &mut catalog).unwrap();
+    run(
+        "CREATE UNIQUE INDEX ON jobs (id) WHERE active",
+        &mut catalog,
+    )
+    .unwrap();
+    run("INSERT INTO jobs VALUES (1,false),(1,NULL)", &mut catalog).unwrap();
+    let table = &catalog.tables["jobs"];
+    let index = &table.unique_indexes[0];
+    assert_eq!(index.keys(table).unwrap().1.bytes(), 0);
+    let mut full = index.clone();
+    full.predicate = None;
+    assert!(index.bytes() >= full.bytes() + "active".len());
+    assert!(
+        !serde_json::to_value(full)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("predicate")
+    );
+
+    run("INSERT INTO jobs VALUES (1,true)", &mut catalog).unwrap();
+    let table = catalog.tables.get_mut("jobs").unwrap();
+    let index = &table.unique_indexes[0];
+    assert!(index.keys(table).unwrap().1.bytes() > 0);
+    table.rows.extend(vec![vec![Value::Integer(2)]]);
+    assert!(index.keys(table).is_err());
 }
 
 #[test]
@@ -288,6 +340,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             name: "indexed_pair".into(),
             columns: vec![0, 1],
             nulls_not_distinct: false,
+            predicate: None,
         });
     let oid = catalog.reserve_relation_oid().unwrap();
     catalog.relation_oids.insert("indexed_pair".into(), oid);
@@ -365,6 +418,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 name,
                 columns: vec![0],
                 nulls_not_distinct: false,
+                predicate: None,
             });
     }
     catalog.validate().unwrap();
