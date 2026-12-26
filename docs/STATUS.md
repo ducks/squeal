@@ -2,9 +2,13 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b90 [btree key ordering](BTREE-KEY-ORDER.md) supports ASC, DESC and
+per-column NULL placement in ordinary and partial indexes. Unchanged replay
+creates 30 indexes and stops at INCLUDE on line 32226.
+
 011b89 [ordinary partial btree indexes](PARTIAL-BTREE-INDEXES.md) filters
-row positions through bounded immutable predicates. Unchanged replay creates
-29 indexes and stops on descending keys at line 32219.
+row positions through bounded immutable predicates. That replay created
+29 indexes and stopped on descending keys at line 32219.
 
 011b88 [integer array GIN indexes](GIN-ARRAY-INDEXES.md) stores postings
 for single integer[] and bigint[] columns. That replay created 12 indexes

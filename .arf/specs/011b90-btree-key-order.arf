@@ -5,7 +5,7 @@ backup = "Reject unsupported ordering syntax on GIN and unique indexes explicitl
 
 [context]
 id = "011b90-btree-key-order"
-status = "in_progress"
+status = "complete"
 branch = "feature/btree-key-order"
 depends_on = ["011b89-partial-btree-indexes"]
 spec = ".arf/SPEC.md"

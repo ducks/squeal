@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b90 is in progress on `feature/btree-key-order` for per-column direction
+011b90 is complete on `feature/btree-key-order` for per-column direction
 and NULL placement in ordinary btree indexes.
 
 011b89 is complete on `feature/partial-btree-indexes` for ordinary
