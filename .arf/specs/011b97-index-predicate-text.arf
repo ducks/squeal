@@ -1,0 +1,16 @@
+what = "Allow immutable casts to text in partial btree predicates"
+why = "Captured partial indexes on topic timers and custom fields compare varchar and text columns to explicitly typed strings."
+how = "Allow text casts on direct text and varchar columns and unknown string or NULL literals in the shared predicate validator. Keep all other casts outside this subset."
+backup = "Reject type conversions that require arbitrary output functions or session state."
+
+[context]
+id = "011b97-index-predicate-text"
+status = "complete"
+branch = "feature/index-predicate-text"
+depends_on = ["011b95-partial-unique-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/parser/parse_coerce.c", "src/backend/executor/execIndexing.c"]
+acceptance = ["Ordinary and unique predicates accept text casts on text and varchar columns, strings and NULL.", "Exclude FALSE and NULL rows and reject forbidden conversions before creation.", "Compare live writes and COPY against PostgreSQL and verify enforcement after restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/index_predicate_text.py"]
+evidence = ["docs/INDEX-PREDICATE-TEXT.md"]

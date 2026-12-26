@@ -1,0 +1,16 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "scope": "Direct text casts in ordinary and unique partial btree predicates",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 384,
+    "rust_tests_ignored": 6,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 16,
+    "fragmented_copy_cases": 2,
+    "native_restarts": ["append WAL", "preallocated checkpoint"]
+  },
+  "evidence": "docs/INDEX-PREDICATE-TEXT.md",
+  "upstream_pass_credit": 0
+}
