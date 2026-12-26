@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b99 is in progress on `feature/float-btree-keys` for real and double precision keys.
+
 011b98 is complete on `feature/date-btree-keys` for ordinary date keys.
 
 011b97 is complete on `feature/index-predicate-text` for direct text casts
