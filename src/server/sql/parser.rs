@@ -82,6 +82,7 @@ pub enum IndexKind {
         nulls_not_distinct: bool,
         lower_keys: Vec<usize>,
         md5_keys: Vec<usize>,
+        date_keys: Vec<usize>,
         predicate: Option<String>,
     },
 }
@@ -1573,8 +1574,28 @@ impl Parser<'_> {
                 let mut order = Vec::new();
                 let mut lower_keys = Vec::new();
                 let mut md5_keys = Vec::new();
+                let mut date_keys = Vec::new();
                 loop {
-                    let name = self.identifier()?;
+                    let name = if unique && self.eat("(") {
+                        let key = self.expr(0)?;
+                        self.expect(")")?;
+                        let ExprKind::Cast(inner, Type::Date, ..) = key.kind else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "unsupported unique index expression",
+                            ));
+                        };
+                        let ExprKind::Column(None, column) = inner.kind else {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "date index keys require a timestamp column",
+                            ));
+                        };
+                        date_keys.push(columns.len());
+                        column
+                    } else {
+                        self.identifier()?
+                    };
                     if unique && matches!(name.as_str(), "lower" | "md5") && self.eat("(") {
                         let arg = self.expr(0)?;
                         self.expect(")")?;
@@ -1700,6 +1721,7 @@ impl Parser<'_> {
                         IndexKind::Unique {
                             lower_keys,
                             md5_keys,
+                            date_keys,
                             nulls_not_distinct,
                             predicate,
                         }

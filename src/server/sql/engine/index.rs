@@ -111,6 +111,7 @@ pub(super) fn create(
         IndexKind::Unique {
             lower_keys,
             md5_keys,
+            date_keys,
             nulls_not_distinct,
             predicate,
         } => {
@@ -118,6 +119,7 @@ pub(super) fn create(
                 name,
                 columns,
                 nulls_not_distinct,
+                date_keys: (!date_keys.is_empty()).then(|| date_keys.into_boxed_slice()),
                 md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
@@ -211,6 +213,8 @@ pub(super) struct Definition {
     lower_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     md5_keys: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    date_keys: Option<Box<[usize]>>,
 }
 
 impl Definition {
@@ -218,11 +222,15 @@ impl Definition {
         self.name.len()
             + self.columns.len() * std::mem::size_of::<usize>()
             + 64
-            + [self.lower_keys.as_deref(), self.md5_keys.as_deref()]
-                .into_iter()
-                .flatten()
-                .map(|keys| std::mem::size_of_val(keys) + 16)
-                .sum::<usize>()
+            + [
+                self.lower_keys.as_deref(),
+                self.md5_keys.as_deref(),
+                self.date_keys.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|keys| std::mem::size_of_val(keys) + 16)
+            .sum::<usize>()
             + self.predicate.as_ref().map_or(0, |sql| sql.len() + 16)
     }
 
@@ -240,6 +248,9 @@ impl Definition {
         )?;
         if let Some(positions) = &self.lower_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
+        }
+        if let Some(positions) = &self.date_keys {
+            keys.set_expression(positions, &table.columns, primary_key::Expression::Date)?;
         }
         if let Some(positions) = &self.md5_keys {
             keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
@@ -260,6 +271,29 @@ impl Definition {
             }
         }
         Ok((predicate, keys))
+    }
+}
+
+#[test]
+fn date_expression_recovery_rejects_invalid_positions_and_non_timestamp_sources() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE visits (actor int, ts timestamp, zoned timestamptz)",
+        &mut catalog,
+    )
+    .unwrap();
+    run(
+        "CREATE UNIQUE INDEX ON visits (actor, (ts::date), zoned)",
+        &mut catalog,
+    )
+    .unwrap();
+    let encoded = serde_json::to_vec(&catalog).unwrap();
+    for positions in [vec![], vec![0], vec![1, 1], vec![2], vec![3]] {
+        let mut restored: Catalog = serde_json::from_slice(&encoded).unwrap();
+        restored.tables.get_mut("visits").unwrap().unique_indexes[0].date_keys =
+            Some(positions.into());
+        assert!(restored.validate().is_err());
     }
 }
 
@@ -391,6 +425,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             nulls_not_distinct: false,
             lower_keys: None,
             md5_keys: None,
+            date_keys: None,
             predicate: None,
         });
     let oid = catalog.reserve_relation_oid().unwrap();
@@ -471,6 +506,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 nulls_not_distinct: false,
                 lower_keys: None,
                 md5_keys: None,
+                date_keys: None,
                 predicate: None,
             });
     }

@@ -239,6 +239,7 @@ pub(super) enum Expression {
     Column,
     Lower,
     Md5,
+    Date,
 }
 
 pub(super) struct Keys {
@@ -316,11 +317,27 @@ impl Keys {
             if !matches!(current, Expression::Column) {
                 return Err(limit("overlapping index expressions"));
             }
-            if !matches!(schema[*index].ty, Type::Text | Type::Varchar(_)) {
-                return Err(SqlError::new(
-                    "42883",
-                    "index function requires text or varchar",
-                ));
+            match (expression, schema[*index].ty) {
+                (Expression::Date, Type::Timestamp(_))
+                | (Expression::Md5 | Expression::Lower, Type::Text | Type::Varchar(_)) => (),
+                (Expression::Date, Type::Timestamptz(_)) => {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "index expressions require immutable functions",
+                    ));
+                }
+                (Expression::Date, _) => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "date index keys require timestamp without time zone",
+                    ));
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "42883",
+                        "index function requires text or varchar",
+                    ));
+                }
             }
             *current = expression;
         }
@@ -351,11 +368,12 @@ impl Keys {
             }
             let charge = match (expression, value) {
                 (Expression::Column, _)
+                | (Expression::Date, Value::Timestamp(_))
                 | (_, Value::Null)
                 | (Expression::Lower, Value::Text(_)) => value.bytes(),
                 // PostgreSQL md5(text) returns 32 lowercase hexadecimal bytes.
                 (Expression::Md5, Value::Text(text)) => value.bytes() - text.len() + 32,
-                _ => return Err(limit("invalid stored text expression input")),
+                _ => return Err(limit("invalid stored index expression input")),
             };
             bytes = bytes
                 .checked_add(charge)
@@ -377,6 +395,9 @@ impl Keys {
             .columns
             .iter()
             .map(|(index, expression)| match (expression, &row[*index]) {
+                (Expression::Date, Value::Timestamp(t)) => {
+                    Value::Date(crate::sql::date::from_timestamp(*t))
+                }
                 (Expression::Lower, Value::Text(text)) => Value::Text(text.to_ascii_lowercase()),
                 (Expression::Md5, Value::Text(text)) => {
                     Value::Text(format!("{:x}", Md5::digest(text.as_bytes())))
