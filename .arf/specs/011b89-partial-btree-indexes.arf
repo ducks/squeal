@@ -5,7 +5,7 @@ backup = "Reject unsupported predicate forms, methods, ordering options and part
 
 [context]
 id = "011b89-partial-btree-indexes"
-status = "in_progress"
+status = "complete"
 branch = "feature/partial-btree-indexes"
 depends_on = ["011b88-gin-array-indexes"]
 spec = ".arf/SPEC.md"

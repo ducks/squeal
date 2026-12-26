@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "411312e",
+  "scope": "Ordinary partial btree indexes with bounded immutable predicates",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 376,
+    "python_tests_passed": 22,
+    "storage_tests": 173,
+    "storage_suites": 21,
+    "corruption_cases": 10,
+    "publication_fault_subscenarios": 50,
+    "live_index_comparisons": 120,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-partial-btree-indexes/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "1247b05915c2f5b8f602a40a29ec2243e2bb858ef76ce814d0c2427be643207f",
+    "created_indexes": 29,
+    "timed_out": false,
+    "next_blocker_line": 32219,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "Descending keys in idx_bpe_browser_backfill",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/PARTIAL-BTREE-INDEXES.md",
+  "upstream_pass_credit": 0
+}

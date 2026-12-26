@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b89 is in progress on `feature/partial-btree-indexes` for ordinary
+011b89 is complete on `feature/partial-btree-indexes` for ordinary
 btree indexes with immutable WHERE predicates.
 
 011b88 is complete on `feature/gin-array-indexes` for single-column

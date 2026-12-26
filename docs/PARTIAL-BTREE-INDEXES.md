@@ -1,4 +1,4 @@
-# Partial btree indexes, in progress
+# Partial btree indexes
 
 The prior replay stops on line 32100 at a predicate combining NULL tests,
 comparisons, boolean logic and COALESCE. The following indexes also exercise
@@ -49,3 +49,12 @@ DESC in `idx_bpe_browser_backfill`. Its keys are `created_at DESC, id DESC`
 and its predicate is `browser IS NULL`. Full restore remains open.
 The raw report is in
 `evidence/runs/20261225-partial-btree-indexes/strict/report.json`.
+
+## Qualification
+
+Lint, 376 Rust tests, 22 Python tests and 173 storage tests passed. The
+storage run includes 50 partial-index fault cases on both WAL layouts and
+ten malformed checkpoint and WAL cases. The live suite matched 120 index
+statements against PostgreSQL 18.7, plus prepared CREATE and fragmented
+COPY checks. The wider suite matched 2,074 differential statements. The known
+constant-cast error timing gap remains. The upstream schedule was not rerun.
