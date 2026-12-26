@@ -5,7 +5,7 @@ backup = "Reject unsupported expressions, unique INCLUDE and partial GIN. Leave 
 
 [context]
 id = "011b95-partial-unique-indexes"
-status = "in_progress"
+status = "complete"
 branch = "feature/partial-unique-indexes"
 depends_on = ["011b86-unique-indexes", "011b89-partial-btree-indexes"]
 spec = ".arf/SPEC.md"

@@ -32,3 +32,14 @@ non-NULL child execution IDs at line 32429. It stopped at line 32478 on
 the expression key in `idx_dwf_data_tables_on_lower_name`. The parser
 returned 42601 at the opening parenthesis after `lower`. The psql exit
 code was 3 and the run did not time out. Full restore remains open.
+
+## Qualification
+
+Lint, 383 Rust tests, 22 Python tests and 190 storage tests across 21
+suites passed. Coverage includes ten checksummed corruption cases and
+50 CREATE and DROP publication fault scenarios across both WAL layouts.
+
+The live index suite matched PostgreSQL on 183 statements and checked
+prepared inserts and fragmented COPY. The broader SQL suite matched
+2,074 statements. The known constant-cast error timing gap remains.
+The upstream regression schedule was not rerun.

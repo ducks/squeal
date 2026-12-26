@@ -2,9 +2,13 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b95 [partial unique indexes](PARTIAL-UNIQUE-INDEXES.md) checks only
+rows where the predicate is true. The unchanged dump creates 66 indexes
+and stops on `lower((name)::text)` at line 32478.
+
 011b94 [btree INCLUDE](BTREE-INCLUDE.md) retains typed non-key values
-through writes and recovery. The unchanged dump creates 59 indexes and
-stops on a partial unique index at line 32429.
+through writes and recovery. That replay created 59 indexes and
+stopped on a partial unique index at line 32429.
 
 011b92 and 011b93 record PostgreSQL reference behavior for
 [trigger attachments](TRIGGER-ATTACHMENT-CONTRACT.md) and

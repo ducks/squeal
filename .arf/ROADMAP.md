@@ -13,7 +13,7 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b95 is in progress on `feature/partial-unique-indexes` for partial unique indexes.
+011b95 is complete on `feature/partial-unique-indexes` for partial unique indexes.
 
 011b94 is complete on `feature/btree-include` for non-key payloads in
 ordinary btree indexes.
