@@ -1,0 +1,16 @@
+what = "Attach durable BEFORE row triggers to tables for INSERT and COPY"
+why = "Five trigger declarations follow the 904 indexes in the unchanged dump."
+how = "Resolve function identities and NEW fields, retain UPDATE OF metadata and run matching functions in name order before constraints and index staging."
+backup = "Reject unsupported trigger forms and UPDATE statements. Keep UPDATE execution and trigger catalog queries separate."
+
+[context]
+id = "011b111-trigger-attachments"
+status = "complete"
+branch = "feature/trigger-attachments"
+depends_on = ["011b92-trigger-contract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/trigger.c", "src/backend/commands/copyfrom.c", "src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Attach the five original triggers during unchanged replay.", "Compare guard errors, suppressed rows, prepared writes, rollback, replacement and dependencies against PostgreSQL.", "Verify restart under both WAL layouts and reject malformed attachments."]
+validation = ["make lint test test-routines", "make test-storage", "make test-sql"]
+evidence = ["docs/TRIGGER-ATTACHMENTS.md"]

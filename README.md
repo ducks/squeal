@@ -34,8 +34,8 @@ are supported, along with [floating-point keys](docs/FLOAT-BTREE-KEYS.md).
 The dump also uses [JSONB expression keys](docs/EXPRESSION-BTREE-KEYS.md),
 [text prefixes](docs/LEFT-BTREE-KEYS.md) and
 [integer COALESCE keys](docs/COALESCE-UNIQUE-KEYS.md).
-Replay stops at the first [trigger attachment](docs/TRIGGER-ATTACHMENT-CONTRACT.md)
-on line 38344.
+All five [row triggers](docs/TRIGGER-ATTACHMENTS.md) attach. Replay stops
+at the first of 32 [foreign keys](docs/FOREIGN-KEY-CONTRACT.md) on line 38380.
 
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
@@ -69,8 +69,8 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 - [Durable trigger functions](docs/TRIGGER-FUNCTIONS.md): transactional native
   definitions, replacement, allocated identities, deferred body validation and
-  recovery. Unchanged strict restore creates all eight functions. Trigger
-  attachment remains unfinished.
+  recovery. Unchanged strict restore creates all eight functions. The row
+  writer enforces attached triggers on INSERT and COPY. UPDATE remains unsupported.
 
 - [Native vector installation](docs/VECTOR.md): transactional vector/halfvec
   types and input functions, allocated identities, comments and recovery.

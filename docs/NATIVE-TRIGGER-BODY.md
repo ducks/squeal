@@ -2,8 +2,8 @@
 
 Squeal has an internal Rust compiler and interpreter for a bounded PL/pgSQL
 trigger-body subset. [Durable function definitions](TRIGGER-FUNCTIONS.md) now
-consume it for body validation and identity-based invocation. Trigger attachments
-and the row-writer callback remain unfinished.
+consume it for body validation and identity-based invocation. The [row writer](TRIGGER-ATTACHMENTS.md)
+invokes attached functions on INSERT and COPY.
 
 Bodies compile into ordinary procedural instructions, with no dispatch by
 function name, table name or exception message. The compiler reuses the SQL lexer
@@ -12,7 +12,7 @@ and expression parser. Invocation uses the existing typed binder and evaluator.
 Supported instructions are BEGIN/END blocks, IF/ELSIF/ELSE, RETURN NEW,
 RETURN NULL, literal RAISE EXCEPTION (including the default severity spelling),
 and the explicit NULL statement. A nested return exits the entire invocation.
-RETURN NEW preserves the input row; RETURN NULL tells the future row writer to
+RETURN NEW preserves the input row; RETURN NULL tells the row writer to
 skip it. RAISE returns P0001 with its actual message, including escaped `%%`.
 Reaching the end without returning fails with 2F005.
 
@@ -39,9 +39,7 @@ explicitly, including RAISE substitutions/options/severities and RETURN OLD.
 
 The original component slice made no catalog, storage format or SQL execution
 path changes. Its temporary module dead-code annotation was removed when durable
-routines began consuming it. This
-interpreter alone proves neither row publication atomicity nor trigger ordering;
-the writer and trigger registry still need their own integration tests.
+routines began consuming it. The writer tests cover row publication atomicity and trigger ordering.
 
 ## Qualification
 
@@ -63,6 +61,4 @@ Five ordinary Rust tests separately exercise control flow, descriptor changes,
 unsupported syntax and resource limits. Raw PostgreSQL protocol observations and
 component inputs are retained under `evidence/runs/20261220-native-trigger-body`.
 
-This is component parity, not SQL trigger support or an additional upstream
-regression-file pass. Durable definitions are now integrated; real trigger
-attachment and row-writer execution remain next.
+These component tests confer no additional upstream regression-file pass.

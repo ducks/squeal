@@ -1,0 +1,226 @@
+use super::super::{SearchPath, parser::TriggerWhen, plpgsql::Action};
+use super::*;
+
+const MAX_TRIGGERS: usize = 128;
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Definition {
+    name: String,
+    update_column: String,
+    when: TriggerWhen,
+    pub(super) function: u32,
+}
+
+impl Definition {
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.name.len()
+            + self.update_column.len()
+            + match &self.when {
+                TriggerWhen::NotNull(name) => name.len(),
+                TriggerWhen::AnyInt(name, values) => {
+                    name.len() + std::mem::size_of_val(values.as_slice())
+                }
+            }
+    }
+
+    fn field(&self, table: &Table) -> Result<usize> {
+        let (name, values) = match &self.when {
+            TriggerWhen::NotNull(name) => (name, None),
+            TriggerWhen::AnyInt(name, values) => (name, Some(values)),
+        };
+        let pos = table
+            .columns
+            .iter()
+            .position(|c| c.name == *name)
+            .ok_or_else(|| SqlError::new("42703", format!("column new.{name} does not exist")))?;
+        if let Some(values) = values {
+            if !(1..=128).contains(&values.len()) {
+                return Err(limit("invalid trigger array length"));
+            }
+            if !matches!(table.columns[pos].ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                return Err(SqlError::new(
+                    "42883",
+                    "trigger array comparison requires an integer column",
+                ));
+            }
+        }
+        Ok(pos)
+    }
+}
+
+pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
+    if table.triggers.len() > MAX_TRIGGERS {
+        return Err(limit("too many triggers on table"));
+    }
+    let mut previous = None;
+    for trigger in &table.triggers {
+        if trigger.name.is_empty()
+            || trigger.name.contains('\0')
+            || previous.is_some_and(|name| name >= &trigger.name)
+            || !catalog.routines.definitions.contains_key(&trigger.function)
+        {
+            return Err(limit("invalid stored trigger identity or order"));
+        }
+        if !table
+            .columns
+            .iter()
+            .any(|c| c.name == trigger.update_column)
+        {
+            return Err(SqlError::new(
+                "42703",
+                format!("column \"{}\" does not exist", trigger.update_column),
+            ));
+        }
+        trigger.field(table)?;
+        previous = Some(&trigger.name);
+    }
+    Ok(())
+}
+
+pub(super) fn create(
+    catalog: &mut Catalog,
+    name: String,
+    relation: RelationName,
+    update_column: String,
+    when: TriggerWhen,
+    function: RelationName,
+    path: SearchPath,
+) -> Result<()> {
+    require_writable_with_path(&relation, path, "relation")?;
+    let target = table_with_path(catalog, &relation, path)?;
+    let pos = match target.triggers.binary_search_by(|t| t.name.cmp(&name)) {
+        Ok(_) => {
+            return Err(SqlError::new(
+                "42710",
+                format!(
+                    "trigger \"{name}\" for relation \"{}\" already exists",
+                    relation.name
+                ),
+            ));
+        }
+        Err(pos) => pos,
+    };
+    let schema = catalog.function_schema(&function, path)?;
+    let oid = catalog
+        .routines
+        .resolve(&schema, &function.name)
+        .ok_or_else(|| SqlError::new("42883", format!("function {function}() does not exist")))?;
+    let mut candidate = catalog.clone();
+    let table = candidate
+        .tables
+        .get_mut(&relation.name)
+        .ok_or_else(|| SqlError::new("42809", "trigger target must be a table"))?;
+    table.triggers.insert(
+        pos,
+        Definition {
+            name,
+            update_column,
+            when,
+            function: oid,
+        },
+    );
+    candidate.validate()?;
+    *catalog = candidate;
+    Ok(())
+}
+
+pub(super) fn drop_trigger(
+    catalog: &mut Catalog,
+    name: String,
+    relation: RelationName,
+    path: SearchPath,
+) -> Result<()> {
+    require_writable_with_path(&relation, path, "relation")?;
+    let table = catalog
+        .tables
+        .get_mut(&relation.name)
+        .ok_or_else(|| SqlError::new("42P01", format!("relation \"{relation}\" does not exist")))?;
+    let pos = table
+        .triggers
+        .binary_search_by(|t| t.name.cmp(&name))
+        .map_err(|_| {
+            SqlError::new(
+                "42704",
+                format!(
+                    "trigger \"{name}\" for table \"{}\" does not exist",
+                    relation.name
+                ),
+            )
+        })?;
+    table.triggers.remove(pos);
+    Ok(())
+}
+
+pub(super) fn retain(
+    catalog: &Catalog,
+    table: &Table,
+    row: &[Value],
+    context: EvaluationContext<'_>,
+) -> Result<bool> {
+    for trigger in &table.triggers {
+        let value = &row[trigger.field(table)?];
+        let fires = match (&trigger.when, value) {
+            (_, Value::Null) => false,
+            (TriggerWhen::NotNull(_), _) => true,
+            (TriggerWhen::AnyInt(_, values), Value::Integer(v)) => {
+                values.iter().any(|i| i64::from(*i) == *v)
+            }
+            _ => return Err(limit("invalid trigger field type")),
+        };
+        if fires
+            && catalog
+                .routines
+                .invoke(trigger.function, &table.columns, row, context)?
+                == Action::Skip
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::run;
+
+    #[test]
+    fn recovery_rejects_invalid_attachments_without_replaying_old_rows() {
+        let mut catalog = Catalog::default();
+        for sql in [
+            "CREATE TABLE t (a int, b text)",
+            "INSERT INTO t VALUES (1,'old')",
+            "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$",
+            "CREATE TRIGGER x BEFORE INSERT OR UPDATE OF b ON t FOR EACH ROW WHEN (new.a = ANY (ARRAY[1])) EXECUTE FUNCTION f()",
+            "CREATE TRIGGER y BEFORE INSERT OR UPDATE OF a ON t FOR EACH ROW WHEN (new.b IS NOT NULL) EXECUTE FUNCTION f()",
+        ] {
+            run(sql, &mut catalog).unwrap();
+        }
+        let snapshot = serde_json::to_vec(&catalog).unwrap();
+        let mut recovered: Catalog = serde_json::from_slice(&snapshot).unwrap();
+        recovered.validate().unwrap();
+        run(
+            "INSERT INTO t VALUES (1,NULL),(2,'skip'),(3,NULL)",
+            &mut recovered,
+        )
+        .unwrap();
+        assert_eq!(recovered.tables["t"].rows.len(), 2);
+        for i in 0..8 {
+            let mut bad = catalog.clone();
+            let items = &mut bad.tables.get_mut("t").unwrap().triggers;
+            match i {
+                0 => items[0].function = 0,
+                1 => items[0].update_column = "missing".into(),
+                2 => items[0].when = TriggerWhen::NotNull("missing".into()),
+                3 => items[0].when = TriggerWhen::AnyInt("b".into(), vec![1]),
+                4 => items[0].when = TriggerWhen::AnyInt("a".into(), vec![]),
+                5 => items[0].when = TriggerWhen::AnyInt("a".into(), vec![1; 129]),
+                6 => items[0].name = "y".into(),
+                _ => items.reverse(),
+            }
+            assert!(bad.validate().is_err(), "case {i}");
+        }
+    }
+}

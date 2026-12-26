@@ -50,12 +50,9 @@ dependency error 2BP01.
 
 ## Native boundary
 
-The existing [function registry](TRIGGER-FUNCTIONS.md) and
-[body interpreter](NATIVE-TRIGGER-BODY.md) still need durable attachment
-metadata, typed NEW binding, UPDATE OF targeting, and callbacks before row
-constraints and index staging. Skipped rows must leave no index entries.
-UPDATE execution, prepared-plan invalidation, crash recovery and malformed
-attachment state need separate native tests. The earlier
+[Native attachments](TRIGGER-ATTACHMENTS.md) cover INSERT and COPY,
+including prepared execution, restart and malformed attachment checks.
+UPDATE execution and UPDATE OF targeting remain open. The
 [generic contract](FUNCTION-TRIGGER-CONTRACT.md) covers ordering independent
 of declaration order and sequence side effects.
 

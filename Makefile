@@ -155,6 +155,7 @@ test-default-storage-settings:
 test-routines:
 	cargo build --bin squeal
 	python3 tests/routine_integration.py
+	python3 tests/trigger_writes.py
 	python3 tests/routine_storage.py
 
 test-trigger-body:

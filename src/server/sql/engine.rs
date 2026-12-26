@@ -48,6 +48,7 @@ mod sequence_ownership;
 mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
+mod triggers;
 #[cfg(test)]
 mod validation_perf_tests;
 #[cfg(test)]
@@ -224,6 +225,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    triggers: Vec<triggers::Definition>,
     #[serde(default)]
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -549,6 +552,7 @@ impl Catalog {
                 return Err(limit("invalid stored table shape"));
             }
             table.validate_not_null_names()?;
+            triggers::validate(self, table)?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
@@ -912,6 +916,22 @@ pub fn execute_with_context(
             catalog.comment_relation(name, None, comment, context.search_path, true)?;
             Ok(Output::command("COMMENT"))
         }
+        Statement::CreateTrigger(name, relation, column, when, function) => {
+            triggers::create(
+                catalog,
+                name,
+                relation,
+                column,
+                when,
+                function,
+                context.search_path,
+            )?;
+            Ok(Output::command("CREATE TRIGGER"))
+        }
+        Statement::DropTrigger(name, relation) => {
+            triggers::drop_trigger(catalog, name, relation, context.search_path)?;
+            Ok(Output::command("DROP TRIGGER"))
+        }
         Statement::CreateFunction(name, body, replace) => {
             catalog.create_function(name, body, replace, context)?;
             Ok(Output::command("CREATE FUNCTION"))
@@ -1139,6 +1159,7 @@ pub fn execute_with_context(
                 name,
                 Table {
                     primary_key: None,
+                    triggers: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
                     brin_indexes: Vec::new(),

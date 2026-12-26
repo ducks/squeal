@@ -176,6 +176,16 @@ impl Catalog {
             .routines
             .resolve(&schema, &name.name)
             .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        if self
+            .tables
+            .values()
+            .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
+        {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop function {name}() because other objects depend on it"),
+            ));
+        }
         self.routines.definitions.remove(&oid);
         self.routine_catalog.take();
         Ok(())
@@ -198,6 +208,7 @@ impl Catalog {
         ];
         Table {
             primary_key: None,
+            triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
             brin_indexes: Vec::new(),
