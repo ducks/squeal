@@ -1,0 +1,41 @@
+# Timestamp BRIN indexes
+
+Slice 011b100 supports one timestamp or timestamptz column using the
+default BRIN minmax operator class. Both browser pageview indexes in
+the captured dump use this form.
+
+Squeal stores rows consecutively without PostgreSQL heap pages. Each
+native range covers 128 consecutive row positions. Its summary contains
+the smallest and largest non-NULL timestamp in microseconds and a flag
+for NULL presence. An all-NULL range has no bounds. An empty table
+has no ranges. The range width is part of this native storage layout.
+
+CREATE summarizes existing rows. INSERT and COPY stage updates to the
+last range and charge each new range against the shared index budget.
+The staged definitions are published after the other indexes accept
+the batch. Recovery checks the full range count in delta metadata and
+recomputes each summary after combining appended and predecessor rows.
+Existing stores with no BRIN definitions still load.
+
+Partial and multicolumn BRIN indexes, operator class overrides, storage
+parameters, INCLUDE columns, planner scans and maintenance commands
+remain outside this slice. The implementation makes no PostgreSQL page
+format or scan performance claim.
+
+## Reproduce
+
+Run in the project Nix shell.
+
+```sh
+make test-brin lint test test-unique-indexes
+make test-storage
+make test-sql
+cargo build --bin squeal --features fault-injection --target-dir target/faults && python3 tests/storage.py StorageTest.test_brin_recovery StorageTest.test_brin_corruption StorageTest.test_brin_publication_faults && python3 tests/preallocated_storage.py PreallocatedTest.test_brin_recovery PreallocatedTest.test_brin_publication_faults
+cargo build --release --bin squeal && python3 tests/strict_restore.py --binary target/release/squeal --dump evidence/runs/20261202-discourse-capture/squeal_capture/fixture.sql --output evidence/runs/20261226-brin-timestamps/final --timeout 1800
+```
+
+The first COPY comparison exposed a timestamp input classification
+difference. Unrecognized bare alphabetic words now raise 22007.
+Relative date keywords remain explicitly unsupported. The original
+one-byte COPY probe checks that a bad second row aborts the entire
+batch. Additional direct casts exercise the same error classification.

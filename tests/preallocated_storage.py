@@ -13,6 +13,8 @@ class PreallocatedTest(unittest.TestCase):
     ok = storage.StorageTest.ok
     copy = storage.StorageTest.copy
     file = storage.StorageTest.file
+    catalog_records = storage.StorageTest.catalog_records
+    latest_catalog = storage.StorageTest.latest_catalog
     fails_startup = storage.StorageTest.fails_startup
 
     def start(self, path, **kwargs):
@@ -31,6 +33,8 @@ class PreallocatedTest(unittest.TestCase):
     test_view_definitions_and_reads_survive_recovery = storage.StorageTest.test_view_definitions_and_reads_survive_recovery
     test_primary_keys_survive_recovery = storage.StorageTest.test_primary_keys_survive_recovery
     test_ordered_index_publication_faults = storage.StorageTest.test_ordered_index_publication_faults
+    test_brin_recovery = storage.StorageTest.test_brin_recovery
+    test_brin_publication_faults = storage.StorageTest.test_brin_publication_faults
     test_gin_array_recovery = storage.StorageTest.test_gin_array_recovery
     test_gin_array_publication_faults = storage.StorageTest.test_gin_array_publication_faults
     test_lower_unique_index_recovery = storage.StorageTest.test_lower_unique_index_recovery

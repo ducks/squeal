@@ -498,6 +498,78 @@ class StorageTest(unittest.TestCase):
                     self.rewrite_catalog_records(root, filename, mutate)
                     self.fails_startup(root, '')
 
+    def test_brin_corruption(self):
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'brin-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE events (id int, ts timestamp)')
+            self.ok(server, "INSERT INTO events VALUES (1,'1999-12-31 23:59:59.999999')")
+            self.ok(server, 'CREATE INDEX ON events USING brin (ts)')
+            self.ok(server, "INSERT INTO events VALUES (2,NULL),(3,'2000-01-01 00:00:00.000002')")
+            server.kill()
+            for case in ['missing', 'extra', 'minimum', 'maximum', 'all_null', 'no_nulls', 'wrong_type', 'outside']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'brin-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['events']['brin_indexes'][0]
+                        ranges = index['ranges']
+                        self.assertEqual(ranges, [{'bounds': [-1, 2], 'has_nulls': True}])
+                        if case == 'missing':
+                            ranges.clear()
+                        elif case == 'extra':
+                            ranges.append(ranges[0])
+                        elif case == 'minimum':
+                            ranges[0]['bounds'][0] = 0
+                        elif case == 'maximum':
+                            ranges[0]['bounds'][1] = 3
+                        elif case == 'all_null':
+                            ranges[0]['bounds'] = None
+                        elif case == 'no_nulls':
+                            ranges[0]['has_nulls'] = False
+                        else:
+                            index['column'] = 0 if case == 'wrong_type' else 2
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        data, last, sequence, delta = self.last_delta(root)
+                        mutate(delta['catalog'])
+                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                    self.fails_startup(root, 'recover database')
+
+    def test_brin_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'brin-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE events (ts timestamp, tz timestamptz)')
+                self.ok(server, 'INSERT INTO events VALUES ' + ','.join(['(NULL,NULL)'] * 127))
+                self.ok(server, 'CREATE INDEX local_time ON events USING brin (ts)')
+                self.ok(server, 'CREATE INDEX instant ON events USING brin (tz)')
+                identity = "SELECT 'local_time'::regclass::oid, 'instant'::regclass::oid"
+                oid = self.ok(server, identity)
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, identity), oid)
+                self.ok(server, "INSERT INTO events VALUES ('1999-12-31 23:59:59.999999','2000-01-01 01:00:00+01'),"
+                                "(NULL,'1999-12-31 23:59:59Z')")
+                server.kill()
+                server = self.start(root, checkpoint=1)
+                self.assertEqual(self.ok(server, identity), oid)
+                self.ok(server, "INSERT INTO events VALUES (NULL,'2000-01-01 00:00:01Z')")
+                server.kill()
+                table = self.latest_catalog(root, 'checkpoint')['tables']['events']
+                self.assertEqual(len(table['rows']), 130)
+                summaries = {index['name']: index['ranges'] for index in table['brin_indexes']}
+                self.assertEqual(summaries, {
+                    'local_time': [{'bounds': [-1, -1], 'has_nulls': True},
+                                   {'bounds': None, 'has_nulls': True}],
+                    'instant': [{'bounds': [0, 0], 'has_nulls': True},
+                                {'bounds': [-1000000, 1000000], 'has_nulls': False}],
+                })
+
     def test_gin_array_corruption(self):
         for checkpoint in [1, 1000]:
             base = self.copy(f'gin-corrupt-{checkpoint}')
@@ -2901,9 +2973,15 @@ class StorageTest(unittest.TestCase):
 
     def test_gin_array_publication_faults(self):
         self.check_key_publication('ledger_ids_idx', 'CREATE INDEX ON ledger USING gin (ids)',
-                                   'DROP INDEX ledger_ids_idx', unique=False, array_key=True)
+                                   'DROP INDEX ledger_ids_idx', unique=False,
+                                   extra_key=('ids bigint[]', '{1,1}', '{2,NULL}'))
 
-    def check_key_publication(self, name, create_sql, drop_sql, unique=True, array_key=False):
+    def test_brin_publication_faults(self):
+        self.check_key_publication('ledger_ts_idx', 'CREATE INDEX ON ledger USING brin (ts)',
+                                   'DROP INDEX ledger_ts_idx', unique=False,
+                                   extra_key=('ts timestamp', '1999-12-31', '2000-01-01'))
+
+    def check_key_publication(self, name, create_sql, drop_sql, unique=True, extra_key=None):
         identity_sql = f"SELECT '{name}'::regclass::oid"
         points = ['before_wal_write', 'after_wal_header', 'after_wal_write',
                   'after_wal_sync', 'after_checkpoint_sync', 'after_checkpoint_rename',
@@ -2927,10 +3005,13 @@ class StorageTest(unittest.TestCase):
         for action in ['add', 'drop']:
             base = self.copy(f'key-publication-{action}')
             server = self.start(base)
-            if array_key:
+            candidate = "INSERT INTO ledger VALUES (2,'candidate')"
+            if extra_key:
+                column, first, second = extra_key
                 self.ok(server, 'DROP TABLE ledger')
-                self.ok(server, 'CREATE TABLE ledger (n int, label text, ids bigint[])')
-                self.ok(server, "INSERT INTO ledger VALUES (1,'seed','{1,1}')")
+                self.ok(server, f'CREATE TABLE ledger (n int, label text, {column})')
+                self.ok(server, f"INSERT INTO ledger VALUES (1,'seed','{first}')")
+                candidate = f"INSERT INTO ledger VALUES (2,'candidate','{second}')"
             if action == 'drop':
                 self.ok(server, create_sql)
             old = state(server)
@@ -2952,8 +3033,7 @@ class StorageTest(unittest.TestCase):
                             identity = old[1]
                             command(sock, drop_sql)
                             new_identity = None
-                        command(sock, "INSERT INTO ledger VALUES (2,'candidate','{2,NULL}')" if array_key
-                                else "INSERT INTO ledger VALUES (2,'candidate')")
+                        command(sock, candidate)
                         new = ('1|seed\n2|candidate\n', new_identity)
                         # Arm after durable identity reservation to fault COMMIT itself.
                         self.assertFalse(server.event.exists())

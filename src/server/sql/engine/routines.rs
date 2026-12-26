@@ -200,6 +200,7 @@ impl Catalog {
             primary_key: None,
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
+            brin_indexes: Vec::new(),
             gin_indexes: Vec::new(),
             columns: fields
                 .iter()

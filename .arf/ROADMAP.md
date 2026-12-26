@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b100 is in progress on `feature/brin-timestamps` for BRIN minmax summaries.
+
 011b99 is complete on `feature/float-btree-keys` for real and double precision keys.
 
 011b98 is complete on `feature/date-btree-keys` for ordinary date keys.
