@@ -617,6 +617,95 @@ class StorageTest(unittest.TestCase):
         self.check_key_publication('subset', 'CREATE INDEX subset ON ledger (n) WHERE n > 1',
                                    'DROP INDEX subset', unique=False)
 
+    def test_btree_key_order_against_postgres(self):
+        from copy_cases import query, copy as copy_rows, error_code
+        from search_path_reference import NamedClient, rows
+        from transaction_timeout_reference import reference
+
+        pg = reference(self.path)
+        self.addCleanup(pg.kill)
+        root = self.copy('key-order')
+        server = self.start(root, checkpoint=1)
+        orders = ['ASC', 'DESC', 'ASC NULLS FIRST', 'DESC NULLS LAST']
+        keys = {f'key_{i}_{j}': f'a {first}, b {second}'
+                for i, first in enumerate(orders) for j, second in enumerate(orders)}
+        for port in [pg.port, server.port]:
+            client = NamedClient(port)
+            self.addCleanup(client.close)
+            for sql in ['CREATE TABLE pairs (pos int, a int, b int, keep bool)',
+                        'INSERT INTO pairs VALUES (0,2,NULL,true),(1,1,2,true),(2,NULL,2,true),(3,2,2,false)']:
+                self.assertIsNone(error_code(query(client, sql)))
+            for name, order in keys.items():
+                sql = f'CREATE INDEX {name} ON pairs ( {order} ) WHERE keep'
+                self.assertIsNone(error_code(client.named_parse(sql, name)))
+                self.assertIsNone(error_code(client.named_bind(name)))
+                self.assertIsNone(error_code(client.named_execute()))
+                client.sync()
+            self.assertIsNone(error_code(query(client, 'INSERT INTO pairs VALUES (4,1,2,true),(5,1,3,true),(6,1,NULL,true)')))
+            self.assertIsNone(error_code(copy_rows(client, 'pairs', b'7\t2\t4\tt\n8\t\\N\t\\N\tt\n9\t1\t0\t\\N\n', chunk=1)))
+            if port == pg.port:
+                expected = {}
+                for name, order in keys.items():
+                    result = query(client, f'SELECT pos FROM pairs WHERE keep ORDER BY {order}, pos')
+                    self.assertIsNone(error_code(result))
+                    expected[name] = [int(row[0]) for row in rows(result)]
+        server.kill()
+        table = self.latest_catalog(root, 'checkpoint')['tables']['pairs']
+        actual = {index['name']: index['positions'] for index in table['ordered_indexes']}
+        self.assertEqual(actual, expected)
+        self.assertNotIn('order', table['ordered_indexes'][0])
+
+    def test_btree_key_order_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'order-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE INDEX ON ledger (n DESC NULLS LAST, label ASC NULLS FIRST)')
+                self.ok(server, "INSERT INTO ledger VALUES (2,NULL),(NULL,'last'),(2,'two')")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, "INSERT INTO ledger VALUES (3,'first'),(2,NULL)")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'ledger_n_label_idx'::regclass"), 'ledger_n_label_idx\n')
+                server.kill()
+
+    def test_btree_key_order_corruption(self):
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'order-invalid-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE INDEX by_n ON ledger (n DESC, label ASC)')
+            self.ok(server, "INSERT INTO ledger VALUES (2,'two'),(NULL,'empty')")
+            server.kill()
+            for case in ['width', 'direction', 'nulls', 'missing']:
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'order-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['ledger']['ordered_indexes'][0]
+                        self.assertEqual(index['positions'], [2, 1, 0])
+                        if case == 'width':
+                            index['order'].pop()
+                        elif case == 'direction':
+                            index['order'][0]['descending'] = False
+                        elif case == 'nulls':
+                            index['order'][0]['nulls_first'] = False
+                        else:
+                            del index['order']
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        data, last, sequence, delta = self.last_delta(root)
+                        mutate(delta['catalog'])
+                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                    self.fails_startup(root, 'invalid btree index')
+
+    def test_btree_key_order_publication_faults(self):
+        self.check_key_publication('by_n', 'CREATE INDEX by_n ON ledger (n DESC)',
+                                   'DROP INDEX by_n', unique=False)
+
     def test_ordered_index_delta_corruption(self):
         base = self.copy('index-delta')
         server = self.start(base, checkpoint=1000)

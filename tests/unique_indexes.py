@@ -13,6 +13,22 @@ def check():
     column = 'ç' * 30
     clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE key_order (id bigint, ts timestamp, tags int[])', None),
+        ("INSERT INTO key_order VALUES (1,NULL,NULL),(2,'2026-01-01',NULL)", None),
+        ('CREATE INDEX ON key_order (ts DESC, id DESC) WHERE tags IS NULL', None),
+        ("SELECT 'key_order_ts_id_idx'::regclass", None),
+        ('CREATE INDEX ON key_order (ts NULLS FIRST, id DESC NULLS LAST)', None),
+        ("SELECT 'key_order_ts_id_idx1'::regclass", None),
+        ('CREATE INDEX invalid_order ON key_order (id ASC DESC)', '42601'),
+        ('CREATE INDEX invalid_order ON key_order (id NULLS FIRST DESC)', '42601'),
+        ('CREATE INDEX invalid_order ON key_order USING gin (tags ASC)', '0A000'),
+        ('CREATE INDEX invalid_order ON key_order USING gin (tags NULLS FIRST)', '0A000'),
+        ("SELECT 'invalid_order'::regclass", '42P01'),
+        ('BEGIN', None),
+        ('DROP INDEX key_order_ts_id_idx', None),
+        ('ROLLBACK', None),
+        ("SELECT 'key_order_ts_id_idx'::regclass", None),
+        ('DROP TABLE key_order', None),
         ('CREATE TABLE audit (id int, status int, tokens int, feature varchar(20), state smallint, flags jsonb)', None),
         ("INSERT INTO audit VALUES (1,200,4,'abc',1,NULL),(2,NULL,NULL,NULL,2,'{}'),(3,504,0,'abc',NULL,NULL)", None),
         ('CREATE INDEX failed ON audit (id) WHERE status < 200 OR status > 299 OR (status IS NULL AND COALESCE(tokens,0) <= 0)', None),

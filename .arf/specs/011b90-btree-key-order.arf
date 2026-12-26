@@ -1,0 +1,16 @@
+what = "Maintain per-column direction and NULL placement in ordinary btree indexes"
+why = "Unchanged replay stops at created_at DESC, id DESC on line 32219."
+how = "Resolve each key's effective ordering, retain it with the definition and use it for builds, writes and recovery validation."
+backup = "Reject unsupported ordering syntax on GIN and unique indexes explicitly. Keep INCLUDE and planner scans separate."
+
+[context]
+id = "011b90-btree-key-order"
+status = "in_progress"
+branch = "feature/btree-key-order"
+depends_on = ["011b89-partial-btree-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/access/nbtree/nbtsearch.c", "src/include/catalog/pg_index.h"]
+acceptance = ["ASC defaults to NULLS LAST and DESC to NULLS FIRST, with explicit overrides per column.", "Preserve composite and partial order through INSERT, prepared execution and COPY.", "Validate retained ordering across WAL and checkpoint recovery and accept legacy default indexes.", "Compare native positions with PostgreSQL ordering and record unchanged replay progress."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/BTREE-KEY-ORDER.md"]

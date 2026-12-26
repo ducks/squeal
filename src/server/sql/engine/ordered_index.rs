@@ -1,4 +1,4 @@
-use super::super::parser::{self, ExprKind};
+use super::super::parser::{self, ExprKind, IndexOrder};
 use super::*;
 use std::cmp::Ordering;
 
@@ -6,9 +6,12 @@ use std::cmp::Ordering;
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
     pub(super) name: String,
-    columns: Vec<usize>,
+    columns: Box<[usize]>,
+    // Legacy definitions omit ordering and use ASC NULLS LAST for every key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    predicate: Option<String>,
+    order: Option<Box<[IndexOrder]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    predicate: Option<Box<str>>,
     positions: Vec<usize>,
 }
 
@@ -16,13 +19,18 @@ impl Definition {
     pub(super) fn build(
         name: String,
         columns: Vec<usize>,
+        order: Vec<IndexOrder>,
         predicate: Option<String>,
         table: &Table,
     ) -> Result<Self> {
         let mut index = Self {
             name,
-            columns,
-            predicate,
+            columns: columns.into(),
+            order: order
+                .iter()
+                .any(|key| *key != IndexOrder::default())
+                .then(|| order.into_boxed_slice()),
+            predicate: predicate.map(String::into_boxed_str),
             positions: Vec::new(),
         };
         index.check_columns(table)?;
@@ -33,7 +41,8 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
-            + self.predicate.as_ref().map_or(0, String::len)
+            + self.order.as_deref().map_or(0, std::mem::size_of_val)
+            + self.predicate.as_deref().map_or(0, str::len)
             + (self.columns.len() + self.positions.len()) * std::mem::size_of::<usize>()
             + std::mem::size_of::<Self>()
     }
@@ -43,6 +52,10 @@ impl Definition {
             || self.name.len() > 63
             || self.name.contains('\0')
             || !(1..=32).contains(&self.columns.len())
+            || self
+                .order
+                .as_ref()
+                .is_some_and(|order| order.len() != self.columns.len())
         {
             return Err(limit("invalid btree index definition"));
         }
@@ -98,8 +111,15 @@ impl Definition {
     }
 
     fn sort(&mut self, rows: &[Vec<Value>]) {
-        self.positions
-            .sort_unstable_by(|&a, &b| compare(&self.columns, rows, a, b));
+        self.positions.sort_unstable_by(|&a, &b| {
+            compare(
+                &self.columns,
+                self.order.as_deref().unwrap_or_default(),
+                rows,
+                a,
+                b,
+            )
+        });
     }
 
     // A delta carries the full index but only the new rows. Check the
@@ -135,10 +155,16 @@ impl Definition {
         if self.positions.len() > rows.len()
             || rows.iter().any(|row| row.len() != table.columns.len())
             || self.positions.iter().any(|&i| i >= rows.len())
-            || self
-                .positions
-                .windows(2)
-                .any(|pair| !compare(&self.columns, rows, pair[0], pair[1]).is_lt())
+            || self.positions.windows(2).any(|pair| {
+                !compare(
+                    &self.columns,
+                    self.order.as_deref().unwrap_or_default(),
+                    rows,
+                    pair[0],
+                    pair[1],
+                )
+                .is_lt()
+            })
         {
             return Err(limit("invalid btree index positions"));
         }
@@ -221,12 +247,25 @@ pub(super) fn publish(table: &mut Table, additions: Vec<Vec<usize>>) {
     }
 }
 
-fn compare(columns: &[usize], rows: &[Vec<Value>], a: usize, b: usize) -> Ordering {
-    for &column in columns {
+fn compare(
+    columns: &[usize],
+    ordering: &[IndexOrder],
+    rows: &[Vec<Value>],
+    a: usize,
+    b: usize,
+) -> Ordering {
+    for (key, &column) in columns.iter().enumerate() {
+        let options = ordering.get(key).copied().unwrap_or_default();
         let (left, right) = (&rows[a][column], &rows[b][column]);
-        let order = matches!(left, Value::Null)
-            .cmp(&matches!(right, Value::Null))
-            .then_with(|| left.cmp(right));
+        let order = match (left, right) {
+            (Value::Null, Value::Null) => Ordering::Equal,
+            (Value::Null, _) if options.nulls_first => Ordering::Less,
+            (Value::Null, _) => Ordering::Greater,
+            (_, Value::Null) if options.nulls_first => Ordering::Greater,
+            (_, Value::Null) => Ordering::Less,
+            _ if options.descending => right.cmp(left),
+            _ => left.cmp(right),
+        };
         if !order.is_eq() {
             return order;
         }
@@ -348,4 +387,37 @@ fn partial_position_budget_only_charges_matching_rows() {
         [vec![3], vec![0]]
     );
     assert_eq!(available, 0);
+}
+
+#[test]
+fn legacy_order_retains_encoding_and_memory_charge() {
+    let legacy = r#"{"name":"ix","columns":[0],"positions":[0,1]}"#;
+    let definition: Definition = serde_json::from_str(legacy).unwrap();
+    assert_eq!(serde_json::to_string(&definition).unwrap(), legacy);
+    let previous = std::mem::size_of::<String>()
+        + std::mem::size_of::<Option<String>>()
+        + 2 * std::mem::size_of::<Vec<usize>>();
+    assert_eq!(
+        definition.bytes(),
+        previous + 2 + 3 * std::mem::size_of::<usize>()
+    );
+}
+
+#[test]
+fn invalid_order_does_not_publish_an_index() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE items (id int, tags int[])", &mut catalog).unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    for sql in [
+        "CREATE INDEX ON items (id DESC ASC)",
+        "CREATE INDEX ON items (id NULLS)",
+        "CREATE INDEX ON items (id NULLS LAST DESC)",
+        "CREATE INDEX ON items (id ASC NULLS FIRST NULLS LAST)",
+        "CREATE INDEX ON items USING gin (tags DESC)",
+        "CREATE UNIQUE INDEX ON items (id DESC)",
+    ] {
+        assert!(run(sql, &mut catalog).is_err(), "{sql}");
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
+    }
 }
