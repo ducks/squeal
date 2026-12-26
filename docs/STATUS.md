@@ -2,6 +2,12 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b102 [daily unique keys](DATE-UNIQUE-KEYS.md) and 011b103
+[ordinary lower keys](LOWER-ORDINARY-KEYS.md) bring the combined
+[unchanged replay](INDEX-REPLAY.md) to 537 of 904 explicit indexes.
+The next blocker is a JSONB expression used in both the index key and
+its predicate on line 35775.
+
 011b101 [unique md5 keys](MD5-UNIQUE-KEYS.md) support composite media
 indexes. Replay created 361 of 904 explicit indexes and reached the
 timestamp-to-date cast on line 34543.
