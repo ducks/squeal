@@ -1,0 +1,33 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "d889c6f",
+  "scope": "Single-column timestamp and timestamptz BRIN summaries",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 388,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 273,
+    "date_position_comparisons": 16,
+    "float_position_comparisons": 16,
+    "brin_comparisons": 30,
+    "sql_differential_statements": 2074,
+    "storage_tests": 198,
+    "storage_suites": 21,
+    "corruption_cases": 16,
+    "publication_fault_subscenarios": 50
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261226-brin-timestamps/final/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "4637eb0f632162412b1e539496117d1e5dab8bada324f6bf77bf789c3f56f29f",
+    "created_indexes": 310,
+    "timed_out": false,
+    "next_blocker_line": 34186,
+    "next_blocker_sqlstate": "42601",
+    "next_blocker": "Unique md5((url)::text) key in index_chat_message_hotlinked_media_on_message_and_url_md5",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/BRIN-TIMESTAMPS.md",
+  "upstream_pass_credit": 0
+}

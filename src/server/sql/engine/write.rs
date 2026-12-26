@@ -616,7 +616,9 @@ impl PreparedInsert {
             .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?;
         let mut available = MAX_BYTES - bytes;
         let ordered = ordered_index::stage(table, &staged, &mut available)?;
+        let brin = brin::stage(table, &staged, &mut available)?;
         gin_array::append(table, &staged, available)?;
+        table.brin_indexes = brin;
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
         Ok(Output::command(format!("INSERT 0 {count}")))

@@ -72,6 +72,7 @@ pub struct IndexOrder {
 
 #[derive(Clone, Debug)]
 pub enum IndexKind {
+    Brin,
     Gin,
     Ordinary {
         predicate: Option<String>,
@@ -1548,21 +1549,24 @@ impl Parser<'_> {
                 };
                 self.expect("on")?;
                 let table = self.relation_name()?;
-                let gin = if self.eat("using") {
-                    match self.identifier()?.as_str() {
-                        "btree" => false,
-                        "gin" if !unique => true,
-                        "gin" => {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "GIN does not support unique indexes",
-                            ));
-                        }
-                        _ => return Err(SqlError::new("0A000", "unsupported index access method")),
-                    }
+                let method = if self.eat("using") {
+                    self.identifier()?
                 } else {
-                    false
+                    "btree".into()
                 };
+                let non_btree = match method.as_str() {
+                    "btree" => None,
+                    "gin" if !unique => Some(IndexKind::Gin),
+                    "brin" if !unique => Some(IndexKind::Brin),
+                    "brin" | "gin" => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            format!("{method} does not support unique indexes"),
+                        ));
+                    }
+                    _ => return Err(SqlError::new("0A000", "unsupported index access method")),
+                };
+                let ordinary = non_btree.is_none() && !unique;
                 self.expect("(")?;
                 let mut columns = Vec::new();
                 let mut order = Vec::new();
@@ -1587,13 +1591,13 @@ impl Parser<'_> {
                     } else {
                         columns.push(name);
                     }
-                    if (gin || unique) && (self.is("asc") || self.is("desc") || self.is("nulls")) {
+                    if !ordinary && (self.is("asc") || self.is("desc") || self.is("nulls")) {
                         return Err(SqlError::new(
                             "0A000",
                             "key ordering is only supported for ordinary btree indexes",
                         ));
                     }
-                    if !gin && !unique {
+                    if ordinary {
                         let descending = self.eat("desc");
                         if !descending {
                             self.eat("asc");
@@ -1620,7 +1624,7 @@ impl Parser<'_> {
                 }
                 // Generated names use the complete list. Only key columns have order entries.
                 if self.eat("include") {
-                    if gin || unique {
+                    if !ordinary {
                         return Err(SqlError::new(
                             "0A000",
                             "INCLUDE requires an ordinary btree index",
@@ -1664,7 +1668,7 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let predicate = if !gin && self.eat("where") {
+                let predicate = if non_btree.is_none() && self.eat("where") {
                     let start = self
                         .tokens
                         .get(self.cursor)
@@ -1684,8 +1688,8 @@ impl Parser<'_> {
                     name,
                     table,
                     columns,
-                    if gin {
-                        IndexKind::Gin
+                    if let Some(kind) = non_btree {
+                        kind
                     } else if unique {
                         IndexKind::Unique {
                             lower_keys,

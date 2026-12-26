@@ -83,7 +83,7 @@ pub(super) fn create(
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
         IndexKind::Unique { .. } => columns.len(),
-        IndexKind::Gin => 0,
+        IndexKind::Gin | IndexKind::Brin => 0,
     };
     for column in columns.iter().take(btree_keys) {
         if target.columns[*column].ty == Type::Json {
@@ -101,6 +101,9 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
+        IndexKind::Brin => owner
+            .brin_indexes
+            .push(brin::Definition::build(name, &columns, target)?),
         IndexKind::Gin => owner
             .gin_indexes
             .push(gin_array::Definition::build(name, &columns, target)?),
@@ -161,6 +164,7 @@ pub(super) fn drop(
     catalog.require_no_view_dependents(&name.name)?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);
     table.unique_indexes.retain(|index| index.name != name.name);
     table
@@ -186,6 +190,7 @@ impl Table {
         self.unique_indexes
             .iter()
             .map(|index| index.name.as_str())
+            .chain(self.brin_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.gin_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.ordered_indexes.iter().map(|index| index.name.as_ref()))
     }

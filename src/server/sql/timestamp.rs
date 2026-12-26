@@ -33,6 +33,7 @@ pub fn input(original: &str) -> Result<i64> {
         "infinity" | "+infinity" => return Ok(i64::MAX),
         "-infinity" => return Ok(i64::MIN),
         "epoch" => return Ok(-946_684_800_000_000),
+        "now" | "today" | "tomorrow" | "yesterday" | "allballs" => return Err(unsupported()),
         _ => {}
     }
     let syntax = || {
@@ -48,7 +49,7 @@ pub fn input(original: &str) -> Result<i64> {
         )
     };
     let range = || SqlError::new("22008", format!("timestamp out of range: \"{original}\""));
-    if text.is_empty() || text.contains('\0') {
+    if text.contains('\0') || text.bytes().all(|b| b.is_ascii_alphabetic()) {
         return Err(syntax());
     }
     let mut bc = false;
@@ -352,7 +353,10 @@ mod tests {
         ] {
             assert_eq!(input(text).unwrap_err().code, "0A000", "{text}");
         }
-        for text in ["", "2000-01-01T", "2000-01-01 00:", "2000-01-01 00:00:x"] {
+        for text in ["", "bad", "  Unknown  ", "notadate"] {
+            assert_eq!(input(text).unwrap_err().code, "22007");
+        }
+        for text in ["2000-01-01T", "2000-01-01 00:", "2000-01-01 00:00:x"] {
             assert!(input(text).is_err(), "{text}");
         }
     }

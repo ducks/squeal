@@ -1,0 +1,16 @@
+what = "Maintain BRIN minmax summaries for timestamp columns"
+why = "The unchanged dump stops on the browser pageview BRIN index at line 33899."
+how = "Group consecutive rows in native ranges, track non-NULL extrema and NULL presence, stage growth before writes and verify summaries on replay."
+backup = "Support one timestamp or timestamptz column. Reject options, predicates, ordering, INCLUDE and unique forms. Leave scans and PostgreSQL physical pages separate."
+
+[context]
+id = "011b100-brin-timestamps"
+status = "complete"
+branch = "feature/brin-timestamps"
+depends_on = ["011b99-float-btree-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/brin/brin.c", "src/backend/access/brin/brin_minmax.c", "src/backend/commands/indexcmds.c"]
+acceptance = ["Build and extend timestamp and timestamptz ranges with minmax and NULL membership across INSERT and COPY.", "Check capacity and errors before publication and preserve transactional index identity.", "Verify summaries after recovery in both WAL layouts and reject corrupt checkpoints and deltas.", "Compare supported SQL with PostgreSQL and replay the unchanged dump."]
+validation = ["make lint test test-brin", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/BRIN-TIMESTAMPS.md"]

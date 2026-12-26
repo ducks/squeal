@@ -72,6 +72,11 @@ test-primary-keys:
 	cargo build --bin squeal
 	python3 tests/primary_keys.py
 
+.PHONY: test-brin
+test-brin:
+	cargo build --bin squeal
+	python3 tests/brin.py
+
 .PHONY: test-unique-indexes
 test-unique-indexes:
 	cargo build --bin squeal

@@ -1,4 +1,5 @@
 mod alter_default;
+mod brin;
 #[cfg(test)]
 mod capacity_tests;
 #[cfg(test)]
@@ -227,6 +228,8 @@ struct Table {
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ordered_indexes: Vec<ordered_index::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    brin_indexes: Vec<brin::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     gin_indexes: Vec<gin_array::Definition>,
     #[serde(default)]
@@ -485,7 +488,10 @@ impl Catalog {
             .tables
             .values()
             .map(|table| {
-                table.unique_indexes.len() + table.ordered_indexes.len() + table.gin_indexes.len()
+                table.unique_indexes.len()
+                    + table.ordered_indexes.len()
+                    + table.gin_indexes.len()
+                    + table.brin_indexes.len()
             })
             .sum::<usize>()
             > index::MAX_INDEXES
@@ -545,6 +551,9 @@ impl Catalog {
             table.validate_not_null_names()?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
+            }
+            for index in &table.brin_indexes {
+                index.validate(table)?;
             }
             for index in &table.gin_indexes {
                 index.validate(table)?;
@@ -1132,6 +1141,7 @@ pub fn execute_with_context(
                     primary_key: None,
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
+                    brin_indexes: Vec::new(),
                     gin_indexes: Vec::new(),
                     checks,
                     columns,
