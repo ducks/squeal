@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "3d74976",
+  "scope": "Ordinary real and double precision btree keys",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 386,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 243,
+    "date_position_comparisons": 16,
+    "float_position_comparisons": 16
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-float-btree-keys/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "b96b65bbd5acbe530561f7ea2b0c3ea9d3f39fda3759cb69858ff0486589c484",
+    "created_indexes": 269,
+    "timed_out": false,
+    "next_blocker_line": 33899,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "BRIN index_browser_pageview_events_on_created_at",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/FLOAT-BTREE-KEYS.md",
+  "upstream_pass_credit": 0
+}

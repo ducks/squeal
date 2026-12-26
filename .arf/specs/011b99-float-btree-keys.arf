@@ -1,0 +1,16 @@
+what = "Support real and double precision keys in ordinary btree indexes"
+why = "Line 32975 orders reviewables by double precision score and timestamp."
+how = "Use the existing float total order for ordinary indexes, and compare stored positions against PostgreSQL after restart."
+backup = "Leave expression keys and floating point comparisons in predicates outside this slice."
+
+[context]
+id = "011b99-float-btree-keys"
+status = "complete"
+branch = "feature/float-btree-keys"
+depends_on = ["011b98-date-btree-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c", "src/include/utils/float.h"]
+acceptance = ["Compare real and double precision order including signed zeros, NaN, infinities and NULLs.", "Exercise composite descending keys, INSERT, COPY and restart across both WAL layouts.", "Run unchanged dump and record the next blocker."]
+validation = ["make lint test test-unique-indexes", "strict unchanged dump replay"]
+evidence = ["docs/FLOAT-BTREE-KEYS.md"]

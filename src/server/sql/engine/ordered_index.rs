@@ -131,6 +131,8 @@ impl Definition {
                 Type::Int2
                     | Type::Int4
                     | Type::Int8
+                    | Type::Float4
+                    | Type::Float8
                     | Type::Bool
                     | Type::Text
                     | Type::Varchar(_)
