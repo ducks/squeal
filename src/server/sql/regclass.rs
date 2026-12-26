@@ -2,6 +2,28 @@ use super::parser::{Expr, ExprKind, Item, Select, Source};
 use super::types::*;
 use std::collections::BTreeMap;
 
+pub(super) const CATALOGS: &[(&str, u32)] = &[
+    ("pg_type", 1247),
+    ("pg_proc", 1255),
+    ("pg_class", 1259),
+    ("pg_description", 2609),
+    ("pg_namespace", 2615),
+    ("pg_extension", 3079),
+    ("pg_range", 3541),
+];
+
+pub(super) fn catalog_oid(name: &str) -> Option<u32> {
+    CATALOGS
+        .iter()
+        .find_map(|&(n, oid)| (name == n).then_some(oid))
+}
+
+pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
+    CATALOGS
+        .iter()
+        .find_map(|&(name, id)| (oid == id).then_some(name))
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
     pub(crate) names: BTreeMap<String, u32>,
@@ -54,14 +76,8 @@ pub fn input_with_path(
         .ok_or_else(|| SqlError::new("42602", "invalid name syntax"))?;
     let name = super::relation::RelationName::new(parts.pop(), relation);
     if name.catalog_visible() {
-        match name.name.as_str() {
-            "pg_type" => return Ok(1247),
-            "pg_proc" => return Ok(1255),
-            "pg_range" => return Ok(3541),
-            "pg_namespace" => return Ok(2615),
-            "pg_extension" => return Ok(3079),
-            "pg_description" => return Ok(2609),
-            _ => {}
+        if let Some(oid) = catalog_oid(&name.name) {
+            return Ok(oid);
         }
     }
     let Some(relations) = relations else {
@@ -103,15 +119,11 @@ pub fn output_with_path(
     relations: Option<&RelationNames>,
     path: super::SearchPath,
 ) -> String {
-    match oid {
-        0 => return "-".into(),
-        1247 => return "pg_type".into(),
-        3541 => return "pg_range".into(),
-        2615 => return "pg_namespace".into(),
-        3079 => return "pg_extension".into(),
-        2609 => return "pg_description".into(),
-        1255 => return "pg_proc".into(),
-        _ => {}
+    if oid == 0 {
+        return "-".into();
+    }
+    if let Some(name) = catalog_name(oid) {
+        return name.into();
     }
     relations
         .and_then(|relations| relations.names.iter().find(|(_, id)| **id == oid))
@@ -335,8 +347,7 @@ pub(crate) fn resolve_rows(
 
 pub(crate) fn validate_targets(targets: &[u32], relations: &RelationNames) -> Result<()> {
     if targets.iter().any(|oid| {
-        !matches!(oid, 1247 | 3541 | 2615 | 3079 | 2609)
-            && !relations.names.values().any(|value| value == oid)
+        catalog_name(*oid).is_none() && !relations.names.values().any(|value| value == oid)
     }) {
         return Err(SqlError::new(
             "0A000",

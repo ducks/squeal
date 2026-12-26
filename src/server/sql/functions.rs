@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     Now = 1299,
+    CurrentSchemas = 1403,
     CharLength = 1381,
     TextLeft = 3060,
     GenRandomUuid = 3432,
@@ -46,6 +47,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
+    ("current_schemas", Function::CurrentSchemas),
     ("char_length", Function::CharLength),
     ("left", Function::TextLeft),
     ("gen_random_uuid", Function::GenRandomUuid),
@@ -131,6 +133,7 @@ pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)>
             [
                 super::array::Element::Int4,
                 super::array::Element::Int8,
+                super::array::Element::Name,
                 super::array::Element::Text,
                 super::array::Element::Varchar(None),
                 super::array::Element::Inet,
@@ -150,6 +153,33 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
     FUNCTIONS
         .iter()
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
+}
+
+pub(super) fn current_schemas(path: super::SearchPath, implicit: bool) -> super::types::Value {
+    use super::{
+        array::{Array, Dimension, Element},
+        types::Value,
+    };
+    let mut values = Vec::new();
+    if implicit {
+        values.push(Value::Text("pg_catalog".into()));
+    }
+    if path == super::SearchPath::Public {
+        values.push(Value::Text("public".into()));
+    }
+    let dimensions = if values.is_empty() {
+        Vec::new()
+    } else {
+        vec![Dimension {
+            length: values.len(),
+            lower: 1,
+        }]
+    };
+    Value::Array(Box::new(Array {
+        element: Element::Name,
+        dimensions,
+        values,
+    }))
 }
 
 pub(super) fn text_left(mut text: String, count: i32) -> String {
@@ -224,6 +254,65 @@ mod tests {
                 _ => vec![Value::Null],
             };
             assert_eq!(run(&sql, &mut catalog).unwrap().rows, vec![expected]);
+        }
+    }
+
+    #[tokio::test]
+    async fn current_schemas_follows_the_session_path_and_returns_name_arrays() {
+        use crate::sql::{Database, Session};
+        use std::sync::Arc;
+        use tokio::sync::Mutex;
+        let mut session = Session::new(Arc::new(Mutex::new(Database::memory())));
+        for (path, visible, implicit, names) in [
+            (
+                "public",
+                "{public}",
+                "{pg_catalog,public}",
+                vec![vec![Value::Text("public".into())]],
+            ),
+            ("''", "{}", "{pg_catalog}", vec![]),
+        ] {
+            session
+                .query(&format!("SET search_path TO {path}"))
+                .await
+                .unwrap();
+            let result = session.query("SELECT current_schemas(false), pg_catalog.current_schemas(true)::text, current_schemas(NULL)").await.unwrap().0;
+            assert_eq!(result.columns[0].name, "current_schemas");
+            assert_eq!(result.columns[0].ty.oid(), 1003);
+            let Value::Array(value) = &result.rows[0][0] else {
+                panic!("expected name[]")
+            };
+            assert_eq!(
+                crate::sql::array::output(value, Default::default()),
+                visible
+            );
+            let encoded = crate::sql::array::encode(value).unwrap();
+            assert_eq!(&encoded[8..12], &19i32.to_be_bytes());
+            assert_eq!(
+                crate::sql::array::decode(&encoded, value.element).unwrap(),
+                **value
+            );
+            assert_eq!(result.rows[0][1], Value::Text(implicit.into()));
+            assert_eq!(result.rows[0][2], Value::Null);
+            let output = session
+                .query(
+                    "SELECT nspname FROM pg_namespace WHERE nspname = ANY (current_schemas(false))",
+                )
+                .await
+                .unwrap()
+                .0;
+            assert_eq!(output.rows, names);
+        }
+        for args in ["", "1", "true, false"] {
+            assert_eq!(
+                session
+                    .query(&format!("SELECT current_schemas({args})"))
+                    .await
+                    .err()
+                    .unwrap()
+                    .code,
+                "42883"
+            );
         }
     }
 

@@ -1,0 +1,16 @@
+what = "Replay the first captured Discourse boot connection and expose native relation discovery"
+why = "The tenth query resolves application tables through pg_class, pg_namespace and current_schemas(false)."
+how = "Project native relation identities and kinds, expose the effective search path as name[], compare captured DataRow payloads and command tags, and verify post-restart table counts."
+backup = "Keep differences visible and the application gate open. Do not claim full PostgreSQL catalog coverage or boot from a single trace."
+
+[context]
+id = "011b113-discourse-boot-replay"
+status = "complete"
+branch = "feature/discourse-boot-replay"
+depends_on = ["011b112-foreign-keys", "011a-discourse-capture"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_class.h", "src/backend/catalog/namespace.c", "src/backend/utils/adt/name.c"]
+acceptance = ["Verify restored row counts after restart.", "Run all 25 captured Query messages from the first connection and report any differences.", "Compare catalog discovery with PostgreSQL during DDL, rollback and recovery."]
+validation = ["make lint test test-pg-class test-wire", "discourse-env make test-activerecord", "make test-sql", "discourse-env python3 tests/discourse_boot.py --active-record"]
+evidence = ["docs/DISCOURSE-BOOT-REPLAY.md"]

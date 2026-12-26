@@ -32,6 +32,7 @@ const PG_MAX_ELEMENTS: usize = 0x3fff_ffff / std::mem::size_of::<usize>();
 pub enum Element {
     Int4,
     Int8,
+    Name,
     Text,
     Varchar(Option<u32>),
     Inet,
@@ -42,6 +43,7 @@ impl Element {
         match self {
             Self::Int4 => Type::Int4,
             Self::Int8 => Type::Int8,
+            Self::Name => Type::Name,
             Self::Text => Type::Text,
             Self::Varchar(length) => Type::Varchar(length),
             Self::Inet => Type::Inet,
@@ -51,6 +53,7 @@ impl Element {
         Some(match ty {
             Type::Int4 => Self::Int4,
             Type::Int8 => Self::Int8,
+            Type::Name => Self::Name,
             Type::Text => Self::Text,
             Type::Varchar(length) => Self::Varchar(length),
             Type::Inet => Self::Inet,
@@ -61,6 +64,7 @@ impl Element {
         match self {
             Self::Int4 => 1007,
             Self::Int8 => 1016,
+            Self::Name => 1003,
             Self::Text => 1009,
             Self::Varchar(_) => 1015,
             Self::Inet => 1041,
@@ -70,6 +74,7 @@ impl Element {
         match self {
             Self::Int4 => "_int4",
             Self::Int8 => "_int8",
+            Self::Name => "_name",
             Self::Text => "_text",
             Self::Varchar(_) => "_varchar",
             Self::Inet => "_inet",
@@ -79,6 +84,7 @@ impl Element {
         match self {
             Self::Int4 => "integer[]",
             Self::Int8 => "bigint[]",
+            Self::Name => "name[]",
             Self::Text => "text[]",
             Self::Varchar(_) => "character varying[]",
             Self::Inet => "inet[]",
@@ -598,6 +604,7 @@ pub fn valid(array: &Array, element: Element) -> bool {
     if !array.values.iter().all(|value| match (value, element) {
         (Value::Null, _) | (Value::Integer(_), Element::Int8) => true,
         (Value::Integer(value), Element::Int4) => i32::try_from(*value).is_ok(),
+        (Value::Text(value), Element::Name) => !value.contains('\0') && value.len() <= 63,
         (Value::Text(value), Element::Text) => !value.contains('\0') && value.len() <= MAX_INPUT,
         (Value::Text(value), Element::Varchar(length)) => {
             value.len() <= MAX_INPUT && super::varchar::valid(value, length)
@@ -712,6 +719,7 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
         let name = match oid {
             23 => "integer",
             20 => "bigint",
+            19 => "name",
             25 => "text",
             1043 => "character varying",
             869 => "inet",
@@ -775,7 +783,7 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
                 }
                 Value::Integer(i64::from_be_bytes(raw.try_into().expect("checked width")))
             }
-            Element::Text | Element::Varchar(_) => {
+            Element::Text | Element::Name | Element::Varchar(_) => {
                 let text = std::str::from_utf8(raw)
                     .map_err(|_| SqlError::new("22021", "array element is not valid UTF8"))?;
                 if text.contains('\0') {

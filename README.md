@@ -156,9 +156,10 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
   through ActiveRecord. Failed inserts leave their rows unpublished while consumed
   sequence values stay consumed.
 
-Model introspection, broad catalog coverage and a complete Discourse import and
-boot remain unfinished. Each feature document records its supported behavior and
-explicit limits. Unsupported SQL fails rather than being accepted as a no-op.
+[Discourse boot replay](docs/DISCOURSE-BOOT-REPLAY.md) verifies all 401 table
+counts after restart. ActiveRecord discovers tables through pg_class and
+current_schemas. The first captured connection executes all 25 queries,
+with four catalog result differences. Full application boot remains open.
 
 ## Evidence, not just command tags
 

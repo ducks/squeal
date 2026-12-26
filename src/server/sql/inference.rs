@@ -246,6 +246,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             }
         }
         Kind::Cast(e, _)
+        | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)

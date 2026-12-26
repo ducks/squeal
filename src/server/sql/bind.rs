@@ -32,6 +32,7 @@ pub enum Kind {
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
     CharLength(Box<Bound>),
+    CurrentSchemas(Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
     VarcharInput(Vec<Bound>),
@@ -113,6 +114,7 @@ pub(super) fn validate_enum_references(
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
         Kind::Cast(e, _)
+        | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -171,6 +173,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::RandomUuid(_) => true,
         Kind::Cast(e, _)
+        | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -1136,6 +1139,24 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if named(name) == Some(Function::CurrentSchemas) {
+                let invalid = || {
+                    SqlError::new("42883", "current_schemas requires one boolean argument")
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                if !matches!(input.ty, Type::Unknown | Type::Bool) {
+                    return Err(invalid());
+                }
+                return Ok(Bound {
+                    kind: Kind::CurrentSchemas(Box::new(coerce(input, Type::Bool)?)),
+                    ty: Type::Array(super::array::Element::Name),
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::CharLength) {
                 let invalid = || {
                     SqlError::new("42883", "char_length requires a text argument").at(expr.position)
@@ -1565,6 +1586,7 @@ pub fn evaluate(
                 let element = match oid {
                     23 => Element::Int4,
                     20 => Element::Int8,
+                    19 => Element::Name,
                     25 => Element::Text,
                     1043 => Element::Varchar((*typmod >= 4).then_some((*typmod - 4) as u32)),
                     869 => Element::Inet,
@@ -1667,6 +1689,13 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::CurrentSchemas(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Bool(implicit) => {
+                super::functions::current_schemas(context.search_path, implicit)
+            }
+            _ => return Err(SqlError::new("XX000", "invalid current_schemas argument")),
+        },
         Kind::CharLength(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Text(text) => Value::Integer(text.chars().count() as i64),

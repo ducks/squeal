@@ -31,20 +31,10 @@ impl Catalog {
     }
 
     pub(in super::super) fn sequence_id_for_oid(&self, oid: u32) -> Result<u64> {
-        if matches!(oid, 1247 | 3541 | 2615 | 3079 | 2609 | 1255) {
+        if let Some(name) = super::super::regclass::catalog_name(oid) {
             return Err(SqlError::new(
                 "42809",
-                format!(
-                    "cannot open relation \"{}\"",
-                    match oid {
-                        1247 => "pg_type",
-                        3541 => "pg_range",
-                        3079 => "pg_extension",
-                        2609 => "pg_description",
-                        1255 => "pg_proc",
-                        _ => "pg_namespace",
-                    }
-                ),
+                format!("cannot open relation \"{name}\""),
             ));
         }
         let name = self
@@ -76,16 +66,7 @@ impl Catalog {
         name: &RelationName,
     ) -> Result<RelationIdentity> {
         if name.catalog_visible() {
-            let oid = match name.name.as_str() {
-                "pg_type" => Some(1247),
-                "pg_proc" => Some(1255),
-                "pg_range" => Some(3541),
-                "pg_namespace" => Some(2615),
-                "pg_extension" => Some(3079),
-                "pg_description" => Some(2609),
-                _ => None,
-            };
-            if let Some(oid) = oid {
+            if let Some(oid) = super::super::regclass::catalog_oid(&name.name) {
                 return Ok(RelationIdentity {
                     oid,
                     kind: RelationKind::Table,
@@ -262,6 +243,7 @@ impl Catalog {
         {
             return Err(limit("invalid relation identity remap"));
         }
+        self.class_catalog.take();
         self.relation_oids.insert(name.into(), oid);
         self.next_relation_oid = Some(
             self.next_relation_oid
@@ -301,7 +283,7 @@ mod tests {
         assert_eq!(sequence.kind, RelationKind::Sequence);
         assert_ne!(table.oid, sequence.oid);
         assert_ne!(u64::from(sequence.oid), catalog.sequence_ids["ids"]);
-        for (name, oid) in [("pg_type", 1247), ("pg_range", 3541)] {
+        for (name, oid) in [("pg_type", 1247), ("pg_range", 3541), ("pg_class", 1259)] {
             assert_eq!(
                 catalog
                     .relation_identity(&RelationName::new(Some("pg_catalog".into()), name.into()))
@@ -317,7 +299,7 @@ mod tests {
         }
         assert!(
             catalog
-                .relation_identity(&RelationName::new(None, "pg_class".into()))
+                .relation_identity(&RelationName::new(None, "pg_attribute".into()))
                 .is_err()
         );
         run("DROP TABLE entries", &mut catalog).unwrap();

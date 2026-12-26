@@ -134,6 +134,10 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
             child(right)
         }
         ExprKind::Coalesce(args) | ExprKind::Array(args, _) => args.iter().try_for_each(child),
+        ExprKind::Call(name, _) if name == "current_schemas" => Err(SqlError::new(
+            "42P17",
+            "index predicates require immutable expressions",
+        )),
         ExprKind::CurrentTimestamp(_) => Err(SqlError::new(
             "42P17",
             "index predicates require immutable expressions",

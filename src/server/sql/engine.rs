@@ -80,6 +80,8 @@ pub struct Catalog {
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
+    class_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
     namespaces: namespaces::Namespaces,
     tables: BTreeMap<String, Table>,
@@ -116,6 +118,7 @@ impl Default for Catalog {
         Self {
             relation_comments: Default::default(),
             routines: Default::default(),
+            class_catalog: Default::default(),
             routine_catalog: Default::default(),
             namespaces: Default::default(),
             tables: BTreeMap::new(),
@@ -198,6 +201,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         Ok(Self {
             relation_comments: stored.relation_comments,
             routines: stored.routines,
+            class_catalog: Default::default(),
             routine_catalog: Default::default(),
             namespaces: stored.namespaces,
             tables: stored.tables,
@@ -333,8 +337,13 @@ impl Catalog {
         for source in &select.sources {
             sources(source, &mut names, 0)?;
         }
-        // Builtins are process-wide immutable tables, not portal-owned copies.
-        // Snapshot reads resolve them through table() just like live reads.
+        // pg_class needs the complete live relation list before the snapshot
+        // projects away relations unrelated to the query.
+        let classes = names
+            .iter()
+            .find(|n| n.catalog_visible() && n.name == "pg_class")
+            .map(|name| table_with_path(self, name, path))
+            .transpose()?;
         names.retain(|name| !(name.catalog_visible() && system_catalogs::is_reserved(&name.name)));
         // Resolve every spelling before deduplication: an invalid schema must
         // not disappear merely because another source has the same base name.
@@ -438,6 +447,14 @@ impl Catalog {
             next_relation_oid: self.next_relation_oid,
             ..Catalog::default()
         };
+        if let Some(classes) = classes {
+            charge(
+                &mut bytes,
+                std::mem::size_of::<Table>() + classes.metadata_bytes() + classes.rows.bytes(),
+                budget,
+            )?;
+            catalog.class_catalog = std::sync::OnceLock::from(Box::new(classes.clone()));
+        }
         for id in dependencies {
             let (name, definition, state) = self
                 .sequence(id)
@@ -751,6 +768,11 @@ fn table_with_path<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if name.catalog_visible() && name.name == "pg_class" {
+        return Ok(catalog
+            .class_catalog
+            .get_or_init(|| Box::new(system_catalogs::classes(catalog))));
+    }
     if name.catalog_visible() && name.name == "pg_proc" {
         return Ok(catalog
             .routine_catalog
@@ -903,6 +925,21 @@ pub fn execute_with_context(
     context: EvaluationContext,
 ) -> Result<Output> {
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
+    if matches!(
+        &statement,
+        Statement::Create(..)
+            | Statement::Drop(..)
+            | Statement::CreateSequence(..)
+            | Statement::DropSequence(..)
+            | Statement::CreateIndex(..)
+            | Statement::DropIndex(..)
+            | Statement::CreateView(..)
+            | Statement::DropView(..)
+            | Statement::AddPrimaryKey(..)
+            | Statement::DropConstraint(..)
+    ) {
+        catalog.class_catalog.take();
+    }
     if matches!(&statement, Statement::Create(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
         if name.schema.is_none() && context.search_path == super::SearchPath::Empty)
     {

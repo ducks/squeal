@@ -2,10 +2,57 @@ use super::{Column, Table, Type, Value};
 use std::sync::OnceLock;
 
 pub(super) fn is_reserved(name: &str) -> bool {
-    matches!(
-        name,
-        "pg_type" | "pg_range" | "pg_namespace" | "pg_extension" | "pg_description" | "pg_proc"
-    )
+    super::super::regclass::catalog_oid(name).is_some()
+}
+
+pub(super) fn classes(catalog: &super::Catalog) -> Table {
+    let row = |name: &str, oid: u32, namespace, kind| {
+        vec![
+            Value::Integer(oid.into()),
+            Value::Text(name.into()),
+            Value::Integer(namespace),
+            Value::Byte(kind),
+        ]
+    };
+    let builtins = super::super::regclass::CATALOGS
+        .iter()
+        .map(|&(name, oid)| row(name, oid, 11, b'r'));
+    let public = catalog.relation_oids.iter().map(|(name, &oid)| {
+        let kind = if catalog.tables.contains_key(name) {
+            b'r'
+        } else if catalog.sequences.contains_key(name) {
+            b'S'
+        } else if catalog.views.contains_key(name) {
+            b'v'
+        } else {
+            b'i'
+        };
+        row(name, oid, 2200, kind)
+    });
+    Table {
+        primary_key: None,
+        foreign_keys: Vec::new(),
+        triggers: Vec::new(),
+        unique_indexes: Vec::new(),
+        ordered_indexes: Vec::new(),
+        brin_indexes: Vec::new(),
+        gin_indexes: Vec::new(),
+        checks: Default::default(),
+        not_null: Default::default(),
+        not_null_format: Some(1),
+        not_null_names: Some(Default::default()),
+        defaults: Default::default(),
+        columns: columns(
+            "pg_class",
+            &[
+                ("oid", Type::Oid),
+                ("relname", Type::Name),
+                ("relnamespace", Type::Oid),
+                ("relkind", Type::Char),
+            ],
+        ),
+        rows: builtins.chain(public).collect::<Vec<_>>().into(),
+    }
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
@@ -333,7 +380,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 33);
+        assert_eq!(types.rows.len(), 34);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -354,9 +401,9 @@ mod tests {
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 700, 701, 869, 1007, 1009, 1015, 1016,
-                1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3500, 3614, 3802, 3831,
-                3904
+                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 700, 701, 869, 1003, 1007, 1009, 1015,
+                1016, 1041, 1043, 1082, 1114, 1184, 1700, 2205, 2275, 2277, 2950, 3500, 3614, 3802,
+                3831, 3904
             ]
             .into_iter()
             .collect()
@@ -379,7 +426,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            28
+            29
         );
         assert_eq!(
             types
