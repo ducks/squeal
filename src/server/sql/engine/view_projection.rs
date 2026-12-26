@@ -695,7 +695,7 @@ mod tests {
     }
 
     fn bound(sql: &str) -> Bound {
-        bind::bind(&parser::check_expression(sql).unwrap(), &columns()).unwrap()
+        bind::bind(&parser::stored_expression(sql).unwrap(), &columns()).unwrap()
     }
 
     #[test]

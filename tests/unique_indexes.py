@@ -13,6 +13,25 @@ def check():
     column = 'ç' * 30
     clipped = 'é' * 14 + '_' + 'ç' * 14
     cases = [
+        ('CREATE TABLE audit (id int, status int, tokens int, feature varchar(20), state smallint, flags jsonb)', None),
+        ("INSERT INTO audit VALUES (1,200,4,'abc',1,NULL),(2,NULL,NULL,NULL,2,'{}'),(3,504,0,'abc',NULL,NULL)", None),
+        ('CREATE INDEX failed ON audit (id) WHERE status < 200 OR status > 299 OR (status IS NULL AND COALESCE(tokens,0) <= 0)', None),
+        ('CREATE INDEX ON audit (feature,id) WHERE feature IS NOT NULL', None),
+        ('CREATE INDEX pending ON audit (state,id) WHERE state = ANY (ARRAY[2,3])', None),
+        ('CREATE INDEX flagged ON audit (id) WHERE flags IS NOT NULL', None),
+        ("SELECT 'failed'::regclass, 'audit_feature_id_idx'::regclass, 'pending'::regclass", None),
+        ('CREATE INDEX wrong ON audit (id) WHERE missing > 0', '42703'),
+        ('CREATE INDEX wrong ON audit (id) WHERE status', '42804'),
+        ('CREATE INDEX wrong ON audit (id) WHERE CURRENT_TIMESTAMP IS NULL', '42P17'),
+        ("SELECT 'wrong'::regclass", '42P01'),
+        ('BEGIN', None),
+        ('DROP INDEX pending', None),
+        ('ROLLBACK', None),
+        ("SELECT 'pending'::regclass", None),
+        ("INSERT INTO audit VALUES (4,500,0,'abc',3,'{}'),(4,NULL,1,NULL,NULL,NULL)", None),
+        ('SELECT id,status FROM audit ORDER BY id,status', None),
+        ('DROP TABLE audit', None),
+        ("SELECT 'failed'::regclass", '42P01'),
         ('CREATE TABLE lists (id int, ids bigint[])', None),
         ("INSERT INTO lists VALUES (1,'{4,4,NULL}'),(2,'{}'),(3,NULL)", None),
         ('CREATE INDEX ON lists USING gin (ids)', None),
@@ -131,6 +150,14 @@ def check():
                 assert actual[0] == actual[1], (sql, actual)
                 results.append(dict(sql=sql, result=actual[1]))
             for client in clients:
+                assert error_code(query(client, 'CREATE TABLE filtered (id int)')) is None
+                assert error_code(client.named_parse('CREATE INDEX ON filtered (id) WHERE -id > 0', 'partial')) is None
+                assert error_code(client.named_bind('partial')) is None
+                assert error_code(client.named_execute()) is None
+                client.sync()
+                assert error_code(copy(client, 'filtered', b'-2\n1\n', chunk=1)) is None
+                assert error_code(copy(client, 'filtered', b'-3\n-2147483648\n', chunk=1)) == '22003'
+                assert rows(query(client, 'SELECT id FROM filtered ORDER BY id')) == [['-2'], ['1']]
                 assert error_code(query(client, 'CREATE TABLE groups_copy (ids int[])')) is None
                 assert error_code(client.named_parse('CREATE INDEX ON groups_copy USING gin (ids)', 'gin_idx')) is None
                 assert error_code(client.named_bind('gin_idx')) is None

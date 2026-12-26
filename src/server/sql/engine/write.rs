@@ -557,10 +557,6 @@ impl PreparedInsert {
                 .sum::<usize>();
         let mut staged = Vec::with_capacity(self.rows.len());
         let target = table(catalog, &self.target)?;
-        bytes = budget(
-            bytes,
-            self.rows.len() * target.ordered_indexes.len() * std::mem::size_of::<usize>(),
-        )?;
         let not_null = target.not_null.clone();
         let mut keys = target
             .primary_key
@@ -616,11 +612,11 @@ impl PreparedInsert {
             .tables
             .get_mut(&self.target.name)
             .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?;
-        gin_array::append(table, &staged, MAX_BYTES - bytes)?;
+        let mut available = MAX_BYTES - bytes;
+        let ordered = ordered_index::stage(table, &staged, &mut available)?;
+        gin_array::append(table, &staged, available)?;
         table.rows.extend(staged);
-        for index in &mut table.ordered_indexes {
-            index.rebuild(&table.rows);
-        }
+        ordered_index::publish(table, ordered);
         Ok(Output::command(format!("INSERT 0 {count}")))
     }
 }

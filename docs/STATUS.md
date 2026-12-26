@@ -2,9 +2,13 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b89 [ordinary partial btree indexes](PARTIAL-BTREE-INDEXES.md) filters
+row positions through bounded immutable predicates. Unchanged replay creates
+29 indexes and stops on descending keys at line 32219.
+
 011b88 [integer array GIN indexes](GIN-ARRAY-INDEXES.md) stores postings
-for single integer[] and bigint[] columns. Strict replay creates 12 indexes
-and stops at a partial btree index on line 32100.
+for single integer[] and bigint[] columns. That replay created 12 indexes
+and stopped at a partial btree index on line 32100.
 
 011b87 [ordinary btree indexes](BTREE-INDEXES.md) maintains ordered row
 positions for integer and boolean keys through INSERT, COPY and restart.

@@ -1,0 +1,16 @@
+what = "Maintain ordinary partial btree indexes over bounded immutable predicates"
+why = "The unchanged dump stops at the failed-request index predicate on line 32100."
+how = "Bind stored predicates against table columns, include only TRUE rows, maintain filtered positions atomically on writes and verify exact membership during recovery."
+backup = "Reject unsupported predicate forms, methods, ordering options and partial unique indexes explicitly. Keep planner selection separate."
+
+[context]
+id = "011b89-partial-btree-indexes"
+status = "complete"
+branch = "feature/partial-btree-indexes"
+depends_on = ["011b88-gin-array-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/catalog/index.c", "src/backend/executor/execIndexing.c"]
+acceptance = ["Immutable WHERE expressions filter existing and new rows with TRUE-only membership.", "INSERT and COPY preserve atomicity across predicate errors and other index checks.", "Retain predicate text and filtered order across restart and reject malformed or inconsistent indexes.", "Exercise typed composite keys, prepared DDL, rollback and publication failures.", "Record live comparisons and the next strict unchanged replay blocker."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/PARTIAL-BTREE-INDEXES.md"]
