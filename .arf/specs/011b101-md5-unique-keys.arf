@@ -1,0 +1,16 @@
+what = "Enforce unique btree keys on md5 of a text column"
+why = "Unchanged replay stops on the chat message media key at line 34186."
+how = "Bind direct text or varchar inputs, hash UTF-8 bytes with RustCrypto, and account for the hexadecimal result in the existing staged key budget."
+backup = "Keep arbitrary expressions, ordinary expression indexes and general SELECT functions out of scope."
+
+[context]
+id = "011b101-md5-unique-keys"
+status = "in_progress"
+branch = "feature/md5-unique-keys"
+depends_on = ["011b96-lower-unique-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/cryptohashfuncs.c", "src/backend/commands/indexcmds.c", "src/backend/executor/execIndexing.c"]
+acceptance = ["Bind text and varchar md5 keys alongside plain and lower keys, preserving SQL NULLs.", "Check retained key values and budget, duplicate builds and staged writes.", "Compare with PostgreSQL and verify recovery and malformed definitions on both WAL layouts.", "Record progress against the full unchanged index count."]
+validation = ["make lint test test-unique-indexes", "make test-storage test-sql", "strict unchanged dump replay"]
+evidence = ["docs/MD5-UNIQUE-KEYS.md"]

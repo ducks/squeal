@@ -185,9 +185,8 @@ class StorageTest(unittest.TestCase):
         self.assertTrue(records)
         return records[-1][3]
 
-    def last_delta(self, root):
-        data = self.file(root, 'wal').read_bytes()
-        offset = 40
+    def last_delta(self, root, offset=40, end=None):
+        data = self.file(root, 'wal').read_bytes()[:end]
         while offset < len(data):
             last = offset
             length = struct.unpack('!Q', data[offset + 16:offset + 24])[0]
@@ -196,6 +195,11 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(data[last:last + 8], b'SQDEL001')
         sequence = struct.unpack('!Q', data[last + 8:last + 16])[0]
         return data, last, sequence, json.loads(data[last + 56:])
+
+    def rewrite_last_delta(self, root, mutate):
+        data, last, sequence, delta = self.last_delta(root)
+        mutate(delta['catalog'])
+        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
 
     def test_delta_append_omits_unchanged_rows_and_survives_restart(self):
         root = self.copy('delta-small-append')
@@ -666,6 +670,64 @@ class StorageTest(unittest.TestCase):
                         self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
                     self.fails_startup(root, 'immutable' if case == 'volatile' else 'membership')
 
+    def test_md5_unique_index_corruption(self):
+        cases = {
+            'empty': [],
+            'outside': [4],
+            'repeated': [1, 1],
+            'unsorted': [3, 1],
+            'integer': [0],
+            'overlap': [1, 2, 3],
+        }
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'md5-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE links (url varchar, tenant int, site text, label text)')
+            self.ok(server, "INSERT INTO links VALUES ('/a',1,'West','one')")
+            self.ok(server, 'CREATE UNIQUE INDEX ON links (tenant,md5(url),lower(site),md5(label))')
+            self.ok(server, "INSERT INTO links VALUES ('/b',1,'WEST','two')")
+            server.kill()
+            for case, positions in cases.items():
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'md5-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['links']['unique_indexes'][0]
+                        self.assertEqual(index['md5_keys'], [1, 3])
+                        self.assertEqual(index['lower_keys'], [2])
+                        index['md5_keys'] = positions
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        self.rewrite_last_delta(root, mutate)
+                    self.fails_startup(root, 'recover database')
+
+    def test_md5_unique_index_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'md5-unique-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE links (site text, url varchar, active bool)')
+                self.ok(server, "INSERT INTO links VALUES ('West','/A',true),('west','/A',false)")
+                self.ok(server, 'CREATE UNIQUE INDEX live_links ON links (lower(site),md5((url)::text)) WHERE active')
+                oid = self.ok(server, "SELECT 'live_links'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'live_links'::regclass::oid"), oid)
+                result = server.query("INSERT INTO links VALUES ('WEST','/A',true)")
+                self.assertNotEqual(result.returncode, 0)
+                self.ok(server, "INSERT INTO links VALUES ('west','/a',true),('WEST','/a',NULL)")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                result = server.query("INSERT INTO links VALUES ('east','/b',true),('West','/a',true)")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.ok(server, 'SELECT url FROM links ORDER BY url'), '/A\n/A\n/a\n/a\n')
+                self.ok(server, 'DROP INDEX live_links')
+                self.ok(server, "INSERT INTO links VALUES ('West','/a',true)")
+                server.kill()
+
     def test_lower_unique_index_corruption(self):
         cases = {
             'empty': [],
@@ -696,9 +758,7 @@ class StorageTest(unittest.TestCase):
                     if checkpoint == 1:
                         self.rewrite_catalog_records(root, 'checkpoint', mutate)
                     else:
-                        data, last, sequence, delta = self.last_delta(root)
-                        mutate(delta['catalog'])
-                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                        self.rewrite_last_delta(root, mutate)
                     self.fails_startup(root, 'recover database')
 
     def test_lower_unique_index_recovery(self):

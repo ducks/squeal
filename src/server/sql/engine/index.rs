@@ -18,6 +18,7 @@ impl Catalog {
         for (position, column) in columns.iter().enumerate() {
             let column = match kind {
                 IndexKind::Unique { lower_keys, .. } if lower_keys.contains(&position) => "lower",
+                IndexKind::Unique { md5_keys, .. } if md5_keys.contains(&position) => "md5",
                 _ => column.as_str(),
             };
             let mut chosen = column.to_owned();
@@ -109,6 +110,7 @@ pub(super) fn create(
             .push(gin_array::Definition::build(name, &columns, target)?),
         IndexKind::Unique {
             lower_keys,
+            md5_keys,
             nulls_not_distinct,
             predicate,
         } => {
@@ -116,6 +118,7 @@ pub(super) fn create(
                 name,
                 columns,
                 nulls_not_distinct,
+                md5_keys: (!md5_keys.is_empty()).then(|| md5_keys.into_boxed_slice()),
                 lower_keys: (!lower_keys.is_empty()).then(|| lower_keys.into_boxed_slice()),
                 predicate: predicate.map(String::into_boxed_str),
             };
@@ -206,6 +209,8 @@ pub(super) struct Definition {
     predicate: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lower_keys: Option<Box<[usize]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    md5_keys: Option<Box<[usize]>>,
 }
 
 impl Definition {
@@ -213,10 +218,11 @@ impl Definition {
         self.name.len()
             + self.columns.len() * std::mem::size_of::<usize>()
             + 64
-            + self
-                .lower_keys
-                .as_deref()
-                .map_or(0, |keys| std::mem::size_of_val(keys) + 16)
+            + [self.lower_keys.as_deref(), self.md5_keys.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(|keys| std::mem::size_of_val(keys) + 16)
+                .sum::<usize>()
             + self.predicate.as_ref().map_or(0, |sql| sql.len() + 16)
     }
 
@@ -233,7 +239,10 @@ impl Definition {
             self.nulls_not_distinct,
         )?;
         if let Some(positions) = &self.lower_keys {
-            keys.set_lower_keys(positions, &table.columns)?;
+            keys.set_expression(positions, &table.columns, primary_key::Expression::Lower)?;
+        }
+        if let Some(positions) = &self.md5_keys {
+            keys.set_expression(positions, &table.columns, primary_key::Expression::Md5)?;
         }
         for column in &self.columns {
             if table.columns[*column].ty == Type::Json {
@@ -381,6 +390,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
             columns: vec![0, 1],
             nulls_not_distinct: false,
             lower_keys: None,
+            md5_keys: None,
             predicate: None,
         });
     let oid = catalog.reserve_relation_oid().unwrap();
@@ -460,6 +470,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
                 columns: vec![0],
                 nulls_not_distinct: false,
                 lower_keys: None,
+                md5_keys: None,
                 predicate: None,
             });
     }

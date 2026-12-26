@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b101 is in progress on `feature/md5-unique-keys` for md5 expression keys.
+
 011b100 is complete on `feature/brin-timestamps` for BRIN minmax summaries.
 
 011b99 is complete on `feature/float-btree-keys` for real and double precision keys.

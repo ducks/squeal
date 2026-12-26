@@ -1,4 +1,5 @@
 use super::*;
+use md5::{Digest, Md5};
 
 // PostgreSQL's default INDEX_MAX_KEYS bounds primary-key attributes too.
 const MAX_KEY_COLUMNS: usize = 32;
@@ -233,12 +234,18 @@ impl Definition {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Expression {
+    Column,
+    Lower,
+    Md5,
+}
+
 pub(super) struct Keys {
-    columns: Vec<usize>,
+    columns: Vec<(usize, Expression)>,
     values: BTreeSet<Vec<Value>>,
     bytes: usize,
     nulls: Nulls,
-    lower_keys: Vec<usize>,
 }
 
 enum Nulls {
@@ -282,32 +289,41 @@ impl Keys {
             }
         }
         Ok(Self {
-            columns,
+            columns: columns
+                .into_iter()
+                .map(|i| (i, Expression::Column))
+                .collect(),
             values: BTreeSet::new(),
             bytes: 0,
             nulls,
-            lower_keys: Vec::new(),
         })
     }
 
-    pub(super) fn set_lower_keys(&mut self, positions: &[usize], schema: &[Column]) -> Result<()> {
+    pub(super) fn set_expression(
+        &mut self,
+        positions: &[usize],
+        schema: &[Column],
+        expression: Expression,
+    ) -> Result<()> {
         if positions.is_empty() || positions.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err(limit("invalid lower key positions"));
+            return Err(limit("invalid index expression positions"));
         }
         for position in positions {
-            let column = self
+            let (index, current) = self
                 .columns
-                .get(*position)
-                .and_then(|i| schema.get(*i))
-                .ok_or_else(|| limit("invalid lower key position"))?;
-            if !matches!(column.ty, Type::Text | Type::Varchar(_)) {
+                .get_mut(*position)
+                .ok_or_else(|| limit("invalid index expression position"))?;
+            if !matches!(current, Expression::Column) {
+                return Err(limit("overlapping index expressions"));
+            }
+            if !matches!(schema[*index].ty, Type::Text | Type::Varchar(_)) {
                 return Err(SqlError::new(
                     "42883",
-                    "lower index keys require text or varchar",
+                    "index function requires text or varchar",
                 ));
             }
+            *current = expression;
         }
-        self.lower_keys = positions.to_vec();
         Ok(())
     }
 
@@ -323,7 +339,7 @@ impl Keys {
     pub(super) fn insert_budgeted(&mut self, row: &[Value], retained: &mut usize) -> Result<()> {
         let mut bytes = 64usize;
         let mut has_null = false;
-        for index in &self.columns {
+        for (index, expression) in &self.columns {
             let value = row
                 .get(*index)
                 .ok_or_else(|| limit("invalid primary key row width"))?;
@@ -333,8 +349,16 @@ impl Keys {
                 }
                 has_null = true;
             }
+            let charge = match (expression, value) {
+                (Expression::Column, _)
+                | (_, Value::Null)
+                | (Expression::Lower, Value::Text(_)) => value.bytes(),
+                // PostgreSQL md5(text) returns 32 lowercase hexadecimal bytes.
+                (Expression::Md5, Value::Text(text)) => value.bytes() - text.len() + 32,
+                _ => return Err(limit("invalid stored text expression input")),
+            };
             bytes = bytes
-                .checked_add(value.bytes())
+                .checked_add(charge)
                 .ok_or_else(|| limit("primary key memory limit exceeded"))?;
         }
         if has_null && matches!(self.nulls, Nulls::Distinct) {
@@ -349,19 +373,17 @@ impl Keys {
             .checked_add(bytes)
             .filter(|bytes| *bytes <= MAX_BYTES)
             .ok_or_else(|| limit("primary key memory limit exceeded"))?;
-        let mut key = self
+        let key = self
             .columns
             .iter()
-            .map(|index| row[*index].clone())
+            .map(|(index, expression)| match (expression, &row[*index]) {
+                (Expression::Lower, Value::Text(text)) => Value::Text(text.to_ascii_lowercase()),
+                (Expression::Md5, Value::Text(text)) => {
+                    Value::Text(format!("{:x}", Md5::digest(text.as_bytes())))
+                }
+                (_, value) => value.clone(),
+            })
             .collect::<Vec<_>>();
-        // C locale folding preserves the byte charge and only touches the copied key.
-        for position in &self.lower_keys {
-            match &mut key[*position] {
-                Value::Text(text) => text.make_ascii_lowercase(),
-                Value::Null => (),
-                _ => return Err(limit("invalid stored lower key value")),
-            }
-        }
         if self.values.contains(&key) {
             return Err(SqlError::new("23505", "duplicate primary key"));
         }
@@ -373,6 +395,35 @@ impl Keys {
         *retained = retained_total;
         Ok(())
     }
+}
+
+#[test]
+fn md5_retains_hex_text_and_charges_the_result() {
+    let mut keys = Keys::unique(vec![0], 1, true).unwrap();
+    let column = Column {
+        name: "url".into(),
+        qualifier: None,
+        ty: Type::Text,
+    };
+    keys.set_expression(&[0], &[column], Expression::Md5)
+        .unwrap();
+    let expected = Value::Text("07117fe4a1ebd544965dc19573183da2".into());
+    let charge = 64 + expected.bytes();
+    let mut retained = MAX_BYTES - charge + 1;
+    let row = [Value::Text("café".into())];
+    assert_eq!(
+        keys.insert_budgeted(&row, &mut retained).unwrap_err().code,
+        "54000"
+    );
+    assert!(keys.values.is_empty());
+    retained -= 1;
+    keys.insert_budgeted(&row, &mut retained).unwrap();
+    assert_eq!(retained, MAX_BYTES);
+    assert!(keys.values.contains(&vec![expected]));
+    keys.insert(&[Value::Text("x".repeat(4096))]).unwrap();
+    assert_eq!(keys.bytes(), charge * 2);
+    keys.insert(&[Value::Null]).unwrap();
+    assert!(keys.values.contains(&vec![Value::Null]));
 }
 
 #[test]
