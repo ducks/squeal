@@ -281,7 +281,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             let mut symbol = chars[i].to_string();
             i += 1;
             if i < chars.len()
-                && ["::", "<=", ">=", "<>", "!=", "->", "@>", "<@", "||"]
+                && ["::", "<=", ">=", "<>", "!=", "->", "@>", "<@", "||", "~~"]
                     .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
@@ -758,7 +758,7 @@ impl Parser<'_> {
                     Some(TokenKind::String(_))
                 ) {
                     let ty = self.named_datatype(None, &s, true)?;
-                    let value = self.expr(7)?;
+                    let value = self.expr(8)?;
                     ExprKind::Cast(Box::new(value), ty, None, Some(s))
                 } else if self.eat("(") {
                     ExprKind::Call(s, self.arguments()?)
@@ -791,7 +791,7 @@ impl Parser<'_> {
                     self.cursor += 1;
                     literal
                 } else {
-                    let inner = self.expr(6)?;
+                    let inner = self.expr(7)?;
                     if s == "+" {
                         ExprKind::UnaryPlus(Box::new(inner))
                     } else if let ExprKind::Literal(Value::Integer(number), _) = inner.kind {
@@ -908,7 +908,7 @@ impl Parser<'_> {
                 ) {
                     return Err(self.fail("expected string literal after type declaration"));
                 }
-                let value = self.expr(7)?;
+                let value = self.expr(8)?;
                 ExprKind::Cast(Box::new(value), ty, None, Some(label))
             }
             TokenKind::Word(s) => {
@@ -928,7 +928,7 @@ impl Parser<'_> {
                             .is_some())
                 {
                     let ty = self.named_datatype(None, &s, false)?;
-                    let value = self.expr(7)?;
+                    let value = self.expr(8)?;
                     let label = matches!(ty, Type::Enum(_)).then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)
                 } else if self.eat(".") {
@@ -940,18 +940,35 @@ impl Parser<'_> {
             _ => return Err(self.fail("unsupported expression")),
         };
         let mut left = Expr { kind, position };
-        let mut in_seen = false;
+        let mut in_or_like_seen = false;
         loop {
-            let not_in = self.is("not")
+            let negated = self.is("not")
                 && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind),
-                    Some(TokenKind::Word(word)) if word == "in");
-            if (self.is("in") || not_in) && minimum <= 5 {
-                if in_seen {
-                    return Err(self.fail("chained IN requires parentheses"));
+                    Some(TokenKind::Word(word)) if word == "in" || word == "like");
+            if minimum <= 5 && (self.is("in") || self.is("like") || negated) {
+                if in_or_like_seen {
+                    return Err(self.fail("chained IN or LIKE requires parentheses"));
                 }
-                in_seen = true;
+                in_or_like_seen = true;
                 let operator_position = self.tokens[self.cursor].position;
-                self.cursor += if not_in { 2 } else { 1 };
+                if negated {
+                    self.cursor += 1;
+                }
+                if self.eat("like") {
+                    let right = self.expr(6)?;
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Binary("~~".into(), Box::new(left), Box::new(right)),
+                    };
+                    if negated {
+                        left = Expr {
+                            position,
+                            kind: ExprKind::Not(Box::new(left)),
+                        };
+                    }
+                    continue;
+                }
+                self.expect("in")?;
                 self.expect("(")?;
                 if self.is("select") {
                     return Err(SqlError::new("0A000", "IN subqueries are not supported"));
@@ -969,11 +986,11 @@ impl Parser<'_> {
                 self.expect(")")?;
                 left = Expr {
                     position: operator_position,
-                    kind: ExprKind::In(Box::new(left), args, not_in),
+                    kind: ExprKind::In(Box::new(left), args, negated),
                 };
                 continue;
             }
-            if self.is("::") && minimum <= 6 {
+            if self.is("::") && minimum <= 7 {
                 let cast_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
                 let (ty, label) = self.cast_datatype()?;
@@ -1004,7 +1021,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
-                "||",
+                "||", "~~",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1015,7 +1032,7 @@ impl Parser<'_> {
             let precedence = match operator {
                 "or" => 1,
                 "and" => 2,
-                "->" | "->>" | "?" | "@>" | "<@" | "||" => 5,
+                "->" | "->>" | "?" | "@>" | "<@" | "||" | "~~" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -1109,7 +1126,7 @@ impl Parser<'_> {
             Some(TokenKind::String(_))
         ) {
             let ty = self.named_datatype(Some(&schema), &name, quoted)?;
-            let value = self.expr(7)?;
+            let value = self.expr(8)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
             if schema != "pg_catalog" && schema != "public" {

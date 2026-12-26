@@ -61,6 +61,7 @@ mod settings;
 mod settings_state;
 #[cfg(test)]
 mod tests;
+mod text_like;
 pub(crate) mod timestamp;
 pub(crate) mod timestamptz;
 pub(crate) mod timezone;

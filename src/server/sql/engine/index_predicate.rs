@@ -127,7 +127,7 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
         ExprKind::Binary(op, left, right) | ExprKind::ScalarArray(op, left, right, _)
             if matches!(
                 op.as_str(),
-                "and" | "or" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+                "and" | "or" | "~~" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
             ) =>
         {
             child(left)?;

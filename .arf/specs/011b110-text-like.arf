@@ -1,0 +1,16 @@
+what = "Match text patterns with PostgreSQL ~~ and LIKE in expressions and partial index predicates"
+why = "The topic custom field index at line 37042 filters names using the pattern slack_thread_id_%."
+how = "Bind text and varchar operands, compare UTF-8 characters with a bounded iterative wildcard matcher, and admit the immutable operator in index predicates."
+backup = "Reject unsupported operand types, custom escapes and excessive work. Leave ILIKE, regex and non-default collations separate."
+
+[context]
+id = "011b110-text-like"
+status = "complete"
+branch = "feature/text-like"
+depends_on = ["011b97-index-predicate-text"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/utils/adt/like.c", "src/backend/utils/adt/like_match.c"]
+acceptance = ["Match PostgreSQL case-sensitive wildcards, backslash escapes, NULLs, multibyte characters and precedence.", "Bound failed wildcard search without recursion.", "Compare prepared parameters and partial unique enforcement through staged INSERT, COPY and restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/text_like.py"]
+evidence = ["docs/TEXT-LIKE.md"]
