@@ -594,6 +594,64 @@ class StorageTest(unittest.TestCase):
                         self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
                     self.fails_startup(root, 'immutable' if case == 'volatile' else 'membership')
 
+    def test_lower_unique_index_corruption(self):
+        cases = {
+            'empty': [],
+            'outside': [4],
+            'repeated': [1, 1],
+            'unsorted': [2, 1],
+            'integer': [0],
+            'collision': [1, 2, 3],
+        }
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'lower-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE jobs (name varchar, tenant int, site text, code text)')
+            self.ok(server, "INSERT INTO jobs VALUES ('Build',1,'West','A')")
+            self.ok(server, 'CREATE UNIQUE INDEX ON jobs (tenant,lower(name),lower(site),code)')
+            self.ok(server, "INSERT INTO jobs VALUES ('build',1,'WEST','a')")
+            server.kill()
+            for case, positions in cases.items():
+                with self.subTest(checkpoint=checkpoint, case=case):
+                    root = self.path / f'lower-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        index = catalog['tables']['jobs']['unique_indexes'][0]
+                        self.assertEqual(index['lower_keys'], [1, 2])
+                        index['lower_keys'] = positions
+
+                    if checkpoint == 1:
+                        self.rewrite_catalog_records(root, 'checkpoint', mutate)
+                    else:
+                        data, last, sequence, delta = self.last_delta(root)
+                        mutate(delta['catalog'])
+                        self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
+                    self.fails_startup(root, 'recover database')
+
+    def test_lower_unique_index_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'lower-unique-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE jobs (name varchar, tenant int, active bool)')
+                self.ok(server, "INSERT INTO jobs VALUES ('Build',1,true),('BUILD',1,false)")
+                self.ok(server, 'CREATE UNIQUE INDEX live_jobs ON jobs (tenant,lower((name)::text)) WHERE active')
+                oid = self.ok(server, "SELECT 'live_jobs'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'live_jobs'::regclass::oid"), oid)
+                self.assertNotEqual(server.query("INSERT INTO jobs VALUES ('build',1,true)").returncode, 0)
+                self.ok(server, "INSERT INTO jobs VALUES ('bUild',2,true),('build',1,false)")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                result = server.query("INSERT INTO jobs VALUES ('other',2,true),('BUILD',2,true)")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.ok(server, 'SELECT name FROM jobs ORDER BY name'), 'BUILD\nBuild\nbUild\nbuild\n')
+                self.ok(server, 'DROP INDEX live_jobs')
+                self.ok(server, "INSERT INTO jobs VALUES ('build',1,true)")
+                server.kill()
+
     def test_partial_unique_index_corruption(self):
         for checkpoint in [1, 1000]:
             base = self.copy(f'partial-unique-corrupt-{checkpoint}')

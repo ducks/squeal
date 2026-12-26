@@ -238,6 +238,7 @@ pub(super) struct Keys {
     values: BTreeSet<Vec<Value>>,
     bytes: usize,
     nulls: Nulls,
+    lower_keys: Vec<usize>,
 }
 
 enum Nulls {
@@ -285,7 +286,29 @@ impl Keys {
             values: BTreeSet::new(),
             bytes: 0,
             nulls,
+            lower_keys: Vec::new(),
         })
+    }
+
+    pub(super) fn set_lower_keys(&mut self, positions: &[usize], schema: &[Column]) -> Result<()> {
+        if positions.is_empty() || positions.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(limit("invalid lower key positions"));
+        }
+        for position in positions {
+            let column = self
+                .columns
+                .get(*position)
+                .and_then(|i| schema.get(*i))
+                .ok_or_else(|| limit("invalid lower key position"))?;
+            if !matches!(column.ty, Type::Text | Type::Varchar(_)) {
+                return Err(SqlError::new(
+                    "42883",
+                    "lower index keys require text or varchar",
+                ));
+            }
+        }
+        self.lower_keys = positions.to_vec();
+        Ok(())
     }
 
     pub(super) fn insert(&mut self, row: &[Value]) -> Result<()> {
@@ -326,11 +349,19 @@ impl Keys {
             .checked_add(bytes)
             .filter(|bytes| *bytes <= MAX_BYTES)
             .ok_or_else(|| limit("primary key memory limit exceeded"))?;
-        let key = self
+        let mut key = self
             .columns
             .iter()
             .map(|index| row[*index].clone())
             .collect::<Vec<_>>();
+        // C locale folding preserves the byte charge and only touches the copied key.
+        for position in &self.lower_keys {
+            match &mut key[*position] {
+                Value::Text(text) => text.make_ascii_lowercase(),
+                Value::Null => (),
+                _ => return Err(limit("invalid stored lower key value")),
+            }
+        }
         if self.values.contains(&key) {
             return Err(SqlError::new("23505", "duplicate primary key"));
         }

@@ -100,9 +100,10 @@ impl Database {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
-            Statement::CreateIndex(name, table, columns, _) => {
-                Some((working.index_name(table, name.as_deref(), columns)?, false))
-            }
+            Statement::CreateIndex(name, table, columns, kind) => Some((
+                working.index_name(table, name.as_deref(), columns, kind)?,
+                false,
+            )),
             Statement::AddPrimaryKey(table, name, _) => {
                 Some((working.primary_key_name(table, name.as_deref())?, false))
             }

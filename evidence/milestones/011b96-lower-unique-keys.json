@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-25",
+  "reference": "PostgreSQL 18.7",
+  "integration_source": "1f483c6",
+  "scope": "Unique btree lower keys in C locale",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 384,
+    "python_tests_passed": 22,
+    "live_index_comparisons": 220,
+    "corruption_cases": 12,
+    "storage_tests": 193,
+    "storage_suites": 21,
+    "sql_differential_statements": 2074
+  },
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261225-lower-unique-keys/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "46d35d8494300521a549ffb48fcf5d5a676a638edfdd0cee4362b2645e3cca0c",
+    "created_indexes": 116,
+    "timed_out": false,
+    "next_blocker_line": 32828,
+    "next_blocker_sqlstate": "0A000",
+    "next_blocker": "Ordinary date key in idx_leaderboard_scores_lb_date",
+    "full_restore_qualified": false
+  },
+  "evidence": "docs/LOWER-UNIQUE-KEYS.md",
+  "upstream_pass_credit": 0
+}

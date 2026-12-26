@@ -2,9 +2,13 @@
 
 Updated 2026-12-25. Read-only Discourse is the next application milestone.
 
+011b96 [unique lower keys](LOWER-UNIQUE-KEYS.md) enforce C-locale
+uniqueness. The unchanged dump creates 116 indexes and stops on a date
+key at line 32828.
+
 011b95 [partial unique indexes](PARTIAL-UNIQUE-INDEXES.md) checks only
-rows where the predicate is true. The unchanged dump creates 66 indexes
-and stops on `lower((name)::text)` at line 32478.
+rows where the predicate is true. That replay created 66 indexes
+and stopped on `lower((name)::text)` at line 32478.
 
 011b94 [btree INCLUDE](BTREE-INCLUDE.md) retains typed non-key values
 through writes and recovery. That replay created 59 indexes and

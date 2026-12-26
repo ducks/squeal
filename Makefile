@@ -76,6 +76,7 @@ test-primary-keys:
 test-unique-indexes:
 	cargo build --bin squeal
 	python3 tests/unique_indexes.py
+	python3 tests/lower_unique.py
 
 .PHONY: test-partial-result-reference
 test-partial-result-reference:
