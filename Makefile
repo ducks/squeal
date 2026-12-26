@@ -85,6 +85,7 @@ test-unique-indexes:
 	python3 tests/lower_ordinary.py
 	python3 tests/md5_unique.py
 	python3 tests/date_unique.py
+	python3 tests/coalesce_unique.py
 	python3 tests/index_predicate_text.py
 	python3 tests/date_btree.py
 	python3 tests/jsonb_field_text.py

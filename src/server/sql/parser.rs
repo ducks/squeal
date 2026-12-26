@@ -86,6 +86,7 @@ pub enum IndexKind {
         lower_keys: Vec<usize>,
         md5_keys: Vec<usize>,
         date_keys: Vec<usize>,
+        coalesce_keys: Vec<(usize, i32)>,
         predicate: Option<String>,
     },
 }
@@ -1161,6 +1162,31 @@ impl Parser<'_> {
             },
         ))
     }
+    fn coalesce_index_key(&mut self) -> Result<(String, i32)> {
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "COALESCE index keys require an integer column and int4 literal",
+            )
+        };
+        self.expect("(")?;
+        let column = self.identifier()?;
+        self.expect(",")?;
+        let fallback = match self.expr(0)?.kind {
+            ExprKind::Literal(Value::Integer(value), Type::Int4) => value,
+            ExprKind::Cast(inner, Type::Int4, ..) => match inner.kind {
+                ExprKind::Literal(Value::Text(text), Type::Unknown) => {
+                    super::integer::input(&text, Type::Int4)?
+                }
+                ExprKind::Literal(Value::Integer(value), Type::Int4) => value,
+                _ => return Err(unsupported()),
+            },
+            _ => return Err(unsupported()),
+        };
+        self.expect(")")?;
+        Ok((column, i32::try_from(fallback).map_err(|_| unsupported())?))
+    }
+
     fn arguments(&mut self) -> Result<Vec<Expr>> {
         let mut values = Vec::new();
         if self.eat(")") {
@@ -1584,6 +1610,7 @@ impl Parser<'_> {
                 let mut lower_keys = Vec::new();
                 let mut md5_keys = Vec::new();
                 let mut date_keys = Vec::new();
+                let mut coalesce_keys = Vec::new();
                 loop {
                     if ordinary && self.eat("(") {
                         let start = self
@@ -1630,7 +1657,15 @@ impl Parser<'_> {
                         columns.push(column);
                     } else {
                         let name = self.identifier()?;
-                        if ordinary && name == "left" && self.is("(") {
+                        if unique
+                            && name == "coalesce"
+                            && self.is("(")
+                            && matches!(self.tokens[self.cursor - 1].kind, TokenKind::Word(_))
+                        {
+                            let (column, fallback) = self.coalesce_index_key()?;
+                            coalesce_keys.push((columns.len(), fallback));
+                            columns.push(column);
+                        } else if ordinary && name == "left" && self.is("(") {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
                             self.arguments()?;
@@ -1769,6 +1804,7 @@ impl Parser<'_> {
                             lower_keys,
                             md5_keys,
                             date_keys,
+                            coalesce_keys,
                             nulls_not_distinct,
                             predicate,
                         }

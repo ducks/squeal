@@ -1,0 +1,16 @@
+what = "Enforce composite uniqueness with COALESCE on nullable int4 columns"
+why = "Category name and slug indexes in the captured dump use a constant parent ID when parent_category_id is NULL."
+how = "Bind a direct int4 column and int4 fallback literal at each projected position. Replace SQL NULL before key NULL policy checks."
+backup = "Reject unsupported types, arguments and computed fallbacks."
+
+[context]
+id = "011b108-coalesce-unique-keys"
+status = "complete"
+branch = "feature/coalesce-unique-keys"
+depends_on = ["011b102-date-unique-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c", "src/backend/executor/execExpr.c"]
+acceptance = ["Match existing-row and staged conflicts with explicit fallback values and NULLs.", "Verify generated names, partial composite keys with lower, COPY and restart.", "Record strict unchanged dump progress."]
+validation = ["make lint test test-unique-indexes", "strict unchanged dump replay"]
+evidence = ["docs/COALESCE-UNIQUE-KEYS.md"]
