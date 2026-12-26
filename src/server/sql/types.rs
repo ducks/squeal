@@ -187,6 +187,7 @@ impl Type {
             "int4range" => Ok(Self::Int4Range),
             "_int4" => Ok(Self::Array(super::array::Element::Int4)),
             "_int8" => Ok(Self::Array(super::array::Element::Int8)),
+            "_name" => Ok(Self::Array(super::array::Element::Name)),
             "_text" => Ok(Self::Array(super::array::Element::Text)),
             "_varchar" => Ok(Self::Array(super::array::Element::Varchar(None))),
             "_inet" => Ok(Self::Array(super::array::Element::Inet)),

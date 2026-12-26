@@ -2,6 +2,12 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b113 [boot connection replay](DISCOURSE-BOOT-REPLAY.md) verifies all
+401 live table counts after restart. ActiveRecord can discover and read
+restored tables. All 25 queries from the first connection execute and 21
+match the captured rows and command tags. Four type discovery queries
+still differ. Actual Discourse boot remains open.
+
 011b112 [integer foreign keys](FOREIGN-KEYS.md) completes the unchanged
 Discourse dump restore. All 401 COPY counts matched the input, totaling
 6,302 rows. The engine created 379 primary keys, [904 explicit indexes](INDEX-REPLAY.md),

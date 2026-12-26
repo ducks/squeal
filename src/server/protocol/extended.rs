@@ -93,6 +93,7 @@ fn type_oid(oid: i32) -> Result<Type> {
     match oid {
         1007 => Ok(Type::Array(sql::array::Element::Int4)),
         1016 => Ok(Type::Array(sql::array::Element::Int8)),
+        1003 => Ok(Type::Array(sql::array::Element::Name)),
         1009 => Ok(Type::Array(sql::array::Element::Text)),
         1015 => Ok(Type::Array(sql::array::Element::Varchar(None))),
         1041 => Ok(Type::Array(sql::array::Element::Inet)),

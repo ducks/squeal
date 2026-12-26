@@ -239,3 +239,25 @@ fn stored_catalog_collisions_fail_closed_even_for_empty_tables() {
         assert!(invalid.validate().is_err(), "{reserved}");
     }
 }
+
+#[test]
+fn class_snapshot_charges_and_preserves_the_relation_list_across_ddl() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE items (id int)", &mut catalog).unwrap();
+    let sql = "SELECT relname FROM pg_class WHERE relnamespace = 2200";
+    let syntax = select(sql);
+    let snapshot = catalog.snapshot_for_select(&syntax, 1 << 20).unwrap();
+    assert!(
+        catalog
+            .snapshot_for_select(&syntax, snapshot.payload_bytes() - 1)
+            .is_err()
+    );
+    run("DROP TABLE items", &mut catalog).unwrap();
+    assert!(run(sql, &mut catalog).unwrap().rows.is_empty());
+    let original = prepare_select(syntax, snapshot.catalog())
+        .unwrap()
+        .execute()
+        .unwrap();
+    assert_eq!(original.rows, vec![vec![Value::Text("items".into())]]);
+    assert!(snapshot.catalog().tables.is_empty());
+}

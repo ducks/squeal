@@ -152,6 +152,11 @@ test-default-storage-settings:
 	cargo build --bin squeal
 	python3 tests/default_storage_settings.py
 
+.PHONY: test-pg-class
+test-pg-class:
+	cargo build --bin squeal
+	python3 tests/pg_class.py
+
 .PHONY: test-foreign-keys
 test-foreign-keys:
 	cargo build --bin squeal

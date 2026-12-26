@@ -558,6 +558,7 @@ fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
             }
         }
         Kind::Cast(e, _)
+        | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -642,6 +643,7 @@ fn rewrite(
             }
         }
         Kind::Cast(e, _)
+        | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)

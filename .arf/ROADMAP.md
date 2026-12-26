@@ -13,6 +13,10 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b113 is complete on `feature/discourse-boot-replay` for pg_class,
+current_schemas and the [first boot connection](../docs/DISCOURSE-BOOT-REPLAY.md).
+The pg_type and pg_proc results still differ on four queries.
+
 011b112 is complete on `feature/foreign-keys`. The [unchanged dump](../docs/FOREIGN-KEYS.md)
 restores through all 32 foreign keys. Application replay remains open.
 

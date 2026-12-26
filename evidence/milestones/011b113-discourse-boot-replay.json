@@ -1,0 +1,77 @@
+{
+  "trace_sha256": "e693d62a52c41b474fc4e290733512c0a9a3e5f22e34142b30fc3174ffd156f2",
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "tables": 401,
+  "rows": 6302,
+  "queries": 25,
+  "differences": [
+    {
+      "line": 55,
+      "commands": [
+        "SELECT 22"
+      ],
+      "reference": [
+        "SELECT 38"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    },
+    {
+      "line": 102,
+      "commands": [
+        "SELECT 3"
+      ],
+      "reference": [
+        "SELECT 13"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    },
+    {
+      "line": 124,
+      "commands": [
+        "SELECT 7"
+      ],
+      "reference": [
+        "SELECT 58"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    },
+    {
+      "line": 228,
+      "commands": [
+        "SELECT 0"
+      ],
+      "reference": [
+        "SELECT 1441"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    }
+  ],
+  "adapter": {
+    "active_record": "8.1.4.1",
+    "tables": [
+      "site_settings",
+      "schema_migrations",
+      "themes",
+      "flags"
+    ],
+    "migrations": 2608,
+    "flags": 8
+  },
+  "binary_sha256": "72c1f18ad783e2a1fb6f3c71e56fb858d8dcabbe978cc0dd9be117579c18cbdb",
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "trace": "pg-3222-8008.trace",
+  "matching_rows_and_commands": 21,
+  "trace_match": false,
+  "application_boot_qualified": false,
+  "upstream_pass_credit": 0,
+  "evidence": "docs/DISCOURSE-BOOT-REPLAY.md"
+}
