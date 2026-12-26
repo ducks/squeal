@@ -1,0 +1,300 @@
+use super::discovery::Kind;
+use super::types::*;
+
+const SECOND: i128 = 1_000_000;
+const MINUTE: i128 = 60 * SECOND;
+const HOUR: i128 = 60 * MINUTE;
+const DAY: i128 = 24 * HOUR;
+
+fn syntax() -> SqlError {
+    SqlError::new("22007", "invalid input syntax for time or interval")
+}
+
+fn overflow() -> SqlError {
+    SqlError::new("22015", "interval out of range")
+}
+
+fn unsupported() -> SqlError {
+    SqlError::new("0A000", "unsupported time or interval format")
+}
+
+fn unsigned(text: &str) -> Result<i128> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(syntax());
+    }
+    text.parse::<u64>().map(i128::from).map_err(|_| overflow())
+}
+
+fn decimal(text: &str) -> Result<i128> {
+    let negative = text.starts_with('-');
+    let text = text.strip_prefix(['-', '+']).unwrap_or(text);
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if fraction.len() > 6 {
+        return Err(unsupported());
+    }
+    let micros = if fraction.is_empty() {
+        0
+    } else {
+        unsigned(fraction)? * 10_i128.pow(6 - fraction.len() as u32)
+    };
+    let total = unsigned(whole)? * SECOND + micros;
+    Ok(if negative { -total } else { total })
+}
+
+fn clock(text: &str, interval: bool) -> Result<i128> {
+    let negative = interval && text.starts_with('-');
+    let text = if interval {
+        text.strip_prefix(['-', '+']).unwrap_or(text)
+    } else {
+        text
+    };
+    let mut fields = text.split(':');
+    let hour = unsigned(fields.next().ok_or_else(syntax)?)?;
+    let minute = unsigned(fields.next().ok_or_else(syntax)?)?;
+    let seconds = fields.next().unwrap_or("0");
+    if fields.next().is_some() || seconds.starts_with(['+', '-']) {
+        return Err(syntax());
+    }
+    let second = decimal(seconds)?;
+    let total = hour * HOUR + minute * MINUTE + second;
+    if minute >= 60 || second / SECOND > 60 || (!interval && total > DAY) {
+        return Err(SqlError::new("22008", "date/time field value out of range"));
+    }
+    Ok(if negative { -total } else { total })
+}
+
+fn rounded(value: i128, precision: i32) -> Result<i128> {
+    match precision {
+        -1 | 6 => Ok(value),
+        0..=5 => {
+            let scale = 10_i128.pow(6 - precision as u32);
+            Ok(value.signum() * ((value.abs() + scale / 2) / scale) * scale)
+        }
+        _ => Err(SqlError::new("22023", "precision must be between 0 and 6")),
+    }
+}
+
+fn fraction(value: i128) -> String {
+    format!(".{:06}", value.abs() % SECOND)
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+fn format_clock(value: i128) -> String {
+    let sign = if value < 0 { "-" } else { "" };
+    let us = value.abs();
+    format!(
+        "{sign}{:02}:{:02}:{:02}{}",
+        us / HOUR,
+        us / MINUTE % 60,
+        us / SECOND % 60,
+        fraction(us)
+    )
+}
+
+// Calendar months and days stay distinct from elapsed microseconds.
+#[derive(Default)]
+struct Interval {
+    months: i128,
+    days: i128,
+    micros: i128,
+}
+
+impl Interval {
+    fn read(text: &str) -> Result<Self> {
+        let mut value = Self::default();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut add = |number: &str, unit: &str| -> Result<()> {
+            if !seen.insert(unit.to_owned()) {
+                return Err(syntax());
+            }
+            let n = decimal(number)?;
+            match unit {
+                "year" | "mon" => {
+                    if n % SECOND != 0 {
+                        return Err(unsupported());
+                    }
+                    value.months += n / SECOND * if unit == "year" { 12 } else { 1 };
+                }
+                "week" | "day" => {
+                    let days = if unit == "week" { n * 7 } else { n };
+                    value.days += days / SECOND;
+                    value.micros += (days % SECOND) * (DAY / SECOND);
+                }
+                "hour" => value.micros += n * 3600,
+                "min" => value.micros += n * 60,
+                "sec" => value.micros += n,
+                _ => return Err(syntax()),
+            }
+            Ok(())
+        };
+        if let Some(mut rest) = text.strip_prefix('p') {
+            let mut time = false;
+            if rest.is_empty() {
+                return Err(syntax());
+            }
+            while !rest.is_empty() {
+                if !time && rest.starts_with('t') {
+                    time = true;
+                    rest = &rest[1..];
+                }
+                let i = rest
+                    .find(|c: char| c.is_ascii_alphabetic())
+                    .ok_or_else(syntax)?;
+                let unit = match (time, rest.as_bytes()[i]) {
+                    (false, b'y') => "year",
+                    (false, b'm') => "mon",
+                    (false, b'w') => "week",
+                    (false, b'd') => "day",
+                    (true, b'h') => "hour",
+                    (true, b'm') => "min",
+                    (true, b's') => "sec",
+                    _ => return Err(syntax()),
+                };
+                add(&rest[..i], unit)?;
+                rest = &rest[i + 1..];
+            }
+        } else {
+            let (text, ago) = text
+                .strip_suffix(" ago")
+                .map_or((text, false), |v| (v, true));
+            let mut words = text.split_ascii_whitespace();
+            let mut duration = None;
+            while let Some(word) = words.next() {
+                if word.contains(':') {
+                    if words.next().is_some() {
+                        return Err(unsupported());
+                    }
+                    duration = Some(clock(word, true)?);
+                    break;
+                }
+                let unit = match words.next() {
+                    Some("year" | "years") => "year",
+                    Some("month" | "months" | "mon" | "mons") => "mon",
+                    Some("week" | "weeks") => "week",
+                    Some("day" | "days") => "day",
+                    Some("hour" | "hours") => "hour",
+                    Some("minute" | "minutes" | "min" | "mins") => "min",
+                    Some("second" | "seconds" | "sec" | "secs") | None => "sec",
+                    _ => return Err(syntax()),
+                };
+                add(word, unit)?;
+            }
+            if let Some(duration) = duration {
+                if seen
+                    .iter()
+                    .any(|unit| matches!(unit.as_str(), "hour" | "min" | "sec"))
+                {
+                    return Err(unsupported());
+                }
+                value.micros += duration;
+            }
+            if ago {
+                value.months = -value.months;
+                value.days = -value.days;
+                value.micros = -value.micros;
+            }
+        }
+        Ok(value)
+    }
+
+    fn postgres(&self) -> String {
+        let mut fields = Vec::new();
+        let mut previous_negative = false;
+        for (n, unit) in [
+            (self.months / 12, "year"),
+            (self.months % 12, "mon"),
+            (self.days, "day"),
+        ] {
+            if n != 0 {
+                let sign = if previous_negative && n > 0 { "+" } else { "" };
+                let plural = if n == 1 { "" } else { "s" };
+                fields.push(format!("{sign}{n} {unit}{plural}"));
+                previous_negative = n < 0;
+            }
+        }
+        if self.micros != 0 || fields.is_empty() {
+            let sign = if previous_negative && self.micros > 0 {
+                "+"
+            } else {
+                ""
+            };
+            fields.push(format!("{sign}{}", format_clock(self.micros)));
+        }
+        fields.join(" ")
+    }
+}
+
+pub(super) fn iso_interval(canonical: &str) -> String {
+    if canonical.ends_with("infinity") {
+        return canonical.to_owned();
+    }
+    let v = Interval::read(canonical).expect("canonical interval");
+    let mut out = String::from("P");
+    for (n, unit) in [(v.months / 12, "Y"), (v.months % 12, "M"), (v.days, "D")] {
+        if n != 0 {
+            out.push_str(&format!("{n}{unit}"));
+        }
+    }
+    if v.micros != 0 {
+        out.push('T');
+        for (n, unit) in [(v.micros / HOUR, "H"), (v.micros / MINUTE % 60, "M")] {
+            if n != 0 {
+                out.push_str(&format!("{n}{unit}"));
+            }
+        }
+        if v.micros % MINUTE != 0 {
+            let sign = if v.micros < 0 { "-" } else { "" };
+            out.push_str(&format!(
+                "{sign}{}{}S",
+                v.micros.abs() / SECOND % 60,
+                fraction(v.micros)
+            ));
+        }
+    } else if out == "P" {
+        out.push_str("T0S");
+    }
+    out
+}
+
+pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
+    if text.len() > 1024 {
+        return Err(SqlError::new(
+            "54000",
+            "time or interval input limit exceeded",
+        ));
+    }
+    let text = text.trim_ascii().to_ascii_lowercase();
+    if text.is_empty() {
+        return Err(syntax());
+    }
+    match kind {
+        Kind::Time => Ok(format_clock(rounded(clock(&text, false)?, typmod)?)),
+        Kind::Interval => {
+            match text.as_str() {
+                "infinity" | "+infinity" => return Ok("infinity".into()),
+                "-infinity" => return Ok(text),
+                _ => {}
+            }
+            let mut v = Interval::read(&text)?;
+            if typmod >= 0 {
+                if typmod >> 16 != 0x7fff {
+                    return Err(unsupported());
+                }
+                let precision = typmod & 0xffff;
+                if precision != 0xffff {
+                    v.micros = rounded(v.micros, precision)?;
+                }
+            }
+            if i32::try_from(v.months).is_err()
+                || i32::try_from(v.days).is_err()
+                || i64::try_from(v.micros).is_err()
+            {
+                return Err(overflow());
+            }
+            Ok(v.postgres())
+        }
+        _ => unreachable!(),
+    }
+}

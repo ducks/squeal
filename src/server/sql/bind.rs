@@ -314,6 +314,7 @@ pub fn coerce_mode_with_context(
     if expr.ty.is_numeric() || target.is_numeric() {
         super::numeric::validate_cast(expr.ty, target)?;
     }
+    super::discovery::validate_cast(expr.ty, target)?;
     super::bits::validate_cast(expr.ty, target)?;
     super::uuid::validate_cast(expr.ty, target)?;
     super::halfvec_cast::validate_cast(expr.ty, target)?;
@@ -1216,6 +1217,9 @@ fn bind_depth(
                 named(name),
                 Some(
                     Function::NumericIn
+                        | Function::TimeIn
+                        | Function::IntervalIn
+                        | Function::BpcharIn
                         | Function::BitIn
                         | Function::VarbitIn
                         | Function::VarcharIn
@@ -1266,7 +1270,11 @@ fn bind_depth(
                     } else {
                         Kind::StringInput(values)
                     },
-                    ty: if named(name) == Some(Function::BitIn) {
+                    ty: if let Some(ty @ Type::Scalar(_)) =
+                        named(name).and_then(Function::input_type)
+                    {
+                        ty
+                    } else if named(name) == Some(Function::BitIn) {
                         Type::Bit(None)
                     } else if named(name) == Some(Function::VarbitIn) {
                         Type::Varbit(None)
@@ -1645,7 +1653,9 @@ pub fn evaluate(
             } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
                 values.as_slice()
             {
-                if expr.ty.is_bits() {
+                if let Type::Scalar(kind) = expr.ty {
+                    kind.parse(text, *typmod as i32)?
+                } else if expr.ty.is_bits() {
                     let width = (*typmod > 0).then_some(*typmod as u32);
                     let ty = if matches!(expr.ty, Type::Bit(_)) {
                         Type::Bit(width)

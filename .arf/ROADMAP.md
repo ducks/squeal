@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b115 [scalar discovery](../docs/TYPE-DISCOVERY.md) covers all 38 named
+types and 92 built-in type records. Four strict comparisons still differ.
+Five information_schema domains, their arrays, dynamic arrays, int2vector,
+oidvector and the wider input routine inventory remain open.
+
 011b114 [type discovery](../docs/TYPE-DISCOVERY.md) verifies 64 built-in types and their input routines against PostgreSQL. All six ranges are present. Four captured inventories still differ.
 
 011b113 is complete on `feature/discourse-boot-replay` for pg_class,

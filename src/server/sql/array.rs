@@ -47,6 +47,7 @@ pub enum Element {
     TsVector,
     Int4Range,
     Range(super::ranges::Kind),
+    Scalar(super::discovery::Kind),
     Bit(Option<u32>),
     Varbit(Option<u32>),
     Int4,
@@ -58,7 +59,22 @@ pub enum Element {
 }
 
 impl Element {
-    pub const ALL: &[Self] = &[
+    pub const ALL: &[Self] = &{
+        let mut entries = [Self::Bool; Self::CORE.len() + super::discovery::KINDS.len()];
+        let (core, extra) = entries.split_at_mut(Self::CORE.len());
+        let mut j = 0;
+        while j < core.len() {
+            core[j] = Self::CORE[j];
+            j += 1;
+        }
+        let mut i = 0;
+        while i < extra.len() {
+            extra[i] = Self::Scalar(super::discovery::KINDS[i]);
+            i += 1;
+        }
+        entries
+    };
+    const CORE: &[Self] = &[
         Self::Int4,
         Self::Int8,
         Self::Name,
@@ -89,6 +105,12 @@ impl Element {
         Self::Bit(None),
         Self::Varbit(None),
     ];
+    fn delimiter(self) -> u8 {
+        match self {
+            Self::Scalar(kind) => kind.delimiter(),
+            _ => b',',
+        }
+    }
     pub fn from_element_oid(oid: i64) -> Option<Self> {
         Self::ALL
             .iter()
@@ -116,6 +138,7 @@ impl Element {
             Self::TsVector => Type::TsVector,
             Self::Int4Range => Type::Int4Range,
             Self::Range(kind) => Type::Range(kind),
+            Self::Scalar(kind) => Type::Scalar(kind),
             Self::Bit(n) => Type::Bit(n),
             Self::Varbit(n) => Type::Varbit(n),
             Self::Int8 => Type::Int8,
@@ -145,6 +168,7 @@ impl Element {
             Type::TsVector => Self::TsVector,
             Type::Int4Range => Self::Int4Range,
             Type::Range(kind) => Self::Range(kind),
+            Type::Scalar(kind) => Self::Scalar(kind),
             Type::Bit(n) => Self::Bit(n),
             Type::Varbit(n) => Self::Varbit(n),
             Type::Int8 => Self::Int8,
@@ -175,6 +199,7 @@ impl Element {
             Self::TsVector => 3643,
             Self::Int4Range => 3905,
             Self::Range(kind) => kind as i32 + 1,
+            Self::Scalar(kind) => kind.array_oid(),
             Self::Bit(_) => 1561,
             Self::Varbit(_) => 1563,
             Self::Int8 => 1016,
@@ -187,6 +212,7 @@ impl Element {
     pub fn name(self) -> &'static str {
         match self {
             Self::Int4 => "_int4",
+            Self::Scalar(kind) => kind.array_name(),
             Self::Bool => "_bool",
             Self::Bytea => "_bytea",
             Self::Char => "_char",
@@ -220,6 +246,7 @@ impl Element {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Int4 => "integer[]",
+            Self::Scalar(kind) => kind.array_display_name(),
             Self::Bool => "boolean[]",
             Self::Bytea => "bytea[]",
             Self::Char => "\"char\"[]",
@@ -345,6 +372,7 @@ fn dimension_limit() -> SqlError {
 }
 
 struct Reader<'a> {
+    delimiter: u8,
     original: &'a str,
     offset: usize,
 }
@@ -443,7 +471,7 @@ impl Reader<'_> {
         match first {
             b'{' => return Ok(Token::Start),
             b'}' => return Ok(Token::End),
-            b',' => return Ok(Token::Delimiter),
+            c if c == self.delimiter => return Ok(Token::Delimiter),
             _ => {}
         }
         let quoted = first == b'"';
@@ -472,11 +500,12 @@ impl Reader<'_> {
                 self.offset += 1;
                 self.skip_space();
                 match self.peek() {
-                    Some(b',' | b'}' | b'{') => break,
+                    Some(b'}' | b'{') => break,
+                    Some(c) if c == self.delimiter => break,
                     None | Some(0) => return Err(self.ending()),
                     _ => return Err(self.malformed("Incorrectly quoted array element.")),
                 }
-            } else if !quoted && matches!(byte, b',' | b'}') {
+            } else if !quoted && (byte == self.delimiter || byte == b'}') {
                 data.truncate(trim);
                 break;
             } else if !quoted && byte == b'{' {
@@ -524,6 +553,7 @@ pub fn input(
         ));
     }
     let mut reader = Reader {
+        delimiter: element.delimiter(),
         original: text,
         offset: 0,
     };
@@ -597,7 +627,10 @@ pub fn input(
             }
             Token::Delimiter => {
                 if !expect_delimiter {
-                    return Err(reader.malformed("Unexpected \",\" character."));
+                    return Err(reader.malformed(format!(
+                        "Unexpected \"{}\" character.",
+                        char::from(reader.delimiter)
+                    )));
                 }
                 expect_delimiter = false;
             }
@@ -686,7 +719,7 @@ pub fn output(array: &Array, context: EvaluationContext) -> String {
         output.push('{');
         for i in 0..array.dimensions[depth].length {
             if i > 0 {
-                output.push(',');
+                output.push(array.element.delimiter().into());
             }
             if depth + 1 < array.dimensions.len() {
                 level(array, depth + 1, index, output, context);
@@ -696,9 +729,11 @@ pub fn output(array: &Array, context: EvaluationContext) -> String {
                 if let Some(text) = value.wire_with_context(context) {
                     let quote = text.is_empty()
                         || text.eq_ignore_ascii_case("NULL")
-                        || text
-                            .bytes()
-                            .any(|b| space(b) || matches!(b, b'{' | b'}' | b',' | b'"' | b'\\'));
+                        || text.bytes().any(|b| {
+                            space(b)
+                                || b == array.element.delimiter()
+                                || matches!(b, b'{' | b'}' | b'"' | b'\\')
+                        });
                     if quote {
                         output.push('"');
                     }
@@ -798,7 +833,9 @@ pub fn heap_bytes(array: &Array) -> usize {
                 .values
                 .iter()
                 .map(|v| match v {
-                    Value::Text(s) | Value::Json(s) | Value::Bits(s) => s.capacity(),
+                    Value::Text(s) | Value::Json(s) | Value::Bits(s) | Value::Scalar(_, s) => {
+                        s.capacity()
+                    }
                     Value::Range(v) => v.bytes(),
                     Value::Bytes(bytes) => bytes.capacity(),
                     Value::Jsonb(value) => super::jsonb::heap_bytes(value),
@@ -819,6 +856,7 @@ pub fn bytes(array: &Array) -> usize {
         .map(|value| match value {
             Value::Text(text) => text.len().saturating_mul(2).saturating_add(4),
             Value::Json(_)
+            | Value::Scalar(_, _)
             | Value::Bytes(_)
             | Value::Jsonb(_)
             | Value::TsVector(_)
@@ -858,7 +896,18 @@ impl<'a> Binary<'a> {
     }
 }
 
+fn require_binary(element: Element) -> Result<()> {
+    if let Element::Scalar(kind) = element {
+        return Err(SqlError::new(
+            "0A000",
+            format!("binary {} arrays are not supported", kind.name()),
+        ));
+    }
+    Ok(())
+}
+
 pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
+    require_binary(element)?;
     if bytes.len() > MAX_INPUT {
         return Err(capacity("array input limit exceeded (1048576 bytes)"));
     }
@@ -1016,7 +1065,7 @@ fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
             super::timestamptz::validate_input(time)?;
             Value::Timestamptz(time)
         }
-        Element::Numeric | Element::TsVector => {
+        Element::Scalar(_) | Element::Numeric | Element::TsVector => {
             return Err(SqlError::new(
                 "0A000",
                 format!("binary {} parameters are not supported", ty.name()),
@@ -1056,6 +1105,7 @@ fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
 }
 
 pub fn encode(array: &Array) -> Result<Vec<u8>> {
+    require_binary(array.element)?;
     if !valid(array, array.element) {
         return Err(SqlError::new("XX000", "invalid array result"));
     }

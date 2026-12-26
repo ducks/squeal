@@ -54,11 +54,20 @@ fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
             Function::ArrayIn => (Type::AnyArray, 3, b's'),
             Function::RangeIn | Function::AnyRangeIn => (Type::AnyRange, 3, b's'),
             Function::EnumIn => (Type::AnyEnum, 2, b's'),
-            Function::RegprocIn | Function::RegclassIn | Function::DateIn => (ty, 1, b's'),
-            Function::TimestampIn | Function::TimestamptzIn => (ty, 3, b's'),
-            Function::VarcharIn | Function::NumericIn | Function::BitIn | Function::VarbitIn => {
-                (ty, 3, b'i')
-            }
+            Function::XmlIn
+            | Function::MoneyIn
+            | Function::RegprocIn
+            | Function::RegclassIn
+            | Function::DateIn => (ty, 1, b's'),
+            Function::TimeIn
+            | Function::IntervalIn
+            | Function::TimestampIn
+            | Function::TimestamptzIn => (ty, 3, b's'),
+            Function::BpcharIn
+            | Function::VarcharIn
+            | Function::NumericIn
+            | Function::BitIn
+            | Function::VarbitIn => (ty, 3, b'i'),
             _ => (ty, 1, b'i'),
         };
         let name = functions::name_for_oid(oid).expect("registered input");

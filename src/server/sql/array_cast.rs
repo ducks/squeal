@@ -1,6 +1,12 @@
 use super::types::*;
 
 pub fn require_concrete(ty: Type) -> Result<()> {
+    if matches!(
+        ty,
+        Type::Scalar(_) | Type::Array(super::array::Element::Scalar(_))
+    ) {
+        return Err(SqlError::new("0A000", "scalar operators are unsupported"));
+    }
     if ty == Type::Array(super::array::Element::Json) {
         return Err(SqlError::new(
             "42883",

@@ -18,6 +18,7 @@ pub struct EvaluationContext<'a> {
     pub relations: Option<&'a super::regclass::RelationNames>,
     pub enums: Option<&'a super::enums::Registry>,
     pub bytea_escape: bool,
+    pub iso_interval: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
     pub check_function_bodies: bool,
@@ -33,6 +34,7 @@ impl Default for EvaluationContext<'_> {
             statement_timestamp: None,
             transaction_timestamp: None,
             bytea_escape: false,
+            iso_interval: false,
             postgres_date_style: false,
             extra_float_digits: 1,
             check_function_bodies: true,
@@ -53,6 +55,7 @@ impl EvaluationContext<'_> {
             statement_timestamp: self.statement_timestamp,
             transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
+            iso_interval: self.iso_interval,
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,
             check_function_bodies: self.check_function_bodies,
@@ -153,6 +156,7 @@ pub enum Type {
     Json,
     Jsonb,
     Date,
+    Scalar(super::discovery::Kind),
     Bit(Option<u32>),
     Varbit(Option<u32>),
     Bytea,
@@ -183,6 +187,12 @@ impl Type {
         Self::Halfvec(super::halfvec_type::HalfvecType::legacy(dimensions))
     }
     pub fn named(name: &str) -> Result<Self> {
+        if let Some(kind) = super::discovery::KINDS
+            .into_iter()
+            .find(|k| k.name() == name)
+        {
+            return Ok(Self::Scalar(kind));
+        }
         if let Some(kind) = super::ranges::KINDS
             .into_iter()
             .find(|kind| kind.name() == name)
@@ -234,6 +244,7 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Scalar(k) => k.name(),
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
@@ -274,6 +285,7 @@ impl Type {
     }
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Scalar(k) => k.display_name(),
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
@@ -315,6 +327,7 @@ impl Type {
     }
     pub fn oid(self) -> i32 {
         match self {
+            Self::Scalar(k) => k.oid(),
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
             Self::AnyRange => 3831,
@@ -355,6 +368,7 @@ impl Type {
     }
     pub fn size(self) -> i16 {
         match self {
+            Self::Scalar(k) => k.size(),
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4
@@ -442,6 +456,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Integer(i64),
+    Scalar(super::discovery::Kind, String),
     Bits(String),
     Text(String),
     Byte(u8),
@@ -492,7 +507,10 @@ impl Value {
             Self::Range(v) => Some(v.output(context)),
             Self::Float4(v) => Some(super::float4::render(*v, context.extra_float_digits)),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
-            Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
+            Self::Scalar(super::discovery::Kind::Interval, v) if context.iso_interval => {
+                Some(super::clock_types::iso_interval(v))
+            }
+            Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
@@ -515,7 +533,7 @@ impl Value {
             Self::Jsonb(value) => super::jsonb::bytes(value),
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
-            Self::Bits(s) | Self::Text(s) | Self::Json(s) => s.len() + 24,
+            Self::Scalar(_, s) | Self::Bits(s) | Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
             Self::Enum(v) => v.bytes(),
             Self::Hstore(_, v) => v.bytes(),
@@ -577,6 +595,22 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)) {
+        super::discovery::validate_cast(source, target)?;
+        return match (value, target) {
+            (Value::Null, _) => Ok(Value::Null),
+            (Value::Text(s), Type::Scalar(k)) => k.parse(&s, -1),
+            (v, _) if source == target => Ok(v),
+            (v @ Value::Scalar(k, _), _) => {
+                let mut text = v.wire_with_context(context).unwrap();
+                if k == super::discovery::Kind::Bpchar {
+                    text.truncate(text.trim_end_matches(' ').len());
+                }
+                cast_context(Value::Text(text), Type::Text, target, explicit, context)
+            }
+            _ => Err(SqlError::new("XX000", "invalid scalar conversion")),
+        };
+    }
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
     }
@@ -734,7 +768,10 @@ pub fn cast_context(
                 Value::Jsonb(value) => super::jsonb::output(&value),
                 Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
-                Value::Bits(text) | Value::Text(text) | Value::Json(text) => text,
+                Value::Scalar(_, text)
+                | Value::Bits(text)
+                | Value::Text(text)
+                | Value::Json(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
                 Value::Float4(value) => super::float4::render(value, context.extra_float_digits),

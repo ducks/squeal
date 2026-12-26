@@ -152,6 +152,7 @@ fn type_catalog() -> Table {
                     Type::Bool
                     | Type::Json
                     | Type::Jsonb
+                    | Type::Scalar(_)
                     | Type::Bit(_)
                     | Type::Varbit(_)
                     | Type::Bytea
@@ -184,16 +185,19 @@ fn type_catalog() -> Table {
                 vec![
                     Value::Integer(ty.oid() as i64),
                     Value::Text(ty.name().into()),
-                    // PostgreSQL name physically contains char bytes. This
-                    // element identity does not advertise an array type.
-                    Value::Integer(if ty == Type::Name {
-                        Type::Char.oid() as i64
-                    } else if let Type::Array(element) = ty {
-                        element.ty().oid() as i64
-                    } else {
-                        0
+                    Value::Integer(i64::from(match ty {
+                        Type::Name => Type::Char.oid(),
+                        Type::Scalar(scalar) => scalar.element_oid(),
+                        Type::Array(element) => element.ty().oid(),
+                        _ => 0,
+                    })),
+                    Value::Byte(match ty {
+                        Type::Scalar(scalar)
+                        | Type::Array(super::super::array::Element::Scalar(scalar)) => {
+                            scalar.delimiter()
+                        }
+                        _ => b',',
                     }),
-                    Value::Byte(b','),
                     Value::Procedure(input as u32),
                     Value::Byte(kind),
                     Value::Integer(0),
@@ -394,7 +398,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 64);
+        assert_eq!(types.rows.len(), 92);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -409,17 +413,37 @@ mod tests {
                 .expect("catalog input must execute");
             assert_eq!(oid, ty.oid() as i64);
             assert_eq!(row[1], Value::Text(ty.name().into()));
-            assert_eq!(row[3], Value::Byte(b','));
+            let delimiter = if matches!(oid, 603 | 1020) {
+                b';'
+            } else {
+                b','
+            };
+            assert_eq!(row[3], Value::Byte(delimiter));
             assert_eq!(row[6], Value::Integer(0));
+            let element = match oid {
+                600 | 628 => 701,
+                601 | 603 => 600,
+                19 => 18,
+                _ => {
+                    if let Type::Array(element) = ty {
+                        i64::from(element.ty().oid())
+                    } else {
+                        0
+                    }
+                }
+            };
+            assert_eq!(row[2], Value::Integer(element));
         }
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 199, 700, 701, 869, 1000, 1001, 1002,
-                1003, 1005, 1007, 1009, 1015, 1016, 1021, 1022, 1028, 1041, 1043, 1082, 1114, 1115,
-                1182, 1184, 1185, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275, 2277, 2950, 2951,
-                3500, 3614, 3643, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911,
-                3912, 3913, 3926, 3927
+                16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 114, 142, 143, 199, 600, 601, 602, 603,
+                604, 628, 629, 650, 651, 700, 701, 718, 719, 790, 791, 829, 869, 1000, 1001, 1002,
+                1003, 1005, 1007, 1009, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027,
+                1028, 1040, 1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186,
+                1187, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275, 2277, 2950, 2951, 3500, 3614,
+                3643, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913,
+                3926, 3927
             ]
             .into_iter()
             .collect()
@@ -442,7 +466,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            54
+            82
         );
         assert_eq!(
             types

@@ -2,6 +2,11 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b115 [scalar discovery](TYPE-DISCOVERY.md) covers all 38 named
+types and 92 built-in type records. Four strict comparisons still differ.
+Five information_schema domains, their arrays, dynamic arrays, int2vector,
+oidvector and the wider input routine inventory remain open.
+
 011b114 [type discovery](TYPE-DISCOVERY.md) verifies 64 built-in types and their input routines against PostgreSQL. All six ranges are present. Four captured inventories still differ.
 
 011b113 [boot connection replay](DISCOURSE-BOOT-REPLAY.md) verifies all

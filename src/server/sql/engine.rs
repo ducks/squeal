@@ -400,9 +400,10 @@ impl Catalog {
                         std::mem::size_of::<Value>()
                             + match value {
                                 Value::Range(v) => v.bytes(),
-                                Value::Bits(text) | Value::Text(text) | Value::Json(text) => {
-                                    text.len()
-                                }
+                                Value::Scalar(_, text)
+                                | Value::Bits(text)
+                                | Value::Text(text)
+                                | Value::Json(text) => text.len(),
                                 Value::Enum(v) => v.label.len(),
                                 Value::Halfvec(v) => v.bytes(),
                                 Value::Vector(v) => v.bytes(),
@@ -728,6 +729,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
+        (Value::Scalar(k, s), Type::Scalar(t)) => *k == t && k.parse(s, -1).as_ref() == Ok(value),
         (Value::Bits(s), ty) => super::bits::valid(s, ty),
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
         (Value::Halfvec(v), Type::Halfvec(dim)) => {
