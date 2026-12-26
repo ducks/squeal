@@ -573,9 +573,9 @@ impl PreparedInsert {
         let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
         let mut indexes = Vec::with_capacity(target.unique_indexes.len());
         for index in &target.unique_indexes {
-            let keys = index.keys(target)?;
+            let (predicate, keys) = index.keys(target)?;
             retained_keys = budget(retained_keys, keys.bytes())?;
-            indexes.push(keys);
+            indexes.push((predicate, keys));
         }
         for input in self.rows {
             // Count NULL placeholders before allocating, then replace their charge per field.
@@ -602,8 +602,10 @@ impl PreparedInsert {
             if let Some(keys) = &mut keys {
                 keys.insert_budgeted(&row, &mut retained_keys)?;
             }
-            for keys in &mut indexes {
-                keys.insert_budgeted(&row, &mut retained_keys)?;
+            for (predicate, keys) in &mut indexes {
+                if predicate.matches(&row)? {
+                    keys.insert_budgeted(&row, &mut retained_keys)?;
+                }
             }
             staged.push(row);
         }

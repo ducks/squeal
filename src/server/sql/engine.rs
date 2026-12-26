@@ -15,6 +15,7 @@ mod gin_array;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
+mod index_predicate;
 mod materialized_select;
 #[cfg(test)]
 mod namespace_tests;

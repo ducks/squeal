@@ -594,6 +594,52 @@ class StorageTest(unittest.TestCase):
                         self.file(root, 'wal').write_bytes(data[:last] + self.record(b'SQDEL001', sequence, delta))
                     self.fails_startup(root, 'immutable' if case == 'volatile' else 'membership')
 
+    def test_partial_unique_index_corruption(self):
+        for checkpoint in [1, 1000]:
+            base = self.copy(f'partial-unique-corrupt-{checkpoint}')
+            server = self.start(base, checkpoint=checkpoint)
+            self.ok(server, 'CREATE TABLE jobs (id int, active bool)')
+            self.ok(server, 'INSERT INTO jobs VALUES (1,true),(1,false),(1,NULL)')
+            self.ok(server, 'CREATE UNIQUE INDEX ON jobs (id) WHERE active')
+            server.kill()
+            for case, predicate in enumerate(['true', 'missing', 'id', 'CURRENT_TIMESTAMP IS NULL', 'active AND']):
+                with self.subTest(checkpoint=checkpoint, predicate=predicate):
+                    root = self.path / f'partial-unique-corrupt-{checkpoint}-{case}'
+                    shutil.copytree(base, root)
+
+                    def mutate(catalog):
+                        table = catalog.get('tables', {}).get('jobs', {})
+                        for index in table.get('unique_indexes', []):
+                            index['predicate'] = predicate
+
+                    self.rewrite_catalog_records(root, 'checkpoint' if checkpoint == 1 else 'wal', mutate)
+                    self.fails_startup(root, '')
+
+    def test_partial_unique_index_recovery(self):
+        for checkpoint in [1, 1000]:
+            with self.subTest(checkpoint=checkpoint):
+                root = self.copy(f'partial-unique-{checkpoint}')
+                server = self.start(root, checkpoint=checkpoint)
+                self.ok(server, 'CREATE TABLE jobs (id int, active bool)')
+                self.ok(server, 'INSERT INTO jobs VALUES (1,false),(1,NULL)')
+                self.ok(server, 'CREATE UNIQUE INDEX live_jobs ON jobs (id) WHERE active')
+                oid = self.ok(server, "SELECT 'live_jobs'::regclass::oid")
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertEqual(self.ok(server, "SELECT 'live_jobs'::regclass::oid"), oid)
+                self.ok(server, 'INSERT INTO jobs VALUES (1,true),(1,false)')
+                server.kill()
+                server = self.start(root, checkpoint=checkpoint)
+                self.assertNotEqual(server.query('INSERT INTO jobs VALUES (2,true),(1,true)').returncode, 0)
+                self.assertEqual(self.ok(server, 'SELECT id FROM jobs'), '1\n1\n1\n1\n')
+                self.ok(server, 'DROP INDEX live_jobs')
+                self.ok(server, 'INSERT INTO jobs VALUES (1,true)')
+                server.kill()
+
+    def test_partial_unique_index_publication_faults(self):
+        self.check_key_publication('live_n', 'CREATE UNIQUE INDEX live_n ON ledger (n) WHERE n > 0',
+                                   'DROP INDEX live_n')
+
     def test_partial_index_recovery(self):
         for checkpoint in [1, 1000]:
             with self.subTest(checkpoint=checkpoint):

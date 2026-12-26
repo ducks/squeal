@@ -1,4 +1,4 @@
-use super::super::parser::{self, ExprKind, IndexOrder};
+use super::super::parser::IndexOrder;
 use super::*;
 use std::cmp::Ordering;
 
@@ -156,17 +156,10 @@ impl Definition {
         let Some(sql) = &self.predicate else {
             return Ok((offset..offset + rows.len()).collect());
         };
-        if sql.is_empty() || sql.len() > 8192 || sql.contains('\0') {
-            return Err(limit("invalid or oversized index predicate"));
-        }
-        let expr = parser::stored_expression(sql)?;
-        supported(&expr, columns, 0)?;
-        let predicate = bind::boolean_expr(bind::bind(&expr, columns)?)?;
+        let predicate = index_predicate::Predicate::compile(Some(sql), columns)?;
         let mut positions = Vec::new();
         for (i, row) in rows.iter().enumerate() {
-            if bind::evaluate(&predicate, row, &[], EvaluationContext::default())?
-                == Value::Bool(true)
-            {
+            if predicate.matches(row)? {
                 positions.push(offset + i);
             }
         }
@@ -293,44 +286,6 @@ impl Definition {
             return Err(limit("incomplete btree index"));
         }
         Ok(())
-    }
-}
-
-fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
-    if depth > 64 {
-        return Err(limit("index predicate depth limit exceeded"));
-    }
-    let child = |e: &Expr| supported(e, columns, depth + 1);
-    match &expr.kind {
-        ExprKind::Literal(..) => Ok(()),
-        ExprKind::Column(..)
-            if matches!(
-                bind::bind(expr, columns)?.ty,
-                Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Varchar(_)
-            ) =>
-        {
-            Ok(())
-        }
-        ExprKind::Is(inner, _, _, true) if matches!(inner.kind, ExprKind::Column(..)) => Ok(()),
-        ExprKind::Is(inner, ..)
-        | ExprKind::Not(inner)
-        | ExprKind::UnaryMinus(inner)
-        | ExprKind::UnaryPlus(inner) => child(inner),
-        ExprKind::Binary(op, left, right) | ExprKind::ScalarArray(op, left, right, _)
-            if matches!(
-                op.as_str(),
-                "and" | "or" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
-            ) =>
-        {
-            child(left)?;
-            child(right)
-        }
-        ExprKind::Coalesce(args) | ExprKind::Array(args, _) => args.iter().try_for_each(child),
-        ExprKind::CurrentTimestamp(_) => Err(SqlError::new(
-            "42P17",
-            "index predicates require immutable expressions",
-        )),
-        _ => Err(SqlError::new("0A000", "unsupported index predicate")),
     }
 }
 
@@ -467,7 +422,7 @@ fn partial_predicate_errors_preserve_rows_and_indexes() {
     for sql in [
         "CREATE INDEX ON events (id) WHERE CURRENT_TIMESTAMP IS NULL",
         "CREATE INDEX ON events (id) WHERE $1",
-        "CREATE UNIQUE INDEX ON events (id) WHERE id > 0",
+        "CREATE UNIQUE INDEX ON events (id) WHERE CURRENT_TIMESTAMP IS NULL",
         "CREATE INDEX ON events USING gin (tags) WHERE id > 0",
         "INSERT INTO events VALUES (-1,'{4}'),('-2147483648','{5}')",
     ] {
