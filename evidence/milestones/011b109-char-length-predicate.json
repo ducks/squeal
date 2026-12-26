@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "scope": "UTF-8 char_length and partial index predicates",
+  "qualification": {
+    "lint": "passed",
+    "rust_tests_passed": 397,
+    "rust_tests_ignored": 6,
+    "python_tests_passed": 22,
+    "statements": 24,
+    "prepared_conversations": 2,
+    "fragmented_copy_cases": 1,
+    "native_restarts": ["append WAL", "preallocated checkpoint"],
+    "topic_custom_fields_value_key_idx_positions": [4, 1, 6]
+  },
+  "evidence": "docs/CHAR-LENGTH-PREDICATE.md",
+  "upstream_pass_credit": 0
+}
