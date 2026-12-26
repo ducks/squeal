@@ -40,6 +40,17 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
         {
             Ok(())
         }
+        ExprKind::Cast(inner, Type::Text, ..)
+            if matches!(
+                inner.kind,
+                ExprKind::Column(..) | ExprKind::Literal(_, Type::Unknown)
+            ) && matches!(
+                bind::bind(inner, columns)?.ty,
+                Type::Text | Type::Varchar(_) | Type::Unknown
+            ) =>
+        {
+            child(inner)
+        }
         ExprKind::Is(inner, _, _, true) if matches!(inner.kind, ExprKind::Column(..)) => Ok(()),
         ExprKind::Is(inner, ..)
         | ExprKind::Not(inner)
@@ -60,5 +71,33 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
             "index predicates require immutable expressions",
         )),
         _ => Err(SqlError::new("0A000", "unsupported index predicate")),
+    }
+}
+
+#[test]
+fn text_casts_require_direct_text_inputs() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE labels (id int, name varchar(24), added timestamptz)",
+        &mut catalog,
+    )
+    .unwrap();
+    let before = serde_json::to_vec(&catalog).unwrap();
+    for predicate in [
+        "id::text = '1'",
+        "added::text = 'today'",
+        "name::varchar(1) = 'x'",
+        "(id::varchar)::text = '1'",
+        "($1)::text = 'x'",
+        "(CURRENT_TIMESTAMP)::text = 'today'",
+    ] {
+        let sql = format!("CREATE UNIQUE INDEX bad ON labels (id) WHERE {predicate}");
+        assert_eq!(
+            run(&sql, &mut catalog).err().unwrap().code,
+            "0A000",
+            "{predicate}"
+        );
+        assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
 }
