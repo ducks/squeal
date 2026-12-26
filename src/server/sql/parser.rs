@@ -91,6 +91,13 @@ pub enum IndexKind {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DeleteAction {
+    NoAction,
+    Cascade,
+    SetNull,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerWhen {
     NotNull(String),
@@ -153,6 +160,14 @@ pub enum Statement {
     Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
     AlterDefault(RelationName, String, Option<Expr>),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
+    AddForeignKey(
+        RelationName,
+        String,
+        String,
+        RelationName,
+        String,
+        DeleteAction,
+    ),
     CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
@@ -1437,6 +1452,42 @@ impl Parser<'_> {
             offset,
         })
     }
+    fn foreign_key(
+        &mut self,
+        table: RelationName,
+        constraint: Option<String>,
+    ) -> Result<Statement> {
+        let name = constraint
+            .ok_or_else(|| SqlError::new("0A000", "unnamed foreign keys are not supported"))?;
+        self.expect("key")?;
+        self.expect("(")?;
+        let column = self.identifier()?;
+        self.expect(")")?;
+        self.expect("references")?;
+        let parent = self.relation_name()?;
+        self.expect("(")?;
+        let referenced = self.identifier()?;
+        self.expect(")")?;
+        let action = if self.eat("on") {
+            self.expect("delete")?;
+            if self.eat("cascade") {
+                DeleteAction::Cascade
+            } else if self.eat("set") {
+                self.expect("null")?;
+                DeleteAction::SetNull
+            } else {
+                self.expect("no")?;
+                self.expect("action")?;
+                DeleteAction::NoAction
+            }
+        } else {
+            DeleteAction::NoAction
+        };
+        Ok(Statement::AddForeignKey(
+            table, name, column, parent, referenced, action,
+        ))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("alter") {
             if self.is("type") {
@@ -1475,6 +1526,9 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if self.eat("foreign") {
+                    return self.foreign_key(name, constraint);
+                }
                 self.expect("primary")?;
                 self.expect("key")?;
                 self.expect("(")?;
@@ -2680,6 +2734,7 @@ pub(super) fn validate_enum_references(
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
         | Statement::AddPrimaryKey(..)
+        | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
@@ -2824,6 +2879,69 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::InferredParameter(_, _)
         | ExprKind::Parameter(_, None)
         | ExprKind::Column(_, _) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod foreign_key_tests {
+    use super::*;
+
+    #[test]
+    fn parses_named_foreign_keys_and_delete_actions() {
+        for (suffix, expected) in [
+            ("", DeleteAction::NoAction),
+            ("ON DELETE NO ACTION", DeleteAction::NoAction),
+            ("ON DELETE CASCADE", DeleteAction::Cascade),
+            ("ON DELETE SET NULL", DeleteAction::SetNull),
+        ] {
+            let sql = format!(
+                r#"ALTER TABLE ONLY public.child ADD CONSTRAINT "MyFK"
+                FOREIGN KEY ("Ref") REFERENCES public.parent (ID) {suffix};"#
+            );
+            let Statement::AddForeignKey(table, name, column, parent, referenced, action) =
+                parse(&sql).unwrap()
+            else {
+                panic!("expected ADD FOREIGN KEY");
+            };
+            assert_eq!(
+                table,
+                RelationName::new(Some("public".into()), "child".into())
+            );
+            assert_eq!(name, "MyFK");
+            assert_eq!(column, "Ref");
+            assert_eq!(
+                parent,
+                RelationName::new(Some("public".into()), "parent".into())
+            );
+            assert_eq!(referenced, "id");
+            assert_eq!(action, expected);
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_foreign_key_forms() {
+        let sql = "ALTER TABLE c ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (b)";
+        assert!(matches!(parse(sql), Ok(Statement::AddForeignKey(..))));
+        for (before, after) in [
+            ("CONSTRAINT fk ", ""),
+            ("(a)", "(a, x)"),
+            ("(b)", "(b, y)"),
+            ("(b)", ""),
+        ] {
+            assert!(parse(&sql.replace(before, after)).is_err());
+        }
+        for suffix in [
+            "ON UPDATE CASCADE",
+            "ON DELETE RESTRICT",
+            "ON DELETE SET DEFAULT",
+            "ON DELETE SET NULL (a)",
+            "ON DELETE CASCADE ON DELETE NO ACTION",
+            "MATCH FULL",
+            "DEFERRABLE",
+            "NOT VALID",
+        ] {
+            assert!(parse(&format!("{sql} {suffix}")).is_err());
+        }
     }
 }
 

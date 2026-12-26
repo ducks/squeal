@@ -2,11 +2,15 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
-011b111 [row triggers](TRIGGER-ATTACHMENTS.md) enforce guards and row
-suppression on INSERT and COPY. UPDATE remains unsupported. The unchanged
-dump creates all 379 primary keys, [904 explicit indexes](INDEX-REPLAY.md)
-and five triggers. The first of 32 [foreign keys](FOREIGN-KEY-CONTRACT.md)
-stops replay on line 38380.
+011b112 [integer foreign keys](FOREIGN-KEYS.md) completes the unchanged
+Discourse dump restore. All 401 COPY counts matched the input, totaling
+6,302 rows. The engine created 379 primary keys, [904 explicit indexes](INDEX-REPLAY.md),
+[five triggers](TRIGGER-ATTACHMENTS.md) and 32 foreign keys. A profile
+query returned identical results after a process restart. UPDATE and DELETE
+remain unsupported. Application boot has yet to be verified.
+
+011b111 added BEFORE row triggers on INSERT and COPY. That replay reached
+the first foreign key on line 38380.
 
 011b108 through 011b110 cover [integer COALESCE keys](COALESCE-UNIQUE-KEYS.md),
 [character counts](CHAR-LENGTH-PREDICATE.md) and [LIKE predicates](TEXT-LIKE.md).
@@ -51,7 +55,7 @@ stopped on a partial unique index at line 32429.
 
 011b92 and 011b93 record PostgreSQL reference behavior for
 [trigger attachments](TRIGGER-ATTACHMENT-CONTRACT.md) and
-[foreign keys](FOREIGN-KEY-CONTRACT.md). Native enforcement remains open.
+[foreign keys](FOREIGN-KEY-CONTRACT.md). Native write coverage is recorded above.
 
 011b91 [tsvector GIN indexes](GIN-TSVECTOR.md) maintains canonical lexeme
 postings. Planner support remains open.

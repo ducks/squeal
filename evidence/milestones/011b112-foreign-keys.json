@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-26",
+  "reference": "PostgreSQL 18.7",
+  "scope": "Immediate single-column integer foreign keys on ADD, INSERT and COPY",
+  "comparisons_per_configuration": 76,
+  "restart_cases": 4,
+  "invalid_storage_cases": 52,
+  "valid_storage_controls": 4,
+  "delete_execution": false,
+  "update_execution": false,
+  "strict_unchanged_dump": {
+    "report": "evidence/runs/20261226-foreign-keys-011b112/strict/report.json",
+    "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+    "binary_sha256": "e413050a381a8185a720021b1b5a085220273ba0d089ea33a01cf222d18651d4",
+    "psql_exit": 0,
+    "timed_out": false,
+    "stderr": "",
+    "full_restore_qualified": true,
+    "command_tags": {
+      "SET": 12,
+      "CREATE SCHEMA": 1,
+      "CREATE EXTENSION": 4,
+      "COMMENT": 11,
+      "CREATE TYPE": 2,
+      "CREATE FUNCTION": 8,
+      "CREATE TABLE": 401,
+      "CREATE SEQUENCE": 367,
+      "ALTER SEQUENCE": 367,
+      "CREATE VIEW": 1,
+      "ALTER TABLE": 777,
+      "CREATE INDEX": 904,
+      "CREATE TRIGGER": 5
+    },
+    "copy_counts_match_in_dump_order": true,
+    "copy_tables": 401,
+    "copy_rows": 6302,
+    "primary_keys": 379,
+    "foreign_keys": 32,
+    "restart": {
+      "query": "SELECT user_id, profile_background_upload_id FROM public.user_profiles ORDER BY user_id",
+      "before_exit": 0,
+      "after_exit": 0,
+      "result_sha256": "1b5985c9263f808df782fefcab705151473d8e2cb38914532ec6043b2ea2b823",
+      "result_lines": 3,
+      "matched": true,
+      "stderr": ""
+    }
+  },
+  "upstream_pass_credit": 0,
+  "evidence": "docs/FOREIGN-KEYS.md"
+}

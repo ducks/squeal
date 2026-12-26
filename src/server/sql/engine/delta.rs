@@ -145,8 +145,10 @@ impl CatalogDelta {
                 index.project_delta(previous, table.rows.len())?;
             }
         }
+        // Parent rows can be in the predecessor. Check references after apply
+        // reconstructs both sides, while still validating attachment metadata here.
         partial
-            .validate()
+            .validate_local()
             .map_err(|e| anyhow::anyhow!("invalid delta catalog: {}", e.message))
     }
 

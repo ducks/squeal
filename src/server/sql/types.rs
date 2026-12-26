@@ -5,6 +5,7 @@ pub struct SqlError {
     pub position: Option<usize>,
     pub hint: Option<String>,
     pub detail: Option<String>,
+    pub constraint: Option<Box<str>>,
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
 
@@ -118,6 +119,7 @@ impl SqlError {
             position: None,
             hint: None,
             detail: None,
+            constraint: None,
         }
     }
     pub fn at(mut self, position: usize) -> Self {

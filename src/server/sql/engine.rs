@@ -12,6 +12,7 @@ mod defaults;
 mod delta;
 mod enum_catalog;
 mod extensions;
+mod foreign_key;
 mod gin_array;
 #[cfg(test)]
 mod hstore_tests;
@@ -225,6 +226,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<triggers::Definition>,
     #[serde(default)]
@@ -480,6 +483,14 @@ impl Catalog {
 
 impl Catalog {
     pub fn validate(&self) -> Result<()> {
+        self.validate_local()?;
+        for (name, table) in &self.tables {
+            foreign_key::enforce(self, name, &table.rows, false)?;
+        }
+        Ok(())
+    }
+
+    fn validate_local(&self) -> Result<()> {
         self.namespaces.validate()?;
         self.validate_routines()?;
         self.validate_comments()?;
@@ -656,6 +667,7 @@ impl Catalog {
                 .record_validation(&table.columns, &table.not_null, &table.checks);
         }
         self.validate_relation_state()?;
+        foreign_key::validate_metadata(self)?;
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
         }
@@ -969,6 +981,15 @@ pub fn execute_with_context(
             SqlError::new("0A000", "transaction control requires a session"),
         ),
         Statement::Empty => Ok(Output::command("")),
+        Statement::AddForeignKey(child, name, column, parent, target, action) => foreign_key::add(
+            catalog,
+            child,
+            name,
+            column,
+            (parent, target),
+            action,
+            context.search_path,
+        ),
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
@@ -1159,6 +1180,7 @@ pub fn execute_with_context(
                 name,
                 Table {
                     primary_key: None,
+                    foreign_keys: Vec::new(),
                     triggers: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
@@ -1197,6 +1219,7 @@ pub fn execute_with_context(
             for index in &indexes {
                 catalog.require_no_view_dependents(index)?;
             }
+            foreign_key::require_unreferenced(catalog, &name.name, true)?;
             catalog.remove_owned_sequences(&name.name)?;
             catalog.tables.remove(&name.name);
             for index in indexes {

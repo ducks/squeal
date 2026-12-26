@@ -65,6 +65,11 @@ impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
             + self
+                .foreign_keys
+                .iter()
+                .map(foreign_key::Definition::bytes)
+                .sum::<usize>()
+            + self
                 .triggers
                 .iter()
                 .map(triggers::Definition::bytes)
@@ -131,11 +136,13 @@ impl Catalog {
             .values()
             .filter_map(|table| table.not_null_names.as_ref())
             .flat_map(|names| names.values().cloned())
-            .chain(
-                self.tables
-                    .values()
-                    .flat_map(|table| table.checks.keys().cloned()),
-            )
+            .chain(self.tables.values().flat_map(|table| {
+                table
+                    .checks
+                    .keys()
+                    .cloned()
+                    .chain(table.foreign_keys.iter().map(|fk| fk.name.clone()))
+            }))
             .collect()
     }
 

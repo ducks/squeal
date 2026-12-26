@@ -71,11 +71,9 @@ all six spec tests and `make check`. The JSON retains the pin, inventory,
 SQL, COPY payloads and raw events. The input SHA-256 was
 `caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688`.
 
-## Native work remaining
+## Native follow-up
 
-The current native restore stops earlier in index DDL. Foreign keys still
-need identity-bound catalog metadata, validation against imported rows,
-typed parent lookup, INSERT and COPY enforcement, parent-side updates and
-deletes, transactional dependencies and recovery validation. Composite keys,
-deferred checks, concurrent writers and crash recovery are outside these
-reference probes. The full dump was not replayed in this slice.
+[Slice 011b112](FOREIGN-KEYS.md) covers immediate integer foreign keys on
+ADD, INSERT and COPY, dependency drops and recovery. The delete actions
+above remain PostgreSQL reference observations. Squeal rejects DELETE
+and UPDATE statements.

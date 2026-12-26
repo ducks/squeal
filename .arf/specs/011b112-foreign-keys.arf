@@ -1,0 +1,16 @@
+what = "Validate and enforce named single-column integer foreign keys"
+why = "The unchanged capture ends with 32 constraints on 18 child tables, including bigint references to integer parents."
+how = "Bind the parent and supporting key by OID, check imported rows, validate staged child writes and check reconstructed rows on recovery."
+backup = "Reject unsupported forms and DML. Preserve delete actions but leave DELETE and UPDATE execution separate."
+
+[context]
+id = "011b112-foreign-keys"
+status = "complete"
+branch = "feature/foreign-keys"
+depends_on = ["011b93-foreign-key-contract", "011b111-trigger-attachments"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c", "src/backend/utils/adt/ri_triggers.c", "src/backend/catalog/dependency.c"]
+acceptance = ["Validate all 32 original foreign keys and finish the unchanged dump.", "Compare INSERT, COPY, rollback, self-references, mixed widths, diagnostics and dependency errors against PostgreSQL.", "Reject corrupted metadata and orphans across checkpoints and WAL replay."]
+validation = ["make lint test test-foreign-keys", "make test-storage", "make test-sql"]
+evidence = ["docs/FOREIGN-KEYS.md"]

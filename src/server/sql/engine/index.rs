@@ -199,6 +199,7 @@ pub(super) fn drop(
             )
         })?;
     catalog.require_no_view_dependents(&name.name)?;
+    foreign_key::require_unreferenced(catalog, &name.name, false)?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
     table.brin_indexes.retain(|index| index.name != name.name);
@@ -252,6 +253,15 @@ pub(super) struct Definition {
 }
 
 impl Definition {
+    pub(super) fn supports_reference(&self, column: usize) -> bool {
+        self.columns == [column]
+            && self.predicate.is_none()
+            && self.lower_keys.is_none()
+            && self.md5_keys.is_none()
+            && self.date_keys.is_none()
+            && self.coalesce_keys.is_none()
+    }
+
     pub(super) fn bytes(&self) -> usize {
         self.name.len()
             + self.columns.len() * std::mem::size_of::<usize>()

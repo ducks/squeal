@@ -13,9 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-The [combined replay](../docs/INDEX-REPLAY.md) creates all 904 explicit indexes.
+011b112 is complete on `feature/foreign-keys`. The [unchanged dump](../docs/FOREIGN-KEYS.md)
+restores through all 32 foreign keys. Application replay remains open.
+
 011b111 is complete on `feature/trigger-attachments` for BEFORE row triggers
-on INSERT and COPY. The next blocker is the first foreign key on line 38380.
+on INSERT and COPY.
 
 011b110 is complete on `feature/text-like` for text pattern predicates.
 
@@ -54,7 +56,7 @@ in partial btree predicates.
 ordinary btree indexes.
 
 011b92 and 011b93 record PostgreSQL trigger attachment and foreign key
-contracts. Native attachment and foreign key enforcement remain open.
+contracts. See 011b111 and 011b112 for native enforcement.
 
 011b91 implements single-column GIN indexes on tsvector lexemes.
 

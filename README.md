@@ -15,7 +15,8 @@ connections with trust authentication, serializes transactions behind a database
 lock, and supports a bounded SQL subset. It is not a drop-in replacement for
 PostgreSQL or ready for production data.
 
-The unchanged dump creates all tables and the view, imports the data, adds
+The [unchanged Discourse dump](docs/FOREIGN-KEYS.md) restores successfully.
+It creates 401 tables and one view, imports 6,302 rows, adds
 all 379 primary keys and creates [all 904 explicit indexes](docs/INDEX-REPLAY.md).
 These include 339 [unique indexes](docs/UNIQUE-INDEXES.md),
 553 [ordinary btree indexes](docs/BTREE-INDEXES.md),
@@ -34,8 +35,9 @@ are supported, along with [floating-point keys](docs/FLOAT-BTREE-KEYS.md).
 The dump also uses [JSONB expression keys](docs/EXPRESSION-BTREE-KEYS.md),
 [text prefixes](docs/LEFT-BTREE-KEYS.md) and
 [integer COALESCE keys](docs/COALESCE-UNIQUE-KEYS.md).
-All five [row triggers](docs/TRIGGER-ATTACHMENTS.md) attach. Replay stops
-at the first of 32 [foreign keys](docs/FOREIGN-KEY-CONTRACT.md) on line 38380.
+All five [row triggers](docs/TRIGGER-ATTACHMENTS.md) and
+[32 foreign keys](docs/FOREIGN-KEYS.md) apply. INSERT and COPY enforce
+these constraints. UPDATE and DELETE remain unsupported.
 
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.
@@ -80,7 +82,7 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 - [Native pg_trgm scalars](docs/PG-TRGM.md): durable extension registration,
   show_trgm, similarity and similarity_dist, catalog comments and prepared
-  execution. The unchanged dump passes this extension; full restore is unfinished.
+  execution. The unchanged dump passes this extension.
 
 - [Real / float4 values](docs/FLOAT4.md): distinct binary32 storage, OID 700,
   four-byte wire values, checked casts and PostgreSQL text formatting. This is
@@ -89,7 +91,7 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 - [Native hstore integration](docs/HSTORE.md): transactional public-schema
   installation, catalog identities, typed values, functions/operators, COPY,
   prepared parameters and tested WAL/checkpoint recovery. The unchanged dump
-  passes both hstore and pg_trgm; full restore remains unfinished.
+  passes both hstore and pg_trgm.
 
 - [Transactional set_config](docs/SET-CONFIG.md): bounded standalone calls with
   literal or parameter arguments, local scope and reset semantics.
