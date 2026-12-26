@@ -146,12 +146,15 @@ pub enum Type {
     Enum(u32),
     Hstore(u32),
     Int4Range,
+    Range(super::ranges::Kind),
     Halfvec(super::halfvec_type::HalfvecType),
     Vector(super::vector_type::VectorType),
     Inet,
     Json,
     Jsonb,
     Date,
+    Bit(Option<u32>),
+    Varbit(Option<u32>),
     Bytea,
     Bool,
     Int2,
@@ -180,21 +183,28 @@ impl Type {
         Self::Halfvec(super::halfvec_type::HalfvecType::legacy(dimensions))
     }
     pub fn named(name: &str) -> Result<Self> {
+        if let Some(kind) = super::ranges::KINDS
+            .into_iter()
+            .find(|kind| kind.name() == name)
+        {
+            return Ok(Self::Range(kind));
+        }
+        if name.starts_with('_') {
+            if let Some(element) = super::array::Element::ALL.iter().find(|e| e.name() == name) {
+                return Ok(Self::Array(*element));
+            }
+        }
         match name {
             "anyarray" => Ok(Self::AnyArray),
             "anyrange" => Ok(Self::AnyRange),
             "anyenum" => Ok(Self::AnyEnum),
             "int4range" => Ok(Self::Int4Range),
-            "_int4" => Ok(Self::Array(super::array::Element::Int4)),
-            "_int8" => Ok(Self::Array(super::array::Element::Int8)),
-            "_name" => Ok(Self::Array(super::array::Element::Name)),
-            "_text" => Ok(Self::Array(super::array::Element::Text)),
-            "_varchar" => Ok(Self::Array(super::array::Element::Varchar(None))),
-            "_inet" => Ok(Self::Array(super::array::Element::Inet)),
             "json" => Ok(Self::Json),
             "jsonb" => Ok(Self::Jsonb),
             "date" => Ok(Self::Date),
             "inet" => Ok(Self::Inet),
+            "bit" => Ok(Self::Bit(None)),
+            "varbit" => Ok(Self::Varbit(None)),
             "bytea" => Ok(Self::Bytea),
             "bool" | "boolean" => Ok(Self::Bool),
             "smallint" | "int2" => Ok(Self::Int2),
@@ -231,12 +241,15 @@ impl Type {
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
+            Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
             Self::Vector(_) => "vector",
             Self::Json => "json",
             Self::Jsonb => "jsonb",
             Self::Date => "date",
             Self::Inet => "inet",
+            Self::Bit(_) => "bit",
+            Self::Varbit(_) => "varbit",
             Self::Bytea => "bytea",
             Self::Bool => "bool",
             Self::Int2 => "int2",
@@ -268,6 +281,7 @@ impl Type {
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
+            Self::Range(kind) => kind.name(),
             Self::Halfvec(_) => "halfvec",
             Self::Vector(_) => "vector",
             Self::Json => "json",
@@ -288,6 +302,8 @@ impl Type {
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
             Self::Text => "text",
+            Self::Bit(_) => "bit",
+            Self::Varbit(_) => "bit varying",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
             Self::Timestamptz(_) => "timestamp with time zone",
@@ -305,6 +321,7 @@ impl Type {
             Self::AnyEnum => 3500,
             Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
+            Self::Range(kind) => kind as i32,
             // Native extension-compatible type, not a PostgreSQL-wide identity.
             Self::Halfvec(identity) => identity.oid as i32,
             Self::Vector(identity) => identity.oid as i32,
@@ -312,6 +329,8 @@ impl Type {
             Self::Jsonb => 3802,
             Self::Date => 1082,
             Self::Inet => 869,
+            Self::Bit(_) => 1560,
+            Self::Varbit(_) => 1562,
             Self::Bytea => 17,
             Self::Bool => 16,
             Self::Int2 => 21,
@@ -353,6 +372,9 @@ impl Type {
             _ => -1,
         }
     }
+    pub fn is_bits(self) -> bool {
+        matches!(self, Self::Bit(_) | Self::Varbit(_))
+    }
     pub fn is_numeric(self) -> bool {
         matches!(self, Self::Numeric | Self::NumericModified { .. })
     }
@@ -364,6 +386,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if let Self::Bit(Some(n)) | Self::Varbit(Some(n)) = self {
+            return (1..=super::bits::MAX).contains(&n);
+        }
         if matches!(self, Self::Vector(identity) if !identity.valid()) {
             return false;
         }
@@ -378,6 +403,7 @@ impl Type {
             Self::NumericModified { precision, scale } => {
                 ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
             }
+            Self::Bit(Some(n)) | Self::Varbit(Some(n)) => n as i32,
             Self::Varchar(Some(length)) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Vector(identity) => identity.dimensions.map_or(-1, i32::from),
@@ -391,6 +417,8 @@ impl Type {
         match self {
             Self::Array(element) => Self::Array(element.base()),
             Self::NumericModified { .. } => Self::Numeric,
+            Self::Bit(_) => Self::Bit(None),
+            Self::Varbit(_) => Self::Varbit(None),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
             Self::Vector(identity) => Self::Vector(identity.with_dimensions(None)),
@@ -414,6 +442,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Integer(i64),
+    Bits(String),
     Text(String),
     Byte(u8),
     Procedure(u32),
@@ -430,6 +459,7 @@ pub enum Value {
     Enum(super::enums::EnumValue),
     Hstore(u32, super::hstore::Hstore),
     Int4Range(super::int4range::Int4Range),
+    Range(Box<super::ranges::Range>),
     Bytes(Vec<u8>),
     Date(i32),
     Inet(super::inet::Inet),
@@ -459,9 +489,10 @@ impl Value {
             Self::Enum(v) => Some(v.output()),
             Self::Hstore(_, v) => Some(v.output()),
             Self::Int4Range(v) => Some(v.output()),
+            Self::Range(v) => Some(v.output(context)),
             Self::Float4(v) => Some(super::float4::render(*v, context.extra_float_digits)),
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
-            Self::Text(v) | Self::Json(v) => Some(v.clone()),
+            Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
@@ -480,10 +511,11 @@ impl Value {
     pub fn bytes(&self) -> usize {
         match self {
             Self::Array(value) => super::array::bytes(value),
+            Self::Range(v) => v.bytes(),
             Self::Jsonb(value) => super::jsonb::bytes(value),
             // Charge the worst-case escape representation as well as retained bytes.
             Self::Bytes(v) => v.len() * 4 + 24,
-            Self::Text(s) | Self::Json(s) => s.len() + 24,
+            Self::Bits(s) | Self::Text(s) | Self::Json(s) => s.len() + 24,
             Self::Inet(_) => 72,
             Self::Enum(v) => v.bytes(),
             Self::Hstore(_, v) => v.bytes(),
@@ -548,8 +580,8 @@ pub fn cast_context(
     if matches!(source, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         return cast_timestamptz(value, source, target, explicit, context);
     }
-    if matches!(source, Type::Int4Range | Type::AnyRange)
-        || matches!(target, Type::Int4Range | Type::AnyRange)
+    if matches!(source, Type::Int4Range | Type::Range(_) | Type::AnyRange)
+        || matches!(target, Type::Int4Range | Type::Range(_) | Type::AnyRange)
     {
         return super::int4range::cast(value, source, target, explicit, context);
     }
@@ -566,6 +598,9 @@ pub fn cast_context(
     }
     if matches!(source, Type::Halfvec(_)) || matches!(target, Type::Halfvec(_)) {
         return super::halfvec_cast::cast(value, source, target, explicit, context);
+    }
+    if source.is_bits() || target.is_bits() {
+        return super::bits::cast(value, source, target, explicit, context);
     }
     if source == Type::Uuid || target == Type::Uuid {
         return super::uuid::cast(value, source, target, explicit, context);
@@ -699,7 +734,7 @@ pub fn cast_context(
                 Value::Jsonb(value) => super::jsonb::output(&value),
                 Value::Date(value) => super::date::output(value, context.postgres_date_style),
                 Value::Bytes(value) => super::bytea::output(&value, context.bytea_escape),
-                Value::Text(text) | Value::Json(text) => text,
+                Value::Bits(text) | Value::Text(text) | Value::Json(text) => text,
                 Value::Bool(value) => if value { "t" } else { "f" }.into(),
                 Value::Integer(value) => value.to_string(),
                 Value::Float4(value) => super::float4::render(value, context.extra_float_digits),
@@ -712,6 +747,7 @@ pub fn cast_context(
                 Value::Enum(value) => value.label,
                 Value::Hstore(_, value) => value.output(),
                 Value::Int4Range(value) => value.output(),
+                Value::Range(v) => v.output(context),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output_with_context(value, context),
                 Value::Relation(value) => {

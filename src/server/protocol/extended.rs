@@ -90,13 +90,10 @@ fn expand_formats(formats: &[i16], count: usize) -> Result<Vec<i16>> {
 }
 
 fn type_oid(oid: i32) -> Result<Type> {
+    if let Some(element) = sql::array::Element::ALL.iter().find(|e| e.oid() == oid) {
+        return Ok(Type::Array(*element));
+    }
     match oid {
-        1007 => Ok(Type::Array(sql::array::Element::Int4)),
-        1016 => Ok(Type::Array(sql::array::Element::Int8)),
-        1003 => Ok(Type::Array(sql::array::Element::Name)),
-        1009 => Ok(Type::Array(sql::array::Element::Text)),
-        1015 => Ok(Type::Array(sql::array::Element::Varchar(None))),
-        1041 => Ok(Type::Array(sql::array::Element::Inet)),
         0 => Ok(Type::Unknown),
         16 => Ok(Type::Bool),
         21 => Ok(Type::Int2),
@@ -110,8 +107,16 @@ fn type_oid(oid: i32) -> Result<Type> {
         701 => Ok(Type::Float8),
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
+        1560 => Ok(Type::Bit(None)),
+        1562 => Ok(Type::Varbit(None)),
         2950 => Ok(Type::Uuid),
         3904 => Ok(Type::Int4Range),
+        3906 | 3908 | 3910 | 3912 | 3926 => Ok(Type::Range(
+            sql::ranges::KINDS
+                .into_iter()
+                .find(|kind| *kind as i32 == oid)
+                .expect("range OID"),
+        )),
         3831 => Ok(Type::AnyRange),
         3500 => Ok(Type::AnyEnum),
         17 => Ok(Type::Bytea),
@@ -227,6 +232,14 @@ fn decode_with_relations(
             context.search_path,
         )?));
     }
+    if let Type::Range(kind) = ty {
+        if format == 0 {
+            return kind.input(text(bytes)?, context);
+        }
+        return kind.decode(bytes, |data| {
+            decode_with_relations(data, kind.subtype(), 1, relations, context)
+        });
+    }
     if format == 0 {
         return sql::decode_text_value(text(bytes)?, ty);
     }
@@ -291,6 +304,7 @@ fn decode_with_relations(
         (Type::Int8, 8) => Ok(Value::Integer(i64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
+        (Type::Bit(_) | Type::Varbit(_), _) => sql::bits::decode(bytes),
         (Type::Uuid, 16) => Ok(Value::Uuid(sql::uuid::Uuid::from_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -388,10 +402,17 @@ pub(super) fn encode(
             Some(value.binary())
         }
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
+        (Value::Bits(value), Type::Bit(_) | Type::Varbit(_)) => Some(sql::bits::encode(value)),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
         (Value::Vector(value), Type::Vector(_)) => Some(value.encode()),
         (Value::Hstore(id, value), Type::Hstore(oid)) if *id == oid => Some(value.encode()),
+        (Value::Range(value), Type::Range(kind)) if value.kind == kind => {
+            Some(value.binary(|v| {
+                encode(v, kind.subtype(), 1, context)
+                    .map(|data| data.expect("non-null range bound"))
+            })?)
+        }
         (Value::Int4Range(value), Type::Int4Range) => Some(value.binary()),
         (Value::Enum(value), Type::Enum(oid)) if value.oid == oid => {
             Some(value.label.as_bytes().to_vec())

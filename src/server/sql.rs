@@ -2,6 +2,7 @@ pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
 mod bind;
+pub(crate) mod bits;
 mod bytea;
 mod case;
 mod char_type;
@@ -50,6 +51,7 @@ mod prepare_tests;
 mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
+pub(crate) mod ranges;
 pub mod regclass;
 mod regproc;
 mod relation;

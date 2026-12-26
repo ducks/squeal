@@ -1,5 +1,7 @@
 # Discourse boot connection replay
 
+These are the original 011b113 measurements. See [type discovery](TYPE-DISCOVERY.md) for subsequent runs.
+
 After a fresh release import and process restart, the harness scanned each
 table with SELECT 1 and compared the number of returned rows to the source
 COPY block. All 401 live counts matched, including empty tables, for 6,302

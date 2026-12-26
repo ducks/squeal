@@ -5,11 +5,11 @@ parser, binder, filters, IN expressions, joins, ordering and prepared execution
 operate on their rows. No query strings or adapter-specific OID lists select
 special responses.
 
-Pg_type is generated from the executable input-function inventory. Its 32 built-in rows
-cover the supported scalar types (including tsvector and uuid), five arrays,
-int4range, and the cstring/anyarray/anyrange/anyenum pseudo types. Array entries share
-array_in and carry actual element OIDs. int4range uses range_in and has a pg_range
-row mapping OID 3904 to int4 OID 23. Other arrays, ranges, domains and composite row types are not advertised.
+Pg_type is generated from the executable input-function inventory.
+The [type inventory](TYPE-DISCOVERY.md) includes scalar types, arrays,
+six ranges and pseudo-types. Array entries share array_in and carry actual
+element OIDs. Each range has a pg_range row referencing its subtype.
+Domains and composite row types remain outside the inventory.
 [User-defined enums](ENUMS.md) add transaction-visible pg_type rows with their
 durable type OIDs, enum_in and typtype `e`.
 The native [public halfvec type](HALFVEC.md) adds a base-type row with local OID

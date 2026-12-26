@@ -611,7 +611,9 @@ impl Parser<'_> {
             ));
         }
         if schema.is_none() && !quoted {
-            if name == "double" {
+            if name == "bit" && self.eat("varying") {
+                name = "varbit".into();
+            } else if name == "double" {
                 self.expect("precision")?;
                 name = "float8".into();
             } else if name == "character" || name == "char" {
@@ -758,6 +760,33 @@ impl Parser<'_> {
                 Type::Timestamp(precision)
             });
         }
+        if ty.is_bits() {
+            let n = if self.eat("(") {
+                let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+                else {
+                    return Err(self.fail("expected bit length"));
+                };
+                let n = n
+                    .parse::<u32>()
+                    .map_err(|_| SqlError::new("22023", "invalid bit length"))?;
+                self.cursor += 1;
+                self.expect(")")?;
+                if n == 0 {
+                    return Err(SqlError::new("22023", "bit length must be at least 1"));
+                }
+                if n > super::bits::MAX {
+                    return Err(SqlError::new("54000", "bit string too long"));
+                }
+                Some(n)
+            } else {
+                (schema.is_none() && !quoted && name == "bit").then_some(1)
+            };
+            return Ok(if name == "bit" {
+                Type::Bit(n)
+            } else {
+                Type::Varbit(n)
+            });
+        }
         if matches!(ty, Type::Varchar(_)) && self.eat("(") {
             if self.is("-") {
                 return Err(SqlError::new("42601", "syntax error at or near \"-\"")
@@ -863,6 +892,19 @@ impl Parser<'_> {
                 self.expect(")")?;
                 e.kind
             }
+            TokenKind::Word(s)
+                if matches!(s.as_str(), "b" | "x")
+                    && self.tokens.get(self.cursor).is_some_and(|t| {
+                        t.position == position + 1 && matches!(t.kind, TokenKind::String(_))
+                    }) =>
+            {
+                let TokenKind::String(digits) = &self.tokens[self.cursor].kind else {
+                    unreachable!()
+                };
+                self.cursor += 1;
+                let value = super::bits::input(&format!("{s}{digits}"), Type::Bit(None), false)?;
+                ExprKind::Literal(value, Type::Bit(None))
+            }
             TokenKind::Word(s) if s == "not" => ExprKind::Not(Box::new(self.expr(3)?)),
             TokenKind::Word(s) if s == "true" || s == "false" => {
                 ExprKind::Literal(Value::Bool(s == "true"), Type::Bool)
@@ -953,7 +995,13 @@ impl Parser<'_> {
             TokenKind::Word(s)
                 if (s == "double" && self.is("precision"))
                     || ((s == "character" || s == "char") && self.is("varying"))
-                    || (s == "varchar" && self.is("("))
+                    || (matches!(s.as_str(), "varchar" | "bit" | "varbit") && self.is("("))
+                    || (s == "bit"
+                        && (self.is("varying")
+                            || matches!(
+                                self.tokens.get(self.cursor).map(|t| &t.kind),
+                                Some(TokenKind::String(_))
+                            )))
                     || ((s == "timestamp" || s == "timestamptz")
                         && (self.is("(") || self.is("without") || self.is("with"))) =>
             {

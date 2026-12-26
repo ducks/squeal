@@ -30,6 +30,8 @@ pub enum Function {
     Float8In = 214,
     OidIn = 1798,
     CstringIn = 2292,
+    BitIn = 1564,
+    VarbitIn = 1579,
     VarcharIn = 1046,
     TimestampIn = 1312,
     TimestamptzIn = 1150,
@@ -75,6 +77,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("float8in", Function::Float8In),
     ("oidin", Function::OidIn),
     ("cstring_in", Function::CstringIn),
+    ("bit_in", Function::BitIn),
+    ("varbit_in", Function::VarbitIn),
     ("varcharin", Function::VarcharIn),
     ("timestamp_in", Function::TimestampIn),
     ("timestamptz_in", Function::TimestamptzIn),
@@ -113,6 +117,8 @@ impl Function {
             Self::UuidIn => Type::Uuid,
             Self::OidIn => Type::Oid,
             Self::CstringIn => Type::Cstring,
+            Self::BitIn => Type::Bit(None),
+            Self::VarbitIn => Type::Varbit(None),
             Self::VarcharIn => Type::Varchar(None),
             Self::TimestampIn => Type::Timestamp(None),
             Self::TimestamptzIn => Type::Timestamptz(None),
@@ -130,16 +136,15 @@ pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)>
         .iter()
         .filter_map(|(_, function)| function.input_type().map(|ty| (ty, *function)))
         .chain(
-            [
-                super::array::Element::Int4,
-                super::array::Element::Int8,
-                super::array::Element::Name,
-                super::array::Element::Text,
-                super::array::Element::Varchar(None),
-                super::array::Element::Inet,
-            ]
-            .into_iter()
-            .map(|element| (super::types::Type::Array(element), Function::ArrayIn)),
+            super::ranges::KINDS
+                .into_iter()
+                .map(|kind| (super::types::Type::Range(kind), Function::RangeIn)),
+        )
+        .chain(
+            super::array::Element::ALL
+                .iter()
+                .copied()
+                .map(|element| (super::types::Type::Array(element), Function::ArrayIn)),
         )
 }
 
@@ -238,6 +243,8 @@ mod tests {
                 | Function::ArrayIn
                 | Function::RangeIn
                 | Function::AnyRangeIn
+                | Function::BitIn
+                | Function::VarbitIn
                 | Function::VarcharIn
                 | Function::TimestampIn
                 | Function::TimestamptzIn => {

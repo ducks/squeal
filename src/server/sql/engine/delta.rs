@@ -33,6 +33,9 @@ pub(super) fn stored_equal(left: &Value, right: &Value) -> bool {
         (Value::Float8(a), Value::Float8(b)) => a.bits() == b.bits(),
         (Value::Halfvec(a), Value::Halfvec(b)) => a.encode() == b.encode(),
         (Value::Vector(a), Value::Vector(b)) => a.encode() == b.encode(),
+        (Value::Range(a), Value::Range(b)) => {
+            a.kind == b.kind && a.output(Default::default()) == b.output(Default::default())
+        }
         (Value::Numeric(a), Value::Numeric(b)) => a.output() == b.output(),
         (Value::Array(a), Value::Array(b)) => {
             a.element == b.element

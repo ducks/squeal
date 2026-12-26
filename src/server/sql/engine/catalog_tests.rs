@@ -113,7 +113,14 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
     );
     assert_eq!(
         run("SELECT * FROM pg_range", &mut catalog).unwrap().rows,
-        vec![vec![Value::Integer(3904), Value::Integer(23)]]
+        vec![
+            vec![Value::Integer(3904), Value::Integer(23)],
+            vec![Value::Integer(3906), Value::Integer(1700)],
+            vec![Value::Integer(3908), Value::Integer(1114)],
+            vec![Value::Integer(3910), Value::Integer(1184)],
+            vec![Value::Integer(3912), Value::Integer(1082)],
+            vec![Value::Integer(3926), Value::Integer(20)]
+        ]
     );
     assert!(catalog.tables.is_empty());
     assert_eq!(

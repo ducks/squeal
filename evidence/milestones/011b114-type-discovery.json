@@ -1,0 +1,72 @@
+{
+  "trace_sha256": "e693d62a52c41b474fc4e290733512c0a9a3e5f22e34142b30fc3174ffd156f2",
+  "dump_sha256": "caae1fef020e9c2f9feb31870b9e0d6e834ad9f5b1fff9a0f345d742223fe688",
+  "tables": 401,
+  "rows": 6302,
+  "queries": 25,
+  "differences": [
+    {
+      "line": 55,
+      "commands": [
+        "SELECT 24"
+      ],
+      "reference": [
+        "SELECT 38"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    },
+    {
+      "line": 102,
+      "commands": [
+        "SELECT 8"
+      ],
+      "reference": [
+        "SELECT 13"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    },
+    {
+      "line": 124,
+      "commands": [
+        "SELECT 30"
+      ],
+      "reference": [
+        "SELECT 58"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    },
+    {
+      "line": 228,
+      "commands": [
+        "SELECT 69"
+      ],
+      "reference": [
+        "SELECT 1441"
+      ],
+      "rows_match": false,
+      "tags_match": false,
+      "sqlstate": null
+    }
+  ],
+  "adapter": {
+    "active_record": "8.1.4.1",
+    "tables": [
+      "site_settings",
+      "schema_migrations",
+      "themes",
+      "flags"
+    ],
+    "migrations": 2608,
+    "flags": 8
+  },
+  "binary_sha256": "f0947ab9358d4c4d4f0111eb62bd975b3e71b7be8ec556781b5998881fa91540",
+  "builtin_types_compared": 64,
+  "upstream_pass_credit": 0,
+  "strict_exit": 1
+}

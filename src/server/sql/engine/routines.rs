@@ -12,6 +12,87 @@ fn conflicts_with_public_function(name: &str) -> bool {
         || super::super::vector_functions::named(name).is_some()
 }
 
+// All registered input routines are strict, parallel-safe scalar functions.
+// Their SQL return type can differ from the concrete type accepted by a cast.
+fn input_row(
+    oid: u32,
+    name: &str,
+    namespace: i64,
+    result: u32,
+    nargs: i64,
+    volatility: u8,
+) -> Vec<Value> {
+    vec![
+        Value::Integer(oid.into()),
+        Value::Text(name.into()),
+        Value::Integer(namespace),
+        Value::Integer(result.into()),
+        Value::Integer(nargs),
+        Value::Text(name.into()),
+        Value::Byte(volatility),
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::Byte(b's'),
+        Value::Byte(b'f'),
+        Value::Bool(false),
+    ]
+}
+
+fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
+    use super::super::{
+        functions::{self, Function},
+        vector_catalog::Kind,
+    };
+    let mut seen = BTreeSet::new();
+    let mut rows = Vec::new();
+    for (ty, input) in functions::input_functions().chain([(Type::AnyEnum, Function::EnumIn)]) {
+        let oid = input as u32;
+        if !seen.insert(oid) {
+            continue;
+        }
+        let (result, nargs, volatility) = match input {
+            Function::ArrayIn => (Type::AnyArray, 3, b's'),
+            Function::RangeIn | Function::AnyRangeIn => (Type::AnyRange, 3, b's'),
+            Function::EnumIn => (Type::AnyEnum, 2, b's'),
+            Function::RegprocIn | Function::RegclassIn | Function::DateIn => (ty, 1, b's'),
+            Function::TimestampIn | Function::TimestamptzIn => (ty, 3, b's'),
+            Function::VarcharIn | Function::NumericIn | Function::BitIn | Function::VarbitIn => {
+                (ty, 3, b'i')
+            }
+            _ => (ty, 1, b'i'),
+        };
+        let name = functions::name_for_oid(oid).expect("registered input");
+        rows.push(input_row(
+            oid,
+            name,
+            11,
+            result.oid() as u32,
+            nargs,
+            volatility,
+        ));
+    }
+    let registry = catalog.enum_types();
+    if let Some(hstore) = &registry.hstore {
+        rows.push(input_row(
+            hstore.functions["hstore_in"],
+            "hstore_in",
+            2200,
+            hstore.type_oid,
+            1,
+            b'i',
+        ));
+    }
+    for (kind, name) in [(Kind::Dense, "vector_in"), (Kind::Half, "halfvec_in")] {
+        if let (Some(oid), Some(result)) = (
+            registry.vector.input_oid(kind),
+            registry.vector.type_oid(kind),
+        ) {
+            rows.push(input_row(oid, name, 2200, result, 3, b'i'));
+        }
+    }
+    rows
+}
+
 impl Catalog {
     pub(in super::super) fn routine_registry(&self) -> &super::super::routines::Registry {
         &self.routines
@@ -242,6 +323,7 @@ impl Catalog {
                         Value::Bool(false),
                     ]
                 })
+                .chain(input_rows(self))
                 .collect::<Vec<_>>()
                 .into(),
             checks: Default::default(),
@@ -365,7 +447,11 @@ mod tests {
         legacy.validate().unwrap();
         assert!(legacy.routines.definitions.is_empty());
         let table = catalog.routine_table();
-        assert!(catalog.routines.bytes() >= table.metadata_bytes() + table.rows.bytes());
+        let builtin = Catalog::default().routine_table();
+        assert!(
+            catalog.routines.bytes() + builtin.metadata_bytes() + builtin.rows.bytes()
+                >= table.metadata_bytes() + table.rows.bytes()
+        );
     }
 
     #[tokio::test]

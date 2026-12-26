@@ -125,7 +125,14 @@ fn bound(original: &str, position: &mut usize) -> Result<Option<String>> {
     Ok(Some(value))
 }
 
-pub fn input(original: &str) -> Result<Int4Range> {
+pub(super) struct Parsed {
+    pub lower: Option<String>,
+    pub upper: Option<String>,
+    pub lower_inclusive: bool,
+    pub upper_inclusive: bool,
+}
+
+pub(super) fn parse(original: &str) -> Result<Option<Parsed>> {
     if original.len() > MAX_INPUT {
         return Err(SqlError::new("54000", "int4range input limit exceeded"));
     }
@@ -142,7 +149,7 @@ pub fn input(original: &str) -> Result<Int4Range> {
         if bytes[position..].iter().any(|byte| !whitespace(*byte)) {
             return Err(malformed(original, "Junk after \"empty\" key word."));
         }
-        return Ok(Int4Range(None));
+        return Ok(None);
     }
     let lower_inclusive = match bytes.get(position) {
         Some(b'[') => true,
@@ -168,6 +175,24 @@ pub fn input(original: &str) -> Result<Int4Range> {
             "Junk after right parenthesis or bracket.",
         ));
     }
+    Ok(Some(Parsed {
+        lower,
+        upper,
+        lower_inclusive,
+        upper_inclusive,
+    }))
+}
+
+pub fn input(original: &str) -> Result<Int4Range> {
+    let Some(Parsed {
+        lower,
+        upper,
+        lower_inclusive,
+        upper_inclusive,
+    }) = parse(original)?
+    else {
+        return Ok(Int4Range(None));
+    };
     let parse = |text: String| super::integer::input(&text, Type::Int4).map(|v| v as i32);
     canonical(
         lower.map(parse).transpose()?,
@@ -250,14 +275,19 @@ impl Int4Range {
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     let source = source.string_cast_type();
     let target = target.string_cast_type();
-    if !matches!(source, Type::Int4Range | Type::AnyRange)
-        && !matches!(target, Type::Int4Range | Type::AnyRange)
+    if source == target {
+        return Ok(());
+    }
+    if !matches!(source, Type::Int4Range | Type::Range(_) | Type::AnyRange)
+        && !matches!(target, Type::Int4Range | Type::Range(_) | Type::AnyRange)
     {
         return Ok(());
     }
     if matches!(
         (source, target),
-        (Type::Int4Range, Type::Int4Range | Type::Text | Type::Name)
+        (Type::Range(_), Type::Text | Type::Name)
+            | (Type::Unknown | Type::Text | Type::Name, Type::Range(_))
+            | (Type::Int4Range, Type::Int4Range | Type::Text | Type::Name)
             | (Type::Unknown | Type::Text | Type::Name, Type::Int4Range)
             | (Type::AnyRange, Type::AnyRange | Type::Text | Type::Name)
             | (Type::Unknown, Type::AnyRange)
@@ -292,6 +322,15 @@ pub fn cast(
             "0A000",
             "cannot accept a value of type anyrange",
         )),
+        (Value::Range(value), Type::Range(_)) => Ok(Value::Range(value)),
+        (Value::Text(value), Type::Range(kind)) => kind.input(&value, context),
+        (Value::Range(value), _) => cast_context(
+            Value::Text(value.output(context)),
+            Type::Text,
+            target,
+            explicit,
+            context,
+        ),
         (Value::Int4Range(value), Type::Int4Range) => Ok(Value::Int4Range(value)),
         (Value::Text(value), Type::Int4Range) => Ok(Value::Int4Range(input(&value)?)),
         (Value::Int4Range(value), _) => cast_context(
@@ -436,7 +475,7 @@ mod tests {
             "42P16"
         );
         for sql in [
-            "SELECT range_in('empty',3906,-1)",
+            "SELECT range_in('empty',23,-1)",
             "SELECT range_in('empty',3904,-1) = range_in('empty',3904,-1)",
             "SELECT DISTINCT range_in('empty',3904,-1)",
             "SELECT range_in('empty',3904,-1) ORDER BY 1",

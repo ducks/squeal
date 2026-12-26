@@ -159,7 +159,7 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 [Discourse boot replay](docs/DISCOURSE-BOOT-REPLAY.md) verifies all 401 table
 counts after restart. ActiveRecord discovers tables through pg_class and
 current_schemas. The first captured connection executes all 25 queries,
-with four catalog result differences. Full application boot remains open.
+with four [type discovery](docs/TYPE-DISCOVERY.md) differences. Full application boot remains open.
 
 ## Evidence, not just command tags
 

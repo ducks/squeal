@@ -152,6 +152,14 @@ test-default-storage-settings:
 	cargo build --bin squeal
 	python3 tests/default_storage_settings.py
 
+.PHONY: test-type-discovery
+test-type-discovery:
+	cargo build --bin squeal
+	python3 tests/type_discovery.py
+	python3 tests/discovery_arrays.py
+	python3 tests/discovery_ranges.py
+	python3 tests/discovery_bits.py
+
 .PHONY: test-pg-class
 test-pg-class:
 	cargo build --bin squeal

@@ -30,6 +30,25 @@ const PG_MAX_ELEMENTS: usize = 0x3fff_ffff / std::mem::size_of::<usize>();
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 pub enum Element {
+    Bool,
+    Bytea,
+    Char,
+    Int2,
+    Oid,
+    Float4,
+    Float8,
+    Date,
+    Timestamp,
+    Timestamptz,
+    Uuid,
+    Json,
+    Jsonb,
+    Numeric,
+    TsVector,
+    Int4Range,
+    Range(super::ranges::Kind),
+    Bit(Option<u32>),
+    Varbit(Option<u32>),
     Int4,
     Int8,
     Name,
@@ -39,9 +58,66 @@ pub enum Element {
 }
 
 impl Element {
+    pub const ALL: &[Self] = &[
+        Self::Int4,
+        Self::Int8,
+        Self::Name,
+        Self::Text,
+        Self::Varchar(None),
+        Self::Inet,
+        Self::Bool,
+        Self::Bytea,
+        Self::Char,
+        Self::Int2,
+        Self::Oid,
+        Self::Float4,
+        Self::Float8,
+        Self::Date,
+        Self::Timestamp,
+        Self::Timestamptz,
+        Self::Uuid,
+        Self::Json,
+        Self::Jsonb,
+        Self::Numeric,
+        Self::TsVector,
+        Self::Int4Range,
+        Self::Range(super::ranges::Kind::Numeric),
+        Self::Range(super::ranges::Kind::Timestamp),
+        Self::Range(super::ranges::Kind::Timestamptz),
+        Self::Range(super::ranges::Kind::Date),
+        Self::Range(super::ranges::Kind::Int8),
+        Self::Bit(None),
+        Self::Varbit(None),
+    ];
+    pub fn from_element_oid(oid: i64) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|e| i64::from(e.ty().oid()) == oid)
+    }
+
     pub fn ty(self) -> Type {
         match self {
             Self::Int4 => Type::Int4,
+            Self::Bool => Type::Bool,
+            Self::Bytea => Type::Bytea,
+            Self::Char => Type::Char,
+            Self::Int2 => Type::Int2,
+            Self::Oid => Type::Oid,
+            Self::Float4 => Type::Float4,
+            Self::Float8 => Type::Float8,
+            Self::Date => Type::Date,
+            Self::Timestamp => Type::Timestamp(None),
+            Self::Timestamptz => Type::Timestamptz(None),
+            Self::Uuid => Type::Uuid,
+            Self::Json => Type::Json,
+            Self::Jsonb => Type::Jsonb,
+            Self::Numeric => Type::Numeric,
+            Self::TsVector => Type::TsVector,
+            Self::Int4Range => Type::Int4Range,
+            Self::Range(kind) => Type::Range(kind),
+            Self::Bit(n) => Type::Bit(n),
+            Self::Varbit(n) => Type::Varbit(n),
             Self::Int8 => Type::Int8,
             Self::Name => Type::Name,
             Self::Text => Type::Text,
@@ -52,6 +128,25 @@ impl Element {
     pub fn from_type(ty: Type) -> Option<Self> {
         Some(match ty {
             Type::Int4 => Self::Int4,
+            Type::Bool => Self::Bool,
+            Type::Bytea => Self::Bytea,
+            Type::Char => Self::Char,
+            Type::Int2 => Self::Int2,
+            Type::Oid => Self::Oid,
+            Type::Float4 => Self::Float4,
+            Type::Float8 => Self::Float8,
+            Type::Date => Self::Date,
+            Type::Timestamp(None) => Self::Timestamp,
+            Type::Timestamptz(None) => Self::Timestamptz,
+            Type::Uuid => Self::Uuid,
+            Type::Json => Self::Json,
+            Type::Jsonb => Self::Jsonb,
+            Type::Numeric => Self::Numeric,
+            Type::TsVector => Self::TsVector,
+            Type::Int4Range => Self::Int4Range,
+            Type::Range(kind) => Self::Range(kind),
+            Type::Bit(n) => Self::Bit(n),
+            Type::Varbit(n) => Self::Varbit(n),
             Type::Int8 => Self::Int8,
             Type::Name => Self::Name,
             Type::Text => Self::Text,
@@ -63,6 +158,25 @@ impl Element {
     pub fn oid(self) -> i32 {
         match self {
             Self::Int4 => 1007,
+            Self::Bool => 1000,
+            Self::Bytea => 1001,
+            Self::Char => 1002,
+            Self::Int2 => 1005,
+            Self::Oid => 1028,
+            Self::Float4 => 1021,
+            Self::Float8 => 1022,
+            Self::Date => 1182,
+            Self::Timestamp => 1115,
+            Self::Timestamptz => 1185,
+            Self::Uuid => 2951,
+            Self::Json => 199,
+            Self::Jsonb => 3807,
+            Self::Numeric => 1231,
+            Self::TsVector => 3643,
+            Self::Int4Range => 3905,
+            Self::Range(kind) => kind as i32 + 1,
+            Self::Bit(_) => 1561,
+            Self::Varbit(_) => 1563,
             Self::Int8 => 1016,
             Self::Name => 1003,
             Self::Text => 1009,
@@ -73,6 +187,29 @@ impl Element {
     pub fn name(self) -> &'static str {
         match self {
             Self::Int4 => "_int4",
+            Self::Bool => "_bool",
+            Self::Bytea => "_bytea",
+            Self::Char => "_char",
+            Self::Int2 => "_int2",
+            Self::Oid => "_oid",
+            Self::Float4 => "_float4",
+            Self::Float8 => "_float8",
+            Self::Date => "_date",
+            Self::Timestamp => "_timestamp",
+            Self::Timestamptz => "_timestamptz",
+            Self::Uuid => "_uuid",
+            Self::Json => "_json",
+            Self::Jsonb => "_jsonb",
+            Self::Numeric => "_numeric",
+            Self::TsVector => "_tsvector",
+            Self::Int4Range => "_int4range",
+            Self::Range(super::ranges::Kind::Numeric) => "_numrange",
+            Self::Range(super::ranges::Kind::Timestamp) => "_tsrange",
+            Self::Range(super::ranges::Kind::Timestamptz) => "_tstzrange",
+            Self::Range(super::ranges::Kind::Date) => "_daterange",
+            Self::Range(super::ranges::Kind::Int8) => "_int8range",
+            Self::Bit(_) => "_bit",
+            Self::Varbit(_) => "_varbit",
             Self::Int8 => "_int8",
             Self::Name => "_name",
             Self::Text => "_text",
@@ -83,6 +220,29 @@ impl Element {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Int4 => "integer[]",
+            Self::Bool => "boolean[]",
+            Self::Bytea => "bytea[]",
+            Self::Char => "\"char\"[]",
+            Self::Int2 => "smallint[]",
+            Self::Oid => "oid[]",
+            Self::Float4 => "real[]",
+            Self::Float8 => "double precision[]",
+            Self::Date => "date[]",
+            Self::Timestamp => "timestamp without time zone[]",
+            Self::Timestamptz => "timestamp with time zone[]",
+            Self::Uuid => "uuid[]",
+            Self::Json => "json[]",
+            Self::Jsonb => "jsonb[]",
+            Self::Numeric => "numeric[]",
+            Self::TsVector => "tsvector[]",
+            Self::Int4Range => "int4range[]",
+            Self::Range(super::ranges::Kind::Numeric) => "numrange[]",
+            Self::Range(super::ranges::Kind::Timestamp) => "tsrange[]",
+            Self::Range(super::ranges::Kind::Timestamptz) => "tstzrange[]",
+            Self::Range(super::ranges::Kind::Date) => "daterange[]",
+            Self::Range(super::ranges::Kind::Int8) => "int8range[]",
+            Self::Bit(_) => "bit[]",
+            Self::Varbit(_) => "bit varying[]",
             Self::Int8 => "bigint[]",
             Self::Name => "name[]",
             Self::Text => "text[]",
@@ -93,11 +253,14 @@ impl Element {
     pub fn base(self) -> Self {
         match self {
             Self::Varchar(_) => Self::Varchar(None),
+            Self::Bit(_) => Self::Bit(None),
+            Self::Varbit(_) => Self::Varbit(None),
             _ => self,
         }
     }
     fn valid(self) -> bool {
-        !matches!(self, Self::Varchar(Some(length)) if length > i32::MAX as u32 - 4)
+        self.ty().valid_numeric_modifier()
+            && !matches!(self, Self::Varchar(Some(length)) if length > i32::MAX as u32 - 4)
     }
 }
 
@@ -609,8 +772,7 @@ pub fn valid(array: &Array, element: Element) -> bool {
         (Value::Text(value), Element::Varchar(length)) => {
             value.len() <= MAX_INPUT && super::varchar::valid(value, length)
         }
-        (Value::Inet(value), Element::Inet) => value.valid(),
-        _ => false,
+        _ => super::engine::stored_value_valid(value, element.ty()),
     }) {
         return false;
     }
@@ -636,7 +798,12 @@ pub fn heap_bytes(array: &Array) -> usize {
                 .values
                 .iter()
                 .map(|v| match v {
-                    Value::Text(s) => s.capacity(),
+                    Value::Text(s) | Value::Json(s) | Value::Bits(s) => s.capacity(),
+                    Value::Range(v) => v.bytes(),
+                    Value::Bytes(bytes) => bytes.capacity(),
+                    Value::Jsonb(value) => super::jsonb::heap_bytes(value),
+                    Value::TsVector(value) => value.bytes(),
+                    Value::Numeric(value) => value.bytes(),
                     _ => 0,
                 })
                 .fold(0usize, usize::saturating_add),
@@ -651,6 +818,13 @@ pub fn bytes(array: &Array) -> usize {
         .iter()
         .map(|value| match value {
             Value::Text(text) => text.len().saturating_mul(2).saturating_add(4),
+            Value::Json(_)
+            | Value::Bytes(_)
+            | Value::Jsonb(_)
+            | Value::TsVector(_)
+            | Value::Range(_)
+            | Value::Bits(_)
+            | Value::Numeric(_) => value.bytes().saturating_mul(2).saturating_add(4),
             _ => 76,
         })
         .fold(0usize, usize::saturating_add);
@@ -716,15 +890,8 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
     let oid = reader.int()? as u32;
     let expected = element.ty().oid() as u32;
     if oid != expected && oid < 10_000 {
-        let name = match oid {
-            23 => "integer",
-            20 => "bigint",
-            19 => "name",
-            25 => "text",
-            1043 => "character varying",
-            869 => "inet",
-            _ => "???",
-        };
+        let name =
+            Element::from_element_oid(i64::from(oid)).map_or("???", |e| e.ty().display_name());
         return Err(SqlError::new(
             "42804",
             format!(
@@ -747,6 +914,7 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
     }
     let count = shape(&dimensions)?;
     let mut values = Vec::with_capacity(count);
+    let mut charged = 0usize;
     for index in 0..count {
         let length = reader.int()?;
         if length == -1 {
@@ -757,48 +925,11 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
             return Err(SqlError::new("22P03", "insufficient data left in message"));
         }
         let raw = reader.take(length as usize)?;
-        let short = || SqlError::new("08P01", "insufficient data left in message");
-        let extra = || {
-            SqlError::new(
-                "22P03",
-                format!("improper binary format in array element {}", index + 1),
-            )
-        };
-        let value = match element {
-            Element::Int4 => {
-                if raw.len() < 4 {
-                    return Err(short());
-                }
-                if raw.len() > 4 {
-                    return Err(extra());
-                }
-                Value::Integer(i32::from_be_bytes(raw.try_into().expect("checked width")) as i64)
-            }
-            Element::Int8 => {
-                if raw.len() < 8 {
-                    return Err(short());
-                }
-                if raw.len() > 8 {
-                    return Err(extra());
-                }
-                Value::Integer(i64::from_be_bytes(raw.try_into().expect("checked width")))
-            }
-            Element::Text | Element::Name | Element::Varchar(_) => {
-                let text = std::str::from_utf8(raw)
-                    .map_err(|_| SqlError::new("22021", "array element is not valid UTF8"))?;
-                if text.contains('\0') {
-                    return Err(SqlError::new("22021", "array element contains a zero byte"));
-                }
-                cast_context(
-                    Value::Text(text.into()),
-                    Type::Unknown,
-                    element.ty(),
-                    false,
-                    EvaluationContext::default(),
-                )?
-            }
-            Element::Inet => Value::Inet(super::inet::decode(raw)?),
-        };
+        let value = decode_element(raw, element, index)?;
+        charged = charged.saturating_add(value.bytes());
+        if charged > MAX_BYTES {
+            return Err(capacity("array memory budget exceeded"));
+        }
         values.push(value);
     }
     if reader.offset != bytes.len() {
@@ -821,6 +952,109 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
     Ok(array)
 }
 
+fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
+    let short = || SqlError::new("08P01", "insufficient data left in message");
+    let extra = || {
+        SqlError::new(
+            "22P03",
+            format!("improper binary format in array element {}", index + 1),
+        )
+    };
+    let ty = element.ty();
+    if ty.size() > 0 && element != Element::Name {
+        match raw.len().cmp(&(ty.size() as usize)) {
+            Ordering::Less => return Err(short()),
+            Ordering::Greater => return Err(extra()),
+            Ordering::Equal => {}
+        }
+    }
+    Ok(match element {
+        Element::Range(kind) => kind.decode(raw, |bound| {
+            let scalar = Element::from_type(kind.subtype()).expect("registered range subtype");
+            decode_element(bound, scalar, index)
+        })?,
+        Element::Bit(_) | Element::Varbit(_) => super::bits::decode(raw)?,
+        Element::Bool => Value::Bool(raw[0] != 0),
+        Element::Char => Value::Byte(raw[0]),
+        Element::Int2 => {
+            Value::Integer(i16::from_be_bytes(raw.try_into().expect("checked width")).into())
+        }
+        Element::Int4 => {
+            Value::Integer(i32::from_be_bytes(raw.try_into().expect("checked width")).into())
+        }
+        Element::Oid => {
+            Value::Integer(u32::from_be_bytes(raw.try_into().expect("checked width")).into())
+        }
+        Element::Int8 => Value::Integer(i64::from_be_bytes(raw.try_into().expect("checked width"))),
+        Element::Float4 => Value::Float4(super::float4::Float4::from_bits(u32::from_be_bytes(
+            raw.try_into().expect("checked width"),
+        ))),
+        Element::Float8 => Value::Float8(super::float8::Float8::from_bits(u64::from_be_bytes(
+            raw.try_into().expect("checked width"),
+        ))),
+        Element::Uuid => Value::Uuid(super::uuid::Uuid::from_bytes(
+            raw.try_into().expect("checked width"),
+        )),
+        Element::Bytea => Value::Bytes(raw.to_vec()),
+        Element::Int4Range => Value::Int4Range(super::int4range::Int4Range::from_binary(raw)?),
+        Element::Date => {
+            let date = i32::from_be_bytes(raw.try_into().expect("checked width"));
+            if !super::date::valid(date) {
+                return Err(SqlError::new("22008", "date out of range"));
+            }
+            Value::Date(date)
+        }
+        Element::Timestamp => {
+            let time = i64::from_be_bytes(raw.try_into().expect("checked width"));
+            if !super::timestamp::valid_input(time) {
+                return Err(SqlError::new("22008", "timestamp out of range"));
+            }
+            Value::Timestamp(time)
+        }
+        Element::Timestamptz => {
+            let time = i64::from_be_bytes(raw.try_into().expect("checked width"));
+            super::timestamptz::validate_input(time)?;
+            Value::Timestamptz(time)
+        }
+        Element::Numeric | Element::TsVector => {
+            return Err(SqlError::new(
+                "0A000",
+                format!("binary {} parameters are not supported", ty.name()),
+            ));
+        }
+        Element::Jsonb => {
+            let (&version, payload) = raw.split_first().ok_or_else(short)?;
+            if version != 1 {
+                return Err(SqlError::new(
+                    "XX000",
+                    format!("unsupported jsonb version number {version}"),
+                ));
+            }
+            let text = std::str::from_utf8(payload)
+                .map_err(|_| SqlError::new("22021", "invalid JSONB encoding"))?;
+            Value::Jsonb(Box::new(super::jsonb::input(text)?))
+        }
+        Element::Json | Element::Text | Element::Name | Element::Varchar(_) => {
+            let text = std::str::from_utf8(raw)
+                .map_err(|_| SqlError::new("22021", "array element is not valid UTF8"))?;
+            if text.contains('\0') {
+                return Err(SqlError::new("22021", "array element contains a zero byte"));
+            }
+            if element == Element::Name && text.len() >= 64 {
+                return Err(SqlError::new("42622", "identifier too long"));
+            }
+            cast_context(
+                Value::Text(text.into()),
+                Type::Unknown,
+                element.ty(),
+                false,
+                EvaluationContext::default(),
+            )?
+        }
+        Element::Inet => Value::Inet(super::inet::decode(raw)?),
+    })
+}
+
 pub fn encode(array: &Array) -> Result<Vec<u8>> {
     if !valid(array, array.element) {
         return Err(SqlError::new("XX000", "invalid array result"));
@@ -838,6 +1072,40 @@ pub fn encode(array: &Array) -> Result<Vec<u8>> {
             Value::Null => {
                 result.extend_from_slice(&(-1i32).to_be_bytes());
                 continue;
+            }
+            Value::Bool(v) => vec![u8::from(*v)],
+            Value::Byte(v) => vec![*v],
+            Value::Bytes(v) => v.clone(),
+            Value::Json(v) => v.as_bytes().to_vec(),
+            Value::Jsonb(v) => {
+                let mut raw = vec![1];
+                raw.extend_from_slice(super::jsonb::output(v).as_bytes());
+                raw
+            }
+            Value::Float4(v) => v.bits().to_be_bytes().to_vec(),
+            Value::Float8(v) => v.bits().to_be_bytes().to_vec(),
+            Value::Uuid(v) => v.binary(),
+            Value::Numeric(v) => v.binary(),
+            Value::TsVector(v) => v.binary(),
+            Value::Int4Range(v) => v.binary(),
+            Value::Bits(s) => super::bits::encode(s),
+            Value::Range(v) => v.binary(|bound| {
+                Ok(match bound {
+                    Value::Numeric(n) => n.binary(),
+                    Value::Integer(n) | Value::Timestamp(n) | Value::Timestamptz(n) => {
+                        n.to_be_bytes().to_vec()
+                    }
+                    Value::Date(n) => n.to_be_bytes().to_vec(),
+                    _ => return Err(SqlError::new("XX000", "invalid range bound")),
+                })
+            })?,
+            Value::Timestamp(v) | Value::Timestamptz(v) => v.to_be_bytes().to_vec(),
+            Value::Date(v) => v.to_be_bytes().to_vec(),
+            Value::Integer(v) if array.element == Element::Int2 => {
+                (*v as i16).to_be_bytes().to_vec()
+            }
+            Value::Integer(v) if array.element == Element::Oid => {
+                (*v as u32).to_be_bytes().to_vec()
             }
             Value::Integer(value) if array.element == Element::Int4 => {
                 (*value as i32).to_be_bytes().to_vec()

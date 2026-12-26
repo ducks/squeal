@@ -48,7 +48,7 @@ include the stored definitions and their generated catalog rows.
 
 ## Catalog and SQL limits
 
-pg_proc currently exposes only these stored native routines, with oid, proname,
+pg_proc exposes [input routines](TYPE-DISCOVERY.md) and stored native routines, with oid, proname,
 pronamespace, prorettype, pronargs, prosrc, provolatile, proisstrict, prosecdef,
 proparallel, prokind and proretset. It is not a complete catalog of built-ins or
 extension functions. regproc input/output resolves actual stored identities.

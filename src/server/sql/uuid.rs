@@ -205,7 +205,6 @@ mod tests {
             "SELECT uuidv7()",
             "SELECT NULL::uuid::int",
             "SELECT NULL::bytea::uuid",
-            "CREATE TABLE arrays(v uuid[])",
         ] {
             assert!(run(sql, &mut restored).is_err(), "{sql}");
         }

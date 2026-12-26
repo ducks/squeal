@@ -344,6 +344,11 @@ impl Catalog {
             .find(|n| n.catalog_visible() && n.name == "pg_class")
             .map(|name| table_with_path(self, name, path))
             .transpose()?;
+        let procedures = names
+            .iter()
+            .find(|n| n.catalog_visible() && n.name == "pg_proc")
+            .map(|name| table_with_path(self, name, path))
+            .transpose()?;
         names.retain(|name| !(name.catalog_visible() && system_catalogs::is_reserved(&name.name)));
         // Resolve every spelling before deduplication: an invalid schema must
         // not disappear merely because another source has the same base name.
@@ -394,7 +399,10 @@ impl Catalog {
                         &mut bytes,
                         std::mem::size_of::<Value>()
                             + match value {
-                                Value::Text(text) | Value::Json(text) => text.len(),
+                                Value::Range(v) => v.bytes(),
+                                Value::Bits(text) | Value::Text(text) | Value::Json(text) => {
+                                    text.len()
+                                }
                                 Value::Enum(v) => v.label.len(),
                                 Value::Halfvec(v) => v.bytes(),
                                 Value::Vector(v) => v.bytes(),
@@ -454,6 +462,16 @@ impl Catalog {
                 budget,
             )?;
             catalog.class_catalog = std::sync::OnceLock::from(Box::new(classes.clone()));
+        }
+        if let Some(procedures) = procedures {
+            charge(
+                &mut bytes,
+                std::mem::size_of::<Table>()
+                    + procedures.metadata_bytes()
+                    + procedures.rows.bytes(),
+                budget,
+            )?;
+            catalog.routine_catalog = std::sync::OnceLock::from(Box::new(procedures.clone()));
         }
         for id in dependencies {
             let (name, definition, state) = self
@@ -692,7 +710,7 @@ impl Catalog {
     }
 }
 
-fn stored_value_valid(value: &Value, ty: Type) -> bool {
+pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
     match (value, ty) {
         (Value::Null, _)
         | (Value::Bool(_), Type::Bool)
@@ -709,6 +727,8 @@ fn stored_value_valid(value: &Value, ty: Type) -> bool {
         (Value::Enum(value), Type::Enum(oid)) => {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
+        (Value::Range(v), Type::Range(kind)) => v.kind == kind,
+        (Value::Bits(s), ty) => super::bits::valid(s, ty),
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
         (Value::Halfvec(v), Type::Halfvec(dim)) => {
             v.valid() && v.check_dimensions(dim.dimensions).is_ok()
