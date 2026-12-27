@@ -54,3 +54,19 @@ SELECT part_hashint4_noop(3,42), part_hashtext_length('雪柳',10),
 The initial run failed on operator classes, C functions and the overloaded
 SQL RETURN form. The later [RETURN check](SQL-RETURN.md) covers both
 fipshash signatures.
+
+## Polymorphic arguments
+
+A scalar SQL function can use anyelement for one or more parameters and
+optionally its result. A known argument determines the common type.
+Unknown literals then coerce to that type. Inconsistent types raise 42883
+and an entirely unknown set of polymorphic arguments raises 42804.
+
+The registry checks the shape of a polymorphic SELECT at creation and
+binds it to concrete types on invocation. Nested calls use the current
+definition after replacement. The supported scalar types and anonymous
+records can pass through an identity function. This does not implement
+PostgreSQL C modules, named composites or the anycompatible family.
+
+Run python3 tests/anyelement.py after building the server to compare
+calls and errors with PostgreSQL and verify recovery after a restart.

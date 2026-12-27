@@ -183,6 +183,7 @@ pub enum Type {
     Array(super::array::Element),
     AnyArray,
     AnyRange,
+    AnyElement,
     AnyEnum,
     Any,
     Domain(super::domains::Domain),
@@ -254,6 +255,7 @@ impl Type {
         match name {
             "anyarray" => Ok(Self::AnyArray),
             "anyrange" => Ok(Self::AnyRange),
+            "anyelement" => Ok(Self::AnyElement),
             "anyenum" => Ok(Self::AnyEnum),
             "int4range" => Ok(Self::Int4Range),
             "json" => Ok(Self::Json),
@@ -299,6 +301,7 @@ impl Type {
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
+            Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
@@ -347,6 +350,7 @@ impl Type {
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
             Self::AnyRange => "anyrange",
+            Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
@@ -396,6 +400,7 @@ impl Type {
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
             Self::AnyRange => 3831,
+            Self::AnyElement => 2283,
             Self::AnyEnum => 3500,
             Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
@@ -445,7 +450,7 @@ impl Type {
     }
     pub fn size(self) -> i16 {
         match self {
-            Self::Any | Self::Void => 4,
+            Self::Any | Self::AnyElement | Self::Void => 4,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::Bool | Self::Char => 1,
@@ -702,11 +707,14 @@ pub fn cast_context(
             "cannot accept a value of type pg_node_tree",
         ));
     }
-    if target == Type::Any {
+    if matches!(target, Type::Any | Type::AnyElement) {
         return if value == Value::Null {
             Ok(value)
         } else {
-            Err(SqlError::new("0A000", "cannot accept a value of type any"))
+            Err(SqlError::new(
+                "0A000",
+                format!("cannot accept a value of type {}", target.name()),
+            ))
         };
     }
     let source = source.domain_base();

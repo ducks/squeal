@@ -359,6 +359,7 @@ test-upstream-sql:
 	python3 tests/sql_functions.py
 	python3 tests/sql_return.py
 	python3 tests/sql_recursion.py
+	python3 tests/anyelement.py
 	python3 tests/serial_delete.py
 	python3 tests/optional_regex.py
 	python3 tests/row_values.py

@@ -113,7 +113,14 @@ impl Registry {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
             if let Some(sql) = &definition.sql {
-                programs.insert(*oid, sql.compile(&definition.body, self)?);
+                if sql.polymorphic() {
+                    sql.shape(&definition.body)?;
+                } else {
+                    if sql.result == Type::AnyElement {
+                        return Err(SqlError::new("42P13", "cannot determine result data type"));
+                    }
+                    programs.insert(*oid, sql.compile(&definition.body, self)?);
+                }
             }
         }
         self.programs.get_or_init(|| Arc::new(programs));
@@ -198,7 +205,7 @@ impl Definition {
 fn supported(ty: Type) -> bool {
     matches!(
         ty,
-        Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Bytea
+        Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Bytea | Type::Record
     )
 }
 
@@ -243,11 +250,49 @@ impl Signature {
         self.args.iter().map(|(_, ty)| *ty).collect()
     }
 
-    fn compile(&self, body: &str, registry: &Registry) -> Result<Bound> {
+    fn polymorphic(&self) -> bool {
+        self.args.iter().any(|(_, ty)| *ty == Type::AnyElement)
+    }
+
+    fn specialize(&self, types: &[Type]) -> Result<Self> {
+        let mut signature = self.clone();
+        let mut concrete = None;
+        for ((_, target), ty) in self.args.iter().zip(types) {
+            if *target != Type::AnyElement || *ty == Type::Unknown {
+                continue;
+            }
+            if concrete
+                .replace(*ty)
+                .is_some_and(|previous| previous != *ty)
+            {
+                return Err(SqlError::new(
+                    "42883",
+                    "polymorphic argument types do not match",
+                ));
+            }
+        }
+        let resolved = concrete.ok_or_else(|| {
+            SqlError::new(
+                "42804",
+                "could not determine polymorphic type because input has type unknown",
+            )
+        })?;
+        for (_, target) in &mut signature.args {
+            if *target == Type::AnyElement {
+                *target = resolved;
+            }
+        }
+        if self.result == Type::AnyElement {
+            signature.result = resolved;
+        }
+        Ok(signature)
+    }
+
+    fn shape(&self, body: &str) -> Result<(Vec<Column>, parser::Select)> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
-            || !supported(self.result)
+            || (!supported(self.result) && self.result != Type::AnyElement)
             || !matches!(self.volatility, b'i' | b's' | b'v')
             || !matches!(self.parallel, b's' | b'r' | b'u')
         {
@@ -256,7 +301,7 @@ impl Signature {
         let mut names = BTreeSet::new();
         let mut columns = Vec::new();
         for (name, ty) in &self.args {
-            if !supported(*ty)
+            if !supported(*ty) && *ty != Type::AnyElement
                 || name
                     .as_ref()
                     .is_some_and(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
@@ -272,10 +317,11 @@ impl Signature {
                 ty: *ty,
             });
         }
-        let Statement::Select(mut select) = parser::parse(body)? else {
+        let Statement::Select(select) = parser::parse(body)? else {
             return Err(unsupported());
         };
-        if select.distinct
+        if !matches!(select.items.as_slice(), [Item::Expr(_, _)])
+            || select.distinct
             || !select.unions.is_empty()
             || !select.memberships.is_empty()
             || !select.sources.is_empty()
@@ -287,6 +333,13 @@ impl Signature {
         {
             return Err(unsupported());
         }
+        Ok((columns, select))
+    }
+
+    fn compile(&self, body: &str, registry: &Registry) -> Result<Bound> {
+        let unsupported =
+            || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
+        let (columns, mut select) = self.shape(body)?;
         super::parameters::resolve(&mut select, &self.types())?;
         let [Item::Expr(expr, _)] = select.items.as_slice() else {
             return Err(unsupported());
@@ -303,6 +356,12 @@ impl Signature {
         if !scalar(&bound) {
             return Err(unsupported());
         }
+        // An unresolved SELECT target becomes text before the return type check.
+        let bound = if bound.ty == Type::Unknown {
+            bind::coerce(bound, Type::Text)?
+        } else {
+            bound
+        };
         if !implicit(bound.ty, self.result) {
             return Err(SqlError::new(
                 "42P13",
@@ -316,6 +375,7 @@ impl Signature {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     oid: u32,
+    arg_types: Vec<Type>,
     pub volatile: bool,
 }
 
@@ -335,7 +395,12 @@ pub(super) fn bind_call<'a>(
     let mut best = 0;
     for (oid, d) in candidates {
         let types = d.types();
-        if args.len() != types.len() || !args.iter().zip(&types).all(|(a, t)| implicit(a.ty, *t)) {
+        if args.len() != types.len()
+            || !args
+                .iter()
+                .zip(&types)
+                .all(|(a, t)| *t == Type::AnyElement || implicit(a.ty, *t))
+        {
             continue;
         }
         let exact = args.iter().zip(&types).filter(|(a, t)| a.ty == **t).count();
@@ -381,12 +446,22 @@ pub(super) fn bind_call<'a>(
             "trigger functions can only be called as triggers",
         ));
     };
+    let mut arg_types = Vec::new();
+    let specialized;
+    let sql = if sql.polymorphic() {
+        arg_types = args.iter().map(|a| a.ty).collect();
+        specialized = sql.specialize(&arg_types)?;
+        &specialized
+    } else {
+        sql
+    };
     let mut values = Vec::new();
     for (arg, (_, target)) in args.into_iter().zip(&sql.args) {
         values.push(bind::coerce_with_context(arg, *target, context)?);
     }
     let call = Call {
         oid,
+        arg_types,
         volatile: sql.volatility == b'v',
     };
     Ok(Bound {
@@ -407,11 +482,20 @@ impl Call {
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
         }
-        let program = context
-            .routines
-            .and_then(|r| r.programs.get())
-            .and_then(|programs| programs.get(&self.oid))
-            .ok_or_else(missing)?;
+        let registry = context.routines.ok_or_else(missing)?;
+        let specialized;
+        let program = if sql.polymorphic() {
+            specialized = sql
+                .specialize(&self.arg_types)?
+                .compile(&definition.body, registry)?;
+            &specialized
+        } else {
+            registry
+                .programs
+                .get()
+                .and_then(|programs| programs.get(&self.oid))
+                .ok_or_else(missing)?
+        };
         // Bound total work as well as nesting for functions with many recursive branches.
         let calls = AtomicUsize::new(0);
         let count = context.sql_calls.unwrap_or(&calls);
