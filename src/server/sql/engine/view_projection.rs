@@ -107,6 +107,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
     fn volatile_source(source: &SourcePlan<'_>) -> bool {
         match &source.kind {
             SourceKind::View(inner) => volatile_plan(inner),
+            SourceKind::Derived(_) => true,
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }

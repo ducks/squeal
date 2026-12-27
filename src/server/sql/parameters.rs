@@ -66,6 +66,7 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
     }
     match source {
         Source::Table(..) => {}
+        Source::Derived(query, _) => resolve_select(query, types)?,
         Source::Function(_, args) => {
             for expr in args {
                 resolve_expr(expr, types, 0)?;

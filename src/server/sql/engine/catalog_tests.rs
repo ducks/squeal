@@ -360,3 +360,39 @@ fn index_snapshot_retains_key_order_after_drop_and_replacement() {
         ]
     );
 }
+
+#[test]
+fn derived_snapshot_deduplicates_nested_relations_and_freezes_view_inputs() {
+    let mut catalog = Catalog::default();
+    for sql in [
+        "CREATE TABLE items (id int)",
+        "CREATE TABLE unrelated (x int)",
+        "INSERT INTO items VALUES (7)",
+        "CREATE VIEW visible AS SELECT id FROM items",
+    ] {
+        run(sql, &mut catalog).unwrap();
+    }
+    let syntax = select(
+        "SELECT d.id FROM (SELECT id FROM visible UNION SELECT id FROM items) d JOIN (SELECT id FROM items) t ON d.id=t.id",
+    );
+    let base = catalog
+        .snapshot_for_select(&select("SELECT id FROM visible"), MAX_BYTES)
+        .unwrap();
+    let snapshot = catalog
+        .snapshot_for_select(&syntax, base.payload_bytes())
+        .unwrap();
+    assert_eq!(snapshot.payload_bytes(), base.payload_bytes());
+    assert!(
+        catalog
+            .snapshot_for_select(&syntax, snapshot.payload_bytes() - 1)
+            .is_err()
+    );
+    assert!(!snapshot.catalog().tables.contains_key("unrelated"));
+    run("DROP VIEW visible", &mut catalog).unwrap();
+    run("DROP TABLE items", &mut catalog).unwrap();
+    let frozen = prepare_select(syntax, snapshot.catalog())
+        .unwrap()
+        .execute()
+        .unwrap();
+    assert_eq!(frozen.rows, vec![vec![Value::Integer(7)]]);
+}

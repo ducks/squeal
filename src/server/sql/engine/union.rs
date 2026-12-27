@@ -3,10 +3,10 @@ use super::*;
 use std::cmp::Ordering;
 
 pub(super) struct Tail<'a> {
-    arms: Vec<(bool, PreparedSelect<'a>)>,
+    pub(super) arms: Vec<(bool, PreparedSelect<'a>)>,
     order: Vec<(usize, bool)>,
-    offset: Option<Bound>,
-    count: Option<Bound>,
+    pub(super) offset: Option<Bound>,
+    pub(super) count: Option<Bound>,
 }
 
 pub(super) fn prepare<'a>(
@@ -150,18 +150,7 @@ pub(super) fn prepare<'a>(
         }
         let types = context.resolved_types()?;
         for plan in std::iter::once(&mut first).chain(arms.iter_mut().map(|(_, plan)| plan)) {
-            for projection in plan
-                .projections
-                .iter_mut()
-                .chain(plan.filter.iter_mut())
-                .chain(plan.group_by.iter_mut())
-                .chain(plan.sums.iter_mut().map(|total| &mut total.argument))
-            {
-                inference::finish(projection)?;
-            }
-            for source in &mut plan.plans {
-                finish_source_inference(source)?;
-            }
+            finish_nested_inference(plan)?;
             plan.parameter_types.clone_from(&types);
             view_execution::inherit_parameters(plan);
         }

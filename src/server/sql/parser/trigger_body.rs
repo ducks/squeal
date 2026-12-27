@@ -17,6 +17,8 @@ pub(in crate::sql) fn parse(body: &str) -> Result<Program> {
         tokens: tokenize(body)?,
         cursor: 0,
         depth: 0,
+        subquery_depth: 0,
+        subquery_count: 0,
     };
     if parser.is("declare") || parser.is("<<") {
         return Err(unsupported());

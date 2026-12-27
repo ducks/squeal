@@ -295,6 +295,40 @@ impl SelectSnapshot {
     }
 }
 
+fn collect_query_sources<'a>(
+    select: &'a Select,
+    names: &mut BTreeSet<&'a RelationName>,
+) -> Result<()> {
+    fn sources<'a>(
+        source: &'a Source,
+        names: &mut BTreeSet<&'a RelationName>,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > 64 {
+            return Err(limit("join nesting limit exceeded"));
+        }
+        match source {
+            Source::Table(name, _) => {
+                names.insert(name);
+            }
+            Source::Derived(query, _) => collect_query_sources(query, names)?,
+            Source::Function(..) => {}
+            Source::Join(left, right, _, _) => {
+                sources(left, names, depth + 1)?;
+                sources(right, names, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+    for source in &select.sources {
+        sources(source, names, 0)?;
+    }
+    for (_, arm) in &select.unions {
+        collect_query_sources(arm, names)?;
+    }
+    Ok(())
+}
+
 impl Catalog {
     #[cfg(test)]
     pub(super) fn snapshot_for_select(
@@ -311,50 +345,26 @@ impl Catalog {
         budget: usize,
         path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
-        let mut inventory;
-        let select = if select.unions.is_empty() {
-            select
-        } else {
-            // View expansion and snapshot charging share one source inventory across arms.
-            inventory = select.clone();
-            for (_, arm) in inventory.unions.drain(..) {
-                inventory.sources.extend(arm.sources);
-            }
-            &inventory
-        };
-        if let Some(snapshot) = self.snapshot_view_select(select, budget, path)? {
+        let mut names = BTreeSet::new();
+        collect_query_sources(select, &mut names)?;
+        if let Some(snapshot) = self.snapshot_view_select(&names, budget, path)? {
             return Ok(snapshot);
         }
-        fn sources<'a>(
-            source: &'a Source,
-            names: &mut BTreeSet<&'a RelationName>,
-            depth: usize,
-        ) -> Result<()> {
-            if depth > 64 {
-                return Err(limit("join nesting limit exceeded"));
-            }
-            match source {
-                Source::Table(name, _) => {
-                    names.insert(name);
-                }
-                Source::Function(..) => {}
-                Source::Join(left, right, _, _) => {
-                    sources(left, names, depth + 1)?;
-                    sources(right, names, depth + 1)?;
-                }
-            }
-            Ok(())
-        }
+        self.snapshot_tables_with_path(names, budget, path)
+    }
+
+    fn snapshot_tables_with_path(
+        &self,
+        mut names: BTreeSet<&RelationName>,
+        budget: usize,
+        path: super::SearchPath,
+    ) -> Result<SelectSnapshot> {
         fn charge(bytes: &mut usize, amount: usize, budget: usize) -> Result<()> {
             *bytes = bytes
                 .checked_add(amount)
                 .filter(|total| *total <= budget)
                 .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
             Ok(())
-        }
-        let mut names = BTreeSet::new();
-        for source in &select.sources {
-            sources(source, &mut names, 0)?;
         }
         // pg_class needs the complete live relation list before the snapshot
         // projects away relations unrelated to the query.
@@ -1495,6 +1505,7 @@ struct SourcePlan<'a> {
 enum SourceKind<'a> {
     Table(&'a [Vec<Value>], Option<&'a [usize]>),
     View(Box<PreparedSelect<'a>>),
+    Derived(Box<PreparedSelect<'a>>),
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
         Box<SourcePlan<'a>>,
@@ -1527,6 +1538,22 @@ fn bind_source<'a>(
         return Err(limit("join nesting limit exceeded"));
     }
     match source {
+        Source::Derived(query, alias) => {
+            if let Some(name) = &alias {
+                add_qualifier(qualifiers, name)?;
+            }
+            // Bind against the catalog alone, without any columns from siblings.
+            let mut plan = prepare_select_bound(*query, catalog, &[], None, context)?;
+            let mut columns = plan.describe();
+            for column in &mut columns {
+                column.qualifier.clone_from(&alias);
+            }
+            plan.relations = Default::default();
+            Ok(SourcePlan {
+                columns,
+                kind: SourceKind::Derived(Box::new(plan)),
+            })
+        }
         Source::Table(name, alias) => {
             let (columns, kind) = if let Some(definition) = catalog
                 .views
@@ -1869,6 +1896,17 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(rows, _) => Ok(rows.to_vec()),
+        SourceKind::Derived(inner) => {
+            let mut rows = Vec::new();
+            inner.visit_rows(parameters, context, &mut |row| {
+                if rows.len() == MAX_ROWS {
+                    return Err(limit("derived row limit exceeded"));
+                }
+                rows.push(row.to_vec());
+                Ok(true)
+            })?;
+            Ok(rows)
+        }
         SourceKind::View(_) => Err(SqlError::new(
             "0A000",
             "view source requires a stopping scan",
@@ -2262,10 +2300,42 @@ fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
     Ok(())
 }
 
+fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
+    for expr in plan
+        .projections
+        .iter_mut()
+        .chain(&mut plan.filter)
+        .chain(&mut plan.group_by)
+        .chain(plan.sums.iter_mut().map(|sum| &mut sum.argument))
+        .chain(&mut plan.offset)
+        .chain(&mut plan.count)
+    {
+        super::inference::finish(expr)?;
+    }
+    for (key, _) in &mut plan.order {
+        if let super::order::Key::Expression(expr) = key {
+            super::inference::finish(expr)?;
+        }
+    }
+    for source in &mut plan.plans {
+        finish_source_inference(source)?;
+    }
+    if let Some(tail) = &mut plan.union {
+        for expr in tail.offset.iter_mut().chain(&mut tail.count) {
+            super::inference::finish(expr)?;
+        }
+        for (_, arm) in &mut tail.arms {
+            finish_nested_inference(arm)?;
+        }
+    }
+    Ok(())
+}
+
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
         SourceKind::Table(..) => {}
         SourceKind::View(_) => {}
+        SourceKind::Derived(inner) => finish_nested_inference(inner)?,
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
                 super::inference::finish(arg)?;

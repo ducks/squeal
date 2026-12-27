@@ -3,96 +3,68 @@ use super::*;
 impl Catalog {
     pub(super) fn snapshot_view_select(
         &self,
-        select: &Select,
+        names: &BTreeSet<&RelationName>,
         budget: usize,
         path: super::super::SearchPath,
     ) -> Result<Option<SelectSnapshot>> {
-        fn has_view(source: &Source, catalog: &Catalog, path: super::super::SearchPath) -> bool {
-            match source {
-                Source::Table(name, _) => {
-                    path.public_visible(name.schema.as_deref())
-                        && catalog.views.contains_key(&name.name)
-                }
-                Source::Join(a, b, ..) => has_view(a, catalog, path) || has_view(b, catalog, path),
-                Source::Function(..) => false,
-            }
-        }
-        if !select
-            .sources
-            .iter()
-            .any(|source| has_view(source, self, path))
-        {
+        if !names.iter().any(|name| {
+            path.public_visible(name.schema.as_deref()) && self.views.contains_key(&name.name)
+        }) {
             return Ok(None);
         }
         let mut views = BTreeSet::new();
         let mut tables = BTreeSet::new();
         let mut identities = BTreeMap::new();
-        let mut pending: Vec<_> = select
-            .sources
-            .iter()
-            .cloned()
-            .map(|source| (source, path, 0))
-            .collect();
+        let mut pending: Vec<_> = names.iter().map(|&name| (name.clone(), path)).collect();
         let mut extra = 0usize;
-        while let Some((source, source_path, depth)) = pending.pop() {
-            if depth > 64 {
-                return Err(limit("view snapshot source nesting limit exceeded"));
-            }
-            match source {
-                Source::Join(a, b, _, _) => {
-                    pending.push((*a, source_path, depth + 1));
-                    pending.push((*b, source_path, depth + 1));
+        while let Some((mut name, source_path)) = pending.pop() {
+            if let Some(definition) = self
+                .views
+                .get(&name.name)
+                .filter(|_| source_path.public_visible(name.schema.as_deref()))
+            {
+                if !views.insert(name.name.clone()) {
+                    continue;
                 }
-                Source::Function(..) => {}
-                Source::Table(mut name, _) => {
-                    if let Some(definition) = self
-                        .views
-                        .get(&name.name)
-                        .filter(|_| source_path.public_visible(name.schema.as_deref()))
-                    {
-                        if !views.insert(name.name.clone()) {
-                            continue;
-                        }
-                        extra = extra
-                            .checked_add(512 + name.name.len() + definition.len() * 2)
-                            .filter(|bytes| *bytes <= budget)
-                            .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
-                        identities.insert(name.name.clone(), self.relation_identity(&name)?.oid);
-                        let stored = view_query::StoredQuery::decode(definition.as_bytes())?;
-                        // Validate cycles, expansion limits and frozen descriptors before traversal.
-                        stored.prepare(
-                            self,
-                            BindingContext {
-                                search_path: source_path,
-                                ..BindingContext::default()
-                            },
-                        )?;
-                        for oid in stored.dependency_oids() {
-                            let (name, _) =
-                                self.relation_oids
-                                    .iter()
-                                    .find(|(_, id)| **id == oid)
-                                    .ok_or_else(|| limit("view snapshot dependency is missing"))?;
-                            identities.insert(name.clone(), oid);
-                        }
-                        pending.extend(
-                            stored
-                                .resolved_query(self)?
-                                .sources
-                                .into_iter()
-                                .map(|source| (source, super::super::SearchPath::Public, 0)),
-                        );
-                    } else {
-                        // Resolve each spelling before deduplication, including invisible aliases.
-                        table_with_path(self, &name, source_path)?;
-                        if self.tables.contains_key(&name.name)
-                            && source_path.public_visible(name.schema.as_deref())
-                        {
-                            name.schema = Some("public".into());
-                        }
-                        tables.insert(name);
-                    }
+                extra = extra
+                    .checked_add(512 + name.name.len() + definition.len() * 2)
+                    .filter(|bytes| *bytes <= budget)
+                    .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
+                identities.insert(name.name.clone(), self.relation_identity(&name)?.oid);
+                let stored = view_query::StoredQuery::decode(definition.as_bytes())?;
+                // Validate cycles, expansion limits and frozen descriptors before traversal.
+                stored.prepare(
+                    self,
+                    BindingContext {
+                        search_path: source_path,
+                        ..BindingContext::default()
+                    },
+                )?;
+                for oid in stored.dependency_oids() {
+                    let (name, _) = self
+                        .relation_oids
+                        .iter()
+                        .find(|(_, id)| **id == oid)
+                        .ok_or_else(|| limit("view snapshot dependency is missing"))?;
+                    identities.insert(name.clone(), oid);
                 }
+                let query = stored.resolved_query(self)?;
+                let mut dependencies = BTreeSet::new();
+                collect_query_sources(&query, &mut dependencies)?;
+                pending.extend(
+                    dependencies
+                        .into_iter()
+                        .map(|source| (source.clone(), super::super::SearchPath::Public)),
+                );
+            } else {
+                // Resolve each spelling before deduplication, including invisible aliases.
+                table_with_path(self, &name, source_path)?;
+                if self.tables.contains_key(&name.name)
+                    && source_path.public_visible(name.schema.as_deref())
+                {
+                    name.schema = Some("public".into());
+                }
+                tables.insert(name);
             }
         }
         extra = extra
@@ -106,14 +78,8 @@ impl Catalog {
         let remaining = budget
             .checked_sub(extra)
             .ok_or_else(|| limit("portal snapshot memory limit exceeded"))?;
-        // This source-only inventory is used for retention, never query execution.
-        let mut query = select.clone();
-        query.sources = tables
-            .into_iter()
-            .map(|name| Source::Table(name, None))
-            .collect();
-        let mut snapshot = self.snapshot_for_select_with_path(
-            &query,
+        let mut snapshot = self.snapshot_tables_with_path(
+            tables.iter().collect(),
             remaining,
             super::super::SearchPath::Public,
         )?;

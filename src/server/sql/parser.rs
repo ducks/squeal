@@ -49,6 +49,8 @@ pub enum JoinType {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Table(RelationName, Option<String>),
+    #[serde(skip)]
+    Derived(Box<Select>, Option<String>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
@@ -443,6 +445,8 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     cursor: usize,
     depth: usize,
+    subquery_depth: usize,
+    subquery_count: usize,
 }
 impl Parser<'_> {
     fn is(&self, value: &str) -> bool {
@@ -1361,8 +1365,17 @@ impl Parser<'_> {
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
-            if self.is("select") {
-                return Err(SqlError::new("0A000", "derived tables are not supported"));
+            if self.eat("select") {
+                let query = self.nested_select()?;
+                self.expect(")")?;
+                let alias = self.optional_relation_alias()?;
+                if self.is("(") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "derived column aliases are not supported",
+                    ));
+                }
+                return Ok(Source::Derived(Box::new(query), alias));
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -1422,6 +1435,17 @@ impl Parser<'_> {
             source = Source::Join(Box::new(source), Box::new(right), self.expr(0)?, join_type);
         }
         Ok(source)
+    }
+
+    fn nested_select(&mut self) -> Result<Select> {
+        if self.subquery_depth >= 6 || self.subquery_count >= 16 {
+            return Err(SqlError::new("54000", "subquery limit exceeded"));
+        }
+        self.subquery_count += 1;
+        self.subquery_depth += 1;
+        let result = self.select();
+        self.subquery_depth -= 1;
+        result
     }
 
     fn select_arm(&mut self) -> Result<Select> {
@@ -2681,6 +2705,8 @@ fn parse_type_name_inner(
         tokens: tokenize(name)?,
         cursor: 0,
         depth: 0,
+        subquery_depth: 0,
+        subquery_count: 0,
     };
     let ty = parser.datatype()?;
     if parser.cursor != parser.tokens.len() {
@@ -2782,6 +2808,8 @@ pub fn parse_with_path(
         tokens: tokenize(sql)?,
         cursor: 0,
         depth: 0,
+        subquery_depth: 0,
+        subquery_count: 0,
     };
     let result = parser.statement()?;
     parser.eat(";");
@@ -2803,6 +2831,8 @@ pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
         tokens: tokenize(sql)?,
         cursor: 0,
         depth: 0,
+        subquery_depth: 0,
+        subquery_count: 0,
     };
     let expr = parser.expr(0)?;
     if parser.cursor != parser.tokens.len() {
@@ -2935,6 +2965,7 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
 fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Result<()> {
     match source {
         Source::Table(_, _) => Ok(()),
+        Source::Derived(query, _) => validate_select_enum_references(query, enums),
         Source::Function(_, args) => {
             for arg in args {
                 validate_enum_expression(arg, enums)?;
