@@ -8,11 +8,32 @@ pub(crate) struct Mutation {
     schema: Vec<Column>,
     assignments: Option<Vec<(usize, Bound)>>,
     filter: Option<Bound>,
-    returning: Vec<usize>,
+    returning: Vec<(usize, Option<String>)>,
+    target_len: usize,
+    from: Option<Box<Source>>,
     pub(in super::super) parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
     queries: Vec<(Select, Type)>,
     binding: BindingContext<'static>,
+}
+
+fn from_plan<'a>(
+    source: &Source,
+    target: &str,
+    catalog: &'a Catalog,
+    binding: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    let mut binding = binding.with_enums(catalog.enum_types());
+    binding.routines = Some(catalog.routine_registry());
+    bind_source(
+        source.clone(),
+        catalog,
+        &mut BTreeSet::from([target.to_owned()]),
+        &mut BTreeMap::new(),
+        &mut BTreeSet::new(),
+        0,
+        binding,
+    )
 }
 
 impl Mutation {
@@ -22,7 +43,7 @@ impl Mutation {
         initial: Option<&[Type]>,
         binding: BindingContext,
     ) -> Result<Self> {
-        let Statement::Mutation(mut target, assignments, filter, returning, queries) = statement
+        let Statement::Mutation(mut target, assignments, filter, mut scope, queries) = statement
         else {
             unreachable!("expected UPDATE or DELETE")
         };
@@ -39,6 +60,25 @@ impl Mutation {
         let mut inputs = [expressions, filter.into_iter().collect()];
         let mut regclass_targets =
             regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
+        let target_len = table.columns.len();
+        let mut schema = table.columns.clone();
+        let qualifier = scope.alias.unwrap_or_else(|| target.name.clone());
+        for column in &mut schema {
+            column.qualifier = Some(qualifier.clone());
+        }
+        if let Some(source) = &mut scope.from {
+            regclass::source(
+                source,
+                &catalog.relation_names(),
+                &mut regclass_targets,
+                binding.search_path,
+            )?;
+            let plan = from_plan(source, &qualifier, catalog, binding)?;
+            if target_len + plan.columns.len() > MAX_SOURCE_COLUMNS {
+                return Err(limit("UPDATE FROM column limit exceeded"));
+            }
+            schema.extend(plan.columns);
+        }
         let inference = if let Some(initial) = initial {
             Some(inference::attach_rows(&mut inputs, initial)?)
         } else {
@@ -77,14 +117,15 @@ impl Mutation {
         } else {
             Some(update::bind(
                 names.into_iter().zip(values).collect(),
-                &table.columns,
+                &schema,
+                target_len,
                 binding,
             )?)
         };
         let mut filter = predicates
             .first()
             .map(|expr| {
-                bind::bind_with_context(expr, &table.columns, binding).and_then(bind::boolean_expr)
+                bind::bind_with_context(expr, &schema, binding).and_then(bind::boolean_expr)
             })
             .transpose()?;
         let parameter_types = if let Some(context) = inference {
@@ -98,22 +139,26 @@ impl Mutation {
         } else {
             Vec::new()
         };
-        let returning = returning
-            .iter()
-            .map(|name| {
-                table
-                    .columns
-                    .iter()
-                    .position(|column| &column.name == name)
-                    .ok_or_else(|| {
-                        SqlError::new("42703", format!("column \"{name}\" does not exist"))
-                    })
+        let returning = scope
+            .returning
+            .into_iter()
+            .map(|(expr, alias)| {
+                let bound = bind::bind_with_context(&expr, &schema, binding)?;
+                let Kind::Column(i) = bound.kind else {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "RETURNING requires column references",
+                    ));
+                };
+                Ok((i, alias))
             })
             .collect::<Result<_>>()?;
         Ok(Self {
             oid: catalog.relation_oids.get(&target.name).copied(),
             target,
-            schema: table.columns.clone(),
+            schema,
+            target_len,
+            from: scope.from.map(Box::new),
             assignments,
             filter,
             returning,
@@ -127,9 +172,10 @@ impl Mutation {
     pub(in super::super) fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|&i| Column {
+            .map(|(i, alias)| Column {
                 qualifier: None,
-                ..self.schema[i].clone()
+                name: alias.as_ref().unwrap_or(&self.schema[*i].name).clone(),
+                ty: self.schema[*i].ty,
             })
             .collect()
     }
@@ -137,7 +183,7 @@ impl Mutation {
     pub(in super::super) fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
         let target = table(catalog, &self.target)?;
         if self.oid != catalog.relation_oids.get(&self.target.name).copied()
-            || target.columns.len() != self.schema.len()
+            || target.columns.len() != self.target_len
             || target
                 .columns
                 .iter()
@@ -157,6 +203,65 @@ impl Mutation {
             bind::validate_enum_references(expr, catalog.enum_types())?;
         }
         Ok(())
+    }
+
+    fn source_rows(
+        &self,
+        catalog: &Catalog,
+        target: &Table,
+        values: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Vec<Vec<Value>>> {
+        let Some(source) = &self.from else {
+            return Ok(vec![Vec::new()]);
+        };
+        let plan = from_plan(
+            source,
+            self.schema[0].qualifier.as_deref().unwrap(),
+            catalog,
+            self.binding,
+        )?;
+        let expected = &self.schema[self.target_len..];
+        if plan.columns.len() != expected.len()
+            || plan
+                .columns
+                .iter()
+                .zip(expected)
+                .any(|(a, b)| a.name != b.name || a.ty != b.ty || a.qualifier != b.qualifier)
+        {
+            return Err(SqlError::new("0A000", "prepared UPDATE source changed"));
+        }
+        let rows = source_rows(&plan, 0, values, context)?;
+        if rows.len().saturating_mul(target.rows.len()) > MAX_ROWS {
+            return Err(limit("UPDATE FROM row pair limit exceeded"));
+        }
+        Ok(rows)
+    }
+
+    // A target row changes at most once. The matching source values stay
+    // available for RETURNING even after triggers modify the target.
+    fn matching_input<'a>(
+        &self,
+        old: &'a [Value],
+        sources: &[Vec<Value>],
+        values: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Option<Cow<'a, [Value]>>> {
+        let mut input = Cow::Borrowed(old);
+        for source in sources {
+            if !source.is_empty() {
+                let row = input.to_mut();
+                row.truncate(self.target_len);
+                row.extend_from_slice(source);
+            }
+            if let Some(filter) = &self.filter {
+                if bind::evaluate(filter, &input, values, context)? != Value::Bool(true) {
+                    continue;
+                }
+            }
+            return Ok(Some(input));
+        }
+        Ok(None)
     }
 
     pub(in super::super) fn execute(
@@ -199,6 +304,7 @@ impl Mutation {
             ..context
         };
         let target = table(catalog, &self.target)?;
+        let sources = self.source_rows(catalog, target, values, context)?;
         let name = &self.target.name;
         let checks = checks::compile(&target.checks, &target.columns)?;
         let mut rows = Vec::with_capacity(target.rows.len());
@@ -213,15 +319,15 @@ impl Mutation {
             .map(|_| write::UniqueKeys::new(target))
             .transpose()?;
         for (position, old) in target.rows.iter().enumerate() {
-            let matched = only.is_none_or(|i| i == position)
-                && match &self.filter {
-                    Some(expr) => bind::evaluate(expr, old, values, context)? == Value::Bool(true),
-                    None => true,
-                };
-            let mut changed = matched;
+            let input = if only.is_none_or(|i| i == position) {
+                self.matching_input(old, &sources, values, context)?
+            } else {
+                None
+            };
+            let mut changed = true;
             let mut replacement = None;
-            if let (true, Some(assignments)) = (matched, &self.assignments) {
-                let new = update::apply(assignments, old, values, context)?;
+            if let (Some(input), Some(assignments)) = (&input, &self.assignments) {
+                let new = update::apply(assignments, input, self.target_len, values, context)?;
                 changed = triggers::retain(catalog, target, &new, context, Some(assignments))?;
                 if changed {
                     for &i in &target.not_null {
@@ -243,16 +349,19 @@ impl Mutation {
                 }
             }
             let row = replacement.as_ref().unwrap_or(old);
-            if changed {
+            if let Some(input) = input.filter(|_| changed) {
                 count += 1;
                 if !self.returning.is_empty() {
                     let mut result = Vec::with_capacity(self.returning.len());
-                    for &i in &self.returning {
-                        projected = write::budget(
-                            projected,
-                            row[i].bytes() + std::mem::size_of::<Value>(),
-                        )?;
-                        result.push(row[i].clone());
+                    for &(i, _) in &self.returning {
+                        let value = if i < self.target_len {
+                            &row[i]
+                        } else {
+                            &input[i]
+                        };
+                        projected =
+                            write::budget(projected, value.bytes() + std::mem::size_of::<Value>())?;
+                        result.push(value.clone());
                     }
                     output.rows.push(result);
                 }

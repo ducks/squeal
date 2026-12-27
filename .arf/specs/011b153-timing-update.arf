@@ -1,0 +1,16 @@
+what = "Support UPDATE FROM with an aliased target, joined or derived source and qualified RETURNING"
+why = "Discourse adds reading time in batches and uses self-joins to compare old and new tracking state."
+how = "Bind one source tree using the SELECT planner, match it against the target snapshot, update each row once and return requested source and target values."
+backup = "Reject oversized products and changed source schemas before publishing any replacement."
+
+[context]
+id = "011b153-timing-update"
+status = "complete"
+branch = "feature/timing-update"
+depends_on = ["011b151-discourse-reply"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["doc/src/sgml/ref/update.sgml", "src/backend/parser/analyze.c", "src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare batched and joined updates, source aliases, errors, prepared reuse, rollback and restart with PostgreSQL on both WAL layouts."]
+validation = ["make lint test-row-mutations test-login-queries test"]
+evidence = ["docs/UPDATE.md"]
