@@ -14,6 +14,7 @@ mod delete;
 mod index_definition;
 mod join_using;
 mod mutation;
+mod series;
 pub(super) mod subscripts;
 mod update;
 pub(super) use mutation::Mutation;
@@ -354,7 +355,7 @@ pub(super) fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(..) | Source::Subscripts(..) => {}
+            Source::Function(..) | Source::Series(..) | Source::Subscripts(..) => {}
             Source::Join(left, right, _, _) | Source::Using(left, right, ..) => {
                 sources(left, names, depth + 1)?;
                 sources(right, names, depth + 1)?;
@@ -1901,6 +1902,7 @@ enum SourceKind<'a> {
     Working,
     NumaAllocations,
     InputErrorInfo(Box<[Bound; 2]>),
+    Series(Vec<Bound>),
     Join(
         Box<SourcePlan<'a>>,
         Box<SourcePlan<'a>>,
@@ -2039,6 +2041,10 @@ fn bind_source_columns<'a>(
                     .collect(),
                 kind,
             })
+        }
+        Source::Series(alias, args) => {
+            add_qualifier(qualifiers, &alias)?;
+            series::plan(alias, args, context)
         }
         Source::Subscripts(..) => Err(SqlError::new(
             "0A000",
@@ -2411,6 +2417,7 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
+        SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
                 text_argument(&args[0], parameters, context)?,
@@ -3039,6 +3046,11 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
+        SourceKind::Series(args) => {
+            for arg in args {
+                super::inference::finish(arg)?;
+            }
+        }
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
                 super::inference::finish(arg)?;

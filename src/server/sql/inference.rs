@@ -158,7 +158,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     match source {
         Source::Table(..) | Source::Only(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => attach_select(query, context)?,
-        Source::Function(_, args) | Source::Subscripts(_, args) => {
+        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;
             }

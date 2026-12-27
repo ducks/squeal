@@ -1,0 +1,16 @@
+what = "Evaluate integer generate_series calls in FROM."
+why = "The pg_lsn regression uses three integer ranges as independent inputs."
+how = "Bind integer arguments to a common width, infer parameter types, and emit rows from the start through the inclusive bound."
+backup = "Reject zero steps, stop on overflow, keep NULL inputs empty and enforce the existing source row budget."
+
+[context]
+id = "095-integer-series"
+status = "complete"
+branch = "feature/integer-series"
+depends_on = ["081-derived-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/int.c","src/backend/utils/adt/int8.c","src/test/regress/sql/pg_lsn.sql"]
+acceptance = ["Compare ascending, descending, empty and overflowing ranges, alias forms and the DISTINCT cross product with PostgreSQL."]
+validation = ["make lint test", "python3 tests/integer_series.py"]
+evidence = ["docs/INTEGER-SERIES.md"]
