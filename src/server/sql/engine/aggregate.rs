@@ -1,0 +1,143 @@
+use super::*;
+use crate::sql::parser::{Expr, ExprKind};
+
+#[derive(PartialEq)]
+enum Operation {
+    Count,
+    Sum(Type),
+}
+
+pub(super) struct Plan {
+    pub(super) argument: Option<Bound>,
+    operation: Operation,
+}
+
+pub(super) fn bind_aggregate(
+    expr: &Expr,
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+    context: BindingContext,
+    plans: &mut Vec<Plan>,
+) -> Result<Option<Bound>> {
+    let ExprKind::Call(name, args) = &expr.kind else {
+        return Ok(None);
+    };
+    let bind_arg = |arg| bind::bind_with_aliases(arg, columns, aliases, context);
+    let (operation, argument) = match (name.as_str(), args.as_slice()) {
+        ("count", []) => (Operation::Count, None),
+        ("count", [arg]) => (Operation::Count, Some(bind_arg(arg)?)),
+        ("sum", [arg]) => {
+            let argument = bind_arg(arg)?;
+            let output = match argument.ty.domain_base() {
+                Type::Int2 | Type::Int4 => Type::Int8,
+                Type::Int8 => Type::Numeric,
+                Type::Unknown => {
+                    return Err(
+                        SqlError::new("42725", "function sum(unknown) is not unique")
+                            .at(expr.position),
+                    );
+                }
+                ty if ty.is_numeric() || matches!(ty, Type::Float4 | Type::Float8) => {
+                    return Err(
+                        SqlError::new("0A000", "only integer SUM inputs are supported")
+                            .at(expr.position),
+                    );
+                }
+                ty => {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function sum({}) does not exist", ty.display_name()),
+                    )
+                    .at(expr.position));
+                }
+            };
+            (Operation::Sum(output), Some(argument))
+        }
+        ("sum" | "count", _) => {
+            return Err(
+                SqlError::new("42883", format!("{name} requires one argument")).at(expr.position),
+            );
+        }
+        _ => return Ok(None),
+    };
+    let output = match operation {
+        Operation::Count => Type::Int8,
+        Operation::Sum(ty) => ty,
+    };
+    let index = if let Some(index) = plans.iter().position(|p| {
+        p.operation == operation
+            && p.argument == argument
+            && !argument.as_ref().is_some_and(bind::volatile)
+    }) {
+        index
+    } else {
+        if plans.len() >= 128 {
+            return Err(limit("aggregate column limit exceeded"));
+        }
+        plans.push(Plan {
+            argument,
+            operation,
+        });
+        plans.len() - 1
+    };
+    Ok(Some(Bound {
+        kind: Kind::Column(columns.len() + index),
+        ty: output,
+        label: name.clone(),
+    }))
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    totals: Vec<Option<i128>>,
+}
+
+impl State {
+    pub(super) fn bytes(&self) -> usize {
+        std::mem::size_of_val(self.totals.as_slice())
+    }
+
+    pub(super) fn accumulate(
+        &mut self,
+        plans: &[Plan],
+        row: &[Value],
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<()> {
+        self.totals.resize(plans.len(), None);
+        for (total, plan) in self.totals.iter_mut().zip(plans) {
+            let value = plan
+                .argument
+                .as_ref()
+                .map(|arg| bind::evaluate(arg, row, parameters, context))
+                .transpose()?;
+            match (&plan.operation, value) {
+                (_, Some(Value::Null)) => {}
+                (Operation::Count, _) => *total = Some(total.unwrap_or(0) + 1),
+                (Operation::Sum(_), Some(Value::Integer(n))) => {
+                    // A bounded scan of signed 64-bit values fits in 128 bits.
+                    *total = Some(total.unwrap_or(0) + i128::from(n));
+                }
+                _ => return Err(SqlError::new("XX000", "invalid integer SUM input")),
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn append(self, plans: &[Plan], row: &mut Vec<Value>) -> Result<()> {
+        for (i, plan) in plans.iter().enumerate() {
+            let value = match self.totals.get(i).copied().flatten() {
+                None if plan.operation == Operation::Count => Value::Integer(0),
+                None => Value::Null,
+                Some(n) if plan.operation == Operation::Sum(Type::Numeric) => {
+                    Value::Numeric(crate::sql::numeric::input(&n.to_string())?)
+                }
+                Some(n) => Value::Integer(
+                    i64::try_from(n).map_err(|_| SqlError::new("22003", "bigint out of range"))?,
+                ),
+            };
+            row.push(value);
+        }
+        Ok(())
+    }
+}

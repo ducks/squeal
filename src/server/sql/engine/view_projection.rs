@@ -30,7 +30,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     if !plan.plans.iter().any(contains_view) {
         return Ok(plan);
     }
-    if !plan.memberships.is_empty() || !plan.group_by.is_empty() || !plan.sums.is_empty() {
+    if !plan.memberships.is_empty() || !plan.group_by.is_empty() || !plan.aggregates.is_empty() {
         check_expansion(&mut plan, &mut 0)?;
         return Ok(plan);
     }
@@ -165,7 +165,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                         columns: logical_right,
                         kind: SourceKind::View(Box::new(PreparedSelect {
                             memberships: Vec::new(),
-                            sums: Vec::new(),
+                            aggregates: Vec::new(),
                             union: None,
                             relations: Default::default(),
                             parameter_types: Vec::new(),
@@ -360,7 +360,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                     columns,
                     kind: SourceKind::View(Box::new(PreparedSelect {
                         memberships: Vec::new(),
-                        sums: Vec::new(),
+                        aggregates: Vec::new(),
                         union: None,
                         relations: Default::default(),
                         parameter_types: Vec::new(),
@@ -416,7 +416,11 @@ fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result
         .iter_mut()
         .chain(plan.filter.iter_mut())
         .chain(plan.group_by.iter_mut())
-        .chain(plan.sums.iter_mut().map(|sum| &mut sum.argument))
+        .chain(
+            plan.aggregates
+                .iter_mut()
+                .filter_map(|plan| plan.argument.as_mut()),
+        )
     {
         rewrite(expression, None, 0, visited)?;
     }

@@ -38,6 +38,7 @@ mod view_projection;
 mod view_query;
 mod views;
 pub(crate) use delta::CatalogDelta;
+mod aggregate;
 #[cfg(test)]
 mod join_tests;
 mod namespaces;
@@ -49,7 +50,6 @@ mod routines;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
-mod sum;
 mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
@@ -2011,7 +2011,7 @@ pub(super) struct PreparedSelect<'a> {
     parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
-    sums: Vec<sum::Plan>,
+    aggregates: Vec<aggregate::Plan>,
     group_by: Vec<Bound>,
     projections: Vec<Bound>,
     order: Vec<(super::order::Key, bool)>,
@@ -2154,7 +2154,7 @@ fn prepare_select_arm<'a>(
     } else {
         None
     };
-    let mut sums = Vec::new();
+    let mut aggregates = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
@@ -2176,8 +2176,13 @@ fn prepare_select_arm<'a>(
                 }
             }
             Item::Expr(expr, alias) => {
-                let mut bound = match sum::bind_sum(&expr, &columns, &aliases, binding, &mut sums)?
-                {
+                let mut bound = match aggregate::bind_aggregate(
+                    &expr,
+                    &columns,
+                    &aliases,
+                    binding,
+                    &mut aggregates,
+                )? {
                     Some(total) => total,
                     None => bind::bind_with_aliases(&expr, &columns, &aliases, binding)?,
                 };
@@ -2198,15 +2203,16 @@ fn prepare_select_arm<'a>(
         .order
         .iter()
         .map(|(expr, desc)| {
-            let key =
-                if let Some(total) = sum::bind_sum(expr, &columns, &aliases, binding, &mut sums)? {
-                    match projections.iter().position(|p| *p == total) {
-                        Some(index) => super::order::Key::Output(index),
-                        None => super::order::Key::Expression(total),
-                    }
-                } else {
-                    super::order::bind(expr, &projections, &columns, &aliases, binding)?
-                };
+            let key = if let Some(total) =
+                aggregate::bind_aggregate(expr, &columns, &aliases, binding, &mut aggregates)?
+            {
+                match projections.iter().position(|p| *p == total) {
+                    Some(index) => super::order::Key::Output(index),
+                    None => super::order::Key::Expression(total),
+                }
+            } else {
+                super::order::bind(expr, &projections, &columns, &aliases, binding)?
+            };
             if let super::order::Key::Output(index) = &key {
                 if projections[*index].ty == Type::Unknown {
                     projections[*index] = bind::coerce(projections[*index].clone(), Type::Text)?;
@@ -2266,8 +2272,11 @@ fn prepare_select_arm<'a>(
         for inner in &mut memberships {
             finish_nested_inference(inner)?;
         }
-        for plan in &mut sums {
-            super::inference::finish(&mut plan.argument)?;
+        for argument in aggregates
+            .iter_mut()
+            .filter_map(|plan| plan.argument.as_mut())
+        {
+            super::inference::finish(argument)?;
         }
         for projection in projections.iter_mut().chain(group_by.iter_mut()) {
             super::inference::finish(projection)?;
@@ -2293,7 +2302,7 @@ fn prepare_select_arm<'a>(
     } else {
         parameter_types.to_vec()
     };
-    if !group_by.is_empty() || !sums.is_empty() {
+    if !group_by.is_empty() || !aggregates.is_empty() {
         grouping::validate(&group_by, &projections, &order, &plans, &columns)?;
     }
     let mut plan = view_projection::inline(PreparedSelect {
@@ -2303,7 +2312,7 @@ fn prepare_select_arm<'a>(
         parameter_types,
         plans,
         filter,
-        sums,
+        aggregates,
         group_by,
         projections,
         order,
@@ -2330,7 +2339,11 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
         .iter_mut()
         .chain(&mut plan.filter)
         .chain(&mut plan.group_by)
-        .chain(plan.sums.iter_mut().map(|sum| &mut sum.argument))
+        .chain(
+            plan.aggregates
+                .iter_mut()
+                .filter_map(|plan| plan.argument.as_mut()),
+        )
         .chain(&mut plan.offset)
         .chain(&mut plan.count)
     {
@@ -2500,7 +2513,7 @@ impl PreparedSelect<'_> {
             parameter_types: _,
             plans,
             filter,
-            sums,
+            aggregates,
             group_by,
             projections,
             order,
@@ -2533,7 +2546,7 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        let grouped = !group_by.is_empty() || !sums.is_empty();
+        let grouped = !group_by.is_empty() || !aggregates.is_empty();
         let mut visit = |row: &[Value]| -> Result<bool> {
             if let Some(filter) = filter.as_ref().filter(|_| !grouped) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {

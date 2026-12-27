@@ -1,0 +1,16 @@
+what = "Count rows and non-NULL expressions in grouped and global aggregates"
+why = "Discourse counts visible posts to choose the starting point of a topic."
+how = "Bind COUNT(*) and COUNT(expression) into the bounded aggregate slots shared with SUM. Apply filtering before counting and emit bigint zero for an empty global count."
+backup = "Reject unsupported aggregate contexts, stored aggregate views and malformed star arguments."
+
+[context]
+id = "011b136-count"
+status = "complete"
+branch = "feature/count-star"
+depends_on = ["011b130-sum", "011b135-tag-visibility"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_aggregate.dat", "src/backend/executor/nodeAgg.c", "src/backend/utils/adt/int8.c"]
+acceptance = ["Compare row and expression counts, joins, grouping, empty inputs, prepared binary output and the topic query with PostgreSQL.", "Retry the first topic request on the restored forum."]
+validation = ["make lint test", "make test-tag-counts test-tag-visibility", "make test-sql"]
+evidence = ["docs/COUNT.md"]

@@ -6,7 +6,7 @@ Updated 2026-12-26. Read-only Discourse is the next application milestone.
 uncorrelated IN and NOT IN subqueries and derived tables. The full query
 matched 41 observations per WAL layout. The development Rack request for
 GET /latest.json returned HTTP 200 with topic IDs 5, 10 and 8.
-The next failure is COUNT(*) on the topic detail request for /t/5.json.
+011b136 [COUNT](COUNT.md) handles the filtered post count for /t/5.json.
 
 011b128 through 011b132 [tag counts](TAG-COUNTS.md) cover UNION,
 UNION ALL, GROUP BY and integer SUM. Populated tag queries matched
