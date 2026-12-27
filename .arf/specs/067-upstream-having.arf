@@ -5,7 +5,7 @@ backup = "Retain all differences and withhold prerequisite-dependent matches."
 
 [context]
 id = "067-upstream-having"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-having"
 depends_on = ["059-polymorphic-signatures","060-init-privs","061-escape-strings","062-row-fields","063-select-having","064-copy-encoding-conversion"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/init_privs.sql","src/test/regress/sql/select_having.sql"]
 acceptance = ["Verify both files against reference and Squeal in the audited subset and the original schedule."]
 validation = ["make lint test test-upstream-sql", "make test-standalone-reference test-standalone test-setup test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/067-upstream-having.json"]
