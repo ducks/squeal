@@ -5,7 +5,7 @@ backup = "Keep skip-only ICU output blocked and disclose the non-libnuma branch.
 
 [context]
 id = "037-upstream-platform"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-platform"
 depends_on = ["031-upstream-macaddr","032-upstream-unicode","033-upstream-audit-geometry","035-numa-catalog"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/macaddr.sql","src/test/regress/sql/macaddr8.sql","src/test/regress/sql/numa.sql","src/test/regress/sql/unicode.sql"]
 acceptance = ["Verify fresh standalone batches and all 235 TAP outcomes. Check NUMA performs an allocation query on the unsupported platform."]
 validation = ["make lint test test-upstream-sql", "make test-standalone-reference test-standalone test-core"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/037-upstream-platform.json"]

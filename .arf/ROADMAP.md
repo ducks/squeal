@@ -11,6 +11,7 @@ expressions. Further SQL work follows real query evidence.
 Slice 010 independently verifies comments, bringing the score to 2/235.
 Slices 021 through 026 raise the verified total to 8/235.
 Slice 033 raises the verified total to 10/235.
+Slice 037 raises the verified total to 14/235.
 See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work
