@@ -288,13 +288,19 @@ impl Ord for TsVector {
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     let source = source.string_cast_type();
     let target = target.string_cast_type();
-    if source != Type::TsVector && target != Type::TsVector {
+    if !matches!(source, Type::TsVector | Type::TsQuery)
+        && !matches!(target, Type::TsVector | Type::TsQuery)
+    {
         return Ok(());
     }
     if matches!(
         (source, target),
         (Type::TsVector, Type::TsVector | Type::Text | Type::Name)
-            | (Type::Unknown | Type::Text | Type::Name, Type::TsVector)
+            | (Type::TsQuery, Type::TsQuery | Type::Text | Type::Name)
+            | (
+                Type::Unknown | Type::Text | Type::Name,
+                Type::TsVector | Type::TsQuery
+            )
     ) {
         return Ok(());
     }
@@ -317,6 +323,15 @@ pub fn cast(
     validate_cast(source, target)?;
     match (value, target) {
         (Value::Null, _) => Ok(Value::Null),
+        (Value::TsQuery(v), Type::TsQuery) => Ok(Value::TsQuery(v)),
+        (Value::Text(v), Type::TsQuery) => Ok(Value::TsQuery(super::tsquery::input(&v)?)),
+        (Value::TsQuery(v), _) => cast_context(
+            Value::Text(v.output()),
+            Type::Text,
+            target,
+            explicit,
+            context,
+        ),
         (Value::TsVector(v), Type::TsVector) => Ok(Value::TsVector(v)),
         (Value::Text(v), Type::TsVector) => Ok(Value::TsVector(input(&v)?)),
         (Value::TsVector(v), _) => cast_context(
@@ -381,7 +396,7 @@ mod tests {
         let mut catalog = Catalog::default();
         for sql in [
             "SELECT to_tsvector('cat')",
-            "SELECT 'cat'::tsquery",
+            "SELECT 'cat'::tsquery::tsvector",
             "SELECT NULL::tsvector::int",
         ] {
             assert!(run(sql, &mut catalog).is_err(), "{sql}");

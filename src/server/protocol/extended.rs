@@ -113,6 +113,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         701 => Ok(Type::Float8),
         1700 => Ok(Type::Numeric),
         3614 => Ok(Type::TsVector),
+        3615 => Ok(Type::TsQuery),
         1560 => Ok(Type::Bit(None)),
         1562 => Ok(Type::Varbit(None)),
         2950 => Ok(Type::Uuid),
@@ -326,6 +327,7 @@ fn decode_with_relations(
                 "invalid binary uuid length"
             },
         )),
+        (Type::TsQuery, _) => Ok(Value::TsQuery(sql::tsquery::from_binary(bytes)?)),
         (Type::TsVector, _) => Err(SqlError::new(
             "0A000",
             "binary tsvector parameters are not supported",
@@ -418,6 +420,7 @@ pub(super) fn encode(
             Some(value.binary())
         }
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
+        (Value::TsQuery(value), Type::TsQuery) => Some(value.binary()),
         (Value::Bits(value), Type::Bit(_) | Type::Varbit(_)) => Some(sql::bits::encode(value)),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),

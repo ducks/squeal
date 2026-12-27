@@ -805,6 +805,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             v.valid() && v.check_dimensions(dim.dimensions).is_ok()
         }
         (Value::TsVector(v), Type::TsVector) => v.valid(),
+        (Value::TsQuery(v), Type::TsQuery) => v.valid(),
         (Value::Integer(n), Type::Int4) => i32::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Int2) => i16::try_from(*n).is_ok(),
         (Value::Integer(n), Type::Oid) => u32::try_from(*n).is_ok(),
