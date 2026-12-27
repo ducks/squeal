@@ -158,8 +158,16 @@ pub(super) fn retain(
     table: &Table,
     row: &[Value],
     context: EvaluationContext<'_>,
+    updated: Option<&[(usize, Bound)]>,
 ) -> Result<bool> {
     for trigger in &table.triggers {
+        if updated.is_some_and(|assignments| {
+            !assignments
+                .iter()
+                .any(|(i, _)| table.columns[*i].name == trigger.update_column)
+        }) {
+            continue;
+        }
         let value = &row[trigger.field(table)?];
         let fires = match (&trigger.when, value) {
             (_, Value::Null) => false,

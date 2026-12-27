@@ -106,6 +106,8 @@ The runner provisions empty postgres/regression catalogs via the server CLI and
 uses pg_regress --use-existing. No fixture tables are injected. The audited boolean
 file needs no test_setup or C helpers. Other schedule prerequisites still apply.
 
+[Single-table UPDATE and DELETE](ROW-MUTATIONS.md) support WHERE and column RETURNING lists.
+
 No claim is made for general SQL, catalogs, constraints, arbitrary functions,
 subqueries, aggregates, arithmetic, UPDATE/DELETE, full cast/error parity outside
 the tested subset, extensions, extended protocol or cancellation.

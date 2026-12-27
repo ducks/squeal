@@ -189,6 +189,12 @@ pub enum Statement {
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
+    Mutation(
+        RelationName,
+        Option<Vec<(String, Expr)>>,
+        Option<Expr>,
+        Vec<String>,
+    ),
     Insert(
         RelationName,
         Option<Vec<String>>,
@@ -2665,6 +2671,19 @@ impl Parser<'_> {
             }
             return Ok(Statement::Create(name, columns, checks));
         }
+        if self.eat("delete") {
+            self.expect("from")?;
+            let name = self.relation_name()?;
+            if self.is("using") {
+                return Err(SqlError::new("0A000", "DELETE USING is not supported"));
+            }
+            let filter = if self.eat("where") {
+                Some(self.expr(0)?)
+            } else {
+                None
+            };
+            return Ok(Statement::Mutation(name, None, filter, self.returning()?));
+        }
         if self.eat("copy") {
             let name = self.relation_name()?;
             let columns = if self.eat("(") {
@@ -2682,6 +2701,33 @@ impl Parser<'_> {
                 return Err(SqlError::new("0A000", "only COPY FROM STDIN is supported"));
             }
             return Ok(Statement::CopyFrom(name, columns));
+        }
+        if self.eat("update") {
+            let name = self.relation_name()?;
+            self.expect("set")?;
+            let mut assignments = Vec::new();
+            loop {
+                if assignments.len() == 128 {
+                    return Err(SqlError::new("54000", "UPDATE assignment limit exceeded"));
+                }
+                let column = self.identifier()?;
+                self.expect("=")?;
+                assignments.push((column, self.expr(0)?));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            let filter = if self.eat("where") {
+                Some(self.expr(0)?)
+            } else {
+                None
+            };
+            return Ok(Statement::Mutation(
+                name,
+                Some(assignments),
+                filter,
+                self.returning()?,
+            ));
         }
         if self.eat("insert") {
             self.expect("into")?;
@@ -3102,6 +3148,15 @@ pub(super) fn validate_enum_references(
                 if let Some(default) = default {
                     validate_enum_expression(default, enums)?;
                 }
+            }
+            Ok(())
+        }
+        Statement::Mutation(_, assignments, filter, _) => {
+            for (_, expr) in assignments.iter().flatten() {
+                validate_enum_expression(expr, enums)?;
+            }
+            if let Some(expr) = filter {
+                validate_enum_expression(expr, enums)?;
             }
             Ok(())
         }

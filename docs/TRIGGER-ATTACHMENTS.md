@@ -26,9 +26,10 @@ Tables store up to 128 triggers in the catalog. Recovery checks ordering,
 unique names, function identities, referenced columns and predicate types
 without firing on existing rows. Older tables default to no triggers.
 
-The engine stores the UPDATE OF column but rejects UPDATE statements.
-UPDATE execution, pg_trigger queries, other event combinations, arbitrary
-WHEN expressions and row mutation remain outside this slice. See the
+[UPDATE](UPDATE.md) fires a trigger only when the SET list names its
+UPDATE OF column and WHEN matches the proposed row. Queries on pg_trigger,
+other event combinations, arbitrary WHEN expressions and trigger functions
+that rewrite rows remain outside this slice. See the
 [PostgreSQL reference contract](TRIGGER-ATTACHMENT-CONTRACT.md).
 
 ## Verification

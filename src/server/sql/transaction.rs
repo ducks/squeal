@@ -514,6 +514,18 @@ impl Session {
                     }
                     self.execute_statement(syntax.clone()).await
                 }
+                super::prepared::Plan::Mutation(plan) => {
+                    self.start_extended_command().await?;
+                    let context = self.command_context();
+                    let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership
+                    else {
+                        unreachable!("successful extended start owns a catalog")
+                    };
+                    let output = plan.execute(&mut tx.working, values, context)?;
+                    tx.dirty = true;
+                    tx.executed = true;
+                    Ok((output, None))
+                }
                 super::prepared::Plan::Insert(plan) => self
                     .execute_prepared_insert(plan.clone(), values)
                     .await
@@ -1072,6 +1084,7 @@ impl Session {
                 | Statement::DropIndex(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)
+                | Statement::Mutation(..)
                 | Statement::Insert(..)
                 | Statement::Drop(..)
                 | Statement::CreateSequence(..)

@@ -33,8 +33,8 @@ also checks complete references.
 
 The [reference contract](FOREIGN-KEY-CONTRACT.md) inventories 16 default
 NO ACTION, 13 CASCADE and three SET NULL declarations. Squeal persists
-these choices. DELETE and UPDATE statements are still rejected, so parent
-row actions have no native execution coverage. Unnamed, composite,
+these choices. [Row changes](ROW-MUTATIONS.md) enforce NO ACTION and reject
+deletes requiring CASCADE or SET NULL with 0A000. Unnamed, composite,
 deferred and non-integer keys remain unsupported. Each table can have up
 to 128 foreign keys.
 
