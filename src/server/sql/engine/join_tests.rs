@@ -92,3 +92,38 @@ fn large_integer_joins_keep_duplicates_and_nulls_bounded() {
         );
     }
 }
+
+#[test]
+fn membership_join_probes_preserve_order_duplicates_and_bounds() {
+    let mut c = Catalog::default();
+    let mut run = |sql: &str| crate::sql::run(sql, &mut c);
+    run("CREATE TABLE groupset (id int, keys smallint[])").unwrap();
+    run("CREATE TABLE members (id int, n smallint)").unwrap();
+    run("INSERT INTO groupset VALUES (1,'{2,1,2,NULL}'),(2,NULL),(3,'{}')").unwrap();
+    run("INSERT INTO members VALUES (1,1),(1,2),(1,1),(1,NULL)").unwrap();
+    let filler = vec!["(9,9)"; 100].join(",");
+    let groups = vec!["(8,'{1}')"; 100].join(",");
+    run(&format!("INSERT INTO members VALUES {filler}")).unwrap();
+    run(&format!("INSERT INTO groupset VALUES {groups}")).unwrap();
+    let rows =
+        run("SELECT g.id,m.n FROM groupset g LEFT JOIN members m ON m.id=g.id AND m.n=ANY(g.keys)")
+            .unwrap()
+            .rows;
+    assert_eq!(rows.len(), 105);
+    assert_eq!(rows[0][1], Value::Integer(1));
+    assert_eq!(rows[1][1], Value::Integer(2));
+    assert_eq!(rows[2][1], Value::Integer(1));
+    assert_eq!(rows[3][1], Value::Null);
+    assert_eq!(rows[4][1], Value::Null);
+    let keys = vec!["9"; 100].join(",");
+    let group = format!("(9,'{{{keys}}}')");
+    let many = vec![group; 100].join(",");
+    run(&format!("INSERT INTO groupset VALUES {many}")).unwrap();
+    assert_eq!(
+        run("SELECT 1 FROM groupset g JOIN members m ON m.n=ANY(g.keys) AND m.id=g.id LIMIT 1")
+            .err()
+            .unwrap()
+            .code,
+        "54000"
+    );
+}

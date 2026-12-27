@@ -1645,9 +1645,38 @@ impl JoinKey {
     }
 }
 
-fn equality_keys(on: &Bound, width: usize) -> Option<(JoinKey, JoinKey)> {
+#[derive(Clone, Copy)]
+enum JoinProbe {
+    Direct(JoinKey),
+    Any(usize, usize),
+}
+
+fn membership_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
+    let Kind::ScalarArray(plan) = &on.kind else {
+        return None;
+    };
+    let (Kind::Column(array), Kind::Column(scalar)) = (&plan.array.kind, &plan.left.kind) else {
+        return None;
+    };
+    if plan.all
+        || *array >= width
+        || *scalar < width
+        || plan.left.ty != Type::Int2
+        || !matches!(
+            plan.array.ty,
+            Type::Scalar(super::discovery::Kind::Int2Vector)
+                | Type::Array(super::array::Element::Int2)
+        )
+        || !matches!(&plan.comparison.kind, Kind::Binary(op, _, _) if op == "=")
+    {
+        return None;
+    }
+    Some((*array, *scalar - width))
+}
+
+fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if let Some((l, r)) = equality_pair(on, width) {
-        return Some((JoinKey(l, None), JoinKey(r, None)));
+        return Some((JoinProbe::Direct(JoinKey(l, None)), JoinKey(r, None)));
     }
     let Kind::Binary(op, a, b) = &on.kind else {
         return None;
@@ -1660,7 +1689,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinKey, JoinKey)> {
     for (first, other) in [(a, b), (b, a)] {
         if let Some((l, r)) = equality_pair(first, width) {
             if let Some((x, y)) = equality_pair(other, width) {
-                return Some((JoinKey(l, Some(x)), JoinKey(r, Some(y))));
+                return Some((JoinProbe::Direct(JoinKey(l, Some(x))), JoinKey(r, Some(y))));
+            }
+            if let Some((array, scalar)) = membership_pair(other, width) {
+                return Some((JoinProbe::Any(l, array), JoinKey(r, Some(scalar))));
             }
             if let Kind::Binary(op, x, y) = &other.kind {
                 if matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
@@ -1669,7 +1701,7 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinKey, JoinKey)> {
                     && x.ty == y.ty
                     && matches!(x.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
                 {
-                    return Some((JoinKey(l, None), JoinKey(r, None)));
+                    return Some((JoinProbe::Direct(JoinKey(l, None)), JoinKey(r, None)));
                 }
             }
         }
@@ -1690,7 +1722,7 @@ fn join_rows(
     } else {
         right.len()
     };
-    let mut buckets = BTreeMap::<_, Vec<&Vec<Value>>>::new();
+    let mut buckets = BTreeMap::<_, Vec<usize>>::new();
     let mut scan = Vec::new();
     let mut key = None;
     if left.len().saturating_mul(right_count) > MAX_ROWS {
@@ -1702,21 +1734,54 @@ fn join_rows(
             .and_then(|expr| equality_keys(expr, left[0].len()))
             .ok_or_else(exceeded)?;
         key = Some(l);
-        for row in right {
+        for (i, row) in right.iter().enumerate() {
             if let Some(n) = r.extract(row) {
-                buckets.entry(n).or_default().push(row);
+                buckets.entry(n).or_default().push(i);
             }
         }
     } else if !left.is_empty() {
-        scan.extend(right);
+        scan.extend(0..right.len());
     }
     let mut joined = Vec::new();
     let mut examined = 0;
+    let mut probes = 0;
     let mut bytes = 0;
     for left in left {
         let mut matched = false;
         let candidates = match key {
-            Some(i) => match i.extract(&left) {
+            Some(JoinProbe::Any(group, array)) => {
+                scan.clear();
+                if let Value::Integer(group) = left[group] {
+                    let vector;
+                    let values = match &left[array] {
+                        Value::Null => &[][..],
+                        Value::Array(a) => &a.values[..],
+                        Value::Scalar(_, text) => {
+                            vector = super::discovery::vector_values(text)?;
+                            &vector[..]
+                        }
+                        _ => return Err(limit("invalid membership join operand")),
+                    };
+                    probes += values.len();
+                    if probes > MAX_ROWS {
+                        return Err(limit("membership join probe limit exceeded"));
+                    }
+                    // ANY matches each right row once, even with repeated keys.
+                    let mut seen = BTreeSet::new();
+                    for value in values {
+                        if let Value::Integer(n) = value {
+                            if seen.insert(*n) {
+                                if let Some(indices) = buckets.get(&(group, Some(*n))) {
+                                    scan.extend_from_slice(indices);
+                                }
+                            }
+                        }
+                    }
+                    scan.sort_unstable();
+                }
+                scan.as_slice()
+            }
+            Some(JoinProbe::Direct(i)) => match i.extract(&left) {
                 Some(n) => buckets.get(&n).map_or(&[][..], Vec::as_slice),
                 _ => &[],
             },
@@ -1726,9 +1791,9 @@ fn join_rows(
         if examined > MAX_ROWS {
             return Err(limit("cross join row limit exceeded"));
         }
-        for &right in candidates {
+        for &index in candidates {
             let mut row = left.clone();
-            row.extend(right.clone());
+            row.extend(right[index].clone());
             // Bound candidate work, not only retained matches; restrictive ON cannot bypass the budget.
             bytes += row.iter().map(Value::bytes).sum::<usize>();
             if bytes > MAX_BYTES {
