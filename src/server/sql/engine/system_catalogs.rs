@@ -14,9 +14,18 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Byte(kind),
         ]
     };
-    let builtins = super::super::regclass::CATALOGS
-        .iter()
-        .map(|&(name, oid)| row(name, oid, 11, b'r'));
+    let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
+        row(
+            name,
+            oid,
+            11,
+            if name == super::super::regclass::NUMA_VIEW {
+                b'v'
+            } else {
+                b'r'
+            },
+        )
+    });
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.tables.contains_key(name) {
             b'r'
@@ -103,6 +112,17 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         })),
         _ => None,
     }
+}
+
+pub(super) fn numa_columns(relation: &str) -> Vec<Column> {
+    columns(
+        relation,
+        &[
+            ("name", Type::Text),
+            ("numa_node", Type::Int4),
+            ("size", Type::Int8),
+        ],
+    )
 }
 
 fn columns(relation: &str, definitions: &[(&str, Type)]) -> Vec<Column> {

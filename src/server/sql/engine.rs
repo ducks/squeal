@@ -1548,6 +1548,7 @@ enum SourceKind<'a> {
     Derived(Box<PreparedSelect<'a>>, bool),
     Recursive(Box<recursive::Plan<'a>>),
     Working,
+    NumaAllocations,
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
         Box<SourcePlan<'a>>,
@@ -1612,24 +1613,30 @@ fn bind_source<'a>(
             })
         }
         Source::Table(name, alias) => {
-            let (columns, kind) = if let Some(definition) = catalog
-                .views
-                .get(&name.name)
-                .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
-            {
-                let query = view_query::StoredQuery::decode(definition.as_bytes())?;
-                let plan = query.prepare(catalog, context)?;
-                (plan.describe(), SourceKind::View(Box::new(plan)))
-            } else {
-                let table = table_with_path(catalog, &name, context.search_path)?;
-                (
-                    table.columns.clone(),
-                    SourceKind::Table(
-                        &table.rows,
-                        table.primary_key.as_ref().map(|key| key.columns.as_slice()),
-                    ),
-                )
-            };
+            let (columns, kind) =
+                if name.catalog_visible() && name.name == super::regclass::NUMA_VIEW {
+                    (
+                        system_catalogs::numa_columns(&name.name),
+                        SourceKind::NumaAllocations,
+                    )
+                } else if let Some(definition) = catalog
+                    .views
+                    .get(&name.name)
+                    .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
+                {
+                    let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+                    let plan = query.prepare(catalog, context)?;
+                    (plan.describe(), SourceKind::View(Box::new(plan)))
+                } else {
+                    let table = table_with_path(catalog, &name, context.search_path)?;
+                    (
+                        table.columns.clone(),
+                        SourceKind::Table(
+                            &table.rows,
+                            table.primary_key.as_ref().map(|key| key.columns.as_slice()),
+                        ),
+                    )
+                };
             let name = name.name;
             if !originals.insert(name.clone()) {
                 aliases.remove(&name);
@@ -1985,6 +1992,10 @@ fn source_rows(
         SourceKind::View(_) => Err(SqlError::new(
             "0A000",
             "view source requires a stopping scan",
+        )),
+        SourceKind::NumaAllocations => Err(SqlError::new(
+            "XX000",
+            "libnuma initialization failed or NUMA is not supported on this platform",
         )),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
@@ -2514,7 +2525,7 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
 
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
-        SourceKind::Working | SourceKind::Table(..) => {}
+        SourceKind::NumaAllocations | SourceKind::Working | SourceKind::Table(..) => {}
         SourceKind::Recursive(plan) => {
             finish_nested_inference(&mut plan.seed)?;
             finish_nested_inference(&mut plan.step)?;
