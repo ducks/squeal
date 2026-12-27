@@ -37,6 +37,7 @@ pub enum Kind {
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     CurrentSchemas(Box<Bound>),
+    TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
@@ -140,6 +141,7 @@ pub(super) fn validate_enum_references(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -211,6 +213,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -987,6 +990,23 @@ fn bind_depth(
                 b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
+                if op == "||"
+                    && matches!(
+                        (a.ty, b.ty),
+                        (Type::TsVector, Type::TsVector | Type::Unknown)
+                            | (Type::Unknown, Type::TsVector)
+                    )
+                {
+                    return Ok(Bound {
+                        kind: Kind::Binary(
+                            op.clone(),
+                            Box::new(coerce(a, Type::TsVector)?),
+                            Box::new(coerce(b, Type::TsVector)?),
+                        ),
+                        ty: Type::TsVector,
+                        label: "?column?".into(),
+                    });
+                }
                 if matches!(op.as_str(), "->" | "?" | "@>" | "<@" | "||") {
                     if !matches!(a.ty, Type::Hstore(_)) && !matches!(b.ty, Type::Hstore(_)) {
                         return Err(SqlError::new(
@@ -1552,6 +1572,9 @@ fn bind_depth(
             let a = child(&args[0])?;
             let b = child(&args[1])?;
             let kind = match named(name) {
+                Some(function @ (Function::ToTsVector | Function::SetWeight)) => {
+                    return super::tsvector::search::bind(function, a, b, expr.position);
+                }
                 Some(function @ (Function::BoolEq | Function::BoolNe)) => Kind::Binary(
                     if function == Function::BoolEq {
                         "="
@@ -1738,6 +1761,7 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Integer(a), Value::Integer(b)) => {
@@ -2088,6 +2112,11 @@ pub fn evaluate(
             row,
             parameters,
             context,
+        )?,
+        Kind::TextSearch(function, a, b) => super::tsvector::search::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
         )?,
         Kind::ColumnFunction(function, a, b) => super::column_functions::evaluate(
             *function,

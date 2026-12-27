@@ -30,8 +30,9 @@ pub fn input(value: &str) -> Result<u32> {
             ));
         }
     };
-    // PostgreSQL also defines char_length(bpchar), so regproc cannot resolve the name alone.
-    if name.is_some_and(|name| name == "char_length") {
+    // Overloaded PostgreSQL functions cannot be resolved by name alone.
+    if name.is_some_and(|name| matches!(name.as_str(), "char_length" | "setweight" | "to_tsvector"))
+    {
         return Err(SqlError::new(
             "42725",
             format!("more than one function named \"{value}\""),
@@ -45,8 +46,10 @@ pub fn input(value: &str) -> Result<u32> {
 pub fn output(value: u32) -> String {
     if value == 0 {
         "-".into()
-    } else if value == super::functions::Function::CharLength as u32 {
-        "pg_catalog.char_length".into()
+    } else if let Some(name @ ("char_length" | "setweight" | "to_tsvector")) =
+        super::functions::name_for_oid(value)
+    {
+        format!("pg_catalog.{name}")
     } else {
         super::functions::name_for_oid(value)
             .map(super::regclass::quote)
