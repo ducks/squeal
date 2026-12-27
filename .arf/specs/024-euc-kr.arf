@@ -1,0 +1,16 @@
+what = "Convert EUC_KR source bytes in a UTF8 database and locate Unicode text"
+why = "The upstream euc_kr script checks the database encoding before running a multibyte POSITION query."
+how = "Bind typed arguments and validate strict EUC_KR before decoding with encoding_rs and handling PostgreSQL's postal symbol mapping."
+backup = "Reject other encodings and binary or bit position operators explicitly."
+
+[context]
+id = "024-euc-kr"
+status = "complete"
+depends_on = ["011b9-bytea"]
+branch = "feature/euc-kr"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/utils/adt/varlena.c", "src/common/wchar.c", "src/backend/utils/mb/mbutils.c", "src/backend/utils/mb/Unicode/euc_kr_to_utf8.map", "src/test/regress/sql/euc_kr.sql", "src/test/regress/expected/euc_kr.out"]
+acceptance = ["Compare all strict two-byte pairs, malformed inputs, NULLs, parameter metadata and character positions against PostgreSQL. Run the unchanged euc_kr file with pg_regress."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/euc_kr.py"]
+evidence = ["docs/EUC-KR.md"]

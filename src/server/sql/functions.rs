@@ -9,6 +9,9 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     CurrentSchemas = 1403,
+    DatabaseEncoding = 1039,
+    ConvertFrom = 1714,
+    Position = 849,
     CharLength = 1381,
     Length = 1317,
     Masklen = 697,
@@ -100,6 +103,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
+    ("getdatabaseencoding", Function::DatabaseEncoding),
+    ("convert_from", Function::ConvertFrom),
+    ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("length", Function::Length),
     ("masklen", Function::Masklen),
@@ -372,7 +378,10 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::Point
+                Function::DatabaseEncoding => format!("SELECT {name}()"),
+                Function::Position => format!("SELECT {name}(NULL IN NULL)"),
+                Function::ConvertFrom
+                | Function::Point
                 | Function::Line
                 | Function::Lseg
                 | Function::LineEq
@@ -417,6 +426,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
                 Function::Length | Function::CharLength => vec![Value::Integer(3)],
