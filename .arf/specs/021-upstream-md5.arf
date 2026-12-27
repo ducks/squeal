@@ -5,7 +5,7 @@ backup = "Keep the profile unqualified if fresh positive runs fail or disposable
 
 [context]
 id = "021-upstream-md5"
-status = "in_progress"
+status = "complete"
 depends_on = ["010-comments-audit", "011b101-md5-unique-keys"]
 branch = "feature/upstream-md5"
 spec = ".arf/SPEC.md"
@@ -13,3 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/backend/utils/adt/cryptohashfuncs.c", "src/include/catalog/pg_proc.dat", "src/test/regress/sql/md5.sql", "src/test/regress/expected/md5.out", "src/test/regress/parallel_schedule"]
 acceptance = ["Compare text and binary values, parameters, views, NULLs and type errors against PostgreSQL.", "Match the original expected output on fresh reference and Squeal databases without fixture setup. Reject both negative controls with zero pass credit."]
 validation = ["make lint test", "cargo build", "python3 tests/md5_function.py", "python3 tests/md5_unique.py", "python3 tests/reference_runner.py ReferenceRunnerTest.test_md5_standalone_reference_and_squeal"]
+evidence = ["docs/UPSTREAM-MD5.md","evidence/milestones/021-upstream-md5.json"]
