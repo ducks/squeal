@@ -65,6 +65,7 @@ fn supported(expr: &Expr, columns: &[Column], depth: usize) -> Result<()> {
             Ok(())
         }
         ExprKind::Not(inner)
+        | ExprKind::Field(inner, _)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
