@@ -1,0 +1,16 @@
+what = "Measure circles and compare their areas and distances"
+why = "The unchanged circle regression exercises input errors, radius and diameter filters and a self-join ordered by distance and area."
+how = "Decode the canonical circle representation for scalar calls, use checked float8 operations and compare areas with the geometric tolerance."
+backup = "Keep other geometric distance overloads, binary circle values and index operators outside this slice."
+
+[context]
+id = "027-upstream-circle"
+status = "complete"
+branch = "feature/upstream-circle"
+depends_on = ["023-upstream-lseg"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/geo_ops.c","src/include/catalog/pg_proc.dat","src/include/catalog/pg_operator.dat","src/include/utils/geo_decls.h","src/test/regress/sql/circle.sql"]
+acceptance = ["Compare circle properties, distances, tolerance and NaN behavior with the reference. Run unchanged circle.sql through the pinned pg_regress."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/geometry_circles.py"]
+evidence = ["docs/GEOMETRY-CIRCLES.md"]

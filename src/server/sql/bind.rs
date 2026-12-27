@@ -36,6 +36,7 @@ pub enum Kind {
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
     PathFunction(super::functions::Function, Box<Bound>),
+    CircleFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     Md5(Box<Bound>),
@@ -140,6 +141,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -222,6 +224,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -1087,6 +1090,16 @@ fn bind_depth(
                     )
                     .at(expr.position));
                 }
+                let circle = Type::Scalar(super::discovery::Kind::Circle);
+                if a.ty == circle || b.ty == circle {
+                    if let Some(function) = super::geometry::circle::operator(op) {
+                        return super::geometry::bind(function, a, b, "?column?", expr.position);
+                    }
+                }
+                if op == "<->" {
+                    return Err(SqlError::new("0A000", "distance requires circle operands")
+                        .at(expr.position));
+                }
                 let line = Type::Scalar(super::discovery::Kind::Line);
                 if op == "=" && (a.ty == line || b.ty == line) {
                     return super::geometry::bind(
@@ -1525,6 +1538,27 @@ fn bind_depth(
                 });
             }
             if let Some(
+                function @ (Function::CircleArea
+                | Function::Center
+                | Function::Diameter
+                | Function::Radius),
+            ) = named(name)
+            {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("{name} requires one circle argument"),
+                    )
+                    .at(expr.position));
+                };
+                return super::geometry::circle::bind_unary(
+                    function,
+                    child(arg)?,
+                    name,
+                    arg.position,
+                );
+            }
+            if let Some(
                 function @ (Function::IsOpen
                 | Function::IsClosed
                 | Function::POpen
@@ -1740,7 +1774,14 @@ fn bind_depth(
                     function @ (Function::Point
                     | Function::Line
                     | Function::Lseg
-                    | Function::LineEq),
+                    | Function::LineEq
+                    | Function::CircleDistance
+                    | Function::CircleEq
+                    | Function::CircleNe
+                    | Function::CircleLt
+                    | Function::CircleGt
+                    | Function::CircleLe
+                    | Function::CircleGe),
                 ) => {
                     return super::geometry::bind(function, a, b, name, expr.position);
                 }
@@ -2326,6 +2367,10 @@ pub fn evaluate(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
+        Kind::CircleFunction(function, input) => super::geometry::circle::property(
+            *function,
+            evaluate(input, row, parameters, context)?,
+        )?,
         Kind::PathFunction(function, input) => {
             super::path::evaluate(*function, evaluate(input, row, parameters, context)?)?
         }
