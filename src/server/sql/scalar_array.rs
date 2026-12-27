@@ -1,4 +1,5 @@
 use super::bind::{self, Bound, Column, Kind};
+use super::discovery;
 use super::parser::{Expr, ExprKind};
 use super::types::*;
 
@@ -29,10 +30,11 @@ pub fn bind(
         })?;
         array = bind::coerce_with_context(array, Type::Array(element), context)?;
     }
-    let Type::Array(element) = array.ty else {
-        return Err(
-            SqlError::new("42809", "op ANY/ALL (array) requires array on right side").at(position),
-        );
+    let element = match array.ty {
+        Type::Array(element) => element,
+        ty => discovery::vector_element(ty).ok_or_else(|| {
+            SqlError::new("42809", "op ANY/ALL (array) requires array on right side").at(position)
+        })?,
     };
     if left.ty == Type::Unknown {
         left = bind::coerce_with_context(left, element.ty(), context)?;
@@ -84,12 +86,15 @@ pub fn evaluate(
 ) -> Result<Value> {
     let left = bind::evaluate(&plan.left, row, parameters, context)?;
     let array = bind::evaluate(&plan.array, row, parameters, context)?;
-    let array = match array {
+    let values = match array {
         Value::Null => return Ok(Value::Null),
-        Value::Array(array) => array,
+        Value::Array(array) => array.values,
+        Value::Scalar(_, text) if discovery::vector_element(plan.array.ty).is_some() => {
+            discovery::vector_values(&text)?
+        }
         _ => return Err(SqlError::new("XX000", "invalid scalar-array operand")),
     };
-    if array.values.is_empty() {
+    if values.is_empty() {
         return Ok(Value::Bool(plan.all));
     }
     if left == Value::Null {
@@ -97,7 +102,7 @@ pub fn evaluate(
     }
     let mut saw_null = false;
     let mut operands = [left, Value::Null];
-    for value in array.values {
+    for value in values {
         operands[1] = value;
         let result = bind::evaluate(&plan.comparison, &operands, &[], context)?;
         match result {
