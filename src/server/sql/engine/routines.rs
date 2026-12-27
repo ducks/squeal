@@ -299,6 +299,7 @@ impl Catalog {
         ];
         Table {
             primary_key: None,
+            parents: Vec::new(),
             foreign_keys: Vec::new(),
             triggers: Vec::new(),
             unique_indexes: Vec::new(),

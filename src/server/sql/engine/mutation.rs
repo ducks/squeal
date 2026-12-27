@@ -309,6 +309,12 @@ impl Mutation {
         conflict: Option<(usize, Vec<Value>)>,
     ) -> Result<Output> {
         self.validate_schema(catalog)?;
+        if conflict.is_none() && catalog.has_children(&self.target.name) {
+            return Err(SqlError::new(
+                "0A000",
+                "UPDATE and DELETE on inheritance parents are not supported",
+            ));
+        }
         parameters::validate(&self.parameter_types, values)?;
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);

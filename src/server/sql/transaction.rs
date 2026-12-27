@@ -93,10 +93,11 @@ impl Database {
         &mut self,
         working: &mut Catalog,
         statement: Statement,
+        notices: &mut Vec<String>,
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
         let new_relation = match &statement {
-            Statement::Create(name, _, _) | Statement::CreateAs(name, ..) => {
+            Statement::Create(name, ..) | Statement::CreateAs(name, ..) => {
                 Some((name.name.clone(), false))
             }
             Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
@@ -134,7 +135,7 @@ impl Database {
         } else {
             None
         };
-        let output = engine::execute_with_context(statement, working, context)?;
+        let output = engine::execute_with_notices(statement, working, context, notices)?;
         if let Some((schema, name)) = new_function {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
@@ -1248,6 +1249,7 @@ impl Session {
             None
         };
         let notice;
+        let mut notices = Vec::new();
         let select_rows = |select, catalog: &Catalog, failure: &mut Option<SqlError>| {
             let plan = engine::prepare_select_with_parameters_with_context(
                 select,
@@ -1268,9 +1270,12 @@ impl Session {
                     tx.executed = true;
                     return Ok((output, notice));
                 }
-                let output = tx
-                    .committed
-                    .execute_working(&mut tx.working, statement, context)?;
+                let output = tx.committed.execute_working(
+                    &mut tx.working,
+                    statement,
+                    &mut notices,
+                    context,
+                )?;
                 tx.dirty |= write;
                 tx.executed = true;
                 output
@@ -1283,7 +1288,8 @@ impl Session {
                 }
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output = catalog.execute_working(&mut working, statement, context)?;
+                    let output =
+                        catalog.execute_working(&mut working, statement, &mut notices, context)?;
                     catalog.publish_transaction(working)?;
                     output
                 } else {
@@ -1292,6 +1298,9 @@ impl Session {
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),
         };
+        if self.settings.allows_notice() {
+            self.notices.extend(notices);
+        }
         Ok((output, notice))
     }
 }

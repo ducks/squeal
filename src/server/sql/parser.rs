@@ -68,6 +68,7 @@ pub enum JoinType {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Table(RelationName, Option<String>),
+    Only(RelationName, Option<String>),
     #[serde(skip)]
     Derived(Box<Select>, Option<String>, bool),
     #[serde(skip)]
@@ -209,7 +210,12 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
-    Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
+    Create(
+        RelationName,
+        Vec<ColumnDefinition>,
+        Vec<(String, String)>,
+        Vec<RelationName>,
+    ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
@@ -1825,6 +1831,14 @@ impl Parser<'_> {
             }
             return Ok(source);
         }
+        if self.eat("only") {
+            let wrapped = self.eat("(");
+            let name = self.relation_name()?;
+            if wrapped {
+                self.expect(")")?;
+            }
+            return Ok(Source::Only(name, self.optional_relation_alias()?));
+        }
         let name = self.relation_name()?;
         if self.eat("(") {
             if name.catalog_visible()
@@ -2073,7 +2087,7 @@ impl Parser<'_> {
                     *source = Source::Working(alias.take().unwrap_or_else(|| name.to_owned()));
                     Ok(1)
                 }
-                Source::Table(..) => Ok(0),
+                Source::Table(..) | Source::Only(..) => Ok(0),
                 Source::Join(a, b, _, JoinType::Inner) => {
                     Ok(mark(a, name, depth + 1)? + mark(b, name, depth + 1)?)
                 }
@@ -3174,6 +3188,9 @@ impl Parser<'_> {
             let mut columns = Vec::new();
             let mut checks = Vec::new();
             loop {
+                if columns.is_empty() && checks.is_empty() && self.eat(")") {
+                    break;
+                }
                 if self.eat("constraint") {
                     let check_name = self.identifier()?;
                     if !self.eat("check") {
@@ -3341,7 +3358,24 @@ impl Parser<'_> {
                 }
                 self.expect(",")?;
             }
-            return Ok(Statement::Create(name, columns, checks));
+            let mut parents = Vec::new();
+            if self.eat("inherits") {
+                if name.schema.as_deref() == Some("pg_temp") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "temporary inheritance is not supported",
+                    ));
+                }
+                self.expect("(")?;
+                loop {
+                    parents.push(self.relation_name()?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            return Ok(Statement::Create(name, columns, checks, parents));
         }
         if self.eat("delete") {
             self.expect("from")?;
@@ -3878,7 +3912,7 @@ pub(super) fn validate_enum_references(
         Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
-        Statement::Create(_, columns, _) => {
+        Statement::Create(_, columns, _, _) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;
                 if let Some(default) = default {
@@ -4015,7 +4049,7 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
 
 fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Result<()> {
     match source {
-        Source::Table(_, _) | Source::Working(_) => Ok(()),
+        Source::Table(_, _) | Source::Only(..) | Source::Working(_) => Ok(()),
         Source::Recursive(query, ..) | Source::Derived(query, ..) => {
             validate_select_enum_references(query, enums)
         }
@@ -4390,7 +4424,7 @@ mod enum_tests {
                 scale: 2
             }
         );
-        let Statement::Create(_, columns, _) = parse_with_enums(
+        let Statement::Create(_, columns, _, _) = parse_with_enums(
             "CREATE TABLE moods(value public.mood DEFAULT 'ok'::mood)",
             &types,
         )

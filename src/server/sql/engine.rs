@@ -26,6 +26,7 @@ mod grouping;
 mod hstore_tests;
 mod index;
 mod index_predicate;
+mod inheritance;
 mod materialized_select;
 pub(super) mod membership;
 #[cfg(test)]
@@ -247,6 +248,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[serde(deny_unknown_fields)]
 struct Table {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<triggers::Definition>,
@@ -317,7 +320,7 @@ pub(super) fn collect_query_sources<'a>(
             return Err(limit("join nesting limit exceeded"));
         }
         match source {
-            Source::Table(name, _) => {
+            Source::Table(name, _) | Source::Only(name, _) => {
                 names.insert(name);
             }
             Source::Working(_) => {}
@@ -401,7 +404,7 @@ impl Catalog {
             .map(|name| table_with_path(self, name, path))
             .transpose()?;
         let mut columns = Vec::new();
-        for relation in ["pg_attribute", "pg_attrdef", "pg_index"] {
+        for relation in ["pg_attribute", "pg_attrdef", "pg_index", "pg_inherits"] {
             if let Some(name) = names
                 .iter()
                 .find(|n| n.catalog_visible() && n.name == relation)
@@ -415,6 +418,13 @@ impl Catalog {
         for name in &names {
             table_with_path(self, name, path)?;
         }
+        let descendants: Vec<_> = names
+            .iter()
+            .flat_map(|name| self.descendants(&name.name))
+            .map(|child| RelationName::new(Some("public".into()), child.to_owned()))
+            .collect();
+        let mut names = names;
+        names.extend(descendants.iter());
         let mut public_names = BTreeSet::new();
         names.retain(|name| public_names.insert(name.name.as_str()));
         let mut bytes = 0;
@@ -601,6 +611,7 @@ impl Catalog {
         self.namespaces.validate()?;
         self.validate_routines()?;
         self.validate_comments()?;
+        inheritance::validate(self)?;
         self.validate_views()?;
         if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
@@ -1029,6 +1040,15 @@ pub fn execute_with_context(
     catalog: &mut Catalog,
     context: EvaluationContext,
 ) -> Result<Output> {
+    execute_with_notices(statement, catalog, context, &mut Vec::new())
+}
+
+pub(super) fn execute_with_notices(
+    statement: Statement,
+    catalog: &mut Catalog,
+    context: EvaluationContext,
+    notices: &mut Vec<String>,
+) -> Result<Output> {
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
@@ -1052,6 +1072,13 @@ pub fn execute_with_context(
         return Err(SqlError::new(
             "3F000",
             "no schema has been selected to create in",
+        ));
+    }
+    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "altering inherited constraints and defaults is not supported",
         ));
     }
     match statement {
@@ -1174,8 +1201,17 @@ pub fn execute_with_context(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
-            let (name, definitions, check_definitions, source) = match statement {
-                Statement::Create(name, definitions, checks) => (name, definitions, checks, None),
+            let (name, definitions, check_definitions, source, parents) = match statement {
+                Statement::Create(name, definitions, checks, parents) => {
+                    let (definitions, parents) = inheritance::columns(
+                        catalog,
+                        definitions,
+                        parents,
+                        context.search_path,
+                        notices,
+                    )?;
+                    (name, definitions, checks, None, parents)
+                }
                 Statement::CreateAs(name, aliases, select, data) => {
                     let plan = prepare_select_with_parameters_with_context(
                         *select,
@@ -1197,7 +1233,13 @@ pub fn execute_with_context(
                             (aliases.next().unwrap_or(column.name), column.ty, None, None)
                         })
                         .collect();
-                    (name, definitions, Vec::new(), Some((plan, data)))
+                    (
+                        name,
+                        definitions,
+                        Vec::new(),
+                        Some((plan, data)),
+                        Vec::new(),
+                    )
                 }
                 _ => unreachable!(),
             };
@@ -1278,7 +1320,7 @@ pub fn execute_with_context(
                     })
                     .sum::<usize>();
             bytes = bytes
-                .checked_add(relation_identity::entry_bytes(&name))
+                .checked_add(relation_identity::entry_bytes(&name) + inheritance::bytes(&parents))
                 .filter(|bytes| *bytes <= MAX_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
@@ -1411,6 +1453,7 @@ pub fn execute_with_context(
                 name,
                 Table {
                     primary_key: None,
+                    parents,
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),
                     unique_indexes: Vec::new(),
@@ -1430,6 +1473,12 @@ pub fn execute_with_context(
         }
         Statement::Drop(name) => {
             require_writable_with_path(&name, context.search_path, "table")?;
+            if catalog.has_children(&name.name) {
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop table {name} because other objects depend on it"),
+                ));
+            }
             catalog.require_no_view_dependents(&name.name)?;
             if catalog.views.contains_key(&name.name) {
                 return Err(
@@ -1629,6 +1678,7 @@ struct SourcePlan<'a> {
 
 enum SourceKind<'a> {
     Table(&'a [Vec<Value>], Option<&'a [usize]>),
+    Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
     Recursive(Box<recursive::Plan<'a>>),
@@ -1665,6 +1715,7 @@ fn bind_source<'a>(
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
     }
+    let only = matches!(&source, Source::Only(..));
     match source {
         Source::Recursive(query, labels, qualifier) => {
             add_qualifier(qualifiers, &qualifier)?;
@@ -1697,7 +1748,7 @@ fn bind_source<'a>(
                 kind: SourceKind::Derived(Box::new(plan), scalar),
             })
         }
-        Source::Table(name, alias) => {
+        Source::Table(name, alias) | Source::Only(name, alias) => {
             let (columns, kind) =
                 if name.catalog_visible() && name.name == super::regclass::NUMA_VIEW {
                     (
@@ -1716,10 +1767,7 @@ fn bind_source<'a>(
                     let table = table_with_path(catalog, &name, context.search_path)?;
                     (
                         table.columns.clone(),
-                        SourceKind::Table(
-                            &table.rows,
-                            table.primary_key.as_ref().map(|key| key.columns.as_slice()),
-                        ),
+                        inheritance::source(catalog, &name.name, table, only)?,
                     )
                 };
             let name = name.name;
@@ -2049,6 +2097,7 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(rows, _) => Ok(rows.to_vec()),
+        SourceKind::Inherited(parts) => inheritance::rows(parts),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
             .working_rows
@@ -2610,7 +2659,10 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
 
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
-        SourceKind::NumaAllocations | SourceKind::Working | SourceKind::Table(..) => {}
+        SourceKind::Inherited(..)
+        | SourceKind::NumaAllocations
+        | SourceKind::Working
+        | SourceKind::Table(..) => {}
         SourceKind::Recursive(plan) => {
             finish_nested_inference(&mut plan.seed)?;
             finish_nested_inference(&mut plan.step)?;

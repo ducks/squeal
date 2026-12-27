@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
     attributes: OnceLock<Result<Box<Table>>>,
+    inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: OnceLock<Result<Box<Table>>>,
@@ -15,6 +16,9 @@ impl ColumnCatalogs {
             "pg_attribute" => self
                 .attributes
                 .get_or_init(|| attributes(catalog).map(Box::new)),
+            "pg_inherits" => self
+                .inherits
+                .get_or_init(|| inherits(catalog).map(Box::new)),
             "pg_index" => self.indexes.get_or_init(|| indexes(catalog).map(Box::new)),
             "pg_attrdef" => self
                 .defaults
@@ -29,6 +33,7 @@ impl ColumnCatalogs {
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
+            "pg_inherits" => &mut self.inherits,
             _ => unreachable!(),
         };
         *slot = OnceLock::from(Ok(Box::new(table.clone())));
@@ -38,6 +43,7 @@ impl ColumnCatalogs {
 fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
     Table {
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
@@ -248,6 +254,42 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indisready", Type::Bool),
             ("indislive", Type::Bool),
             ("indkey", Type::Scalar(Int2Vector)),
+        ],
+        rows,
+    ))
+}
+
+fn inherits(catalog: &Catalog) -> Result<Table> {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (child, table) in &catalog.tables {
+        for (i, parent) in table.parents.iter().enumerate() {
+            let oid = |name: &str| {
+                catalog
+                    .relation_oids
+                    .get(name)
+                    .map(|&n| Value::Integer(n.into()))
+                    .ok_or_else(|| limit("missing inheritance relation"))
+            };
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    oid(child)?,
+                    oid(parent)?,
+                    Value::Integer((i + 1) as i64),
+                    Value::Bool(false),
+                ],
+            )?;
+        }
+    }
+    Ok(relation(
+        "pg_inherits",
+        &[
+            ("inhrelid", Type::Oid),
+            ("inhparent", Type::Oid),
+            ("inhseqno", Type::Int4),
+            ("inhdetachpending", Type::Bool),
         ],
         rows,
     ))

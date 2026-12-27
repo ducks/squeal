@@ -1,0 +1,16 @@
+what = "Support basic table inheritance and ONLY scans over PostgreSQL setup fixtures."
+why = "The setup schema defines overlapping employee and student columns and a shared descendant."
+how = "Merge parent columns in declaration order, retain direct parents and expose pg_inherits. Resolve row projections by name, scan each descendant once and guard unsupported parent mutations."
+backup = "Reject temporary inheritance, inherited defaults and CHECK constraints, recursive parent changes and invalid stored parent links."
+
+[context]
+id = "042-setup-inheritance"
+status = "complete"
+branch = "feature/setup-inheritance"
+depends_on = ["011b23-relation-identities", "011b8-copy-text-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c", "src/backend/catalog/pg_inherits.c", "src/include/catalog/pg_inherits.h", "src/backend/parser/gram.y", "src/test/regress/sql/test_setup.sql"]
+acceptance = ["Compare person, emp, student and stud_emp results and merge notices on original data. Check ONLY, overlapping columns, catalog edges, recovery, rollback and mutation guards."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/inheritance.py"]
+evidence = ["docs/INHERITANCE.md"]
