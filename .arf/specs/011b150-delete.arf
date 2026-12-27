@@ -1,0 +1,16 @@
+what = "Delete filtered rows and enforce incoming single-column foreign keys"
+why = "Rows removed by an application must disappear atomically without leaving orphan references."
+how = "Parse DELETE FROM with optional predicates and column projections. Check surviving child keys against the proposed parent rows before publishing deletes and updates."
+backup = "Reject required CASCADE and SET NULL actions until related tables can be changed together."
+
+[context]
+id = "011b150-delete"
+status = "in_progress"
+branch = "feature/delete"
+depends_on = ["011b148-row-mutations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["doc/src/sgml/ref/delete.sgml", "src/backend/utils/adt/ri_triggers.c"]
+acceptance = ["Check PostgreSQL command tags, projections, prepared binds, self-references, rollback, recovery and parent key violations. Reject unsupported referential actions without deleting rows."]
+validation = ["python3 tests/delete_rows.py"]
+evidence = ["docs/DELETE.md"]
