@@ -1,0 +1,16 @@
+what = "Expose NUMA availability and the shared memory allocation view on builds without libnuma"
+why = "The PostgreSQL 18.7 NUMA regression checks availability before querying shared memory."
+how = "Bind a boolean capability query and provide a typed system view and table function. Raise the documented server error when unavailable allocations are requested."
+backup = "Do not invent allocation rows or claim support for libnuma."
+
+[context]
+id = "035-numa-catalog"
+status = "complete"
+branch = "feature/numa-catalog"
+depends_on = ["033-upstream-audit-geometry"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/system_views.sql","src/backend/storage/ipc/shmem.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/numa.sql"]
+acceptance = ["Check capability, metadata, schema qualification and scan diagnostics against PostgreSQL without libnuma."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/numa.py"]
+evidence = ["docs/NUMA.md"]

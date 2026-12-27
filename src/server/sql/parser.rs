@@ -1653,6 +1653,22 @@ impl Parser<'_> {
         }
         let name = self.relation_name()?;
         if self.eat("(") {
+            if name.catalog_visible()
+                && super::functions::named(&name.name)
+                    == Some(super::functions::Function::ShmemAllocationsNuma)
+            {
+                if !self.arguments()?.is_empty() {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("{} requires no arguments", name.name),
+                    ));
+                }
+                let alias = self.optional_relation_alias()?.unwrap_or(name.name);
+                return Ok(Source::Table(
+                    RelationName::new(Some("pg_catalog".into()), super::regclass::NUMA_VIEW.into()),
+                    Some(alias),
+                ));
+            }
             if name.schema.is_some() {
                 return Err(SqlError::new(
                     "0A000",

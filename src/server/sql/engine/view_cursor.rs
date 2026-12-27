@@ -83,7 +83,8 @@ impl<'a> Cursor<'a> {
                 rows: Cow::Borrowed(rows),
                 position: 0,
             },
-            SourceKind::InputErrorInfo(_)
+            SourceKind::NumaAllocations
+            | SourceKind::InputErrorInfo(_)
             | SourceKind::Working
             | SourceKind::Recursive(_)
             | SourceKind::Derived(..) => Self::Function {

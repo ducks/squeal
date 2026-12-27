@@ -1513,17 +1513,23 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
-            if named(name) == Some(Function::DatabaseEncoding) {
+            if let Some(function @ (Function::DatabaseEncoding | Function::NumaAvailable)) =
+                named(name)
+            {
                 if !args.is_empty() {
-                    return Err(SqlError::new(
-                        "42883",
-                        "getdatabaseencoding requires no arguments",
-                    )
-                    .at(expr.position));
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires no arguments"))
+                            .at(expr.position),
+                    );
                 }
+                let (value, ty) = match function {
+                    // Squeal has no libnuma backend or mapped shared buffer pool.
+                    Function::NumaAvailable => (Value::Bool(false), Type::Bool),
+                    _ => (Value::Text("UTF8".into()), Type::Name),
+                };
                 return Ok(Bound {
-                    kind: Kind::Literal(Value::Text("UTF8".into())),
-                    ty: Type::Name,
+                    kind: Kind::Literal(value),
+                    ty,
                     label: name.clone(),
                 });
             }

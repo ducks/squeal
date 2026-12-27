@@ -9,6 +9,8 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     CurrentSchemas = 1403,
+    NumaAvailable = 4099,
+    ShmemAllocationsNuma = 4100,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -122,6 +124,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
+    ("pg_numa_available", Function::NumaAvailable),
+    (
+        "pg_get_shmem_allocations_numa",
+        Function::ShmemAllocationsNuma,
+    ),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -419,10 +426,20 @@ mod tests {
                 );
                 continue;
             }
+            if *function == Function::ShmemAllocationsNuma {
+                assert_eq!(
+                    run(&format!("SELECT * FROM {name}()"), &mut catalog)
+                        .err()
+                        .unwrap()
+                        .code,
+                    "XX000"
+                );
+                continue;
+            }
             let sql = match function {
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
-                Function::DatabaseEncoding => format!("SELECT {name}()"),
+                Function::NumaAvailable | Function::DatabaseEncoding => format!("SELECT {name}()"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::ConvertFrom
                 | Function::Point
@@ -478,6 +495,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::NumaAvailable => vec![Value::Bool(false)],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
