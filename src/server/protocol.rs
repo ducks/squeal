@@ -403,12 +403,36 @@ async fn query(
     let prior_context = session.evaluation_context();
     let result = if let Some(export) = session.copy_export(text).await {
         let result = match export {
-            Ok((path, bytes, output)) => copy_directory
-                .save(path, bytes)
-                .await
-                .map(|_| (output, None, None)),
+            Ok(mut export) => {
+                let written = if let Some(path) = export.path.take() {
+                    match export.file_data() {
+                        Ok(bytes) => copy_directory.save(path, bytes).await,
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    let mut response = vec![0];
+                    response.extend_from_slice(&(export.width() as i16).to_be_bytes());
+                    response.resize(3 + 2 * export.width(), 0);
+                    send(stream, b'H', &response).await?;
+                    loop {
+                        match export.next_frame() {
+                            Ok(Some(row)) => send(stream, b'd', &row).await?,
+                            Ok(None) => {
+                                send(stream, b'c', &[]).await?;
+                                break Ok(());
+                            }
+                            Err(error) => break Err(error),
+                        }
+                    }
+                };
+                match written {
+                    Ok(()) => session.sync().await.map(|_| (export.command(), None, None)),
+                    Err(error) => Err(error),
+                }
+            }
             Err(error) => Err(error),
         };
+        session.finish_statement();
         if result.is_err() {
             session.fail();
         }
