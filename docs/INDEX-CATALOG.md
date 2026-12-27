@@ -68,3 +68,6 @@ HTTP 500 with PG::FeatureNotSupported for IN subqueries while counting
 tags. That query includes nested IN and NOT IN, UNION, GROUP BY and SUM.
 The original dependency locks, plugins and a successful HTTP response
 remain unverified.
+
+The later [tag query tests](TAG-COUNTS.md) verify UNION, GROUP BY and
+integer SUM independently of the remaining subqueries.

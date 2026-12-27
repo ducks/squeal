@@ -49,6 +49,8 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 ## What works
 
+- [Tag counts and assignments](docs/TAG-COUNTS.md) use [UNION](docs/UNION.md),
+  [GROUP BY](docs/GROUP-BY.md) and [integer SUM](docs/SUM.md).
 - [Wider bounded joins](docs/WIDE-JOIN-SOURCES.md): 512 source columns with
   existing output/payload limits. The captured badge_posts SELECT matches
   PostgreSQL rows and output types through restart, including plain native views.

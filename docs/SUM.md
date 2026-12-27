@@ -16,7 +16,7 @@ to aggregate results. Nonaggregated column references require grouping.
 The supported syntax places the call directly in a projection or ordering
 expression. Expressions wrapping SUM, nested calls, noninteger inputs,
 aggregate FILTER and DISTINCT arguments, windows and aggregate views
-remain outside this slice. SUM over a stored view is also unsupported.
+remain outside this slice. Ordinary views may supply rows to a SUM.
 
 ## Verification
 

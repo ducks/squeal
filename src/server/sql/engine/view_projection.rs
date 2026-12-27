@@ -30,10 +30,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     if !plan.plans.iter().any(contains_view) {
         return Ok(plan);
     }
-    if !plan.sums.is_empty() {
-        return Err(SqlError::new("0A000", "SUM over views is not supported"));
-    }
-    if !plan.group_by.is_empty() {
+    if !plan.group_by.is_empty() || !plan.sums.is_empty() {
         check_expansion(&mut plan, &mut 0)?;
         return Ok(plan);
     }
@@ -416,6 +413,7 @@ fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result
         .iter_mut()
         .chain(plan.filter.iter_mut())
         .chain(plan.group_by.iter_mut())
+        .chain(plan.sums.iter_mut().map(|sum| &mut sum.argument))
     {
         rewrite(expression, None, 0, visited)?;
     }

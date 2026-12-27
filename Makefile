@@ -359,3 +359,11 @@ test-index-catalog:
 	python3 tests/vector_comparisons.py
 	python3 tests/array_position.py
 	python3 tests/index_catalog.py
+
+.PHONY: test-tag-counts
+test-tag-counts:
+	cargo build --bin squeal
+	python3 tests/union.py
+	python3 tests/group_by.py
+	python3 tests/sum.py
+	python3 tests/tag_counts.py

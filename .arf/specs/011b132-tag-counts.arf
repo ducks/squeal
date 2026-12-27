@@ -1,0 +1,16 @@
+what = "Run grouped sums and set operations together on the Discourse tag schema"
+why = "The tag list totals per-category counts by primary key and uses unions for tag assignments. The pinned dump has no tag rows."
+how = "Keep a checked integer accumulator per group, retain views as scan boundaries, finalize parameter types throughout compound plans and compare with populated PostgreSQL tables."
+backup = "Test the tag query fragments separately while nested IN subqueries and derived tables are unsupported."
+
+[context]
+id = "011b132-tag-counts"
+status = "complete"
+branch = "feature/tag-counts"
+depends_on = ["011b128-union", "011b129-group-by", "011b130-sum", "011b131-widened-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeAgg.c", "src/backend/optimizer/prep/prepunion.c"]
+acceptance = ["Compare populated joins, empty groups, membership unions, grouped UNION arms, named statements, view inputs and restart on both WAL layouts.", "Report the actual Rails request outcome separately."]
+validation = ["make lint test test-tag-counts", "make test-sql test-storage"]
+evidence = ["docs/TAG-COUNTS.md"]
