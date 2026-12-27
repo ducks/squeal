@@ -1,6 +1,7 @@
 use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
+mod escape;
 mod function;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
@@ -296,58 +297,6 @@ struct Token {
     position: usize,
 }
 
-fn escaped_string(chars: &[char], i: &mut usize) -> Result<String> {
-    let mut bytes = Vec::new();
-    loop {
-        let Some(mut c) = chars.get(*i).copied() else {
-            return Err(SqlError::new("42601", "unterminated escape string"));
-        };
-        *i += 1;
-        if c == '\'' {
-            if chars.get(*i) != Some(&'\'') {
-                break;
-            }
-            *i += 1;
-        } else if c == '\\' {
-            let escape = *chars
-                .get(*i)
-                .ok_or_else(|| SqlError::new("42601", "unterminated escape string"))?;
-            *i += 1;
-            c = match escape {
-                'b' => '\x08',
-                'f' => '\x0c',
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                '0'..='7' => {
-                    let mut byte = escape as u8 - b'0';
-                    for _ in 0..2 {
-                        let Some(next) = chars.get(*i).and_then(|c| c.to_digit(8)) else {
-                            break;
-                        };
-                        byte = (byte << 3) | next as u8;
-                        *i += 1;
-                    }
-                    bytes.push(byte);
-                    continue;
-                }
-                'x' | 'u' | 'U' => {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "hexadecimal and Unicode escapes are unsupported",
-                    ));
-                }
-                other => other,
-            };
-        }
-        bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-    }
-    if bytes.contains(&0) {
-        return Err(SqlError::new("22021", "invalid zero byte in string"));
-    }
-    String::from_utf8(bytes).map_err(|_| SqlError::new("22021", "invalid UTF8 escape sequence"))
-}
-
 fn tokenize(sql: &str) -> Result<Vec<Token>> {
     let chars: Vec<char> = sql.chars().collect();
     let mut tokens = Vec::new();
@@ -396,7 +345,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         }
         let kind = if matches!(chars[i], 'e' | 'E') && chars.get(i + 1) == Some(&'\'') {
             i += 2;
-            TokenKind::String(escaped_string(&chars, &mut i)?)
+            TokenKind::String(escape::parse(&chars, &mut i)?)
         } else if chars[i] == '\'' || chars[i] == '"' {
             let quote = chars[i];
             i += 1;
