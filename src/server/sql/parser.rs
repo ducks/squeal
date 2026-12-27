@@ -2579,7 +2579,17 @@ impl Parser<'_> {
         Ok(Statement::Notify(command))
     }
 
-    fn copy_options(&mut self) -> Result<(bool, Option<String>)> {
+    fn copy_columns(&mut self) -> Result<Vec<String>> {
+        let mut columns = vec![self.identifier()?];
+        while self.eat(",") {
+            columns.push(self.identifier()?);
+        }
+        Ok(columns)
+    }
+    fn copy_options(
+        &mut self,
+        mut output: Option<&mut ExportOptions>,
+    ) -> Result<(bool, Option<String>)> {
         let with = self.eat("with");
         let modern = self.eat("(");
         let mut format = None;
@@ -2598,6 +2608,41 @@ impl Parser<'_> {
                 format = Some(csv);
             } else if !modern && format.is_none() && self.eat("csv") {
                 format = Some(true);
+            } else if output.is_some() && self.eat("header") {
+                let opts = output.as_deref_mut().unwrap();
+                if opts.header.is_some() {
+                    return Err(self.fail("conflicting or redundant options"));
+                }
+                opts.header = Some(if modern && (self.eat("false") || self.eat("off")) {
+                    false
+                } else {
+                    if modern && !self.eat("true") {
+                        self.eat("on");
+                    }
+                    true
+                });
+            } else if output.is_some()
+                && ((modern && self.eat("force_quote")) || (!modern && self.eat("force")))
+            {
+                let opts = output.as_deref_mut().unwrap();
+                if opts.quote.is_some() {
+                    return Err(self.fail("conflicting or redundant options"));
+                }
+                if !modern {
+                    self.expect("quote")?;
+                }
+                opts.quote = Some(if self.eat("*") {
+                    ForceQuote::All
+                } else {
+                    if modern {
+                        self.expect("(")?;
+                    }
+                    let names = self.copy_columns()?;
+                    if modern {
+                        self.expect(")")?;
+                    }
+                    ForceQuote::Names(names)
+                });
             } else if self.eat("encoding") {
                 let Some(TokenKind::String(name)) = self.tokens.get(self.cursor).map(|t| &t.kind)
                 else {
@@ -3659,10 +3704,7 @@ impl Parser<'_> {
         if self.eat("copy") {
             let name = self.relation_name()?;
             let columns = if self.eat("(") {
-                let mut columns = vec![self.identifier()?];
-                while self.eat(",") {
-                    columns.push(self.identifier()?);
-                }
+                let columns = self.copy_columns()?;
                 self.expect(")")?;
                 Some(columns)
             } else {
@@ -3679,7 +3721,7 @@ impl Parser<'_> {
             } else {
                 return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
             };
-            let (csv, encoding) = self.copy_options()?;
+            let (csv, encoding) = self.copy_options(None)?;
             return Ok(Statement::CopyFrom(name, columns, path, csv, encoding));
         }
         if self.eat("update") {
@@ -4304,10 +4346,25 @@ fn statement_parser<'a>(
     })
 }
 
+pub(super) enum ForceQuote {
+    All,
+    Names(Vec<String>),
+}
+
+#[derive(Default)]
+pub(super) struct ExportOptions {
+    pub header: Option<bool>,
+    pub quote: Option<ForceQuote>,
+}
+
 pub(super) struct Export {
     pub select: Select,
-    pub path: String,
+    pub table: Option<RelationName>,
+    pub columns: Option<Vec<String>>,
+    pub path: Option<String>,
     pub encoding: Option<String>,
+    pub options: ExportOptions,
+    pub csv: bool,
 }
 
 pub(super) fn copy_export(
@@ -4324,33 +4381,104 @@ pub(super) fn copy_export(
     {
         return None;
     }
-    // Ordinary statements, including malformed ones, still use their normal parser.
     let mut parser = statement_parser(sql, enums, search_path).ok()?;
-    if !parser.eat("copy") || !parser.eat("(") {
+    if !parser.eat("copy") {
         return None;
     }
-    Some(export_query(parser))
+    if parser.eat("(") {
+        return Some(export_query(parser, None));
+    }
+    let table = parser.relation_name().ok()?;
+    let columns = if parser.eat("(") {
+        let columns = parser.copy_columns().ok()?;
+        parser.expect(")").ok()?;
+        Some(columns)
+    } else {
+        None
+    };
+    if !parser.is("to") {
+        return None;
+    }
+    Some(export_query(parser, Some((table, columns))))
 }
 
-fn export_query(mut parser: Parser<'_>) -> Result<Export> {
-    parser.expect("select")?;
-    let select = parser.select()?;
-    parser.expect(")")?;
+fn export_query(
+    mut parser: Parser<'_>,
+    source: Option<(RelationName, Option<Vec<String>>)>,
+) -> Result<Export> {
+    let (select, table, columns) = if let Some((name, columns)) = source {
+        // Direct COPY of an inheritance parent excludes descendant tables.
+        let select = Parser::all_columns(Source::Only(name.clone(), None));
+        (select, Some(name), columns)
+    } else {
+        parser.expect("select")?;
+        let select = parser.select()?;
+        if parser.is("into") {
+            return Err(SqlError::new(
+                "0A000",
+                "COPY (SELECT INTO) is not supported",
+            ));
+        }
+        if parser.eat("for") {
+            parser.expect("update")?;
+            // The export owns the catalog lock through CopyDone. Limit
+            // locking reads to direct projections from one table.
+            if !matches!(&select.sources[..], [Source::Table(..) | Source::Only(..)])
+                || select.distinct
+                || !select.unions.is_empty()
+                || !select.group_by.is_empty()
+                || select.having.is_some()
+                || !select.items.iter().all(|item| {
+                    matches!(
+                        item,
+                        Item::Star(_)
+                            | Item::Expr(
+                                Expr {
+                                    kind: ExprKind::Column(..),
+                                    ..
+                                },
+                                _
+                            )
+                    )
+                })
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported FOR UPDATE query in COPY",
+                ));
+            }
+        }
+        parser.expect(")")?;
+        if parser.is("from") || parser.is("(") {
+            let token = &parser.tokens[parser.cursor];
+            let len = if parser.is("(") { 1 } else { 4 };
+            let word = parser.source[token.position - 1..token.position - 1 + len]
+                .iter()
+                .collect::<String>();
+            return Err(parser.fail(&format!("syntax error at or near \"{word}\"")));
+        }
+        (select, None, None)
+    };
     parser.expect("to")?;
-    let Some(TokenKind::String(path)) = parser.tokens.get(parser.cursor).map(|t| &t.kind) else {
+    let path = if parser.eat("stdout") {
+        None
+    } else if let Some(TokenKind::String(path)) = parser.tokens.get(parser.cursor).map(|t| &t.kind)
+    {
+        parser.cursor += 1;
+        Some(path.clone())
+    } else {
         return Err(SqlError::new(
             "0A000",
-            "COPY query export requires a file path",
+            "COPY export requires STDOUT or a file path",
         ));
     };
-    let path = path.clone();
-    parser.cursor += 1;
-    let (csv, encoding) = parser.copy_options()?;
-    if !csv {
-        return Err(SqlError::new(
-            "0A000",
-            "COPY query export requires CSV format",
-        ));
+    let mut options = ExportOptions::default();
+    let (csv, encoding) = parser.copy_options(Some(&mut options))?;
+    if path.is_some() && (!csv || table.is_some()) {
+        return Err(SqlError::new("0A000", "file export requires a CSV query"));
+    }
+    if !csv && options.quote.is_some() {
+        return Err(SqlError::new("0A000", "COPY FORCE_QUOTE requires CSV mode"));
     }
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {
@@ -4358,8 +4486,12 @@ fn export_query(mut parser: Parser<'_>) -> Result<Export> {
     }
     Ok(Export {
         select,
+        table,
+        columns,
         path,
         encoding,
+        options,
+        csv,
     })
 }
 
