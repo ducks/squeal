@@ -13,8 +13,8 @@ DROP FUNCTION bump(int, bigint);
 ```
 
 The current subset supports up to 16 arguments of boolean, smallint,
-integer, bigint and text types, with the same choices for the result.
-Use one signature per schema and name. CREATE OR REPLACE preserves the
+integer, bigint, bytea and text types, with the same choices for the result.
+See [SQL RETURN](SQL-RETURN.md) for overloads. CREATE OR REPLACE preserves the
 function OID and requires the same argument types and return type.
 The catalog records strictness, immutable/stable/volatile and parallel
 safety. Execution remains serial.
@@ -36,7 +36,7 @@ python3 tests/check_function_bodies.py
 make lint test test-routines
 ```
 
-The SQL function suite matched 48 observations on PostgreSQL 18.7,
+The initial SQL function suite matched 48 observations on PostgreSQL 18.7,
 including the two partition helpers, named and positional arguments,
 NULL and overflow behavior, result fields, catalog rows, parameter
 inference and a readback after restarting Squeal.
@@ -50,5 +50,6 @@ SELECT part_hashint4_noop(3,42), part_hashtext_length('雪柳',10),
        part_hashtext_length('abc',NULL);
 ```
 
-The full script still failed, including unsupported operator classes,
-C functions and the overloaded SQL RETURN form.
+The initial run failed on operator classes, C functions and the overloaded
+SQL RETURN form. The later [RETURN check](SQL-RETURN.md) covers both
+fipshash signatures.

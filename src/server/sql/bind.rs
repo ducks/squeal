@@ -52,6 +52,7 @@ pub enum Kind {
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
     Identifier(super::functions::Function, Vec<Bound>),
+    BinaryString(super::functions::Function, Vec<Bound>),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
     Replace(Vec<Bound>),
@@ -175,6 +176,7 @@ pub(super) fn validate_enum_references(
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -261,6 +263,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -1397,10 +1400,10 @@ fn bind_depth(
         }
         ExprKind::RoutineCall(name, args) => {
             let schema = name.schema.as_deref().unwrap_or("public");
-            if let Some((id, d)) = context.routines.and_then(|r| r.lookup(schema, &name.name)) {
+            if let Some(r) = context.routines {
                 return super::routines::bind_call(
-                    id,
-                    d,
+                    &name.name,
+                    r.named(schema, &name.name),
                     args.iter().map(child).collect::<Result<_>>()?,
                     context,
                 );
@@ -1424,10 +1427,13 @@ fn bind_depth(
         }
         ExprKind::Call(name, args) => {
             if context.search_path == super::SearchPath::Public {
-                if let Some((id, d)) = context.routines.and_then(|r| r.lookup("public", name)) {
+                if let Some(r) = context
+                    .routines
+                    .filter(|r| r.named("public", name).next().is_some())
+                {
                     return super::routines::bind_call(
-                        id,
-                        d,
+                        name,
+                        r.named("public", name),
                         args.iter().map(child).collect::<Result<_>>()?,
                         context,
                     );
@@ -1625,6 +1631,15 @@ fn bind_depth(
             {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::identifiers::bind(function, name, args, expr.position);
+            }
+            if let Some(f @ (Function::Sha256 | Function::Encode | Function::Substr)) = named(name)
+            {
+                return super::binary_string::bind(
+                    f,
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
             }
             if named(name) == Some(Function::TsRankCd) {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
@@ -2420,6 +2435,13 @@ pub fn evaluate(
             } else {
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
+        }
+        Kind::BinaryString(function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::binary_string::evaluate(*function, &values)?
         }
         Kind::Identifier(function, args) => {
             let values = args
