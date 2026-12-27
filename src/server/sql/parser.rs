@@ -202,6 +202,7 @@ pub enum Statement {
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
     Setting(super::settings::SettingsCommand),
+    Notify(super::notify::Command),
     Begin,
     Savepoint(String),
     Release(String),
@@ -2463,7 +2464,49 @@ impl Parser<'_> {
         Ok(names)
     }
 
+    fn notify_statement(&mut self) -> Result<Statement> {
+        use super::notify::Command;
+        let kind = self.identifier()?;
+        if kind == "unlisten" && self.eat("*") {
+            return Ok(Statement::Notify(Command::Unlisten(None)));
+        }
+        let mut channel = self.identifier()?;
+        if channel.is_empty() {
+            return Err(self.fail("zero-length delimited identifier"));
+        }
+        if channel.len() > 63 {
+            let mut end = 63;
+            while !channel.is_char_boundary(end) {
+                end -= 1;
+            }
+            channel.truncate(end);
+            channel.shrink_to_fit();
+        }
+        let command = match kind.as_str() {
+            "listen" => Command::Listen(channel),
+            "unlisten" => Command::Unlisten(Some(channel)),
+            _ => {
+                let payload = if self.eat(",") {
+                    let Some(TokenKind::String(payload)) =
+                        self.tokens.get(self.cursor).map(|t| &t.kind)
+                    else {
+                        return Err(self.fail("expected notification payload"));
+                    };
+                    self.cursor += 1;
+                    payload.clone()
+                } else {
+                    String::new()
+                };
+                Command::Notify(channel, payload)
+            }
+        };
+        Ok(Statement::Notify(command))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
+        if self.is("listen") || self.is("unlisten") || self.is("notify") {
+            return self.notify_statement();
+        }
         if self.eat("vacuum") {
             if ["full", "freeze", "analyze", "analyse", "verbose", "("]
                 .iter()
@@ -3946,6 +3989,7 @@ pub(super) fn validate_enum_references(
             validate_enum_expression(expression, enums)
         }
         Statement::Setting(_)
+        | Statement::Notify(_)
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)

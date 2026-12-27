@@ -6,17 +6,14 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 const MAX_SIMPLE_QUERY: usize = 4 * 1024 * 1024;
 const MAX_FRAME: usize = 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(30);
-static SESSION_ID: AtomicI32 = AtomicI32::new(1);
 
 async fn body(stream: &mut TcpStream, limit: usize) -> Result<Vec<u8>> {
     let size = stream.read_u32().await? as usize;
@@ -69,7 +66,7 @@ fn parameters(data: &[u8]) -> Result<BTreeMap<String, String>> {
 async fn startup(
     stream: &mut TcpStream,
     databases: &crate::Databases,
-) -> Result<Option<(Arc<Mutex<sql::Database>>, sql::Settings)>> {
+) -> Result<Option<sql::Session>> {
     for _ in 0..4 {
         let data = timeout(DEADLINE, body(stream, 10000)).await??;
         ensure!(data.len() >= 4, "startup packet missing version");
@@ -182,16 +179,7 @@ async fn startup(
             send(stream, b'S', format!("{key}\0{value}\0").as_bytes()).await?;
         }
         send(stream, b'S', b"search_path\0\"$user\", public\0").await?;
-        let mut identity = SESSION_ID
-            .fetch_add(1, Ordering::Relaxed)
-            .to_be_bytes()
-            .to_vec();
-        let mut secret = [0; 4];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut secret)?;
-        identity.extend_from_slice(&secret);
-        send(stream, b'K', &identity).await?;
-        send(stream, b'Z', b"I").await?;
-        return Ok(Some((
+        let session = sql::Session::with_settings(
             databases
                 .get(
                     params
@@ -202,7 +190,14 @@ async fn startup(
                 .context("database missing")?
                 .clone(),
             settings,
-        )));
+        );
+        let mut identity = session.endpoint.id.to_be_bytes().to_vec();
+        let mut secret = [0; 4];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut secret)?;
+        identity.extend_from_slice(&secret);
+        send(stream, b'K', &identity).await?;
+        send(stream, b'Z', b"I").await?;
+        return Ok(Some(session));
     }
     bail!("too many encryption negotiation requests")
 }
@@ -403,9 +398,18 @@ async fn query(
 
 async fn ready(
     stream: &mut TcpStream,
-    session: &sql::Session,
+    session: &mut sql::Session,
     idle: &mut idle::Timer,
 ) -> Result<()> {
+    if session.status() == b'I' {
+        // Preserve progress toward ReadyForQuery under steady traffic.
+        for _ in 0..session.endpoint.receiver.len() {
+            let Ok(packet) = session.endpoint.receiver.try_recv() else {
+                break;
+            };
+            send(stream, b'A', &packet).await?;
+        }
+    }
     idle.arm(session.idle_transaction_timeout_millis());
     send(stream, b'Z', &[session.status()]).await
 }
@@ -462,16 +466,25 @@ pub async fn session(
     copy_directory: Option<Arc<CopyDirectory>>,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
-    let Some((catalog, settings)) = startup(&mut stream, &databases).await? else {
+    let Some(mut session) = startup(&mut stream, &databases).await? else {
         return Ok(());
     };
-    let mut session = sql::Session::with_settings(catalog, settings);
     let mut extended = extended::State::default();
     let mut idle = idle::Timer::default();
     loop {
         let (deadline, idle_expiration) = idle.read_deadline(DEADLINE);
         let frame = match tokio::time::timeout_at(deadline, async {
-            let tag = stream.read_u8().await?;
+            // Only race the cancellation-safe tag read. Once it wins,
+            // consume the full frontend frame before writing notifications.
+            let tag = loop {
+                tokio::select! {
+                    biased;
+                    tag = stream.read_u8() => break tag?,
+                    Some(packet) = session.endpoint.receiver.recv(), if session.status() == b'I' && !extended.discard => {
+                        send(&mut stream, b'A', &packet).await?;
+                    }
+                }
+            };
             let limit = if tag == b'Q' {
                 MAX_SIMPLE_QUERY
             } else {
@@ -548,7 +561,7 @@ pub async fn session(
                 extended.reap(&mut session);
                 report_settings(&mut stream, &mut session).await?;
                 debug_assert_eq!(status, session.status());
-                ready(&mut stream, &session, &mut idle).await?;
+                ready(&mut stream, &mut session, &mut idle).await?;
             }
             (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {
                 let prior_context = session.evaluation_context();

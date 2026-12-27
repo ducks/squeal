@@ -213,6 +213,7 @@ pub enum Type {
     Char,
     PgNodeTree,
     Cstring,
+    Void,
     Unknown,
 }
 impl Type {
@@ -319,6 +320,7 @@ impl Type {
             Self::Char => "char",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Void => "void",
             Self::Character(_) => "bpchar",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
@@ -371,6 +373,7 @@ impl Type {
             Self::Unknown => "unknown",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Void => "void",
         }
     }
     pub fn oid(self) -> i32 {
@@ -412,6 +415,7 @@ impl Type {
             Self::Char => 18,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
+            Self::Void => 2278,
             Self::Character(_) => 1042,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
@@ -428,7 +432,7 @@ impl Type {
     }
     pub fn size(self) -> i16 {
         match self {
-            Self::Any => 4,
+            Self::Any | Self::Void => 4,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::Bool | Self::Char => 1,
