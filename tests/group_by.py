@@ -103,6 +103,31 @@ def observe(port, native=False):
             record('bind having', client.named_bind('having', values=(value,)))
             record('execute having', client.named_execute())
             client.sync()
+        check("SELECT -7%3,7%(-3),(-7)%(-3),6+7%4,20%6/2,14/2%4,NULL::integer%0")
+        check("SELECT 8::smallint%3::smallint,8::smallint%3,8::bigint%3")
+        check("SELECT '-9223372036854775808'::bigint % (-1)")
+        check("SELECT upper('azé雪'),upper('mixed'::varchar),upper('ab'::char(4)),upper(NULL)")
+        check("SELECT NULL%2, 1%NULL, '34'%5::bigint")
+        sql = 'SELECT n%$1 FROM stats ORDER BY n'
+        record('parse modulo', client.named_parse(sql, 'modulo'))
+        record('describe modulo', client.named_describe('modulo'))
+        record('bind modulo', client.named_bind('modulo', values=(b'2',)))
+        record('execute modulo', client.named_execute())
+        client.sync()
+        check("SELECT n%2,count(*) FROM stats GROUP BY stats.n%2 ORDER BY stats.n%2")
+        check("SELECT count(*) FROM stats GROUP BY n%2 ORDER BY n%2")
+        check("SELECT id FROM tags ORDER BY upper(slug),id")
+        check("SELECT upper(name),count(*) FROM tags GROUP BY upper(name) ORDER BY 1")
+        check("SELECT 7%(n+(-1)) FROM stats WHERE n=1", '22012')
+        for sql in [
+            "SELECT count(*) FROM stats GROUP BY n ORDER BY tag_id",
+            "SELECT count(*) FROM stats GROUP BY n ORDER BY n, stats.tag_id%2",
+            "SELECT count(*) FROM tags GROUP BY slug ORDER BY upper(name)",
+        ]:
+            events = query(client, sql)
+            assert error_code(events) == '42803', events
+            error = next(e['fields'] for e in events if e['tag'] == 'E')
+            results.append((sql, error['M'], error['P']))
         if native:
             for sql, code in [
                 ('SELECT n FROM stats GROUP BY ' + ','.join(['n'] * 129), '54000'),

@@ -2835,7 +2835,15 @@ fn prepare_select_arm<'a>(
                 .iter()
                 .map(|e| (e, select.having.as_ref().and_then(bind::variable_position))),
         );
-        grouping::validate(&group_by, checks, &order, &plans, &columns)?;
+        let ordering =
+            order
+                .iter()
+                .zip(&select.order)
+                .filter_map(|((key, _), (expr, _))| match key {
+                    super::order::Key::Expression(e) => Some((e, bind::variable_position(expr))),
+                    _ => None,
+                });
+        grouping::validate(&group_by, checks.chain(ordering), &plans, &columns)?;
     }
     let mut plan = view_projection::inline(PreparedSelect {
         union: None,

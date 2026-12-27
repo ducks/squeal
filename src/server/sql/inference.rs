@@ -283,6 +283,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
+        | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)

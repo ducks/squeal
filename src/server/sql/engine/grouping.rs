@@ -1,4 +1,3 @@
-use super::super::order::Key;
 use super::super::parser::{Expr, ExprKind};
 use super::*;
 use std::collections::btree_map::Entry;
@@ -115,7 +114,6 @@ fn dependent_columns(
 pub(super) fn validate<'a>(
     keys: &[Bound],
     projections: impl Iterator<Item = (&'a Bound, Option<usize>)>,
-    order: &'a [(Key, bool)],
     plans: &[SourcePlan<'_>],
     columns: &[Column],
 ) -> Result<()> {
@@ -126,11 +124,7 @@ pub(super) fn validate<'a>(
         start += plan.columns.len();
     }
     let mut used = BTreeSet::new();
-    let ordering = order.iter().filter_map(|(key, _)| match key {
-        Key::Expression(e) => Some((e, None)),
-        _ => None,
-    });
-    for (expr, position) in projections.chain(ordering) {
+    for (expr, position) in projections {
         used.clear();
         view_projection::columns_outside(expr, keys, &mut used);
         if let Some(column) = used

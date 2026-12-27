@@ -30,6 +30,7 @@ pub enum Function {
     Format = 3539,
     Masklen = 697,
     Lower = 870,
+    Upper = 871,
     Md5 = 2311,
     Sha256 = 3420,
     Encode = 1946,
@@ -173,6 +174,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("format", Function::Format),
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
+    ("upper", Function::Upper),
     ("md5", Function::Md5),
     ("sha256", Function::Sha256),
     ("encode", Function::Encode),
@@ -573,6 +575,7 @@ mod tests {
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
+                Function::Upper => format!("SELECT {name}('azé雪')"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
                 Function::Length | Function::CharLength | Function::OctetLength => {
                     format!("SELECT {name}('aé雪')")
@@ -608,6 +611,7 @@ mod tests {
                 Function::UnicodeVersion => vec![Value::Text("16.0".into())],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
+                Function::Upper => vec![Value::Text("AZé雪".into())],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
                 Function::OctetLength => vec![Value::Integer(6)],
                 Function::Length | Function::CharLength => vec![Value::Integer(3)],
