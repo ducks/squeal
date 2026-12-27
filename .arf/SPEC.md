@@ -102,4 +102,4 @@ results and limitations before marking a slice complete. A date-based public
 release follows `~/dev/date-ver/DATE-VER.md`: UTC `YYYYMMDD`, dot-separated
 same-day sequences or prerelease identifiers. See [versioning policy](../docs/VERSIONING.md).
 This is distinct from the unpublished Cargo package's required version format.
-No release or production-readiness claim is part of the current plan.
+The first source release is experimental and intended for local development.

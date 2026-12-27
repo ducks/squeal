@@ -1,0 +1,16 @@
+what = "Package the first experimental Squeal source release"
+why = "A clean checkout should yield a versioned source artifact with a verified server build."
+how = "Archive the committed tree with a fixed timestamp, build the extracted server with locked dependencies and verify version and a loopback query before publishing checksums."
+backup = "Keep publication separate from packaging and omit host-specific binary artifacts."
+
+[context]
+id = "020-source-release"
+status = "complete"
+branch = "release/20261227"
+depends_on = ["011b142-topic-links"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["doc/src/sgml/protocol.sgml"]
+acceptance = ["Check the Date-Ver mapping, archive contents, locked build, version, wire result and checksum."]
+validation = ["make release", "make lint test test-topic-queries test-wire test-extended-wire test-named-wire"]
+evidence = ["docs/VERSIONING.md", "docs/20261227.md"]

@@ -15,4 +15,4 @@ Read README.md, .arf/SPEC.md and the active slice before implementation.
 - One feature branch per slice; merge with --no-ff. Never skip hooks.
 - Before marking complete, record evidence, remaining gaps, and the exact command.
 - Source downloaded to .cache and raw runs in evidence/runs are not committed.
-- Public releases use YYYYMMDD. No license or publication decision has been made.
+- Public releases use YYYYMMDD. See docs/VERSIONING.md for source packaging and publication.
