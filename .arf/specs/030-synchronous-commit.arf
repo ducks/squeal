@@ -1,0 +1,16 @@
+what = "Expose the synchronous local commit policy used by durable tables"
+why = "PostgreSQL test_setup requests synchronous commit before loading shared fixtures."
+how = "Bind the session setting to supported synchronous modes, keep existing WAL flush ordering, and reject asynchronous and replication modes."
+backup = "Volatile databases remain volatile and no new durability claim is made."
+
+[context]
+id = "030-synchronous-commit"
+status = "complete"
+branch = "feature/synchronous-commit"
+depends_on = ["026-upstream-profiles"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc_tables.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Check the setup SET command, aliases, resets, transactional scope and recovery against real servers."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/synchronous_commit.py"]
+evidence = ["docs/STORAGE.md"]
