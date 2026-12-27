@@ -1412,15 +1412,16 @@ fn bind_depth(
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
             }
-            if named(name) == Some(Function::Replace) {
+            if let Some(function @ (Function::Replace | Function::RegexpReplace)) = named(name) {
+                let arity = if function == Function::Replace { 3 } else { 4 };
                 let invalid = || {
-                    SqlError::new("42883", "replace requires three text arguments")
+                    SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
                 };
-                if args.len() != 3 {
+                if args.len() != arity {
                     return Err(invalid());
                 }
-                let mut values = Vec::with_capacity(3);
+                let mut values = Vec::with_capacity(arity);
                 for arg in args {
                     let value = child(arg)?;
                     if !matches!(
@@ -2048,6 +2049,16 @@ pub fn evaluate(
                 values.as_slice()
             {
                 Value::Text(super::text_search_fields::replace(text.clone(), from, to)?)
+            } else if let [
+                Value::Text(text),
+                Value::Text(pattern),
+                Value::Text(to),
+                Value::Text(flags),
+            ] = values.as_slice()
+            {
+                Value::Text(super::text_search_fields::regexp_replace(
+                    text, pattern, to, flags,
+                )?)
             } else {
                 return Err(SqlError::new("XX000", "invalid replace arguments"));
             }

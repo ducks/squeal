@@ -1,0 +1,16 @@
+what = "Replace regular expression matches in query text with literal text"
+why = "Discourse converts phrase and distance operators to conjunctions before matching indexed posts."
+how = "Parse flat alternatives with the existing text predicate parser and compute the longest matching endpoint for each start using a reverse scan."
+backup = "Reject unsupported syntax, replacement escapes and flags. Limit input, pattern, matching work and output."
+
+[context]
+id = "011b164-query-regex"
+status = "complete"
+branch = "feature/query-regex"
+depends_on = ["011b160-search-fields"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/backend/utils/adt/varlena.c","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare first and global replacements, competing alternatives, zero-width matches, NULLs, errors and wire parameters with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/query_regex.py", "python3 tests/search_fields.py"]
+evidence = ["docs/QUERY-REGEX.md"]
