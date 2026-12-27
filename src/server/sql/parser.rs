@@ -1,6 +1,8 @@
 use super::relation::RelationName;
 use super::types::*;
+mod anonymous;
 mod trigger_body;
+pub(super) use anonymous::execute as execute_anonymous;
 
 pub(super) use trigger_body::parse as parse_trigger_body;
 
@@ -183,6 +185,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
     CreateSchema(String),
@@ -265,6 +268,58 @@ struct Token {
     position: usize,
 }
 
+fn escaped_string(chars: &[char], i: &mut usize) -> Result<String> {
+    let mut bytes = Vec::new();
+    loop {
+        let Some(mut c) = chars.get(*i).copied() else {
+            return Err(SqlError::new("42601", "unterminated escape string"));
+        };
+        *i += 1;
+        if c == '\'' {
+            if chars.get(*i) != Some(&'\'') {
+                break;
+            }
+            *i += 1;
+        } else if c == '\\' {
+            let escape = *chars
+                .get(*i)
+                .ok_or_else(|| SqlError::new("42601", "unterminated escape string"))?;
+            *i += 1;
+            c = match escape {
+                'b' => '\x08',
+                'f' => '\x0c',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                '0'..='7' => {
+                    let mut byte = escape as u8 - b'0';
+                    for _ in 0..2 {
+                        let Some(next) = chars.get(*i).and_then(|c| c.to_digit(8)) else {
+                            break;
+                        };
+                        byte = (byte << 3) | next as u8;
+                        *i += 1;
+                    }
+                    bytes.push(byte);
+                    continue;
+                }
+                'x' | 'u' | 'U' => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "hexadecimal and Unicode escapes are unsupported",
+                    ));
+                }
+                other => other,
+            };
+        }
+        bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+    }
+    if bytes.contains(&0) {
+        return Err(SqlError::new("22021", "invalid zero byte in string"));
+    }
+    String::from_utf8(bytes).map_err(|_| SqlError::new("22021", "invalid UTF8 escape sequence"))
+}
+
 fn tokenize(sql: &str) -> Result<Vec<Token>> {
     let chars: Vec<char> = sql.chars().collect();
     let mut tokens = Vec::new();
@@ -307,7 +362,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             continue;
         }
         let position = i + 1;
-        let kind = if chars[i] == '\'' || chars[i] == '"' {
+        let kind = if matches!(chars[i], 'e' | 'E') && chars.get(i + 1) == Some(&'\'') {
+            i += 2;
+            TokenKind::String(escaped_string(&chars, &mut i)?)
+        } else if chars[i] == '\'' || chars[i] == '"' {
             let quote = chars[i];
             i += 1;
             let mut value = String::new();
@@ -412,7 +470,8 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "::", "<=", ">=", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~", "^+", "^-",
+                    "::", "<=", ">=", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~", "!~", "^+",
+                    "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1182,6 +1241,15 @@ impl Parser<'_> {
         let position = left.position;
         let mut in_or_like_seen = false;
         loop {
+            if self.eat("[") {
+                let index = self.expr(0)?;
+                self.expect("]")?;
+                left = Expr {
+                    position,
+                    kind: ExprKind::Binary("[]".into(), Box::new(left), Box::new(index)),
+                };
+                continue;
+            }
             let negated = self.is("not")
                 && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind),
                     Some(TokenKind::Word(word)) if matches!(word.as_str(), "in" | "like" | "ilike"));
@@ -1295,7 +1363,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "|", "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
+                "<@", "<->", "|", "||", "~~", "~", "!~", "<<=", "+", "-", "/", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1310,12 +1378,13 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "<<=" => 6,
+                | "!~" | "<<=" => 6,
                 _ => 4,
             };
             if precedence < minimum {
                 break;
             }
+            let operator_position = self.tokens[self.cursor].position;
             self.cursor += 1;
             if matches!(operator, "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
                 && (self.is("any") || self.is("some") || self.is("all"))
@@ -1344,7 +1413,11 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position,
+                position: if matches!(operator, "~" | "!~") {
+                    operator_position
+                } else {
+                    position
+                },
                 kind: ExprKind::Binary(operator.into(), Box::new(left), Box::new(right)),
             };
         }
@@ -1495,6 +1568,24 @@ impl Parser<'_> {
                 ));
             }
         }
+        if name == "parse_ident" && !self.is(")") {
+            let mut args = vec![self.expr(0)?];
+            if self.eat(",") {
+                if self.is("strict")
+                    && self
+                        .tokens
+                        .get(self.cursor + 1)
+                        .is_some_and(|t| matches!(&t.kind, TokenKind::Symbol(s) if s == "="))
+                {
+                    self.cursor += 1;
+                    self.expect("=")?;
+                    self.expect(">")?;
+                }
+                args.push(self.expr(0)?);
+            }
+            self.expect(")")?;
+            return Ok(ExprKind::Call(name, args));
+        }
         Ok(ExprKind::Call(name, self.arguments()?))
     }
 
@@ -1563,6 +1654,31 @@ impl Parser<'_> {
                 return Err(SqlError::new(
                     "0A000",
                     "qualified function names are not supported",
+                ));
+            }
+            if name.name == "parse_ident" {
+                // A scalar function in FROM supplies a single row under its alias.
+                let position = self.tokens[self.cursor - 1].position;
+                let expr = Expr {
+                    position,
+                    kind: self.function_call(name.name.clone())?,
+                };
+                let alias = self.optional_relation_alias()?.unwrap_or(name.name);
+                return Ok(Source::Derived(
+                    Box::new(Select {
+                        distinct: false,
+                        unions: Vec::new(),
+                        memberships: Vec::new(),
+                        items: vec![Item::Expr(expr, Some(alias.clone()))],
+                        sources: Vec::new(),
+                        filter: None,
+                        group_by: Vec::new(),
+                        order: Vec::new(),
+                        limit: None,
+                        offset: None,
+                    }),
+                    Some(alias),
+                    false,
                 ));
             }
             let args = self.arguments()?;
@@ -2141,6 +2257,9 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("do") {
+            return anonymous::statement(self);
+        }
         if self.eat("alter") {
             if self.is("type") {
                 return Err(SqlError::new("0A000", "ALTER TYPE is not supported"));
@@ -3552,6 +3671,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
+        | Statement::Do(_)
         | Statement::CopyFrom(_, _) => Ok(()),
     }
 }

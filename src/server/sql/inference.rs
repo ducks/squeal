@@ -301,6 +301,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)

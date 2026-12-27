@@ -14,13 +14,17 @@ replace(text, text, text) replaces non-overlapping literal occurrences
 from left to right. An empty search string leaves the input unchanged.
 Expansion is limited to 32 MiB.
 
-The case-sensitive ~ operator accepts literal characters, escaped
+The case-sensitive `~` and `!~` operators accept literal characters, escaped
 punctuation, a leading ^, a trailing $, dot (including newline), ASCII
-digits (\d under the C locale) and the quantifiers *, + and ?. It
-matches Unicode characters without backtracking. The pattern is limited
+digits (\d under the C locale) and the quantifiers *, + and ?. They
+match Unicode characters without backtracking. The pattern is limited
 to 4096 bytes and the product of terms and input bytes to 4,194,304.
-Grouping, bracket classes, alternation, lookaround, counted repeats and
-backreferences remain unsupported.
+ASCII bracket expressions support lists, ranges and negation, including
+`[a-zA-Z_0-9]`, `[^0-9]` and `[]-]`. A name input retains its 63-byte
+limit. An inferred pattern has type text and retains its full length.
+The negated operator returns NULL for NULL inputs. Grouping, named
+classes, escapes inside brackets, non-ASCII class members, alternation,
+lookaround, counted repeats and backreferences remain unsupported.
 
 Both operations yield NULL on NULL arguments. Simple inner joins with
 a regex conjunct use the existing filter pushdown to exclude unrelated
@@ -30,7 +34,7 @@ filter still applies.
 ## Verification
 
 ```sh
-make lint test
+make lint test test-sql
 cargo build --bin squeal
 python3 tests/search_fields.py
 python3 tests/search_fields.py evidence/runs/20261226-boot/store
@@ -46,3 +50,9 @@ fixture and the lookup returned zero rows.
 A matching ID outside the int4 range raises 22003. The test isolates
 that row. With an earlier valid row in the same query, Squeal streamed
 the valid row before the error while the reference emitted none.
+
+The name cases in `make test-sql` compare both operators against
+PostgreSQL 18.7 with stored names, ranges, malformed patterns and
+prepared statements. The unchanged upstream name test matched through
+the final table query and DROP TABLE. The first difference on this
+branch concerned notices from the following DO block.

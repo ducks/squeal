@@ -343,6 +343,10 @@ async fn query(
         Ok(None) => session.query_partial(text).await,
         Err(failure) => Err(failure),
     };
+    for message in session.take_notices() {
+        let fields = format!("SNOTICE\0VNOTICE\0C00000\0M{message}\0\0");
+        send(stream, b'N', fields.as_bytes()).await?;
+    }
     match result {
         Ok((output, notice, failure)) => {
             let context = if failure.is_some() {
