@@ -1,0 +1,16 @@
+what = "Support hidden ordering and grouping expressions in select_implicit.sql."
+why = "Queries can sort by unprojected text functions and group on integer remainders. Invalid sort columns need source positions."
+how = "Bind integer remainder at multiplicative precedence, use C-locale ASCII conversion for upper(text), and retain source positions while validating hidden ORDER BY expressions."
+backup = "Reject unsupported operand types and zero divisors. Handle minimum signed values modulo negative one without integer overflow."
+
+[context]
+id = "079-select-implicit"
+status = "complete"
+branch = "feature/select-implicit"
+depends_on = ["063-select-having"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y","src/backend/parser/parse_agg.c","src/backend/utils/adt/int.c","src/backend/utils/adt/int8.c","src/backend/utils/adt/oracle_compat.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/select_implicit.sql","src/test/regress/expected/select_implicit.out"]
+acceptance = ["Match unchanged select_implicit.sql with pg_regress.", "Compare signed arithmetic, case conversion, expression metadata, hidden group and sort keys and error positions with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/group_by.py","pg_regress --use-existing select_implicit"]
+evidence = ["docs/SELECT-IMPLICIT.md"]

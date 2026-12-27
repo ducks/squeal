@@ -40,6 +40,7 @@ pub enum Kind {
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
+    Upper(Box<Bound>),
     Md5(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -157,6 +158,7 @@ pub(super) fn validate_enum_references(
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
+        | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -250,6 +252,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
+        | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -1093,7 +1096,7 @@ fn bind_scalar(
             }
             let b_expr = b;
             let mut b;
-            if matches!(op.as_str(), "+" | "-" | "/" | "*" | "^") {
+            if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
                 let ty = match (op.as_str(), a.ty, b.ty) {
                     (
@@ -1111,8 +1114,14 @@ fn bind_scalar(
                         b = coerce_with_context(b, Type::Float8, context)?;
                         Type::Float8
                     }
+                    ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
+                    | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
+                        a = coerce_with_context(a, ty, context)?;
+                        b = coerce_with_context(b, ty, context)?;
+                        ty
+                    }
                     (
-                        "+" | "/",
+                        "+" | "/" | "%",
                         left @ (Type::Int2 | Type::Int4 | Type::Int8),
                         right @ (Type::Int2 | Type::Int4 | Type::Int8),
                     ) => {
@@ -1860,8 +1869,12 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::Length | Function::CharLength | Function::Lower)) =
-                named(name)
+            if let Some(
+                function @ (Function::Length
+                | Function::CharLength
+                | Function::Lower
+                | Function::Upper),
+            ) = named(name)
             {
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires a text argument"))
@@ -1882,10 +1895,10 @@ fn bind_scalar(
                     return Err(invalid());
                 }
                 let input = Box::new(coerce(input, Type::Text)?);
-                let (kind, ty) = if function == Function::Lower {
-                    (Kind::Lower(input), Type::Text)
-                } else {
-                    (Kind::CharLength(input), Type::Int4)
+                let (kind, ty) = match function {
+                    Function::Lower => (Kind::Lower(input), Type::Text),
+                    Function::Upper => (Kind::Upper(input), Type::Text),
+                    _ => (Kind::CharLength(input), Type::Int4),
                 };
                 return Ok(Bound {
                     kind,
@@ -2343,10 +2356,14 @@ fn evaluate_scalar(
                     evaluate(b, row, parameters, context)?,
                     context,
                 )?,
-                "/" => match (a, evaluate(b, row, parameters, context)?) {
+                "/" | "%" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Integer(_), Value::Integer(0)) => {
                         return Err(SqlError::new("22012", "division by zero"));
+                    }
+                    (Value::Integer(n), Value::Integer(divisor)) if op == "%" => {
+                        // MIN % -1 is zero even though the quotient is unrepresentable.
+                        Value::Integer(if divisor == -1 { 0 } else { n % divisor })
                     }
                     (Value::Integer(n), Value::Integer(divisor)) => {
                         let quotient = n
@@ -2786,13 +2803,18 @@ fn evaluate_scalar(
             Value::Bytes(bytes) => Value::Text(super::functions::md5_hex(&bytes)),
             _ => return Err(SqlError::new("XX000", "invalid md5 argument")),
         },
-        Kind::Lower(input) => match evaluate(input, row, parameters, context)? {
+        Kind::Lower(input) | Kind::Upper(input) => match evaluate(input, row, parameters, context)?
+        {
             Value::Null => Value::Null,
             Value::Text(mut text) => {
-                text.make_ascii_lowercase();
+                if matches!(expr.kind, Kind::Upper(_)) {
+                    text.make_ascii_uppercase();
+                } else {
+                    text.make_ascii_lowercase();
+                }
                 Value::Text(text)
             }
-            _ => return Err(SqlError::new("XX000", "invalid lower argument")),
+            _ => return Err(SqlError::new("XX000", "invalid case conversion argument")),
         },
         Kind::CharLength(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
