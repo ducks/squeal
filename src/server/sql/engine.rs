@@ -15,6 +15,7 @@ mod enum_catalog;
 mod extensions;
 mod foreign_key;
 mod gin_array;
+mod grouping;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
@@ -1480,7 +1481,7 @@ struct SourcePlan<'a> {
 }
 
 enum SourceKind<'a> {
-    Table(&'a [Vec<Value>]),
+    Table(&'a [Vec<Value>], Option<&'a [usize]>),
     View(Box<PreparedSelect<'a>>),
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
@@ -1525,7 +1526,13 @@ fn bind_source<'a>(
                 (plan.describe(), SourceKind::View(Box::new(plan)))
             } else {
                 let table = table_with_path(catalog, &name, context.search_path)?;
-                (table.columns.clone(), SourceKind::Table(&table.rows))
+                (
+                    table.columns.clone(),
+                    SourceKind::Table(
+                        &table.rows,
+                        table.primary_key.as_ref().map(|key| key.columns.as_slice()),
+                    ),
+                )
             };
             let name = name.name;
             if !originals.insert(name.clone()) {
@@ -1849,7 +1856,7 @@ fn source_rows(
         return Err(limit("join nesting limit exceeded"));
     }
     match &plan.kind {
-        SourceKind::Table(rows) => Ok(rows.to_vec()),
+        SourceKind::Table(rows, _) => Ok(rows.to_vec()),
         SourceKind::View(_) => Err(SqlError::new(
             "0A000",
             "view source requires a stopping scan",
@@ -1908,7 +1915,7 @@ fn scan_rows<'a>(
 ) -> Result<Cow<'a, [Vec<Value>]>> {
     if let [
         SourcePlan {
-            kind: SourceKind::Table(rows),
+            kind: SourceKind::Table(rows, _),
             ..
         },
     ] = plans
@@ -1949,6 +1956,7 @@ pub(super) struct PreparedSelect<'a> {
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
     sums: Vec<sum::Plan>,
+    group_by: Vec<Bound>,
     projections: Vec<Bound>,
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
@@ -2157,9 +2165,7 @@ fn prepare_select_bound<'a>(
             ),
         ));
     }
-    if !sums.is_empty() {
-        sum::validate(&projections, &order, &columns)?;
-    }
+    let mut group_by = grouping::bind(&select.group_by, &projections, &columns, &aliases, binding)?;
     let mut offset = select
         .offset
         .as_ref()
@@ -2175,7 +2181,7 @@ fn prepare_select_bound<'a>(
         for plan in &mut sums {
             super::inference::finish(&mut plan.argument)?;
         }
-        for projection in &mut projections {
+        for projection in projections.iter_mut().chain(group_by.iter_mut()) {
             super::inference::finish(projection)?;
         }
         for plan in &mut plans {
@@ -2199,12 +2205,16 @@ fn prepare_select_bound<'a>(
     } else {
         parameter_types.to_vec()
     };
+    if !group_by.is_empty() || !sums.is_empty() {
+        grouping::validate(&group_by, &projections, &order, &plans, &columns)?;
+    }
     let mut plan = view_projection::inline(PreparedSelect {
         relations: catalog.relation_names(),
         parameter_types,
         plans,
         filter,
         sums,
+        group_by,
         projections,
         order,
         offset,
@@ -2226,7 +2236,7 @@ fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
 
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
-        SourceKind::Table(_) => {}
+        SourceKind::Table(..) => {}
         SourceKind::View(_) => {}
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
@@ -2364,6 +2374,7 @@ impl PreparedSelect<'_> {
             plans,
             filter,
             sums,
+            group_by,
             projections,
             order,
             offset,
@@ -2395,8 +2406,9 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
+        let grouped = !group_by.is_empty() || !sums.is_empty();
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = filter.as_ref().filter(|_| sums.is_empty()) {
+            if let Some(filter) = filter.as_ref().filter(|_| !grouped) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -2444,10 +2456,10 @@ impl PreparedSelect<'_> {
             Ok(true)
         };
         if count != Some(0) {
-            if sums.is_empty() {
+            if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
-                sum::scan(self, parameters, context, &mut visit)?;
+                grouping::scan(self, parameters, context, &mut visit)?;
             }
         }
         if *distinct {

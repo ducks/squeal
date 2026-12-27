@@ -59,6 +59,8 @@ pub struct Select {
     pub items: Vec<Item>,
     pub sources: Vec<Source>,
     pub filter: Option<Expr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_by: Vec<Expr>,
     pub order: Vec<(Expr, bool)>,
     pub limit: Option<Expr>,
     pub offset: Option<Expr>,
@@ -1472,6 +1474,32 @@ impl Parser<'_> {
         } else {
             None
         };
+        let mut group_by = Vec::new();
+        if self.eat("group") {
+            self.expect("by")?;
+            if self.is("(")
+                && self.tokens.get(self.cursor + 1).is_some_and(
+                    |token| matches!(&token.kind, TokenKind::Symbol(symbol) if symbol == ")"),
+                )
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "empty grouping sets are not supported",
+                ));
+            }
+            loop {
+                if group_by.len() == 128 {
+                    return Err(SqlError::new("54000", "group key limit exceeded"));
+                }
+                group_by.push(self.expr(0)?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            if self.is("having") {
+                return Err(SqlError::new("0A000", "HAVING is not supported"));
+            }
+        }
         let mut order = Vec::new();
         if self.eat("order") {
             self.expect("by")?;
@@ -1509,6 +1537,7 @@ impl Parser<'_> {
             items,
             sources,
             filter,
+            group_by,
             order,
             limit,
             offset,
@@ -2834,6 +2863,7 @@ pub(super) fn validate_select_enum_references(
     for expression in select
         .filter
         .iter()
+        .chain(select.group_by.iter())
         .chain(select.limit.iter())
         .chain(select.offset.iter())
     {

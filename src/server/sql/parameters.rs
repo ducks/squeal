@@ -42,6 +42,9 @@ fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     if let Some(expr) = &mut select.filter {
         resolve_expr(expr, types, 0)?;
     }
+    for expr in &mut select.group_by {
+        resolve_expr(expr, types, 0)?;
+    }
     for (expr, _) in &mut select.order {
         resolve_expr(expr, types, 0)?;
     }

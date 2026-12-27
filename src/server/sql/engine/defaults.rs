@@ -416,6 +416,7 @@ impl StoredDefault {
                     items: vec![Item::Expr(expr.clone(), None)],
                     sources: vec![],
                     filter: None,
+                    group_by: vec![],
                     order: vec![],
                     limit: None,
                     offset: None,

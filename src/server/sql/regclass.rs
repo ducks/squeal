@@ -335,6 +335,9 @@ pub(crate) fn resolve_select(
     {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
+    for expr in &mut select.group_by {
+        resolve_expr_collect(expr, relations, &mut targets, path)?;
+    }
     for (expr, _) in &mut select.order {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
     }

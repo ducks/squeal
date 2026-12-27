@@ -63,32 +63,6 @@ pub(super) fn bind_sum(
     }))
 }
 
-pub(super) fn validate(
-    projections: &[Bound],
-    order: &[(crate::sql::order::Key, bool)],
-    columns: &[Column],
-) -> Result<()> {
-    let mut used = BTreeSet::new();
-    for projection in projections {
-        view_projection::referenced_columns(projection, &mut used);
-    }
-    for (key, _) in order {
-        if let crate::sql::order::Key::Expression(expr) = key {
-            view_projection::referenced_columns(expr, &mut used);
-        }
-    }
-    if let Some(column) = used.first().and_then(|i| columns.get(*i)) {
-        return Err(SqlError::new(
-            "42803",
-            format!(
-                "column \"{}\" must appear in the GROUP BY clause or be used in an aggregate function",
-                column.name
-            ),
-        ));
-    }
-    Ok(())
-}
-
 #[derive(Default)]
 pub(super) struct State {
     totals: Vec<Option<i128>>,
@@ -135,30 +109,4 @@ impl State {
         }
         Ok(())
     }
-}
-
-pub(super) fn scan(
-    select: &PreparedSelect<'_>,
-    parameters: &[Value],
-    context: EvaluationContext,
-    visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
-) -> Result<()> {
-    let mut state = State::default();
-    view_execution::scan(&select.plans, parameters, context, &mut |row| {
-        if let Some(filter) = &select.filter {
-            if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
-                return Ok(true);
-            }
-        }
-        state.accumulate(&select.sums, row, parameters, context)?;
-        Ok(true)
-    })?;
-    let width = select.plans.iter().map(|p| p.columns.len()).sum::<usize>();
-    if state.bytes() + width * std::mem::size_of::<Value>() > MAX_BYTES {
-        return Err(limit("aggregate memory limit exceeded"));
-    }
-    let mut row = vec![Value::Null; width];
-    state.append(&select.sums, &mut row)?;
-    visit(&row)?;
-    Ok(())
 }
