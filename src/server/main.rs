@@ -24,6 +24,10 @@ async fn main() -> Result<()> {
     let mut preallocate = true;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--version" if std::env::args_os().len() == 2 => {
+                println!("squeal {}", include_str!("../../VERSION").trim());
+                return Ok(());
+            }
             "--listen" => address = args.next().context("missing listen address")?.parse()?,
             "--wal-layout" => {
                 preallocate = match args.next().context("missing WAL layout")?.as_str() {

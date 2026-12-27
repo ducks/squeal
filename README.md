@@ -275,8 +275,10 @@ records its scope, PostgreSQL sources, checks and remaining gaps. `.arf` is an
 ordinary tracked directory; do not run `arf init` or `arf sync` here.
 
 Summarized evidence is committed under `evidence/milestones/`. Raw runs and downloaded
-upstream sources are ignored. Releases will use [Date-Ver](docs/VERSIONING.md);
-implementation merges do not automatically produce releases.
+upstream sources are ignored. [Source releases](https://github.com/ducks/squeal/releases)
+use [Date-Ver](docs/VERSIONING.md). Build a release with
+`cargo build --locked --release --bin squeal` and check its identifier
+with `target/release/squeal --version`.
 
 ## License
 

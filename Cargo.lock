@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "squeal-regress"
-version = "0.0.0"
+version = "20261227.0.0"
 dependencies = [
  "anyhow",
  "bzip2",

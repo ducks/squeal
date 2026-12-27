@@ -329,9 +329,8 @@ lint: check
 install-hooks:
 	git config core.hooksPath .githooks
 
-release:
-	@echo 'No release target until an implementation slice defines a releasable artifact.' >&2
-	@exit 1
+release: check
+	python3 scripts/release.py
 
 .PHONY: test-transaction-timeout-reference
 test-transaction-timeout-reference:
