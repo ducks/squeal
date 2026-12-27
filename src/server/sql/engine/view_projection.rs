@@ -30,6 +30,10 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     if !plan.plans.iter().any(contains_view) {
         return Ok(plan);
     }
+    if !plan.group_by.is_empty() {
+        check_expansion(&mut plan, &mut 0)?;
+        return Ok(plan);
+    }
     if plan.plans.len() != 1 || !matches!(plan.plans[0].kind, SourceKind::View(_)) {
         return inline_joins(plan);
     }
@@ -107,7 +111,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
-            SourceKind::Table(_) => false,
+            SourceKind::Table(..) => false,
         }
     }
     fn volatile_plan(plan: &PreparedSelect<'_>) -> bool {
@@ -167,6 +171,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                             order: Vec::new(),
                             offset: None,
                             count: None,
+                            group_by: Vec::new(),
                             distinct: false,
                         })),
                     };
@@ -344,7 +349,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                     input,
                     SourcePlan {
                         columns: Vec::new(),
-                        kind: SourceKind::Table(&[]),
+                        kind: SourceKind::Table(&[], None),
                     },
                 );
                 *input = SourcePlan {
@@ -358,6 +363,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                         order: Vec::new(),
                         offset: None,
                         count: None,
+                        group_by: Vec::new(),
                         distinct: false,
                     })),
                 };
@@ -398,7 +404,12 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
 
 fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result<()> {
     // Count inherited predicates and retained execution boundaries as one expanded plan.
-    for expression in plan.projections.iter_mut().chain(plan.filter.iter_mut()) {
+    for expression in plan
+        .projections
+        .iter_mut()
+        .chain(plan.filter.iter_mut())
+        .chain(plan.group_by.iter_mut())
+    {
         rewrite(expression, None, 0, visited)?;
     }
     for expression in plan.offset.iter_mut().chain(plan.count.iter_mut()) {
@@ -535,6 +546,15 @@ fn references_volatile(expression: &Bound, columns: &[Bound]) -> bool {
 }
 
 fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
+    columns_outside(expression, &[], used);
+}
+
+pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTreeSet<usize>) {
+    if keys.contains(expression) {
+        return;
+    }
+    let referenced_columns =
+        |expr: &Bound, used: &mut BTreeSet<usize>| columns_outside(expr, keys, used);
     match &expression.kind {
         Kind::Column(index) => {
             used.insert(*index);

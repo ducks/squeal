@@ -114,6 +114,12 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        if !query.group_by.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "grouped view definitions are not supported",
+            ));
+        }
         let mut context = context.with_enums(catalog.enum_types());
         context.routines = Some(&catalog.routines);
         let initial =
@@ -266,6 +272,9 @@ impl StoredQuery {
         }
         let stored: Self = serde_json::from_slice(bytes)
             .map_err(|_| limit("invalid stored view query encoding"))?;
+        if !stored.query.group_by.is_empty() {
+            return Err(limit("unsupported grouped view definition"));
+        }
         if stored.version != 1 {
             return Err(limit("unsupported stored view query version"));
         }
