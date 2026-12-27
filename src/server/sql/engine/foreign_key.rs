@@ -78,7 +78,7 @@ fn supporting_keys<'a>(
     table
         .primary_key
         .iter()
-        .filter(move |pk| pk.columns == [column])
+        .filter(move |pk| !pk.deferred && pk.columns == [column])
         .map(|pk| &pk.name)
         .chain(
             table

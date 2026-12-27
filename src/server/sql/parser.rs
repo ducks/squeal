@@ -198,6 +198,7 @@ pub struct CreateOptions {
     pub parents: Vec<RelationName>,
     pub serial: Vec<usize>,
     pub primary: Option<String>,
+    pub deferred_primary: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -266,14 +267,14 @@ pub enum Statement {
         RelationName,
         Option<Vec<String>>,
         Box<Select>,
-        Vec<String>,
+        Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
     Insert(
         RelationName,
         Option<Vec<String>>,
         Vec<Vec<Expr>>,
-        Vec<String>,
+        Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
     Drop(RelationName),
@@ -2447,8 +2448,14 @@ impl Parser<'_> {
         Ok(Some(Box::new(Conflict::Update(keys, assignments, filter))))
     }
 
-    fn returning(&mut self) -> Result<Vec<String>> {
-        self.returning_columns(Self::identifier)
+    fn returning(&mut self) -> Result<Vec<Option<String>>> {
+        self.returning_columns(|parser| {
+            if parser.eat("*") {
+                Ok(None)
+            } else {
+                parser.identifier().map(Some)
+            }
+        })
     }
 
     fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
@@ -3415,6 +3422,11 @@ impl Parser<'_> {
                                     name.name
                                 ),
                             ));
+                        }
+                        if self.eat("deferrable") {
+                            self.expect("initially")?;
+                            self.expect("deferred")?;
+                            options.deferred_primary = true;
                         }
                         continue;
                     }
