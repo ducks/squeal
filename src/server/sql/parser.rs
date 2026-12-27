@@ -1,6 +1,7 @@
 use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
+mod function;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
 
@@ -194,8 +195,8 @@ pub enum Statement {
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
     CreateSchema(String),
-    CreateFunction(RelationName, String, bool),
-    DropFunction(RelationName),
+    CreateFunction(RelationName, super::routines::Body, bool),
+    DropFunction(RelationName, Vec<Type>),
     CreateView(RelationName, Select, Vec<String>, bool),
     DropView(RelationName),
     CommentView(RelationName, Option<String>),
@@ -1631,7 +1632,7 @@ impl Parser<'_> {
                     self.arguments()?,
                 ));
             }
-            if schema != "pg_catalog" {
+            if schema != "pg_catalog" || !super::routines::conflicts_with_public_function(&name) {
                 return Ok(ExprKind::RoutineCall(
                     RelationName::new(Some(schema), name),
                     self.arguments()?,
@@ -2984,60 +2985,7 @@ impl Parser<'_> {
                 ));
             }
             if self.eat("function") {
-                let name = self.relation_name()?;
-                self.expect("(")?;
-                if !self.eat(")") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "function arguments are not supported",
-                    ));
-                }
-                self.expect("returns")?;
-                if !self.eat("trigger") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only trigger-returning functions are supported",
-                    ));
-                }
-                let mut body = None;
-                let mut language = false;
-                while self.cursor < self.tokens.len() && !self.is(";") {
-                    if self.eat("language") {
-                        if language {
-                            return Err(self.fail("conflicting or redundant function options"));
-                        }
-                        if self.identifier()? != "plpgsql" {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "only native plpgsql functions are supported",
-                            ));
-                        }
-                        language = true;
-                    } else if self.eat("as") {
-                        if body.is_some() {
-                            return Err(self.fail("conflicting or redundant function options"));
-                        }
-                        let Some(Token {
-                            kind: TokenKind::String(value),
-                            ..
-                        }) = self.tokens.get(self.cursor)
-                        else {
-                            return Err(self.fail("expected function body string"));
-                        };
-                        body = Some(value.clone());
-                        self.cursor += 1;
-                    } else {
-                        return Err(SqlError::new("0A000", "function option is not supported"));
-                    }
-                }
-                if !language {
-                    return Err(self.fail("no language specified"));
-                }
-                return Ok(Statement::CreateFunction(
-                    name,
-                    body.ok_or_else(|| self.fail("no function body specified"))?,
-                    replace,
-                ));
+                return self.create_function(replace);
             }
             if replace {
                 return Err(SqlError::new(
@@ -3591,10 +3539,13 @@ impl Parser<'_> {
             }
             if self.eat("function") {
                 let name = self.relation_name()?;
-                self.expect("(")?;
-                self.expect(")")?;
+                let types = self
+                    .function_arguments(false)?
+                    .into_iter()
+                    .map(|(_, ty)| ty)
+                    .collect();
                 self.eat("restrict");
-                return Ok(Statement::DropFunction(name));
+                return Ok(Statement::DropFunction(name, types));
             }
             if self.is("type") {
                 return Err(SqlError::new("0A000", "DROP TYPE is not supported"));

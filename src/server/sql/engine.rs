@@ -1173,8 +1173,8 @@ pub(super) fn execute_with_notices(
             catalog.create_function(name, body, replace, context)?;
             Ok(Output::command("CREATE FUNCTION"))
         }
-        Statement::DropFunction(name) => {
-            catalog.drop_function(name, context.search_path)?;
+        Statement::DropFunction(name, types) => {
+            catalog.drop_function(name, &types, context.search_path)?;
             Ok(Output::command("DROP FUNCTION"))
         }
         Statement::CommentExtension(name, comment) => {

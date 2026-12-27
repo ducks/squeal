@@ -1,4 +1,4 @@
-"""Routine validation setting contract; user-defined routines remain unsupported."""
+"""Routine validation setting contract for supported and unsupported bodies."""
 import json
 import tempfile
 from pathlib import Path
@@ -53,7 +53,10 @@ def qualify():
                     report['comparisons'].append('extended: ' + sql)
             for value in ['on', 'off']:
                 compare('SET check_function_bodies = ' + value)
-                result = query(clients[1], "CREATE FUNCTION unsupported_body() RETURNS integer LANGUAGE SQL AS 'SELECT 1'")
+                compare("CREATE FUNCTION constant_body() RETURNS integer LANGUAGE SQL AS 'SELECT 1'")
+                compare("SELECT constant_body()")
+                compare("DROP FUNCTION constant_body()")
+                result = query(clients[1], "CREATE FUNCTION unsupported_body() RETURNS integer LANGUAGE SQL AS 'SELECT 1 FROM pg_proc'")
                 assert error_code(result) in ('0A000', '42601'), result
                 report['unsupported_routines'].append({'value': value, 'events': result})
                 compare('SELECT 1')

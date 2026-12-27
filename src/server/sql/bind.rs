@@ -66,6 +66,7 @@ pub enum Kind {
     HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
     TrigramCall(super::trigram_functions::Operation, u32, u32, Vec<Bound>),
     UnaccentCall(u32, u32, Vec<Bound>),
+    SqlCall(Box<super::routines::Call>, Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -187,6 +188,7 @@ pub(super) fn validate_enum_references(
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::SqlCall(_, args)
         | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => {
             for arg in args {
@@ -226,6 +228,7 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random | Kind::RandomUuid(_) => true,
+        Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
@@ -1395,15 +1398,13 @@ fn bind_depth(
         }
         ExprKind::RoutineCall(name, args) => {
             let schema = name.schema.as_deref().unwrap_or("public");
-            if args.is_empty()
-                && context
-                    .routines
-                    .is_some_and(|r| r.resolve(schema, &name.name).is_some())
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "trigger functions can only be called as triggers",
-                ));
+            if let Some((id, d)) = context.routines.and_then(|r| r.lookup(schema, &name.name)) {
+                return super::routines::bind_call(
+                    id,
+                    d,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
             }
             return Err(SqlError::new(
                 "42883",
@@ -1423,16 +1424,15 @@ fn bind_depth(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
-            if args.is_empty()
-                && context.search_path == super::SearchPath::Public
-                && context
-                    .routines
-                    .is_some_and(|r| r.resolve("public", name).is_some())
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "trigger functions can only be called as triggers",
-                ));
+            if context.search_path == super::SearchPath::Public {
+                if let Some((id, d)) = context.routines.and_then(|r| r.lookup("public", name)) {
+                    return super::routines::bind_call(
+                        id,
+                        d,
+                        args.iter().map(child).collect::<Result<_>>()?,
+                        context,
+                    );
+                }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
             if super::vector_functions::named(local).is_some() {
@@ -2307,6 +2307,13 @@ pub fn evaluate(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
+        }
+        Kind::SqlCall(call, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            call.invoke(&values, context)?
         }
         Kind::UnaccentCall(extension, function, args) => {
             let values = args

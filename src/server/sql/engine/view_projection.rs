@@ -667,6 +667,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::SqlCall(_, args)
         | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => {
             for arg in args {
@@ -783,6 +784,7 @@ fn rewrite(
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::SqlCall(_, args)
         | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => {
             for arg in args {
