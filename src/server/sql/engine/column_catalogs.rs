@@ -310,6 +310,9 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(unique),
                     Value::Bool(nulls_not_distinct),
                     Value::Bool(primary),
+                    Value::Bool(
+                        !primary || !table.primary_key.as_ref().is_some_and(|key| key.deferred),
+                    ),
                     Value::Bool(true),
                     Value::Bool(true),
                     Value::Bool(true),
@@ -352,6 +355,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indisunique", Type::Bool),
             ("indnullsnotdistinct", Type::Bool),
             ("indisprimary", Type::Bool),
+            ("indimmediate", Type::Bool),
             ("indisvalid", Type::Bool),
             ("indisready", Type::Bool),
             ("indislive", Type::Bool),

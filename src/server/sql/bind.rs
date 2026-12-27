@@ -2168,6 +2168,7 @@ pub fn evaluate(
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Value> {
+    context.check_timeout()?;
     // Nested expressions also consume stack between SQL calls.
     let mut context = context;
     if context.sql_calls.is_some() {

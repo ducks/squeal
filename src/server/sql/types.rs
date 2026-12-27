@@ -19,6 +19,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
     pub search_path: super::SearchPath,
     pub timezone: super::timezone::TimeZone,
+    pub(crate) statement_deadline: Option<tokio::time::Instant>,
     pub statement_timestamp: Option<i64>,
     pub transaction_timestamp: Option<i64>,
     pub relations: Option<&'a super::regclass::RelationNames>,
@@ -43,6 +44,7 @@ impl Default for EvaluationContext<'_> {
             timezone: super::timezone::TimeZone::default(),
             relations: None,
             enums: None,
+            statement_deadline: None,
             statement_timestamp: None,
             transaction_timestamp: None,
             bytea_escape: false,
@@ -55,7 +57,18 @@ impl Default for EvaluationContext<'_> {
         }
     }
 }
+pub(super) fn check_deadline(deadline: Option<tokio::time::Instant>) -> Result<()> {
+    if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+        return Err(SqlError::statement_timeout());
+    }
+    Ok(())
+}
+
 impl<'a> EvaluationContext<'a> {
+    pub(super) fn check_timeout(&self) -> Result<()> {
+        check_deadline(self.statement_deadline)
+    }
+
     // Window positions count qualifying rows before this SELECT's ORDER BY and OFFSET.
     pub(super) fn with_row_number(self, seen: u64) -> Self {
         Self {
@@ -81,6 +94,7 @@ impl<'a> EvaluationContext<'a> {
             timezone: self.timezone,
             relations: Some(relations),
             enums: Some(&relations.enums),
+            statement_deadline: self.statement_deadline,
             statement_timestamp: self.statement_timestamp,
             transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
@@ -153,6 +167,10 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
 }
 
 impl SqlError {
+    pub(super) fn statement_timeout() -> Self {
+        Self::new("57014", "canceling statement due to statement timeout")
+    }
+
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,

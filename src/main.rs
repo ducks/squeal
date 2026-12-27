@@ -197,6 +197,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "json_encoding" => {
             "standalone: UTF8 literal JSON and JSONB expressions with no relation dependencies"
         }
+        "psql_pipeline" => {
+            "standalone: creates its own tables and exercises psql pipeline boundaries"
+        }
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"

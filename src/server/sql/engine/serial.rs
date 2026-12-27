@@ -58,6 +58,7 @@ pub(in super::super) fn expand(
         owners.push((sequence, column.clone()));
     }
     let primary = options.primary.take();
+    let deferred = options.deferred_primary;
     let output = execute(
         Statement::Create(name.clone(), columns, checks, options),
         &mut staged,
@@ -70,9 +71,17 @@ pub(in super::super) fn expand(
     }
     if let Some(column) = primary {
         execute(
-            Statement::AddPrimaryKey(name, None, vec![column]),
+            Statement::AddPrimaryKey(name.clone(), None, vec![column]),
             &mut staged,
         )?;
+        if deferred {
+            let definition = staged
+                .tables
+                .get_mut(&name.name)
+                .and_then(|t| t.primary_key.as_mut())
+                .ok_or_else(|| limit("missing newly created primary key"))?;
+            definition.deferred = true;
+        }
     }
     *catalog = staged;
     Ok(output)

@@ -1,0 +1,15 @@
+what = "Distinguish zero-column results, validate pipelined Bind and run table maintenance at transaction boundaries."
+why = "PostgreSQL psql_pipeline.sql exercises commands sharing a transaction until Sync and requires later pipeline segments to recover after errors."
+how = "Track whether a prepared plan returns tuples independently of column count. Use the executed-command state for utility restrictions, validate locks under the database guard, and publish standalone maintenance independently of later errors."
+backup = "Reject unsupported lock modes and index targets. Abort concurrent replacement if the database changes while rebuilding. Retain explicit limits on timeouts and deferred keys until implemented."
+[context]
+id = "074-psql-pipeline"
+status = "complete"
+branch = "feature/psql-pipeline"
+depends_on = ["007g-extended-protocol", "039-vacuum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c","src/backend/access/transam/xact.c","src/backend/commands/indexcmds.c","src/test/regress/sql/psql_pipeline.sql"]
+acceptance = ["Compare Parse, Bind, Describe, Execute, Flush and Sync across errors and implicit and explicit transactions.", "Verify lock exclusion and index replacement survives pipeline error and restart."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/psql_pipeline.py","python3 tests/vacuum.py","python3 tests/extended_wire.py"]
+evidence = ["docs/PSQL-PIPELINE.md"]

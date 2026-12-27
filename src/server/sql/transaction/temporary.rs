@@ -135,6 +135,8 @@ impl Session {
             | CreateTrigger(_, name, ..)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
+            | ReindexTable(name, _)
+            | LockTable(name)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
             {
@@ -174,6 +176,7 @@ impl Session {
         let mut working = slot.clone().unwrap_or_default();
         let output = engine::execute_with_context(statement, &mut working, context)?;
         crate::sql::encoding::check_output(&output, encoding, context)?;
+        context.check_timeout()?;
         *slot = (!working.tables_empty()).then_some(working);
         Ok(output)
     }
