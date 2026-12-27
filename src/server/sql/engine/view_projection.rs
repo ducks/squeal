@@ -601,6 +601,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
+        | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_) => {}
         Kind::ScalarArray(plan) => {
@@ -705,6 +706,7 @@ fn rewrite(
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
+        | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}

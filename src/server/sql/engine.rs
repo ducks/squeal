@@ -2248,6 +2248,11 @@ fn prepare_select_arm<'a>(
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
+            Item::RowNumber(alias, _) => projections.push(Bound {
+                kind: Kind::RowNumber,
+                ty: Type::Int8,
+                label: alias.unwrap_or_else(|| "row_number".into()),
+            }),
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
                 &query, alias, &columns, &aliases, binding,
             )?),
@@ -2700,12 +2705,13 @@ impl PreparedSelect<'_> {
                 values.push(value);
                 Ok(())
             };
+            let projection_context = context.with_row_number(results.len() as u64);
             let mut projected = Vec::with_capacity(projections.len());
             for (expression, deferred) in projections.iter().zip(&deferred) {
                 let value = if *deferred {
                     Value::Null
                 } else {
-                    bind::evaluate(expression, row, parameters, context)?
+                    bind::evaluate(expression, row, parameters, projection_context)?
                 };
                 retain(&mut projected, value)?;
             }

@@ -53,6 +53,12 @@ pub(super) fn bind(
                     .at(expr.position),
             );
         }
+        if matches!(key.kind, Kind::RowNumber) {
+            return Err(
+                SqlError::new("42P20", "window functions are not allowed in GROUP BY")
+                    .at(expr.position),
+            );
+        }
         if bind::volatile(&key) {
             return Err(
                 SqlError::new("0A000", "volatile grouping keys are not supported")

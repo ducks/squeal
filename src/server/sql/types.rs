@@ -11,6 +11,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) row_number: Option<i64>,
     pub(crate) working_rows: Option<&'a [Vec<Value>]>,
     pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
     pub search_path: super::SearchPath,
@@ -30,6 +31,7 @@ impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
             working_rows: None,
+            row_number: None,
             memberships: None,
             search_path: super::SearchPath::default(),
             timezone: super::timezone::TimeZone::default(),
@@ -47,6 +49,14 @@ impl Default for EvaluationContext<'_> {
     }
 }
 impl<'a> EvaluationContext<'a> {
+    // Window positions count qualifying rows before this SELECT's ORDER BY and OFFSET.
+    pub(super) fn with_row_number(self, seen: u64) -> Self {
+        Self {
+            row_number: Some(seen as i64 + 1),
+            ..self
+        }
+    }
+
     pub fn with_relations<'b>(
         self,
         relations: &'b super::regclass::RelationNames,
@@ -56,6 +66,7 @@ impl<'a> EvaluationContext<'a> {
     {
         EvaluationContext {
             working_rows: self.working_rows,
+            row_number: self.row_number,
             memberships: self.memberships,
             search_path: self.search_path,
             timezone: self.timezone,
