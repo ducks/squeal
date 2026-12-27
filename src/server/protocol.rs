@@ -263,9 +263,6 @@ async fn description(
     formats: &[i16],
     name: &str,
 ) -> Result<()> {
-    if columns.is_empty() {
-        return send(stream, b'n', &[]).await;
-    }
     let mut data = (columns.len() as i16).to_be_bytes().to_vec();
     for (column, format) in columns.iter().zip(formats) {
         if encoding::utf8(name) {
@@ -305,6 +302,7 @@ async fn send_reply(
         extended::Reply::Complete(tag) => send(stream, tag, &[]).await,
         extended::Reply::Nothing => Ok(()),
         extended::Reply::Description {
+            returns_rows,
             parameters,
             columns,
             formats,
@@ -316,7 +314,11 @@ async fn send_reply(
                 }
                 send(stream, b't', &data).await?;
             }
-            description(stream, &columns, &formats, name).await
+            if returns_rows {
+                description(stream, &columns, &formats, name).await
+            } else {
+                send(stream, b'n', &[]).await
+            }
         }
         extended::Reply::Executed {
             output,
@@ -448,7 +450,7 @@ async fn query(
                 session.evaluation_context()
             };
             let formats = vec![0; output.columns.len()];
-            if !output.columns.is_empty() {
+            if !output.columns.is_empty() || output.tag.starts_with("SELECT ") {
                 description(stream, &output.columns, &formats, name).await?;
             }
             send_reply(

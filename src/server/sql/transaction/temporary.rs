@@ -135,6 +135,8 @@ impl Session {
             | CreateTrigger(_, name, ..)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
+            | ReindexTable(name, _)
+            | LockTable(name)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
             {

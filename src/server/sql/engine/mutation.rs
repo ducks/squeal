@@ -443,7 +443,7 @@ impl Mutation {
 }
 
 impl Table {
-    fn rebuild_indexes(&mut self) -> Result<()> {
+    pub(super) fn rebuild_indexes(&mut self) -> Result<()> {
         let mut retained = self.rows.bytes();
         for mut index in std::mem::take(&mut self.ordered_indexes) {
             index.rebuild(self)?;
