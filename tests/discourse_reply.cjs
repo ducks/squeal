@@ -74,6 +74,9 @@ module.exports = async function postReply(page, base, capture) {
   const shade = await search("shade", "topic");
   assert.ok(shade.posts.some(post => post.id === result.id && post.topic_id === 10));
   console.log("Verified grouped garden results and found the new reply by body text");
+  const accented = await search("café-style", "topic");
+  assert.ok(accented.posts.some(post => post.id === result.id));
+  console.log("Found the new reply by accented compound");
   const both = await search("row second", "topic");
   assert.ok(both.posts.some(post => post.id === result.id));
   const reversed = await search('"row second"', "topic");

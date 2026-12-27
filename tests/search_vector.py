@@ -38,6 +38,12 @@ def observe(port, restart=False):
 
         if not restart:
             for text in [
+                'café cafés naïve Résumé', 'CAFÉ Straße 雪 東京', 'hello—world… déjà-vu',
+                'hello🌱 café😊', 'don’t we’re', 'well-known gardens', 'salt-and-pepper',
+                'green-gardens', 'a-b-c', 'x-12 3-4 32-bit', 'C++ C# @garden #tag',
+                'hello...world', '2026-04-02', 'x+y 20+30', '¡hola! «été»',
+                'café', '中文搜索', 'привет мир', 'foo-bar12 12a-b3 2fa-code',
+                '12.3 1.2.3 .5 -3.25', 'foo--bar end- -test +hi', 'café-au-lait',
                 '', '   ', 'no not all the and', 'alpha, beta! Alpha? ALPHA.',
                 "Don''t count the chickens", 'a_b_123 c4d 42 123abc 123ABC',
                 'the quick brown foxes are jumping over a sleeping dog',
@@ -98,7 +104,7 @@ def main():
                     if restart:
                         with closing(NamedClient(db.port)) as client:
                             for sql in ["SELECT to_tsvector('german', 'words')",
-                                        "SELECT to_tsvector('simple', 'site.test')"]:
+                                        "SELECT to_tsvector('simple', 'site.test/path')"]:
                                 assert error_code(query(client, sql)) == '0A000'
                 finally:
                     db.kill()

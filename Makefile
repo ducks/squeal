@@ -408,6 +408,7 @@ test-search-tags:
 	cargo build --bin squeal
 	python3 tests/search_fields.py
 	python3 tests/search_vector.py
+	python3 tests/search_addresses.py
 	python3 tests/signed_in_tags.py
 
 .PHONY: test-query-match

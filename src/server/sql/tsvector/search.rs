@@ -117,29 +117,14 @@ pub(super) fn tokens(
     if text.len() > MAX_INPUT {
         return Err(capacity());
     }
-    // Keep tokenization to plain words and numbers. Complex forms require
-    // PostgreSQL's token classes for URLs, signed numbers and hyphenation.
-    if !text.is_ascii()
-        || text.contains(['@', '/', '<', '>', '-', '+', '\\'])
-        || text
-            .as_bytes()
-            .windows(3)
-            .any(|w| w[0].is_ascii_alphanumeric() && w[1] == b'.' && w[2].is_ascii_alphanumeric())
-    {
-        return Err(SqlError::new(
-            "0A000",
-            "text search requires plain ASCII words and numbers",
-        ));
-    }
-    Ok(text
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .map(move |token| {
+    Ok(super::words::scan(text)?
+        .into_iter()
+        .map(move |(token, alphabetic)| {
             if token.len() > 2047 {
                 return Err(capacity());
             }
             let mut word = token.to_ascii_lowercase();
-            if english && word.bytes().all(|c| c.is_ascii_alphabetic()) {
+            if english && alphabetic {
                 if ENGLISH_STOPS.contains(word.as_str()) {
                     return Ok(None);
                 }

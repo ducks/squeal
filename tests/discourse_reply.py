@@ -20,7 +20,7 @@ def run(store, work):
     target = work / 'store'
     shutil.copytree(store, target)
     nonce = secrets.token_hex(12)
-    body = f'A second row of basil would give our community garden more shade this summer. Plot {nonce}.'
+    body = f'A second row of basil would give our community garden more shade this summer. Plot {nonce}. Café-style planters.'
     db = Server(target, work)
     try:
         query(db, 'CREATE TABLE squeal_probe (nonce text)')
@@ -71,6 +71,7 @@ def run(store, work):
         assert "'grow':1A" in vector and "'captur':7B" in vector, vector
         assert "'basil':9C,14" in vector and "'summer':23" in vector, vector
         assert f"'{nonce}':25" in vector, vector
+        assert "'café':27" in vector and "'café-styl':26" in vector, vector
         term = r"REGEXP_REPLACE(TO_TSQUERY('english', '''basil'':*ABCD')::text, '<->|<\d+>', '&', 'g')::tsquery"
         results = query(db, f"SELECT post_id,ts_rank_cd(search_data,{term},0|32) AS score "
                         f"FROM post_search_data WHERE search_data @@ {term} ORDER BY score DESC, post_id")

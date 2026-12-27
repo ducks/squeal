@@ -1,6 +1,8 @@
+mod address;
 pub(super) mod matching;
 mod rank;
 pub(super) mod search;
+mod words;
 use super::types::*;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
