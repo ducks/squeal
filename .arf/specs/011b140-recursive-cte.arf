@@ -1,0 +1,16 @@
+what = "Traverse recursive category relationships with a bounded working table"
+why = "Discourse expands a category to its descendant IDs before selecting suggested topics."
+how = "Bind the seed and recursive term in separate scopes. Scan only the preceding round, suppress previously seen rows for UNION and preserve multiplicity for UNION ALL."
+backup = "Limit the number of rounds, rows and bytes. Require a single reference, matching scalar types and a direct outer scan."
+
+[context]
+id = "011b140-recursive-cte"
+status = "complete"
+branch = "feature/recursive-cte"
+depends_on = ["011b139-random-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_cte.c", "src/backend/executor/nodeRecursiveunion.c", "src/backend/executor/nodeWorktablescan.c"]
+acceptance = ["Compare cycles, duplicate paths, aliases, addition, empty inputs and prepared recursive scans with PostgreSQL.", "Verify bounded failure for nonterminating recursion and retry the topic request."]
+validation = ["cargo build --bin squeal && python3 tests/recursive_cte.py", "make lint test"]
+evidence = ["docs/RECURSIVE-CTE.md"]

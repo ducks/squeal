@@ -849,9 +849,22 @@ fn bind_depth(
             let mut a = child(a)?;
             let b_expr = b;
             let mut b;
-            if matches!(op.as_str(), "-" | "/") {
+            if matches!(op.as_str(), "+" | "-" | "/") {
                 b = child(b_expr)?;
                 let ty = match (op.as_str(), a.ty, b.ty) {
+                    (
+                        "+",
+                        left @ (Type::Int2 | Type::Int4 | Type::Int8),
+                        right @ (Type::Int2 | Type::Int4 | Type::Int8),
+                    ) => {
+                        if left == Type::Int8 || right == Type::Int8 {
+                            Type::Int8
+                        } else if left == Type::Int4 || right == Type::Int4 {
+                            Type::Int4
+                        } else {
+                            Type::Int2
+                        }
+                    }
                     (
                         "-",
                         Type::Timestamp(_) | Type::Timestamptz(_),
@@ -1617,6 +1630,16 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "+" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Integer(a), Value::Integer(b)) => {
+                        let sum = a
+                            .checked_add(b)
+                            .ok_or_else(|| SqlError::new("22003", "bigint out of range"))?;
+                        cast_context(Value::Integer(sum), Type::Int8, expr.ty, true, context)?
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid addition operands")),
+                },
                 "-" => super::clock_types::subtract(
                     a,
                     evaluate(b, row, parameters, context)?,

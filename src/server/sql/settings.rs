@@ -86,6 +86,7 @@ impl Settings {
                 super::SearchPath::Public
             },
             memberships: None,
+            working_rows: None,
             relations: None,
             enums: None,
             routines: None,

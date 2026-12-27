@@ -5,6 +5,12 @@ type Visitor<'a> = dyn FnMut(&[Value]) -> Result<bool> + 'a;
 pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
     fn source(plan: &mut SourcePlan<'_>, types: &[Type]) {
         match &mut plan.kind {
+            SourceKind::Recursive(plan) => {
+                for inner in [&mut plan.seed, &mut plan.step] {
+                    inner.parameter_types = types.to_vec();
+                    inherit_parameters(inner);
+                }
+            }
             SourceKind::View(inner) | SourceKind::Derived(inner) => {
                 inner.parameter_types = types.to_vec();
                 inherit_parameters(inner);

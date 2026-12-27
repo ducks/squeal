@@ -11,6 +11,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) working_rows: Option<&'a [Vec<Value>]>,
     pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
     pub search_path: super::SearchPath,
     pub timezone: super::timezone::TimeZone,
@@ -28,6 +29,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            working_rows: None,
             memberships: None,
             search_path: super::SearchPath::default(),
             timezone: super::timezone::TimeZone::default(),
@@ -53,6 +55,7 @@ impl<'a> EvaluationContext<'a> {
         'a: 'b,
     {
         EvaluationContext {
+            working_rows: self.working_rows,
             memberships: self.memberships,
             search_path: self.search_path,
             timezone: self.timezone,
@@ -72,6 +75,7 @@ impl<'a> EvaluationContext<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub(super) working_columns: &'a [super::bind::Column],
     pub(super) membership_types: &'a [Type],
     pub search_path: super::SearchPath,
     pub enums: Option<&'a super::enums::Registry>,
@@ -85,6 +89,7 @@ impl<'a> BindingContext<'a> {
         'a: 'b,
     {
         BindingContext {
+            working_columns: self.working_columns,
             membership_types: self.membership_types,
             enums: Some(enums),
             search_path: self.search_path,
@@ -97,6 +102,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             routines: None,
+            working_columns: &[],
             membership_types: &[],
             enums: None,
         }
@@ -115,6 +121,7 @@ impl<'a> BindingContext<'a> {
 impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
+            working_columns: &[],
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,

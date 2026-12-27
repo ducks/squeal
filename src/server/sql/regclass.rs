@@ -302,8 +302,10 @@ fn source(
     path: super::SearchPath,
 ) -> Result<()> {
     match source {
-        Source::Table(..) => {}
-        Source::Derived(query, _) => targets.extend(resolve_select(query, relations, path)?),
+        Source::Table(..) | Source::Working(_) => {}
+        Source::Derived(query, _) | Source::Recursive(query, ..) => {
+            targets.extend(resolve_select(query, relations, path)?)
+        }
         Source::Function(_, args) => {
             for arg in args {
                 resolve_expr_collect(arg, relations, targets, path)?;
