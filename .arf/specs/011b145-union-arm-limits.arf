@@ -1,0 +1,16 @@
+what = "Apply local sorting and limits to parenthesized UNION inputs"
+why = "Discourse preloads flag usage with fourteen parenthesized queries that each return at most one row."
+how = "Parse parentheses at statement start and after UNION. Preserve local tails with the existing derived source visitor."
+backup = "Retain the existing nesting, arm count, memory and parameter bounds."
+
+[context]
+id = "011b145-union-arm-limits"
+status = "complete"
+branch = "feature/union-arm-limits"
+depends_on = ["011b144-insert-returning", "011b133-derived-tables"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y"]
+acceptance = ["Check the fourteen-arm pattern, pagination, mixed set operations and named parameters against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/union.py && python3 tests/derived_tables.py", "make lint test"]
+evidence = ["docs/UNION.md"]
