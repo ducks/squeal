@@ -164,7 +164,7 @@ pub(super) fn scan(
         bytes = charge(bytes, width * std::mem::size_of::<Value>())?;
         groups.insert(
             Vec::new(),
-            (vec![Value::Null; width], sum::State::default()),
+            (vec![Value::Null; width], aggregate::State::default()),
         );
     }
     let mut scanned = 0;
@@ -193,16 +193,16 @@ pub(super) fn scan(
                     retained = charge(retained, value.bytes())?;
                 }
                 bytes = retained;
-                entry.insert((row.to_vec(), sum::State::default()))
+                entry.insert((row.to_vec(), aggregate::State::default()))
             }
         };
         let previous = totals.bytes();
-        totals.accumulate(&plan.sums, row, parameters, context)?;
+        totals.accumulate(&plan.aggregates, row, parameters, context)?;
         bytes = charge(bytes, totals.bytes() - previous)?;
         Ok(true)
     })?;
     for (mut row, totals) in groups.into_values() {
-        totals.append(&plan.sums, &mut row)?;
+        totals.append(&plan.aggregates, &mut row)?;
         if !visit(&row)? {
             break;
         }

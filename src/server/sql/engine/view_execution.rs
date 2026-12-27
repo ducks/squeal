@@ -95,7 +95,7 @@ impl PreparedSelect<'_> {
         };
         if self.distinct
             || !self.group_by.is_empty()
-            || !self.sums.is_empty()
+            || !self.aggregates.is_empty()
             || !self.order.is_empty()
         {
             // Consume the sort input first, but defer eligible outputs until demanded.

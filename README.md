@@ -49,6 +49,7 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 ## What works
 
+- [COUNT](docs/COUNT.md) counts rows and non-NULL expressions in filtered and grouped queries.
 - [Tag visibility](docs/TAG-VISIBILITY.md) uses [IN and NOT IN subqueries](docs/IN-SUBQUERIES.md)
   and [derived tables](docs/DERIVED-TABLES.md).
 - [Tag counts and assignments](docs/TAG-COUNTS.md) use [UNION](docs/UNION.md),

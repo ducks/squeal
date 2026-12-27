@@ -1,4 +1,4 @@
-"""Compare integer SUM rows, result types and wire behavior with PostgreSQL."""
+"""Compare COUNT and integer SUM rows, result types and wire behavior with PostgreSQL."""
 from contextlib import closing
 from pathlib import Path
 import tempfile
@@ -55,8 +55,32 @@ def observe(port, native=False):
             ('SELECT sum($1::integer) FROM stats', 0, b'7'),
         ]:
             results.append((sql, _conversation(client, sql, oid, value, 0, 1)))
+        check('SELECT count(*), pg_catalog.count(*), count(NULL), count(1)')
+        check('SELECT count(*), count(id), sum(id) FROM stats WHERE id > 99')
+        check('SELECT count(*), count(topic_count), count(*), sum(topic_count) FROM stats')
+        check('SELECT count(*) FROM stats OFFSET 1')
+        check('SELECT count(*) FROM stats LIMIT 0')
+        check('SELECT id, count(*) AS n FROM tags GROUP BY id ORDER BY n DESC, id')
+        check('SELECT id FROM tags GROUP BY id ORDER BY count(*) DESC, id')
+        check('SELECT t.id, count(*), count(s.id), sum(s.id) FROM tags t '
+              'LEFT JOIN stats s ON s.id = t.id GROUP BY t.id ORDER BY t.id')
+        check('SELECT count(*) FROM (SELECT id FROM tags UNION SELECT id FROM stats) AS ids')
+        check('SELECT id FROM stats WHERE id IN (SELECT count(*) FROM tags)')
+        check('SELECT count() FROM stats', '42809')
+        check('SELECT count(*, id) FROM stats', '42601')
+        check('SELECT count(count(*)) FROM stats', '42803')
+        check('SELECT count(*) FROM stats WHERE count(*) > 1', '42803')
+        check('SELECT id, count(*) FROM stats', '42803')
+        check('CREATE TABLE posts (topic_id int, post_number int, post_type int, deleted_at timestamp)')
+        check("INSERT INTO posts VALUES (5,1,1,NULL),(5,2,2,NULL),(5,1,4,NULL),"
+              "(5,1,2,'2026-01-01'),(6,1,1,NULL)")
+        check('SELECT COUNT(*) FROM "posts" WHERE "posts"."deleted_at" IS NULL AND '
+              '"posts"."topic_id" = 5 AND "posts"."post_type" IN (1, 2, 3) AND (post_number <= 1)')
+        sql = 'SELECT count(*), count(topic_count) FROM stats WHERE id > $1'
+        results.append((sql, _conversation(client, sql, 23, b'2', 0, 1)))
         if native:
             for sql in ['SELECT sum(1.5::numeric)', 'SELECT sum(1::float8)',
+                        'CREATE VIEW counts AS SELECT count(*) FROM stats',
                         'CREATE VIEW totals AS SELECT sum(topic_count) FROM stats']:
                 assert error_code(query(client, sql)) == '0A000', sql
     return results
@@ -77,7 +101,7 @@ def main():
             server.kill()
         for left, right in zip(expected, actual, strict=True):
             assert left == right, (left, right)
-        print(len(expected), 'SUM comparisons matched PostgreSQL')
+        print(len(expected), 'SUM and COUNT comparisons matched PostgreSQL')
 
 
 if __name__ == '__main__':

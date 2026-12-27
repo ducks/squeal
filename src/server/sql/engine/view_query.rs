@@ -134,10 +134,10 @@ impl StoredQuery {
         context.routines = Some(&catalog.routines);
         let initial =
             prepare_select_with_parameters_with_context(query.clone(), catalog, &[], context)?;
-        if !initial.sums.is_empty() {
+        if !initial.aggregates.is_empty() {
             return Err(SqlError::new(
                 "0A000",
-                "SUM in stored views is not supported",
+                "aggregation in stored views is not supported",
             ));
         }
         let columns = initial.describe();
@@ -334,7 +334,7 @@ impl StoredQuery {
         self.validate_source_graph(catalog)?;
         let query = self.resolved_query(catalog)?;
         let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
-        if !plan.sums.is_empty() {
+        if !plan.aggregates.is_empty() {
             return Err(limit("invalid stored aggregate view"));
         }
         let columns = plan.describe();

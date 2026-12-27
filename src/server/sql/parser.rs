@@ -881,7 +881,7 @@ impl Parser<'_> {
                     let value = self.expr(8)?;
                     ExprKind::Cast(Box::new(value), ty, None, Some(s))
                 } else if self.eat("(") {
-                    ExprKind::Call(s, self.arguments()?)
+                    self.function_call(s)?
                 } else if self.eat(".") {
                     self.qualified_expression(s)?
                 } else {
@@ -1052,7 +1052,7 @@ impl Parser<'_> {
             }
             TokenKind::Word(s) => {
                 if self.eat("(") {
-                    ExprKind::Call(s, self.arguments()?)
+                    self.function_call(s)?
                 } else if matches!(
                     self.tokens.get(self.cursor).map(|t| &t.kind),
                     Some(TokenKind::String(_))
@@ -1310,7 +1310,7 @@ impl Parser<'_> {
                     self.arguments()?,
                 ));
             }
-            Ok(ExprKind::Call(name, self.arguments()?))
+            self.function_call(name)
         } else {
             Ok(ExprKind::Column(Some(schema), name))
         }
@@ -1355,6 +1355,23 @@ impl Parser<'_> {
         };
         self.expect(")")?;
         Ok((column, i32::try_from(fallback).map_err(|_| unsupported())?))
+    }
+
+    fn function_call(&mut self, name: String) -> Result<ExprKind> {
+        if name == "count" {
+            // Reserve the zero-argument aggregate for COUNT(*).
+            if self.eat("*") {
+                self.expect(")")?;
+                return Ok(ExprKind::Call(name, Vec::new()));
+            }
+            if self.is(")") {
+                return Err(SqlError::new(
+                    "42809",
+                    "count(*) must be used to call a parameterless aggregate",
+                ));
+            }
+        }
+        Ok(ExprKind::Call(name, self.arguments()?))
     }
 
     fn arguments(&mut self) -> Result<Vec<Expr>> {
