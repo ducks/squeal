@@ -1009,8 +1009,12 @@ fn bind_scalar(
             let matches: Vec<_> = columns
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| {
+                .filter(|(index, c)| {
                     c.name == *name
+                        && (qualifier.is_some()
+                            || context
+                                .visible_columns
+                                .is_none_or(|visible| visible.contains(index)))
                         && qualifier
                             .as_ref()
                             .is_none_or(|q| c.qualifier.as_ref() == Some(q))

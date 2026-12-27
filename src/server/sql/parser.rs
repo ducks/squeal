@@ -83,6 +83,8 @@ pub enum Source {
     Subscripts(String, Vec<Expr>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
+    #[serde(skip)]
+    Using(Box<Source>, Box<Source>, Vec<String>, JoinType),
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1849,7 +1851,7 @@ impl Parser<'_> {
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
-            if !matches!(source, Source::Join(..)) {
+            if !matches!(source, Source::Join(..) | Source::Using(..)) {
                 return Err(self.fail("expected joined table"));
             }
             if self.optional_relation_alias()?.is_some() {
@@ -1939,7 +1941,9 @@ impl Parser<'_> {
     fn joined_source(&mut self, nesting: usize) -> Result<Source> {
         fn join_depth(source: &Source) -> usize {
             match source {
-                Source::Join(left, right, _, _) => 1 + join_depth(left).max(join_depth(right)),
+                Source::Join(left, right, ..) | Source::Using(left, right, ..) => {
+                    1 + join_depth(left).max(join_depth(right))
+                }
                 _ => 0,
             }
         }
@@ -1962,8 +1966,18 @@ impl Parser<'_> {
             if depth > 64 {
                 return Err(SqlError::new("54000", "join nesting limit exceeded"));
             }
-            self.expect("on")?;
-            source = Source::Join(Box::new(source), Box::new(right), self.expr(0)?, join_type);
+            source = if self.eat("using") {
+                self.expect("(")?;
+                let mut keys = vec![self.identifier()?];
+                while self.eat(",") {
+                    keys.push(self.identifier()?);
+                }
+                self.expect(")")?;
+                Source::Using(Box::new(source), Box::new(right), keys, join_type)
+            } else {
+                self.expect("on")?;
+                Source::Join(Box::new(source), Box::new(right), self.expr(0)?, join_type)
+            };
         }
         Ok(source)
     }
@@ -4560,6 +4574,10 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
                 validate_enum_expression(arg, enums)?;
             }
             Ok(())
+        }
+        Source::Using(left, right, ..) => {
+            validate_enum_source(left, enums)?;
+            validate_enum_source(right, enums)
         }
         Source::Join(left, right, condition, _) => {
             validate_enum_source(left, enums)?;

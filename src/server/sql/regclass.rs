@@ -354,6 +354,10 @@ pub(super) fn source(
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
+        Source::Using(left, right, ..) => {
+            self::source(left, relations, targets, path)?;
+            self::source(right, relations, targets, path)?;
+        }
         Source::Join(left, right, condition, _) => {
             self::source(left, relations, targets, path)?;
             self::source(right, relations, targets, path)?;

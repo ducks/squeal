@@ -110,6 +110,7 @@ impl<'a> EvaluationContext<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
     pub(super) membership_types: &'a [Type],
     pub search_path: super::SearchPath,
@@ -124,6 +125,7 @@ impl<'a> BindingContext<'a> {
         'a: 'b,
     {
         BindingContext {
+            visible_columns: self.visible_columns,
             working_columns: self.working_columns,
             membership_types: self.membership_types,
             enums: Some(enums),
@@ -137,6 +139,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             routines: None,
+            visible_columns: None,
             working_columns: &[],
             membership_types: &[],
             enums: None,
@@ -156,6 +159,7 @@ impl<'a> BindingContext<'a> {
 impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
+            visible_columns: None,
             working_columns: &[],
             membership_types: &[],
             search_path: context.search_path,
