@@ -1,4 +1,5 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
+pub(super) mod circle;
 use super::bind::{self, Bound};
 use super::discovery::Kind;
 use super::float8::{self, Float8};
@@ -97,7 +98,7 @@ impl Reader<'_> {
         Ok((open, points))
     }
 
-    fn circle(&mut self) -> Result<String> {
+    fn circle(&mut self) -> Result<(Point, Float8)> {
         let wrapped = self.eat('<') || (self.outer_paren() && self.eat('('));
         let center = self.pair()?;
         self.eat(',');
@@ -108,7 +109,7 @@ impl Reader<'_> {
         if wrapped && !self.eat('>') {
             self.expect(')')?;
         }
-        Ok(format!("<{},{}>", point(center), show(radius)))
+        Ok((center, radius))
     }
 
     fn line(&mut self) -> Result<[Float8; 3]> {
@@ -217,7 +218,10 @@ pub(super) fn parse(kind: Kind, text: &str) -> Result<String> {
     };
     let output = match kind {
         Kind::Point => point(reader.pair()?),
-        Kind::Circle => reader.circle()?,
+        Kind::Circle => {
+            let (center, radius) = reader.circle()?;
+            format!("<{},{}>", point(center), show(radius))
+        }
         Kind::Line => line(reader.line()?),
         Kind::Box => {
             let (_, points) = reader.path(2, false)?;
@@ -271,6 +275,13 @@ pub(super) fn bind(
         Function::Line => (Type::Scalar(Kind::Point), Type::Scalar(Kind::Line)),
         Function::Lseg => (Type::Scalar(Kind::Point), Type::Scalar(Kind::Lseg)),
         Function::LineEq => (Type::Scalar(Kind::Line), Type::Bool),
+        Function::CircleDistance => (Type::Scalar(Kind::Circle), Type::Float8),
+        Function::CircleEq
+        | Function::CircleNe
+        | Function::CircleLt
+        | Function::CircleGt
+        | Function::CircleLe
+        | Function::CircleGe => (Type::Scalar(Kind::Circle), Type::Bool),
         _ => unreachable!(),
     };
     for input in [a.ty, b.ty] {
@@ -337,6 +348,9 @@ fn line_eq(a: [Float8; 3], b: [Float8; 3]) -> Result<bool> {
 pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> {
     match (function, a, b) {
         (_, Value::Null, _) | (_, _, Value::Null) => Ok(Value::Null),
+        (_, Value::Scalar(Kind::Circle, a), Value::Scalar(Kind::Circle, b)) => {
+            circle::evaluate(function, &a, &b)
+        }
         (Function::Point, Value::Float8(x), Value::Float8(y)) => {
             Ok(Value::Scalar(Kind::Point, point([x, y])))
         }

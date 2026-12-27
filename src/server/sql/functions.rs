@@ -71,6 +71,17 @@ pub enum Function {
     PolygonIn = 347,
     LineIn = 1490,
     CidrIn = 1267,
+    CircleArea = 1468,
+    Diameter = 1469,
+    Radius = 1470,
+    Center = 1543,
+    CircleDistance = 1471,
+    CircleEq = 1462,
+    CircleNe = 1463,
+    CircleLt = 1464,
+    CircleGt = 1465,
+    CircleLe = 1466,
+    CircleGe = 1467,
     CircleIn = 1450,
     MoneyIn = 886,
     MacaddrIn = 436,
@@ -165,6 +176,17 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("poly_in", Function::PolygonIn),
     ("line_in", Function::LineIn),
     ("cidr_in", Function::CidrIn),
+    ("area", Function::CircleArea),
+    ("diameter", Function::Diameter),
+    ("radius", Function::Radius),
+    ("center", Function::Center),
+    ("circle_distance", Function::CircleDistance),
+    ("circle_eq", Function::CircleEq),
+    ("circle_ne", Function::CircleNe),
+    ("circle_lt", Function::CircleLt),
+    ("circle_gt", Function::CircleGt),
+    ("circle_le", Function::CircleLe),
+    ("circle_ge", Function::CircleGe),
     ("circle_in", Function::CircleIn),
     ("cash_in", Function::MoneyIn),
     ("macaddr_in", Function::MacaddrIn),
@@ -378,10 +400,18 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::DatabaseEncoding => format!("SELECT {name}()"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::ConvertFrom
                 | Function::Point
+                | Function::CircleDistance
+                | Function::CircleEq
+                | Function::CircleNe
+                | Function::CircleLt
+                | Function::CircleGt
+                | Function::CircleLe
+                | Function::CircleGe
                 | Function::Line
                 | Function::Lseg
                 | Function::LineEq
