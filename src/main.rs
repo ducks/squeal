@@ -490,14 +490,19 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             "timezone=UTC".into(),
         ]
     } else {
-        vec![
+        let mut args = vec![
             "--listen".into(),
             endpoint.clone(),
             "--data-dir".into(),
             data.display().to_string(),
             "--database".into(),
             "regression".into(),
-        ]
+        ];
+        if matches!(opt.profile.as_str(), "core" | "core-diagnostic") {
+            args.push("--copy-from-dir".into());
+            args.push(source.join("src/test/regress/data").display().to_string());
+        }
+        args
     };
     report.server_program = Some(server.display().to_string());
     if server.is_file() {

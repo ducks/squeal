@@ -103,6 +103,12 @@ impl Session {
                     sources.select(self, query);
                 }
             }
+            CreateAs(_, _, query, _) => {
+                sources.select(self, query);
+                if sources.local {
+                    return Err(unsupported());
+                }
+            }
             CreateView(_, query, ..) => {
                 sources.select(self, query);
                 if sources.local {

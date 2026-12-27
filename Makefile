@@ -344,6 +344,8 @@ test-upstream-sql:
 	python3 tests/sql_character.py
 	python3 tests/temp_tables.py
 	python3 tests/vacuum.py
+	python3 tests/create_table_as.py
+	python3 tests/copy_directory.py
 	python3 tests/sum.py
 
 test-upstream:
