@@ -15,6 +15,7 @@ pub enum Function {
     Lower = 870,
     TextLeft = 3060,
     Replace = 2087,
+    RegexpReplace = 2285,
     ArrayPosition = 3277,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
@@ -93,6 +94,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("lower", Function::Lower),
     ("left", Function::TextLeft),
     ("replace", Function::Replace),
+    ("regexp_replace", Function::RegexpReplace),
     ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
@@ -346,6 +348,7 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
                 Function::Length | Function::CharLength => format!("SELECT {name}('aé雪')"),
