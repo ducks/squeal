@@ -1086,6 +1086,23 @@ impl Parser<'_> {
         )
     }
 
+    fn subquery_expression(&mut self, exists: bool) -> Result<ExprKind> {
+        let mut query = self.nested_select()?;
+        self.expect(")")?;
+        let plans = self
+            .memberships
+            .as_mut()
+            .ok_or_else(|| SqlError::new("0A000", "scalar subquery outside query scope"))?;
+        let slot = plans.len();
+        let kind = if exists {
+            ExprKind::Exists(slot, exists::keys(&mut query)?)
+        } else {
+            ExprKind::ScalarSelect(slot)
+        };
+        plans.push(query);
+        Ok(kind)
+    }
+
     fn expression_atom(&mut self) -> Result<Expr> {
         let token = self
             .tokens
@@ -1105,15 +1122,7 @@ impl Parser<'_> {
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
             TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
-                let query = self.nested_select()?;
-                self.expect(")")?;
-                let plans = self
-                    .memberships
-                    .as_mut()
-                    .ok_or_else(|| SqlError::new("0A000", "scalar subquery outside query scope"))?;
-                let slot = plans.len();
-                plans.push(query);
-                ExprKind::ScalarSelect(slot)
+                self.subquery_expression(false)?
             }
             TokenKind::Symbol(s) if s == "(" => {
                 let mut e = self.expr(0)?;
@@ -1154,16 +1163,7 @@ impl Parser<'_> {
             TokenKind::Word(s) if s == "exists" => {
                 self.expect("(")?;
                 self.expect("select")?;
-                let mut query = self.nested_select()?;
-                self.expect(")")?;
-                let keys = exists::keys(&mut query)?;
-                let plans = self
-                    .memberships
-                    .as_mut()
-                    .ok_or_else(|| SqlError::new("0A000", "EXISTS outside query scope"))?;
-                let slot = plans.len();
-                plans.push(query);
-                ExprKind::Exists(slot, keys)
+                self.subquery_expression(true)?
             }
             TokenKind::Word(s) if s == "not" => ExprKind::Not(Box::new(self.expr(3)?)),
             TokenKind::Word(s) if s == "true" || s == "false" => {
