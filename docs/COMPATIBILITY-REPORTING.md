@@ -13,11 +13,12 @@ nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-refer
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core'
 ```
 
-Omit the override when .cache/reference is clean. At dfa27b5 both standalone
-batches passed all eight. The full schedule completed with pg_regress exit 1,
-226 mismatches and nine raw matches. Eight qualified. The ICU collation test
+Omit the override when .cache/reference is clean. At 914f612 both standalone
+batches passed all 10. The schedule completed with pg_regress exit 1,
+224 mismatches and 11 raw matches. The ICU collation test
 exited early because ICU collations were absent. Its raw match remains blocked.
-The [milestone](../evidence/milestones/026-upstream-profiles.json) records the
+Setup now accepts synchronous_commit and first fails at GRANT.
+The [milestone](../evidence/milestones/033-upstream-audit-geometry.json) records the
 revision, selections, checksums and status counts.
 
 ## Report fields
@@ -39,8 +40,8 @@ Each test records:
 Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
-The standalone audit in `src/main.rs` covers boolean, comments, md5, oid,
-lseg, line, path and euc_kr. These use built-ins and literal expressions or
+The standalone audit in `src/main.rs` covers
+`boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `comments`, `euc_kr`. These use built-ins and literal expressions or
 tables they create themselves. The encoding test requires the runner's UTF8
 database. The standalone batch passes the selected names to pg_regress in
 schedule order in one fresh database. Use an individual name as the profile
