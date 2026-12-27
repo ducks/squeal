@@ -109,7 +109,7 @@ pub(super) fn create(
     let schema = catalog.function_schema(&function, path)?;
     let oid = catalog
         .routines
-        .resolve(&schema, &function.name)
+        .resolve_signature(&schema, &function.name, &[])
         .filter(|id| catalog.routines.definitions[id].sql.is_none())
         .ok_or_else(|| SqlError::new("42883", format!("function {function}() does not exist")))?;
     let mut candidate = catalog.clone();

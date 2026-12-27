@@ -54,6 +54,8 @@ impl Parser<'_> {
         };
         let (mut language, mut body, mut strict, mut volatility, mut parallel) =
             (None, None, None, None, None);
+        let mut leakproof = None;
+        let mut return_body = false;
         while self.cursor < self.tokens.len() && !self.is(";") {
             if self.eat("language") {
                 unique(&mut language, self.identifier()?)?;
@@ -64,6 +66,27 @@ impl Parser<'_> {
                 };
                 unique(&mut body, s.clone())?;
                 self.cursor += 1;
+            } else if self.eat("leakproof") {
+                unique(&mut leakproof, true)?;
+            } else if self.eat("return") {
+                let start = self
+                    .tokens
+                    .get(self.cursor)
+                    .ok_or_else(|| self.fail("expected RETURN expression"))?
+                    .position
+                    - 1;
+                self.expr(0)?;
+                let end = self
+                    .tokens
+                    .get(self.cursor)
+                    .map_or(self.source.len(), |t| t.position - 1);
+                let expression: String = self.source[start..end].iter().collect();
+                unique(&mut body, format!("SELECT {expression}"))?;
+                return_body = true;
+                if language.is_none() {
+                    language = Some("sql".to_string());
+                }
+                break;
             } else if self.eat("strict") {
                 unique(&mut strict, true)?;
             } else if self.eat("immutable") {
@@ -91,11 +114,15 @@ impl Parser<'_> {
                 args,
                 result,
                 strict: strict.unwrap_or(false),
+                return_body,
+                leakproof: leakproof.unwrap_or(false),
                 volatility: volatility.unwrap_or(b'v'),
                 parallel: parallel.unwrap_or(b'u'),
             }),
             (Some("plpgsql"), None)
                 if args.is_empty()
+                    && leakproof.is_none()
+                    && !return_body
                     && strict.is_none()
                     && parallel.is_none()
                     && volatility.is_none() =>

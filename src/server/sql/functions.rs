@@ -29,6 +29,9 @@ pub enum Function {
     Masklen = 697,
     Lower = 870,
     Md5 = 2311,
+    Sha256 = 3420,
+    Encode = 1946,
+    Substr = 877,
     TextLeft = 3060,
     Replace = 2087,
     RegexpReplace = 2285,
@@ -154,6 +157,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
     ("md5", Function::Md5),
+    ("sha256", Function::Sha256),
+    ("encode", Function::Encode),
+    ("substr", Function::Substr),
     ("left", Function::TextLeft),
     ("replace", Function::Replace),
     ("regexp_replace", Function::RegexpReplace),
@@ -332,6 +338,9 @@ pub fn named(name: &str) -> Option<Function> {
 }
 
 pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    if matches!(oid, 883 | 2085 | 2086) {
+        return Some("substr");
+    }
     match oid {
         219 => return Some("float8mi"),
         3922 => return Some("int4range_subdiff"),
@@ -504,7 +513,9 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
-                Function::Repeat => format!("SELECT {name}(NULL,NULL)"),
+                Function::Encode | Function::Substr | Function::Repeat => {
+                    format!("SELECT {name}(NULL,NULL)")
+                }
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),

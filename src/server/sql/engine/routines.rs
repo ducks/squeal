@@ -25,6 +25,11 @@ fn input_row(
         Value::Byte(b's'),
         Value::Byte(b'f'),
         Value::Bool(false),
+        Value::Bool(false),
+        Value::Scalar(
+            super::super::discovery::Kind::OidVector,
+            ["2275", "26", "23"][..nargs as usize].join(" "),
+        ),
     ]
 }
 
@@ -127,36 +132,45 @@ impl Catalog {
         Ok(schema)
     }
 
-    pub(in super::super) fn function_oid(&self, schema: &str, name: &str) -> Option<u32> {
-        self.routines.resolve(schema, name)
+    pub(in super::super) fn function_oid(
+        &self,
+        schema: &str,
+        name: &str,
+        types: &[Type],
+    ) -> Option<u32> {
+        self.routines.resolve_signature(schema, name, types)
+    }
+
+    pub(super) fn available_user_oid(&self, oid: &u32) -> bool {
+        let registry = self.enum_types();
+        !(u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
+            || self.relation_oids.values().any(|id| id == oid)
+            || registry.definitions.contains_key(oid)
+            || registry
+                .hstore
+                .as_ref()
+                .is_some_and(|r| r.ids().any(|id| id == *oid))
+            || registry
+                .pg_trgm
+                .as_ref()
+                .is_some_and(|r| r.ids().any(|id| id == *oid))
+            || registry
+                .unaccent
+                .as_ref()
+                .is_some_and(|r| r.ids().any(|id| id == *oid))
+            || registry
+                .vector
+                .installation()
+                .is_some_and(|r| r.ids().contains(oid)))
     }
 
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate()?;
-        let registry = self.enum_types();
         for (oid, definition) in &self.routines.definitions {
-            if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
+            if !self.available_user_oid(oid)
                 || definition.schema == "pg_catalog"
                 || definition.schema == "public" && conflicts_with_public_function(&definition.name)
                 || self.namespaces.oid(&definition.schema) != Some(definition.namespace)
-                || self.relation_oids.values().any(|id| id == oid)
-                || registry.definitions.contains_key(oid)
-                || registry
-                    .hstore
-                    .as_ref()
-                    .is_some_and(|r| r.ids().any(|id| id == *oid))
-                || registry
-                    .pg_trgm
-                    .as_ref()
-                    .is_some_and(|r| r.ids().any(|id| id == *oid))
-                || registry
-                    .unaccent
-                    .as_ref()
-                    .is_some_and(|r| r.ids().any(|id| id == *oid))
-                || registry
-                    .vector
-                    .installation()
-                    .is_some_and(|r| r.ids().contains(oid))
             {
                 return Err(limit("invalid stored function identity or namespace"));
             }
@@ -172,23 +186,19 @@ impl Catalog {
         context: EvaluationContext<'_>,
     ) -> Result<()> {
         let schema = self.function_schema(&name, context.search_path)?;
-        // This registry exposes a single signature per schema and name.
+        // Keep public routines separate from builtin and extension signatures.
         if schema == "public" && conflicts_with_public_function(&name.name) {
             return Err(SqlError::new(
                 "0A000",
                 "function name conflicts with a built-in or extension signature",
             ));
         }
-        let old = self.routines.resolve(&schema, &name.name);
+        let old = self
+            .routines
+            .resolve_signature(&schema, &name.name, &body.types());
         let super::super::routines::Body { source: body, sql } = body;
         if let Some(oid) = old {
             let previous = &self.routines.definitions[&oid];
-            if previous.types() != sql.as_ref().map_or_else(Vec::new, |s| s.types()) {
-                return Err(SqlError::new(
-                    "0A000",
-                    "function overloads are not supported",
-                ));
-            }
             if replace && previous.sql.as_ref().map(|s| s.result) != sql.as_ref().map(|s| s.result)
             {
                 return Err(SqlError::new(
@@ -250,11 +260,12 @@ impl Catalog {
         &mut self,
         schema: &str,
         name: &str,
+        types: &[Type],
         oid: u32,
     ) -> Result<()> {
         let old = self
             .routines
-            .resolve(schema, name)
+            .resolve_signature(schema, name, types)
             .ok_or_else(|| limit("created function missing"))?;
         if old != oid {
             if self.routines.definitions.contains_key(&oid) {
@@ -287,8 +298,7 @@ impl Catalog {
         let schema = self.function_schema(&name, path)?;
         let oid = self
             .routines
-            .resolve(&schema, &name.name)
-            .filter(|id| self.routines.definitions[id].types() == types)
+            .resolve_signature(&schema, &name.name, types)
             .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
         if self
             .tables
@@ -300,6 +310,7 @@ impl Catalog {
                 format!("cannot drop function {name}() because other objects depend on it"),
             ));
         }
+        self.remove_hash_support(oid);
         self.routines.definitions.remove(&oid);
         self.routine_catalog.take();
         Ok(())
@@ -319,8 +330,14 @@ impl Catalog {
             ("proparallel", Type::Char),
             ("prokind", Type::Char),
             ("proretset", Type::Bool),
+            ("proleakproof", Type::Bool),
+            (
+                "proargtypes",
+                Type::Scalar(super::super::discovery::Kind::OidVector),
+            ),
         ];
         Table {
+            tablespace: None,
             estimated_rows: None,
             null_counts: None,
             primary_key: None,
@@ -350,13 +367,26 @@ impl Catalog {
                         Value::Integer(i64::from(d.namespace)),
                         Value::Integer(d.sql.as_ref().map_or(2279, |s| i64::from(s.result.oid()))),
                         Value::Integer(d.sql.as_ref().map_or(0, |s| s.args.len() as i64)),
-                        Value::Text(d.body.clone()),
+                        Value::Text(if d.sql.as_ref().is_some_and(|s| s.return_body) {
+                            String::new()
+                        } else {
+                            d.body.clone()
+                        }),
                         Value::Byte(d.sql.as_ref().map_or(b'v', |s| s.volatility)),
                         Value::Bool(d.sql.as_ref().is_some_and(|s| s.strict)),
                         Value::Bool(false),
                         Value::Byte(d.sql.as_ref().map_or(b'u', |s| s.parallel)),
                         Value::Byte(b'f'),
                         Value::Bool(false),
+                        Value::Bool(d.sql.as_ref().is_some_and(|s| s.leakproof)),
+                        Value::Scalar(
+                            super::super::discovery::Kind::OidVector,
+                            d.types()
+                                .iter()
+                                .map(|t| t.oid().to_string())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
                     ]
                 })
                 .chain(input_rows(self))
@@ -388,9 +418,9 @@ mod tests {
         assert_eq!(run("CREATE FUNCTION overflow() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$", &mut catalog).err().unwrap().code, "54000");
         assert_eq!(run("CREATE OR REPLACE FUNCTION f0() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW;$$", &mut catalog).err().unwrap().code, "42601");
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
-        let oid = catalog.function_oid("public", "f0");
+        let oid = catalog.function_oid("public", "f0", &[]);
         run("CREATE OR REPLACE FUNCTION f0() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$", &mut catalog).unwrap();
-        assert_eq!(catalog.function_oid("public", "f0"), oid);
+        assert_eq!(catalog.function_oid("public", "f0", &[]), oid);
         catalog.validate().unwrap();
     }
 
@@ -399,7 +429,7 @@ mod tests {
         let mut catalog = Catalog::default();
         run("CREATE SCHEMA routines", &mut catalog).unwrap();
         run("CREATE FUNCTION routines.guard() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NEW; END$$", &mut catalog).unwrap();
-        let oid = catalog.function_oid("routines", "guard").unwrap();
+        let oid = catalog.function_oid("routines", "guard", &[]).unwrap();
         let invoke = |c: &Catalog| {
             c.routines
                 .invoke(oid, &[], &[], EvaluationContext::default())
@@ -409,7 +439,7 @@ mod tests {
             super::super::super::plpgsql::Action::Keep
         );
         run("CREATE OR REPLACE FUNCTION routines.guard() RETURNS trigger AS $$BEGIN RAISE EXCEPTION 'blocked'; END$$ LANGUAGE plpgsql", &mut catalog).unwrap();
-        assert_eq!(catalog.function_oid("routines", "guard"), Some(oid));
+        assert_eq!(catalog.function_oid("routines", "guard", &[]), Some(oid));
         let recovered: Catalog =
             serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
         recovered.validate().unwrap();
@@ -438,7 +468,7 @@ mod tests {
         let restored: Catalog =
             serde_json::from_slice(&serde_json::to_vec(&catalog).unwrap()).unwrap();
         restored.validate().unwrap();
-        let oid = restored.function_oid("public", "invalid").unwrap();
+        let oid = restored.function_oid("public", "invalid", &[]).unwrap();
         assert_eq!(
             restored
                 .routines
@@ -458,7 +488,7 @@ mod tests {
             &mut catalog,
         )
         .unwrap();
-        let oid = catalog.function_oid("public", "guard").unwrap();
+        let oid = catalog.function_oid("public", "guard", &[]).unwrap();
         let base = serde_json::to_value(&catalog).unwrap();
         for field in ["schema", "namespace", "body", "name"] {
             let mut bad = base.clone();

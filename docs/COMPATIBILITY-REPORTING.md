@@ -158,3 +158,10 @@ definitions, imports and maintenance commands completed. The fixture file
 still had 15 errors across schema grants, tablespaces, range types, functions
 and operator classes. The [full schedule](../evidence/milestones/047-shared-fixtures.json)
 retained 14 qualified passes among 17 raw matches.
+
+At 6cc06ee the [focused setup check](../evidence/milestones/056-setup-hash.json)
+differed only on four C function declarations. The remaining functions are
+binary_coercible, expanded_record_identity, expanded_record_info and
+expanded_record_field_text. They depend on the PostgreSQL regression module.
+The isolated server does not load arbitrary PostgreSQL shared libraries.
+The setup file still fails and no dependent pass is awarded.

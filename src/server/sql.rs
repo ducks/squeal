@@ -3,6 +3,7 @@ pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
 mod array_position;
+mod binary_string;
 mod bind;
 pub(crate) mod bits;
 mod bytea;

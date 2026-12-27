@@ -3,7 +3,12 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
+    spaces: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
+    opclass: OnceLock<Result<Box<Table>>>,
+    opfamily: OnceLock<Result<Box<Table>>>,
+    amproc: OnceLock<Result<Box<Table>>>,
+    amop: OnceLock<Result<Box<Table>>>,
     attributes: OnceLock<Result<Box<Table>>>,
     inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
@@ -14,7 +19,26 @@ pub(super) struct ColumnCatalogs {
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
         let entry = match name {
+            "pg_tablespace" => self.spaces.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_tablespace",
+                    &[("oid", Type::Oid), ("spcname", Type::Name)],
+                    catalog.spaces.rows(),
+                )))
+            }),
             "pg_stats" => self.stats.get_or_init(|| stats(catalog).map(Box::new)),
+            "pg_amop" => self
+                .amop
+                .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
+            "pg_amproc" => self
+                .amproc
+                .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
+            "pg_opfamily" => self
+                .opfamily
+                .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
+            "pg_opclass" => self
+                .opclass
+                .get_or_init(|| Ok(Box::new(hash_class::table(catalog, name)))),
             "pg_attribute" => self
                 .attributes
                 .get_or_init(|| attributes(catalog).map(Box::new)),
@@ -32,7 +56,12 @@ impl ColumnCatalogs {
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
+            "pg_tablespace" => &mut self.spaces,
             "pg_stats" => &mut self.stats,
+            "pg_amop" => &mut self.amop,
+            "pg_amproc" => &mut self.amproc,
+            "pg_opfamily" => &mut self.opfamily,
+            "pg_opclass" => &mut self.opclass,
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
@@ -43,8 +72,9 @@ impl ColumnCatalogs {
     }
 }
 
-fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
+pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,

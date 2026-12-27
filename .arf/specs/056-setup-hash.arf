@@ -1,0 +1,16 @@
+what = "Integrate partition hash operators, overloaded SQL helpers and local tablespaces"
+why = "These declarations are shared setup prerequisites and must remain callable and durable together."
+how = "Run the original fixture stage and verify functions, operator catalogs and placement on the same revision."
+backup = "Leave unsupported C functions visible in the upstream diff."
+
+[context]
+id = "056-setup-hash"
+status = "complete"
+branch = "feature/setup-hash"
+depends_on = ["048-sql-return","049-hash-opclasses","051-setup-declarations","052-in-place-tablespaces"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/test_setup.sql"]
+acceptance = ["Inspect every setup discrepancy and verify behavior with real SQL comparisons on both engines."]
+validation = ["make lint test test-upstream-sql", "make test-setup"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/056-setup-hash.json"]

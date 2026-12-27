@@ -189,6 +189,8 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    CreateTablespace(String, String),
+    DropTablespace(String),
     SchemaGrant(String, u8, bool),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
@@ -196,6 +198,7 @@ pub enum Statement {
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
     CreateSchema(String),
+    CreateHashClass(RelationName, Type, RelationName),
     CreateFunction(RelationName, super::routines::Body, bool),
     DropFunction(RelationName, Vec<Type>),
     CreateView(RelationName, Select, Vec<String>, bool),
@@ -219,6 +222,7 @@ pub enum Statement {
         Vec<ColumnDefinition>,
         Vec<(String, String)>,
         Vec<RelationName>,
+        Option<String>,
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
@@ -2793,6 +2797,20 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("operator") {
+                return self.hash_class();
+            }
+            if self.eat("tablespace") {
+                let name = self.identifier()?;
+                self.expect("location")?;
+                let Some(TokenKind::String(location)) =
+                    self.tokens.get(self.cursor).map(|t| &t.kind)
+                else {
+                    return Err(self.fail("expected tablespace location"));
+                };
+                self.cursor += 1;
+                return Ok(Statement::CreateTablespace(name, location.clone()));
+            }
             let replace = if self.eat("or") {
                 self.expect("replace")?;
                 true
@@ -3429,7 +3447,12 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            return Ok(Statement::Create(name, columns, checks, parents));
+            let space = if self.eat("tablespace") {
+                Some(self.identifier()?)
+            } else {
+                None
+            };
+            return Ok(Statement::Create(name, columns, checks, parents, space));
         }
         if self.eat("delete") {
             self.expect("from")?;
@@ -3602,6 +3625,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("tablespace") {
+                return Ok(Statement::DropTablespace(self.identifier()?));
+            }
             if self.eat("trigger") {
                 let name = self.identifier()?;
                 self.expect("on")?;
@@ -3797,6 +3823,107 @@ impl Parser<'_> {
             )),
         }
     }
+    fn hash_class(&mut self) -> Result<Statement> {
+        self.expect("class")?;
+        let name = self.relation_name()?;
+        if self.is("default") {
+            return Err(SqlError::new(
+                "0A000",
+                "default operator classes are unsupported",
+            ));
+        }
+        self.expect("for")?;
+        self.expect("type")?;
+        let input = self.datatype()?;
+        self.expect("using")?;
+        if !self.eat("hash") || !matches!(input, Type::Int4 | Type::Text) {
+            return Err(SqlError::new(
+                "0A000",
+                "expected an int4 or text hash operator class",
+            ));
+        }
+        self.expect("as")?;
+        let mut equality = false;
+        let mut function = None;
+        loop {
+            let operator = self.eat("operator");
+            if !operator {
+                self.expect("function")?;
+            }
+            let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind) else {
+                return Err(self.fail("expected operator class member number"));
+            };
+            let number = n
+                .parse::<u32>()
+                .map_err(|_| self.fail("invalid member number"))?;
+            self.cursor += 1;
+            if operator {
+                if number != 1 || equality {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "invalid or duplicate hash operator number",
+                    ));
+                }
+                if !self.eat("=") {
+                    return Err(SqlError::new("0A000", "only hash equality is supported"));
+                }
+                if self.eat("(") {
+                    let left = self.datatype()?;
+                    self.expect(",")?;
+                    let right = self.datatype()?;
+                    self.expect(")")?;
+                    if (left, right) != (input, input) {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "hash operator types must match class input",
+                        ));
+                    }
+                }
+                equality = true;
+            } else {
+                if matches!(number, 1 | 3) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only extended hash support is implemented",
+                    ));
+                }
+                if number != 2 || function.is_some() {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "invalid or duplicate hash support number",
+                    ));
+                }
+                function = Some(self.relation_name()?);
+                self.expect("(")?;
+                let left = self.datatype()?;
+                if !self.eat(",") {
+                    return Err(SqlError::new(
+                        "42P17",
+                        "hash function 2 must have two arguments",
+                    ));
+                }
+                let seed = self.datatype()?;
+                self.expect(")")?;
+                if (left, seed) != (input, Type::Int8) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "expected class input and bigint seed",
+                    ));
+                }
+            }
+            if !self.eat(",") {
+                break;
+            }
+        }
+        match (equality, function) {
+            (true, Some(function)) => Ok(Statement::CreateHashClass(name, input, function)),
+            _ => Err(SqlError::new(
+                "0A000",
+                "expected equality and extended hash function",
+            )),
+        }
+    }
+
     fn relation_name(&mut self) -> Result<RelationName> {
         let first = self.identifier()?;
         let name = if self.eat(".") {
@@ -4034,7 +4161,7 @@ pub(super) fn validate_enum_references(
         Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
-        Statement::Create(_, columns, _, _) => {
+        Statement::Create(_, columns, ..) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;
                 if let Some(default) = default {
@@ -4084,6 +4211,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::CreateSchema(_)
+        | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
@@ -4098,6 +4226,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
+        | Statement::CreateTablespace(..)
+        | Statement::DropTablespace(_)
         | Statement::SchemaGrant(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
@@ -4553,7 +4683,7 @@ mod enum_tests {
                 scale: 2
             }
         );
-        let Statement::Create(_, columns, _, _) = parse_with_enums(
+        let Statement::Create(_, columns, ..) = parse_with_enums(
             "CREATE TABLE moods(value public.mood DEFAULT 'ok'::mood)",
             &types,
         )

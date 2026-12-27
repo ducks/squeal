@@ -131,21 +131,31 @@ impl Database {
             } else {
                 None
             };
-        let new_function = if let Statement::CreateFunction(name, _, _) = &statement {
+        let new_function = if let Statement::CreateFunction(name, body, _) = &statement {
             let schema = working.function_schema(name, context.search_path)?;
             working
-                .function_oid(&schema, &name.name)
+                .function_oid(&schema, &name.name, &body.types())
                 .is_none()
-                .then(|| (schema, name.name.clone()))
+                .then(|| (schema, name.name.clone(), body.types()))
         } else {
             None
         };
+        // Class, family and support members reserve their identities together.
+        let hash_class = matches!(statement, Statement::CreateHashClass(..));
+        if hash_class {
+            working.merge_relation_allocator(&self.catalog);
+        }
         let output = engine::execute_with_notices(statement, working, context, notices)?;
-        if let Some((schema, name)) = new_function {
+        if hash_class {
+            let mut reserved = self.catalog.clone();
+            reserved.merge_relation_allocator(working);
+            self.publish(reserved)?;
+        }
+        if let Some((schema, name, types)) = new_function {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
             self.publish(reserved)?;
-            working.remap_function(&schema, &name, oid)?;
+            working.remap_function(&schema, &name, &types, oid)?;
         }
         if new_vector {
             let mut reserved = self.catalog.clone();
@@ -1058,6 +1068,19 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
+        if !matches!(self.ownership, Ownership::Idle) {
+            let tag = match &statement {
+                Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
+                Statement::DropTablespace(_) => Some("DROP TABLESPACE"),
+                _ => None,
+            };
+            if let Some(tag) = tag {
+                return Err(SqlError::new(
+                    "25001",
+                    format!("{tag} cannot run inside a transaction block"),
+                ));
+            }
+        }
         if matches!(statement, Statement::Vacuum(..)) && !matches!(self.ownership, Ownership::Idle)
         {
             return Err(SqlError::new(
@@ -1254,7 +1277,9 @@ impl Session {
         }
         let write = matches!(
             statement,
-            Statement::SchemaGrant(..)
+            Statement::CreateTablespace(..)
+                | Statement::DropTablespace(_)
+                | Statement::SchemaGrant(..)
                 | Statement::Vacuum(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
@@ -1263,6 +1288,7 @@ impl Session {
                 | Statement::DropView(..)
                 | Statement::CommentView(..)
                 | Statement::CreateSchema(..)
+                | Statement::CreateHashClass(..)
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)

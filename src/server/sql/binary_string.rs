@@ -1,0 +1,110 @@
+use super::{
+    bind::{Bound, Kind, coerce_with_context},
+    functions::Function,
+    types::*,
+};
+use sha2::{Digest, Sha256};
+
+pub(super) fn bind(
+    f: Function,
+    name: &str,
+    args: Vec<Bound>,
+    context: BindingContext,
+) -> Result<Bound> {
+    let invalid = || {
+        SqlError::new(
+            "42883",
+            format!("function {name} does not exist for these argument types"),
+        )
+    };
+    let (types, result) = match (f, args.as_slice()) {
+        (Function::Sha256, [_]) => (vec![Type::Bytea], Type::Bytea),
+        (Function::Encode, [_, _]) => (vec![Type::Bytea, Type::Text], Type::Text),
+        (Function::Substr, [a, _] | [a, _, _]) => {
+            let ty = if a.ty == Type::Bytea {
+                Type::Bytea
+            } else {
+                Type::Text
+            };
+            let mut types = vec![ty, Type::Int4];
+            if args.len() == 3 {
+                types.push(Type::Int4);
+            }
+            (types, ty)
+        }
+        _ => return Err(invalid()),
+    };
+    let mut bound = Vec::new();
+    for (arg, target) in args.into_iter().zip(types) {
+        if arg.ty != target
+            && arg.ty != Type::Unknown
+            && !matches!(
+                (arg.ty, target),
+                (
+                    Type::Name | Type::Varchar(_) | Type::Character(_),
+                    Type::Text
+                ) | (Type::Int2, Type::Int4)
+            )
+        {
+            return Err(invalid());
+        }
+        bound.push(coerce_with_context(arg, target, context)?);
+    }
+    Ok(Bound {
+        kind: Kind::BinaryString(f, bound),
+        ty: result,
+        label: name.into(),
+    })
+}
+
+pub(super) fn evaluate(f: Function, args: &[Value]) -> Result<Value> {
+    if args.contains(&Value::Null) {
+        return Ok(Value::Null);
+    }
+    match (f, args) {
+        (Function::Sha256, [Value::Bytes(bytes)]) => {
+            Ok(Value::Bytes(Sha256::digest(bytes).to_vec()))
+        }
+        (Function::Encode, [Value::Bytes(bytes), Value::Text(format)]) => {
+            if !format.eq_ignore_ascii_case("hex") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only hexadecimal encoding is supported",
+                ));
+            }
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(SqlError::new(
+                    "54000",
+                    "encoded result exceeds 32 MiB limit",
+                ));
+            }
+            let mut hex = super::bytea::output(bytes, false);
+            hex.drain(..2);
+            Ok(Value::Text(hex))
+        }
+        (Function::Substr, [value, Value::Integer(start), rest @ ..]) => {
+            // SQL start positions below one still consume the missing prefix.
+            let from = (*start).max(1);
+            let count = match rest {
+                [] => usize::MAX,
+                [Value::Integer(n)] if *n < 0 => {
+                    return Err(SqlError::new(
+                        "22011",
+                        "negative substring length not allowed",
+                    ));
+                }
+                [Value::Integer(n)] => (*start + *n - from).max(0) as usize,
+                _ => return Err(SqlError::new("XX000", "invalid substring length")),
+            };
+            let skip = (from - 1) as usize;
+            match value {
+                Value::Text(text) => Ok(Value::Text(text.chars().skip(skip).take(count).collect())),
+                Value::Bytes(bytes) => Ok(Value::Bytes(
+                    bytes.iter().skip(skip).take(count).copied().collect(),
+                )),
+                _ => Err(SqlError::new("XX000", "invalid substring input")),
+            }
+        }
+        _ => Err(SqlError::new("XX000", "invalid binary string arguments")),
+    }
+}

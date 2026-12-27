@@ -978,6 +978,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::CreateSchema(..)
+        | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
