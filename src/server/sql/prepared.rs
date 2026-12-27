@@ -40,6 +40,10 @@ impl PreparedStatement {
         }
     }
 
+    pub(crate) fn returns_rows(&self) -> bool {
+        !self.columns.is_empty() || matches!(self.plan, Plan::Select { .. })
+    }
+
     pub fn is_transaction_exit(&self) -> bool {
         matches!(
             self.plan,

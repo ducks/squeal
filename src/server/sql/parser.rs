@@ -206,6 +206,8 @@ pub enum Statement {
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
     GrantSelect(RelationName, Vec<String>, bool, String),
+    ReindexTable(RelationName, bool),
+    LockTable(RelationName),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
@@ -2157,6 +2159,11 @@ impl Parser<'_> {
         }
         let mut items = Vec::new();
         loop {
+            if items.is_empty()
+                && (self.cursor == self.tokens.len() || self.is(";") || self.is("from"))
+            {
+                break;
+            }
             if self.is("array")
                 && self
                     .tokens
@@ -2582,6 +2589,21 @@ impl Parser<'_> {
                 ));
             }
             return Ok(Statement::SchemaGrant(name, privileges, grant));
+        }
+        if self.eat("lock") {
+            self.eat("table");
+            let target = self.relation_name()?;
+            if self.eat("in") {
+                self.expect("access")?;
+                self.expect("exclusive")?;
+                self.expect("mode")?;
+            }
+            return Ok(Statement::LockTable(target));
+        }
+        if self.eat("reindex") {
+            self.expect("table")?;
+            let concurrent = self.eat("concurrently");
+            return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
@@ -4284,6 +4306,8 @@ pub(super) fn validate_enum_references(
         | Statement::DropTablespace(_)
         | Statement::GrantSelect(..)
         | Statement::SchemaGrant(..)
+        | Statement::ReindexTable(..)
+        | Statement::LockTable(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
         | Statement::Do(_)

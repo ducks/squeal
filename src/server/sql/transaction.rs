@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod lock_timeout_tests;
+mod maintenance;
 mod temporary;
 use super::notify;
 use super::parser::Statement;
@@ -17,6 +18,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub struct Database {
+    generation: u64,
     notifications: notify::Hub,
     catalog: Catalog,
     store: Option<crate::storage::Store>,
@@ -29,6 +31,7 @@ impl Database {
             catalog: Catalog::default(),
             store: None,
             failed: None,
+            generation: 0,
             notifications: Default::default(),
         }
     }
@@ -41,6 +44,7 @@ impl Database {
             catalog: recovered,
             store: Some(store),
             failed: None,
+            generation: 0,
             notifications: Default::default(),
         };
         if sequences_migrated || relations_migrated || not_null_migrated {
@@ -80,6 +84,7 @@ impl Database {
             }
         }
         trace.mark("store_return");
+        self.generation = self.generation.wrapping_add(1);
         self.catalog = working;
         trace.mark("publish_and_drop_previous");
         crate::fault::point("after_publish");
@@ -1090,12 +1095,22 @@ impl Session {
                 ));
             }
         }
-        if matches!(statement, Statement::Vacuum(..)) && !matches!(self.ownership, Ownership::Idle)
-        {
+        let in_block = matches!(self.ownership, Ownership::Explicit(_))
+            || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
+        if matches!(statement, Statement::LockTable(_)) && !in_block {
             return Err(SqlError::new(
-                "25001",
-                "VACUUM cannot run inside a transaction block",
+                "25P01",
+                "LOCK TABLE can only be used in transaction blocks",
             ));
+        }
+        if matches!(
+            statement,
+            Statement::Vacuum(..) | Statement::ReindexTable(_, true)
+        ) {
+            return self
+                .maintenance(statement, in_block)
+                .await
+                .map(|out| (out, None));
         }
         if let Statement::Savepoint(name) | Statement::Release(name) | Statement::RollbackTo(name) =
             &statement
@@ -1104,7 +1119,15 @@ impl Session {
                 return Err(if matches!(self.ownership, Ownership::FailedExplicit) {
                     Self::aborted()
                 } else {
-                    SqlError::new("25P01", "savepoint requires a transaction block")
+                    let command = match statement {
+                        Statement::Savepoint(_) => "SAVEPOINT",
+                        Statement::Release(_) => "RELEASE SAVEPOINT",
+                        _ => "ROLLBACK TO SAVEPOINT",
+                    };
+                    SqlError::new(
+                        "25P01",
+                        format!("{command} can only be used in transaction blocks"),
+                    )
                 });
             };
             if matches!(statement, Statement::Savepoint(_)) {
@@ -1276,8 +1299,6 @@ impl Session {
                 }
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
-            let in_block = matches!(self.ownership, Ownership::Explicit(_))
-                || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
             let result = self.settings.execute(command, in_block)?;
             if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
                 tx.executed = true;
@@ -1293,7 +1314,7 @@ impl Session {
                 | Statement::DropTablespace(_)
                 | Statement::GrantSelect(..)
                 | Statement::SchemaGrant(..)
-                | Statement::Vacuum(..)
+                | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
                 | Statement::CreateAs(..)
@@ -1388,18 +1409,10 @@ impl Session {
                     return Ok((select_rows(select, &catalog.catalog, failure)?, notice));
                 }
                 if write {
-                    let compact = match &statement {
-                        Statement::Vacuum(target, _) => Some(target.clone()),
-                        _ => None,
-                    };
                     let mut working = catalog.catalog.clone();
                     let output =
                         catalog.execute_working(&mut working, statement, &mut notices, context)?;
                     catalog.publish_transaction(working)?;
-                    // The staging clone no longer pins the committed row buffers.
-                    if let Some(target) = compact {
-                        catalog.catalog.compact_rows(target.as_ref());
-                    }
                     output
                 } else {
                     engine::execute_with_context(statement, &mut catalog.catalog, context)?

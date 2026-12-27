@@ -1285,6 +1285,31 @@ pub(super) fn execute_with_notices(
             "0A000",
             "transaction control requires a session",
         )),
+        Statement::LockTable(name) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            Ok(Output::command("LOCK TABLE"))
+        }
+        Statement::ReindexTable(name, concurrent) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
+            table.rebuild_indexes()?;
+            if concurrent {
+                // The replacement indexes have new identities but retain their comments.
+                for index in table.index_names() {
+                    let old = catalog.relation_oids[index];
+                    let new = catalog.reserve_relation_oid()?;
+                    catalog.remap_relation_oid(index, new)?;
+                    if let Some(comments) = catalog.relation_comments.remove(&old) {
+                        catalog.relation_comments.insert(new, comments);
+                        catalog.description_catalog.take();
+                    }
+                }
+            }
+            catalog.tables.insert(name.name, table);
+            catalog.validate()?;
+            Ok(Output::command("REINDEX"))
+        }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
             let (target, vacuum, analyze) = match statement {
                 Statement::Vacuum(target, analyze) => (target, true, analyze),
