@@ -5,6 +5,7 @@ use crate::sql::parser::{Expr, ExprKind};
 enum Operation {
     Count,
     BoolOr,
+    JsonAgg,
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -53,6 +54,11 @@ pub(super) fn bind_aggregate(
     let (operation, argument) = match (name.as_str(), args.as_slice()) {
         ("count", []) => (Operation::Count, None),
         ("count", [arg]) => (Operation::Count, Some(bind_arg(arg)?)),
+        ("json_agg", [arg]) => {
+            let value = bind_arg(arg)?;
+            super::super::json::check_value(value.ty)?;
+            (Operation::JsonAgg, Some(value))
+        }
         ("bool_or", [arg]) => {
             let value = bind_arg(arg)?;
             if !matches!(value.ty, Type::Bool | Type::Unknown) {
@@ -119,6 +125,7 @@ pub(super) fn bind_aggregate(
     let output = match operation {
         Operation::Count => Type::Int8,
         Operation::BoolOr => Type::Bool,
+        Operation::JsonAgg => Type::Json,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
     let index = if let Some(index) = plans.iter().position(|p| {
@@ -147,11 +154,13 @@ pub(super) fn bind_aggregate(
 #[derive(Default)]
 pub(super) struct State {
     totals: Vec<Option<i128>>,
+    json: BTreeMap<usize, String>,
 }
 
 impl State {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of_val(self.totals.as_slice())
+            + self.json.values().map(|s| s.capacity() + 64).sum::<usize>()
     }
 
     pub(super) fn accumulate(
@@ -162,13 +171,18 @@ impl State {
         context: EvaluationContext,
     ) -> Result<()> {
         self.totals.resize(plans.len(), None);
-        for (total, plan) in self.totals.iter_mut().zip(plans) {
+        for (index, (total, plan)) in self.totals.iter_mut().zip(plans).enumerate() {
             let value = plan
                 .argument
                 .as_ref()
                 .map(|arg| bind::evaluate(arg, row, parameters, context))
                 .transpose()?;
             match (&plan.operation, value) {
+                (Operation::JsonAgg, Some(value)) => {
+                    let output = self.json.entry(index).or_default();
+                    output.push_str(if output.is_empty() { "[" } else { ", " });
+                    super::super::json::append(output, value)?;
+                }
                 (_, Some(Value::Null)) => {}
                 (Operation::Count, _) => *total = Some(total.unwrap_or(0) + 1),
                 (Operation::BoolOr, Some(Value::Bool(value))) => {
@@ -198,9 +212,18 @@ impl State {
         Ok(())
     }
 
-    pub(super) fn append(self, plans: &[Plan], row: &mut Vec<Value>) -> Result<()> {
+    pub(super) fn append(mut self, plans: &[Plan], row: &mut Vec<Value>) -> Result<()> {
         for (i, plan) in plans.iter().enumerate() {
             let value = match self.totals.get(i).copied().flatten() {
+                None if plan.operation == Operation::JsonAgg => {
+                    if let Some(mut output) = self.json.remove(&i) {
+                        output.push(']');
+                        super::super::json::validate(&output)?;
+                        Value::Json(output)
+                    } else {
+                        Value::Null
+                    }
+                }
                 None if plan.operation == Operation::Count => Value::Integer(0),
                 None => Value::Null,
                 Some(n) if plan.operation == Operation::Sum(Type::Numeric) => {

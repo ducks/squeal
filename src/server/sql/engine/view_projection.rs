@@ -28,6 +28,29 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         }
     }
     if !plan.plans.iter().any(contains_view) {
+        // A join key cast may only be defined on input rows that pass the
+        // pattern predicate. Apply those restrictions before evaluating ON.
+        fn has_pattern(filter: &Bound) -> bool {
+            match &filter.kind {
+                Kind::Binary(op, left, right) if op == "and" => {
+                    has_pattern(left) || has_pattern(right)
+                }
+                Kind::Binary(op, ..) => op == "~",
+                _ => false,
+            }
+        }
+        if plan.memberships.is_empty()
+            && plan.filter.as_ref().is_some_and(has_pattern)
+            && matches!(
+                plan.plans.as_slice(),
+                [SourcePlan {
+                    kind: SourceKind::Join(_, _, _, super::super::parser::JoinType::Inner),
+                    ..
+                }]
+            )
+        {
+            push_join_filters(&mut plan)?;
+        }
         return Ok(plan);
     }
     if !plan.memberships.is_empty() || !plan.group_by.is_empty() || !plan.aggregates.is_empty() {
@@ -591,7 +614,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
                 }
             }
         }
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -607,6 +631,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -615,9 +640,11 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(b, used);
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -690,7 +717,8 @@ fn rewrite(
                 }
             }
         }
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -706,6 +734,7 @@ fn rewrite(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -714,9 +743,11 @@ fn rewrite(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)

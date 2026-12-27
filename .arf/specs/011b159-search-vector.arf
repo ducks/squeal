@@ -1,0 +1,16 @@
+what = "Construct and combine weighted tsvectors for search indexing"
+why = "SearchIndexer builds separate user and post vectors from text fields, with each field assigned a search weight."
+how = "Tokenize bounded plain text using simple or English normalization, then assign weights and concatenate using PostgreSQL positional semantics."
+backup = "Reject configurations and lexical forms outside this slice explicitly."
+
+[context]
+id = "011b159-search-vector"
+status = "complete"
+branch = "feature/search-vector"
+depends_on = ["011b157-index-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tsearch/to_tsany.c", "src/backend/tsearch/ts_parse.c", "src/backend/utils/adt/tsvector_op.c", "src/backend/snowball/stopwords/english.stop"]
+acceptance = ["Compare normalization, stop words, positions, weights, concatenation and stored results with PostgreSQL, including the user and post search indexer shapes."]
+validation = ["make lint test", "python3 tests/search_vector.py"]
+evidence = ["docs/SEARCH-VECTOR.md"]

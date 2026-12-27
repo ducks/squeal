@@ -3,7 +3,7 @@ def prepare_reply_member(connection)
   abort "expected a disposable fixture" unless Rails.env.development? &&
     connection.select_value("SELECT username FROM users WHERE id=2") == "squeal_member" &&
     connection.select_value("SELECT nonce FROM squeal_probe") == ENV.fetch("SQUEAL_PROBE_NONCE")
-  abort "expected tagging disabled" if SiteSetting.tagging_enabled
+  abort "expected tagging enabled" unless SiteSetting.tagging_enabled
 
   indexes = connection.indexes("user_emails").index_by(&:name)
   email = indexes.fetch("index_user_emails_on_email")
@@ -13,8 +13,13 @@ def prepare_reply_member(connection)
     primary.unique && primary.columns == %w[user_id primary] && primary.where == '"primary"'
   puts "ActiveRecord discovered #{indexes.size} user email indexes from Squeal"
 
-  # SearchIndexer also needs regular expressions and text search vectors.
-  SearchIndexer.disable
+  report = TopicTrackingState.report(User.find(2))
+  garden = report.find { |item| item.topic_id == 10 }
+  tags = garden&.tags
+  tags = JSON.parse(tags) if tags.is_a?(String)
+  abort "expected the unread garden topic with basil tag" unless tags == [{ "id" => 1 }]
+  puts "Verified signed-in tracking for the tagged unread topic"
+
   password = SecureRandom.hex(20)
   salt = SecureRandom.hex(16)
   algorithm = UserPassword::TARGET_PASSWORD_ALGORITHM

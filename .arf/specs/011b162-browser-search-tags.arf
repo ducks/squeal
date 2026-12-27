@@ -1,0 +1,16 @@
+what = "Verify signed-in topic tags and persistent search indexing in the browser reply probe"
+why = "The previous login probe disabled both features and could pass even if deferred indexing failed."
+how = "Seed a tagged unread topic and stale user index in a disposable restore, check the tracking report and browser, then read back both search rows after restart."
+backup = "Keep plugins off and scope the probe to the captured development site and plain English text."
+
+[context]
+id = "011b162-browser-search-tags"
+status = "complete"
+branch = "feature/browser-search-tags"
+depends_on = ["011b158-signed-in-tags","011b159-search-vector","011b160-search-fields","011b161-excluded-upsert"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/json.c","src/backend/utils/adt/tsvector_op.c","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Verify a tagged unread topic in the member report and list, then recover the refreshed user vector and new weighted post vector after a password login and reply."]
+validation = ["make lint test test-search-tags test-login-queries", "python3 tests/discourse_reply.py STORE"]
+evidence = ["docs/DISCOURSE-REPLY.md"]

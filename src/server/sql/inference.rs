@@ -262,7 +262,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
                 }
             }
         }
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -278,6 +279,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -286,9 +288,11 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)

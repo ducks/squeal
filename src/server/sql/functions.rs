@@ -14,10 +14,13 @@ pub enum Function {
     Masklen = 697,
     Lower = 870,
     TextLeft = 3060,
+    Replace = 2087,
     ArrayPosition = 3277,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
     NumericIn = 1701,
+    SetWeight = 3624,
+    ToTsVector = 3745,
     TsVectorIn = 3610,
     UuidIn = 2952,
     ArrayIn = 750,
@@ -89,10 +92,13 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
     ("left", Function::TextLeft),
+    ("replace", Function::Replace),
     ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
     ("numeric_in", Function::NumericIn),
+    ("setweight", Function::SetWeight),
+    ("to_tsvector", Function::ToTsVector),
     ("tsvectorin", Function::TsVectorIn),
     ("uuid_in", Function::UuidIn),
     ("array_in", Function::ArrayIn),
@@ -330,13 +336,16 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::ArrayPosition
+                Function::ToTsVector
+                | Function::SetWeight
+                | Function::ArrayPosition
                 | Function::FormatType
                 | Function::ObjDescription
                 | Function::ColDescription
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
+                Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
                 Function::Length | Function::CharLength => format!("SELECT {name}('aé雪')"),

@@ -1269,7 +1269,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
-                "||", "~~", "<<=", "+", "-", "/", "*", "^",
+                "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1283,7 +1283,7 @@ impl Parser<'_> {
                 "^" => 9,
                 "or" => 1,
                 "and" => 2,
-                "->" | "->>" | "?" | "@>" | "<@" | "||" | "~~" | "<<=" => 6,
+                "->" | "->>" | "?" | "@>" | "<@" | "||" | "~~" | "~" | "<<=" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -1584,9 +1584,9 @@ impl Parser<'_> {
         Ok(source)
     }
 
-    // Independent CTEs referenced only by scalar column projections. Keep
+    // A single CTE scan uses a derived source. Scalar column reads retain
     // one source per CTE so repeated references see the same materialization.
-    fn scalar_ctes(&mut self) -> Result<Select> {
+    fn nonrecursive_ctes(&mut self) -> Result<Select> {
         let mut names = std::collections::BTreeSet::new();
         let mut sources = Vec::new();
         loop {
@@ -1599,6 +1599,38 @@ impl Parser<'_> {
             self.expect("select")?;
             let query = self.nested_select()?;
             self.expect(")")?;
+            if sources.is_empty()
+                && self.is("select")
+                && !self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| matches!(&token.kind,TokenKind::Symbol(op) if op=="("))
+            {
+                self.expect("select")?;
+                let mut outer = self.select()?;
+                let unsupported = || SqlError::new("0A000", "expected a single direct WITH scan");
+                let [Source::Table(table, alias)] = outer.sources.as_slice() else {
+                    return Err(unsupported());
+                };
+                if table.schema.is_some() || table.name != name || !outer.unions.is_empty() {
+                    return Err(unsupported());
+                }
+                let alias = alias.clone().unwrap_or_else(|| name.clone());
+                outer.sources.clear();
+                // A nested reference to this CTE must not fall through to a physical table.
+                let mut names = std::collections::BTreeSet::new();
+                super::engine::collect_query_sources(&outer, &mut names)?;
+                if names
+                    .iter()
+                    .any(|relation| relation.schema.is_none() && relation.name == name)
+                {
+                    return Err(unsupported());
+                }
+                outer
+                    .sources
+                    .push(Source::Derived(Box::new(query), Some(alias), false));
+                return Ok(outer);
+            }
             if query.sources.iter().any(|source| !matches!(source,Source::Table(table,_) if table.schema.is_some() || !names.contains(&table.name))) || !query.unions.is_empty() || !query.memberships.is_empty() {
                 return Err(SqlError::new("0A000","expected independent WITH inputs"));
             }
@@ -1653,7 +1685,7 @@ impl Parser<'_> {
 
     fn recursive_select(&mut self) -> Result<Select> {
         if !self.eat("recursive") {
-            return self.scalar_ctes();
+            return self.nonrecursive_ctes();
         }
         let name = self.identifier()?;
         let mut labels = Vec::new();

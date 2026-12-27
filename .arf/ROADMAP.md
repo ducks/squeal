@@ -13,11 +13,14 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work
 
+011b158 through 011b162 cover [signed-in tags and search indexing](../docs/DISCOURSE-REPLY.md#signed-in-tags-and-indexing).
+Search queries and ranking remain open.
+
 011b157 verifies [live index discovery](../docs/INDEX-CATALOG.md#live-index-definitions)
 and removes the schema cache dump requirement for authenticated requests.
 
 011b151 through 011b156 verify [browser login, reading state and posting](../docs/DISCOURSE-REPLY.md)
-through reload and Squeal restart. Search indexing and signed-in tag lists remain open.
+through reload and Squeal restart.
 
 011b148 through 011b150 add [UPDATE and DELETE](../docs/ROW-MUTATIONS.md).
 Both WAL layouts matched 99 PostgreSQL observations each. A disposable

@@ -37,12 +37,14 @@ pub enum Kind {
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     CurrentSchemas(Box<Bound>),
+    TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
@@ -59,6 +61,8 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
     In(Box<super::in_list::Plan>),
+    JsonBuildObject(Vec<Bound>),
+    GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
     ScalarSelect(usize),
     InSelect(Box<Bound>, usize, bool),
@@ -124,7 +128,8 @@ pub(super) fn validate_enum_references(
     }
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -140,6 +145,7 @@ pub(super) fn validate_enum_references(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -148,9 +154,11 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -195,7 +203,8 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random | Kind::RandomUuid(_) => true,
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -211,14 +220,17 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -972,7 +984,7 @@ fn bind_depth(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if op == "~~" {
+            } else if matches!(op.as_str(), "~~" | "~") {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
@@ -987,6 +999,23 @@ fn bind_depth(
                 b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
+                if op == "||"
+                    && matches!(
+                        (a.ty, b.ty),
+                        (Type::TsVector, Type::TsVector | Type::Unknown)
+                            | (Type::Unknown, Type::TsVector)
+                    )
+                {
+                    return Ok(Bound {
+                        kind: Kind::Binary(
+                            op.clone(),
+                            Box::new(coerce(a, Type::TsVector)?),
+                            Box::new(coerce(b, Type::TsVector)?),
+                        ),
+                        ty: Type::TsVector,
+                        label: "?column?".into(),
+                    });
+                }
                 if matches!(op.as_str(), "->" | "?" | "@>" | "<@" | "||") {
                     if !matches!(a.ty, Type::Hstore(_)) && !matches!(b.ty, Type::Hstore(_)) {
                         return Err(SqlError::new(
@@ -1248,7 +1277,10 @@ fn bind_depth(
             ));
         }
         ExprKind::Call(name, _)
-            if matches!(name.as_str(), "sum" | "count" | "min" | "max" | "bool_or") =>
+            if matches!(
+                name.as_str(),
+                "sum" | "count" | "min" | "max" | "bool_or" | "json_agg"
+            ) =>
         {
             return Err(SqlError::new(
                 "42803",
@@ -1367,9 +1399,43 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if name == "json_build_object" {
+                let fields = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                super::json::check_object(&fields)?;
+                return Ok(Bound {
+                    kind: Kind::JsonBuildObject(fields),
+                    ty: Type::Json,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::PgGetIndexdef) {
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
+            }
+            if named(name) == Some(Function::Replace) {
+                let invalid = || {
+                    SqlError::new("42883", "replace requires three text arguments")
+                        .at(expr.position)
+                };
+                if args.len() != 3 {
+                    return Err(invalid());
+                }
+                let mut values = Vec::with_capacity(3);
+                for arg in args {
+                    let value = child(arg)?;
+                    if !matches!(
+                        value.ty.string_cast_type(),
+                        Type::Unknown | Type::Text | Type::Name | Type::Char
+                    ) {
+                        return Err(invalid());
+                    }
+                    values.push(coerce(value, Type::Text)?);
+                }
+                return Ok(Bound {
+                    kind: Kind::Replace(values),
+                    ty: Type::Text,
+                    label: name.clone(),
+                });
             }
             if named(name) == Some(Function::Masklen) {
                 let invalid = || {
@@ -1552,6 +1618,9 @@ fn bind_depth(
             let a = child(&args[0])?;
             let b = child(&args[1])?;
             let kind = match named(name) {
+                Some(function @ (Function::ToTsVector | Function::SetWeight)) => {
+                    return super::tsvector::search::bind(function, a, b, expr.position);
+                }
                 Some(function @ (Function::BoolEq | Function::BoolNe)) => Kind::Binary(
                     if function == Function::BoolEq {
                         "="
@@ -1658,6 +1727,14 @@ pub fn evaluate(
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
             .scalar(*slot, parameters, context)?,
+        Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
+        Kind::GroupedSelect(key, slot) => {
+            let key = evaluate(key, row, parameters, context)?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+                .grouped(*slot, key, parameters, context)?
+        }
         Kind::ArraySelect(key, slot, element) => {
             let key = evaluate(key, row, parameters, context)?;
             context
@@ -1738,6 +1815,7 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Integer(a), Value::Integer(b)) => {
@@ -1778,6 +1856,18 @@ pub fn evaluate(
                         Value::Bool(ip.contained_by(network))
                     }
                     _ => return Err(SqlError::new("XX000", "invalid inet operands")),
+                },
+                "~" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Text(text), Value::Text(pattern)) => {
+                        Value::Bool(super::text_search_fields::matches(&text, &pattern)?)
+                    }
+                    _ => {
+                        return Err(SqlError::new(
+                            "XX000",
+                            "invalid regular expression operands",
+                        ));
+                    }
                 },
                 "~~" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -1947,6 +2037,21 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
         }
+        Kind::Replace(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(text), Value::Text(from), Value::Text(to)] =
+                values.as_slice()
+            {
+                Value::Text(super::text_search_fields::replace(text.clone(), from, to)?)
+            } else {
+                return Err(SqlError::new("XX000", "invalid replace arguments"));
+            }
+        }
         Kind::StringInput(args) => {
             let values = args
                 .iter()
@@ -2088,6 +2193,11 @@ pub fn evaluate(
             row,
             parameters,
             context,
+        )?,
+        Kind::TextSearch(function, a, b) => super::tsvector::search::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
         )?,
         Kind::ColumnFunction(function, a, b) => super::column_functions::evaluate(
             *function,
