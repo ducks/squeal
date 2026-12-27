@@ -27,6 +27,7 @@ def observe(port):
                 check(f'SELECT t.name, t.numa_node, t.size FROM {table} t LIMIT 0')
                 check(f'SELECT * FROM {table}', 'XX000')
                 check(f'SELECT count(*) FROM {table}', 'XX000')
+                check(f'SELECT count(*) = 0 AS ok FROM {table}', 'XX000')
         check('SELECT pg_numa_available()')
     return records
 

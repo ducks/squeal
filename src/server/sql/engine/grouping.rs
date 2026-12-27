@@ -47,7 +47,9 @@ pub(super) fn bind(
             }
             _ => source()?,
         };
-        if matches!(key.kind, Kind::Column(i) if i >= columns.len()) {
+        let mut referenced = BTreeSet::new();
+        view_projection::columns_outside(&key, &[], &mut referenced);
+        if referenced.iter().any(|&i| i >= columns.len()) {
             return Err(
                 SqlError::new("42803", "aggregate functions are not allowed in GROUP BY")
                     .at(expr.position),

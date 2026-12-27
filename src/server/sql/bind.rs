@@ -680,6 +680,90 @@ pub fn bind_with_context(
 ) -> Result<Bound> {
     bind_depth(expr, columns, 0, None, None, context)
 }
+pub(super) fn comparison(
+    op: &str,
+    mut a: Bound,
+    mut b: Bound,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    super::array_cast::require_concrete(a.ty)?;
+    super::array_cast::require_concrete(b.ty)?;
+    super::json::no_operator(a.ty, b.ty, op, position)?;
+    if a.ty == Type::PgNodeTree || b.ty == Type::PgNodeTree {
+        return Err(SqlError::new(
+            "42883",
+            "operator does not exist for pg_node_tree",
+        ));
+    }
+    if a.ty == Type::Cstring || b.ty == Type::Cstring {
+        return Err(SqlError::new(
+            "42883",
+            "operator does not exist for cstring",
+        ));
+    }
+    let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
+        (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => Type::Oid,
+        (
+            Type::Regproc,
+            Type::Regproc | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
+        )
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regproc) => {
+            Type::Oid
+        }
+        (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
+        (Type::Timestamptz(_), Type::Timestamptz(_))
+        | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
+        | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Type::Timestamptz(None),
+        (Type::Array(a), Type::Array(b)) if a.base() == b.base() => Type::Array(a.base()),
+        (Type::Array(_), Type::Array(_)) => {
+            return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
+                            .at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+        }
+        (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
+        (Type::Float4, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float4) => Type::Float8,
+        (Type::Float8, Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float8) => {
+            Type::Float8
+        }
+        (x, y) if x.is_bits() && y.is_bits() => Type::Varbit(None),
+        (Type::Unknown, Type::Unknown) => Type::Text,
+        (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
+            Type::Halfvec(a.with_dimensions(None))
+        }
+        (Type::Vector(a), Type::Vector(b)) if a.oid == b.oid => {
+            Type::Vector(a.with_dimensions(None))
+        }
+        (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
+        (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
+        (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
+        (Type::Unknown, t) | (t, Type::Unknown) => t.base_type(),
+        (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => Type::Int8,
+        (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Type::Int4,
+        (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => Type::Oid,
+        (a, b) if a == b => a,
+        _ => {
+            return Err(SqlError::new(
+                "42883",
+                "operator does not exist for these types",
+            ));
+        }
+    };
+    if !is_timezone_comparison(a.ty, b.ty) {
+        a = coerce_with_context(a, target, context)?;
+        b = coerce_with_context(b, target, context)?;
+    }
+    Ok(Bound {
+        kind: Kind::Binary(op.into(), Box::new(a), Box::new(b)),
+        ty: Type::Bool,
+        label: "?column?".into(),
+    })
+}
+
 pub fn bind_with_aliases(
     expr: &Expr,
     columns: &[Column],
@@ -1174,98 +1258,7 @@ fn bind_depth(
                         expr.position,
                     );
                 }
-                super::array_cast::require_concrete(a.ty)?;
-                super::array_cast::require_concrete(b.ty)?;
-                super::json::no_operator(a.ty, b.ty, op, expr.position)?;
-                if a.ty == Type::PgNodeTree || b.ty == Type::PgNodeTree {
-                    return Err(SqlError::new(
-                        "42883",
-                        "operator does not exist for pg_node_tree",
-                    ));
-                }
-                if a.ty == Type::Cstring || b.ty == Type::Cstring {
-                    return Err(SqlError::new(
-                        "42883",
-                        "operator does not exist for cstring",
-                    ));
-                }
-                let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
-                    (
-                        Type::Regclass,
-                        Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8,
-                    )
-                    | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => {
-                        Type::Oid
-                    }
-                    (
-                        Type::Regproc,
-                        Type::Regproc
-                        | Type::Oid
-                        | Type::Int2
-                        | Type::Int4
-                        | Type::Int8
-                        | Type::Unknown,
-                    )
-                    | (
-                        Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
-                        Type::Regproc,
-                    ) => Type::Oid,
-                    (Type::Timestamp(_), Type::Timestamp(_)) => Type::Timestamp(None),
-                    (Type::Timestamptz(_), Type::Timestamptz(_))
-                    | (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
-                    | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => {
-                        Type::Timestamptz(None)
-                    }
-                    (Type::Array(a), Type::Array(b)) if a.base() == b.base() => {
-                        Type::Array(a.base())
-                    }
-                    (Type::Array(_), Type::Array(_)) => {
-                        return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
-                            .at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
-                    }
-                    (Type::Numeric, Type::Int2 | Type::Int4 | Type::Int8)
-                    | (Type::Int2 | Type::Int4 | Type::Int8, Type::Numeric) => Type::Numeric,
-                    (Type::Float4, Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8)
-                    | (Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8, Type::Float4) => {
-                        Type::Float8
-                    }
-                    (
-                        Type::Float8,
-                        Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8,
-                    )
-                    | (
-                        Type::Float4 | Type::Numeric | Type::Int2 | Type::Int4 | Type::Int8,
-                        Type::Float8,
-                    ) => Type::Float8,
-                    (x, y) if x.is_bits() && y.is_bits() => Type::Varbit(None),
-                    (Type::Unknown, Type::Unknown) => Type::Text,
-                    (Type::Halfvec(a), Type::Halfvec(b)) if a.oid == b.oid => {
-                        Type::Halfvec(a.with_dimensions(None))
-                    }
-                    (Type::Vector(a), Type::Vector(b)) if a.oid == b.oid => {
-                        Type::Vector(a.with_dimensions(None))
-                    }
-                    (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
-                    (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
-                    (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
-                    (Type::Unknown, t) | (t, Type::Unknown) => t.base_type(),
-                    (Type::Int2 | Type::Int4, Type::Int8)
-                    | (Type::Int8, Type::Int2 | Type::Int4) => Type::Int8,
-                    (Type::Int2, Type::Int4) | (Type::Int4, Type::Int2) => Type::Int4,
-                    (Type::Oid, Type::Int2 | Type::Int4 | Type::Int8)
-                    | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid) => Type::Oid,
-                    (a, b) if a == b => a,
-                    _ => {
-                        return Err(SqlError::new(
-                            "42883",
-                            "operator does not exist for these types",
-                        ));
-                    }
-                };
-                if !is_timezone_comparison(a.ty, b.ty) {
-                    a = coerce_with_context(a, target, context)?;
-                    b = coerce_with_context(b, target, context)?;
-                }
+                return comparison(op, a, b, expr.position, context);
             }
             (
                 Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
