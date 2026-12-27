@@ -190,9 +190,18 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "delete" => "standalone: creates and drops delete_test with its own serial key and data",
         "infinite_recurse" => "standalone: creates its own recursive function and checks version()",
         "select_having" => "standalone: creates and drops test_having with its own ten rows",
+        "select_implicit" => {
+            "standalone: creates test_missing_target and supplies every row locally"
+        }
         "init_privs" => "standalone: inspects initial ACLs and grants on built-in catalogs only",
         "copyencoding" => {
             "standalone: creates its own table and CSV file in the private results directory"
+        }
+        "json_encoding" => {
+            "standalone: UTF8 literal JSON and JSONB expressions with no relation dependencies"
+        }
+        "psql_pipeline" => {
+            "standalone: creates its own tables and exercises psql pipeline boundaries"
         }
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {

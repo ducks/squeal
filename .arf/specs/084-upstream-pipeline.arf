@@ -1,0 +1,16 @@
+what = "Audit independent pipeline, JSON encoding and implicit sort tests"
+why = "These files exercise real cross-feature behavior without requiring shared setup tables."
+how = "Run both engines in the standalone profile and run the entire optimized schedule, inspecting integer output separately."
+backup = "Withhold int2 credit while setup fails and keep the remaining discrepancies visible."
+
+[context]
+id = "084-upstream-pipeline"
+status = "complete"
+branch = "feature/upstream-pipeline"
+depends_on = ["071-json-encoding","072-upstream-tid","074-psql-pipeline","075-deferred-primary","076-statement-timeout","077-upstream-diagnostics","078-row-stack","079-select-implicit","080-upstream-int2","081-derived-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/json_encoding.sql","src/test/regress/sql/psql_pipeline.sql","src/test/regress/sql/select_implicit.sql","src/test/regress/sql/int2.sql"]
+acceptance = ["Compare the unmodified independent files on both engines and distinguish qualified from raw matches."]
+validation = ["make lint test test-upstream-sql", "make test-standalone-reference test-standalone test-setup test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/084-upstream-pipeline.json"]

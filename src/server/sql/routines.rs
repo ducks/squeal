@@ -214,11 +214,13 @@ fn scalar(expr: &Bound) -> bool {
         && match &expr.kind {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Cast(a, _)
+            | Kind::Abs(a)
             | Kind::UnaryPlus(a)
             | Kind::UnaryMinus(a)
             | Kind::Not(a)
             | Kind::Is(a, ..)
-            | Kind::CharLength(a)
+            | Kind::CharLength(a, _)
+            | Kind::Upper(a)
             | Kind::Lower(a) => scalar(a),
             Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
             Kind::Case(branches, fallback, test) => {

@@ -74,7 +74,7 @@ pub enum Source {
     Table(RelationName, Option<String>),
     Only(RelationName, Option<String>),
     #[serde(skip)]
-    Derived(Box<Select>, Option<String>, bool),
+    Derived(Box<Select>, Option<String>, bool, Vec<String>),
     #[serde(skip)]
     Recursive(Box<Select>, Vec<String>, String),
     #[serde(skip)]
@@ -198,6 +198,7 @@ pub struct CreateOptions {
     pub parents: Vec<RelationName>,
     pub serial: Vec<usize>,
     pub primary: Option<String>,
+    pub deferred_primary: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -206,6 +207,8 @@ pub enum Statement {
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
     GrantSelect(RelationName, Vec<String>, bool, String),
+    ReindexTable(RelationName, bool),
+    LockTable(RelationName),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
@@ -266,14 +269,14 @@ pub enum Statement {
         RelationName,
         Option<Vec<String>>,
         Box<Select>,
-        Vec<String>,
+        Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
     Insert(
         RelationName,
         Option<Vec<String>>,
         Vec<Vec<Expr>>,
-        Vec<String>,
+        Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
     Drop(RelationName),
@@ -462,8 +465,8 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "::", "<=", ">=", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~", "!~", "^+",
-                    "^-",
+                    "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~",
+                    "!~", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1492,7 +1495,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "&", "|", "||", "~~", "~", "!~", "<<=", "+", "-", "/", "*", "^",
+                "<@", "<->", "&", "|", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/",
+                "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1502,12 +1506,12 @@ impl Parser<'_> {
             };
             let precedence = match operator {
                 "+" | "-" => 7,
-                "/" | "*" => 8,
+                "/" | "%" | "*" => 8,
                 "^" => 9,
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" => 6,
+                | "!~" | "<<=" | "<<" | ">>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -1765,8 +1769,18 @@ impl Parser<'_> {
             }
             let mut items = Vec::new();
             for (i, arg) in args.into_iter().enumerate() {
-                let ExprKind::Literal(_, ty) = &arg.kind else {
-                    return Err(SqlError::new("0A000", "VALUES requires literals"));
+                let mut inner = &arg;
+                let mut cast = None;
+                let ty = loop {
+                    match &inner.kind {
+                        ExprKind::Cast(expr, ty, ..) => {
+                            cast.get_or_insert(ty);
+                            inner = expr;
+                        }
+                        ExprKind::UnaryPlus(expr) | ExprKind::UnaryMinus(expr) => inner = expr,
+                        ExprKind::Literal(_, literal) => break cast.unwrap_or(literal),
+                        _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
+                    }
                 };
                 if rows.is_empty() {
                     types.push(*ty);
@@ -1799,21 +1813,22 @@ impl Parser<'_> {
         let alias = self.optional_relation_alias()?;
         let mut rows = rows.into_iter();
         let mut query = rows.next().unwrap();
+        query.unions = rows.map(|row| (true, row)).collect();
+        self.derived_source(query, alias)
+    }
+
+    fn derived_source(&mut self, query: Select, alias: Option<String>) -> Result<Source> {
+        let mut labels = Vec::new();
         if alias.is_some() && self.eat("(") {
-            let mut fields = query.items.iter_mut();
             loop {
-                let Some(Item::Expr(_, label)) = fields.next() else {
-                    return Err(SqlError::new("42P10", "too many VALUES column aliases"));
-                };
-                *label = Some(self.identifier()?);
+                labels.push(self.identifier()?);
                 if !self.eat(",") {
                     break;
                 }
             }
             self.expect(")")?;
         }
-        query.unions = rows.map(|row| (true, row)).collect();
-        Ok(Source::Derived(Box::new(query), alias, false))
+        Ok(Source::Derived(Box::new(query), alias, false, labels))
     }
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
@@ -1821,17 +1836,16 @@ impl Parser<'_> {
             if self.eat("values") {
                 return self.values_source();
             }
-            if self.eat("select") {
-                let query = self.nested_select()?;
+            if self.is("select") || self.is("table") {
+                let query = if self.eat("table") {
+                    Self::all_columns(Source::Table(self.relation_name()?, None))
+                } else {
+                    self.expect("select")?;
+                    self.nested_select()?
+                };
                 self.expect(")")?;
                 let alias = self.optional_relation_alias()?;
-                if self.is("(") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "derived column aliases are not supported",
-                    ));
-                }
-                return Ok(Source::Derived(Box::new(query), alias, false));
+                return self.derived_source(query, alias);
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -1902,6 +1916,7 @@ impl Parser<'_> {
                     }),
                     Some(alias),
                     false,
+                    Vec::new(),
                 ));
             }
             let args = self.arguments()?;
@@ -1914,6 +1929,9 @@ impl Parser<'_> {
             Ok(Source::Function(name.name, args))
         } else {
             let alias = self.optional_relation_alias()?;
+            if alias.is_some() && self.is("(") {
+                return self.derived_source(Self::all_columns(Source::Table(name, None)), alias);
+            }
             Ok(Source::Table(name, alias))
         }
     }
@@ -1992,15 +2010,23 @@ impl Parser<'_> {
                 {
                     return Err(unsupported());
                 }
-                outer
-                    .sources
-                    .push(Source::Derived(Box::new(query), Some(alias), false));
+                outer.sources.push(Source::Derived(
+                    Box::new(query),
+                    Some(alias),
+                    false,
+                    Vec::new(),
+                ));
                 return Ok(outer);
             }
             if query.sources.iter().any(|source| !matches!(source,Source::Table(table,_) if table.schema.is_some() || !names.contains(&table.name))) || !query.unions.is_empty() || !query.memberships.is_empty() {
                 return Err(SqlError::new("0A000","expected independent WITH inputs"));
             }
-            sources.push(Source::Derived(Box::new(query), Some(name), true));
+            sources.push(Source::Derived(
+                Box::new(query),
+                Some(name),
+                true,
+                Vec::new(),
+            ));
             if !self.eat(",") {
                 break;
             }
@@ -2163,6 +2189,11 @@ impl Parser<'_> {
         }
         let mut items = Vec::new();
         loop {
+            if items.is_empty()
+                && (self.cursor == self.tokens.len() || self.is(";") || self.is("from"))
+            {
+                break;
+            }
             if self.is("array")
                 && self
                     .tokens
@@ -2294,19 +2325,28 @@ impl Parser<'_> {
             return Ok(query);
         }
         // Keep local ordering and pagination below the enclosing set operation.
-        Ok(Select {
+        Ok(Self::all_columns(Source::Derived(
+            Box::new(query),
+            None,
+            false,
+            Vec::new(),
+        )))
+    }
+
+    fn all_columns(source: Source) -> Select {
+        Select {
             distinct: false,
             unions: Vec::new(),
             memberships: Vec::new(),
             items: vec![Item::Star(None)],
-            sources: vec![Source::Derived(Box::new(query), None, false)],
+            sources: vec![source],
             filter: None,
             group_by: Vec::new(),
             having: None,
             order: Vec::new(),
             limit: None,
             offset: None,
-        })
+        }
     }
 
     fn select_tail(&mut self, mut query: Select) -> Result<Select> {
@@ -2447,8 +2487,14 @@ impl Parser<'_> {
         Ok(Some(Box::new(Conflict::Update(keys, assignments, filter))))
     }
 
-    fn returning(&mut self) -> Result<Vec<String>> {
-        self.returning_columns(Self::identifier)
+    fn returning(&mut self) -> Result<Vec<Option<String>>> {
+        self.returning_columns(|parser| {
+            if parser.eat("*") {
+                Ok(None)
+            } else {
+                parser.identifier().map(Some)
+            }
+        })
     }
 
     fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
@@ -2633,6 +2679,21 @@ impl Parser<'_> {
                 ));
             }
             return Ok(Statement::SchemaGrant(name, privileges, grant));
+        }
+        if self.eat("lock") {
+            self.eat("table");
+            let target = self.relation_name()?;
+            if self.eat("in") {
+                self.expect("access")?;
+                self.expect("exclusive")?;
+                self.expect("mode")?;
+            }
+            return Ok(Statement::LockTable(target));
+        }
+        if self.eat("reindex") {
+            self.expect("table")?;
+            let concurrent = self.eat("concurrently");
+            return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
@@ -3415,6 +3476,11 @@ impl Parser<'_> {
                                     name.name
                                 ),
                             ));
+                        }
+                        if self.eat("deferrable") {
+                            self.expect("initially")?;
+                            self.expect("deferred")?;
+                            options.deferred_primary = true;
                         }
                         continue;
                     }
@@ -4403,6 +4469,8 @@ pub(super) fn validate_enum_references(
         | Statement::DropTablespace(_)
         | Statement::GrantSelect(..)
         | Statement::SchemaGrant(..)
+        | Statement::ReindexTable(..)
+        | Statement::LockTable(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
         | Statement::Do(_)

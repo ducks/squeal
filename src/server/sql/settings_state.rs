@@ -23,6 +23,9 @@ impl SettingsState {
     pub fn idle_transaction_timeout_millis(&self) -> u32 {
         self.current.idle_transaction_timeout_millis()
     }
+    pub fn statement_timeout_millis(&self) -> u32 {
+        self.current.statement_timeout_millis()
+    }
     pub fn lock_timeout_millis(&self) -> u32 {
         self.current.lock_timeout_millis()
     }
@@ -92,6 +95,7 @@ impl SettingsState {
             true,
         )?;
         Ok(Output {
+            is_query: true,
             relations: Default::default(),
             columns: call.columns(),
             rows: vec![vec![Value::Text(self.current.get(&name)?.1)]],
@@ -109,6 +113,7 @@ impl SettingsState {
                 let (name, value) = self.current.get(&name)?;
                 Ok((
                     Output {
+                        is_query: true,
                         relations: Default::default(),
                         columns: vec![Column {
                             qualifier: None,

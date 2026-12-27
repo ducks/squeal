@@ -208,6 +208,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22008", "date out of range"));
                 }
             }
+            (&super::tid::TYPE, Value::Tid(..)) => {}
             (Type::Scalar(t), v @ Value::Scalar(k, s))
                 if k == t && k.parse(s, -1).as_ref() == Ok(v) => {}
             (ty, Value::Bits(s)) if super::bits::valid(s, *ty) => {}

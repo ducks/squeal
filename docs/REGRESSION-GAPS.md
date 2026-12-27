@@ -24,3 +24,10 @@ The [671ee7f run](../evidence/milestones/067-upstream-having.json) had
 files, unsupported trailing clauses in 25, expected table in 25 and an
 unknown setting in 13. In 72 files at least one later error reported
 an already aborted transaction. Three raw matches were unqualified.
+
+The [62aca5b run](../evidence/milestones/084-upstream-pipeline.json) had
+208 mismatches. The first added error reported an unknown type in 25
+files, expected table in 25, unsupported trailing clauses or multiple
+statements in 24 and an unknown setting in 13. Aborted transactions
+appeared in 72 files. The four unqualified matches were char, varchar,
+int2 and collate.icu.utf8.

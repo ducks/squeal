@@ -19,6 +19,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
     pub search_path: super::SearchPath,
     pub timezone: super::timezone::TimeZone,
+    pub(crate) statement_deadline: Option<tokio::time::Instant>,
     pub statement_timestamp: Option<i64>,
     pub transaction_timestamp: Option<i64>,
     pub relations: Option<&'a super::regclass::RelationNames>,
@@ -43,6 +44,7 @@ impl Default for EvaluationContext<'_> {
             timezone: super::timezone::TimeZone::default(),
             relations: None,
             enums: None,
+            statement_deadline: None,
             statement_timestamp: None,
             transaction_timestamp: None,
             bytea_escape: false,
@@ -55,7 +57,18 @@ impl Default for EvaluationContext<'_> {
         }
     }
 }
+pub(super) fn check_deadline(deadline: Option<tokio::time::Instant>) -> Result<()> {
+    if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+        return Err(SqlError::statement_timeout());
+    }
+    Ok(())
+}
+
 impl<'a> EvaluationContext<'a> {
+    pub(super) fn check_timeout(&self) -> Result<()> {
+        check_deadline(self.statement_deadline)
+    }
+
     // Window positions count qualifying rows before this SELECT's ORDER BY and OFFSET.
     pub(super) fn with_row_number(self, seen: u64) -> Self {
         Self {
@@ -81,6 +94,7 @@ impl<'a> EvaluationContext<'a> {
             timezone: self.timezone,
             relations: Some(relations),
             enums: Some(&relations.enums),
+            statement_deadline: self.statement_deadline,
             statement_timestamp: self.statement_timestamp,
             transaction_timestamp: self.transaction_timestamp,
             bytea_escape: self.bytea_escape,
@@ -153,6 +167,10 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
 }
 
 impl SqlError {
+    pub(super) fn statement_timeout() -> Self {
+        Self::new("57014", "canceling statement due to statement timeout")
+    }
+
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
@@ -559,6 +577,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Integer(i64),
+    Tid(u32, u16),
     Scalar(super::discovery::Kind, String),
     Bits(String),
     Text(String),
@@ -592,6 +611,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Tid(b, o) => Some(format!("({b},{o})")),
             Self::Record(value) => Some(value.output().to_owned()),
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
@@ -757,6 +777,13 @@ pub fn cast_context(
             (Value::Scalar(_, text), Type::Scalar(target)) if source.is_mac() => {
                 super::mac::convert(&text, target)
             }
+            (Value::Tid(b, o), _) => cast_context(
+                Value::Text(format!("({b},{o})")),
+                Type::Text,
+                target,
+                explicit,
+                context,
+            ),
             (v @ Value::Scalar(k, _), _) => {
                 let mut text = v.wire_with_context(context).unwrap();
                 if k == super::discovery::Kind::Bpchar {
@@ -921,6 +948,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::Tid(b, o) => format!("({b},{o})"),
                 Value::Array(value) => super::array::output(&value, context),
                 Value::Inet(value) => value.output(false),
                 Value::Jsonb(value) => super::jsonb::output(&value),

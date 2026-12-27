@@ -1,0 +1,16 @@
+what = "Resolve column aliases after projection and support typed VALUES literals"
+why = "The integer regressions test alias arity and cast signed values before rounding."
+how = "Apply names to described columns and reuse the derived SELECT path for parenthesized TABLE and homogeneous VALUES."
+backup = "Keep heterogeneous VALUES and references to sibling inputs unsupported."
+
+[context]
+id = "081-derived-values"
+status = "complete"
+branch = "feature/derived-values"
+depends_on = ["011b133-derived-tables"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/int2.sql"]
+acceptance = ["Compare partial alias lists, errors after star expansion, and float8 and numeric rounding against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/derived_tables.py"]
+evidence = ["docs/DERIVED-TABLES.md"]

@@ -271,6 +271,7 @@ fn decode_with_relations(
         (Type::Array(element), _) => {
             Ok(Value::Array(Box::new(sql::array::decode(bytes, element)?)))
         }
+        (sql::tid::TYPE, _) => sql::tid::decode(bytes),
         (Type::Domain(_) | Type::Any | Type::Scalar(_), _) => {
             Err(SqlError::new("0A000", "binary scalar input is unsupported"))
         }
@@ -393,6 +394,7 @@ pub(super) fn encode(
         ));
     }
     Ok(match (value, ty) {
+        (Value::Tid(b, o), sql::tid::TYPE) => Some(sql::tid::binary(*b, *o)),
         (Value::Scalar(..), _) => {
             return Err(SqlError::new(
                 "0A000",
@@ -532,6 +534,7 @@ struct Portal {
     values: Vec<Value>,
     formats: Vec<i16>,
     completed: Option<String>,
+    returns_rows: bool,
 }
 
 #[derive(Default)]
@@ -544,6 +547,7 @@ pub(super) struct State {
 pub(super) enum Reply {
     Complete(u8),
     Description {
+        returns_rows: bool,
         parameters: Option<Vec<Type>>,
         columns: Vec<Column>,
         formats: Vec<i16>,
@@ -658,6 +662,9 @@ impl State {
         data: &[u8],
         session: &mut sql::Session,
     ) -> Result<Reply> {
+        if matches!(tag, b'P' | b'B' | b'D' | b'E') {
+            session.check_statement_timeout()?;
+        }
         let mut reader = Reader(data);
         match tag {
             b'P' => {
@@ -769,8 +776,12 @@ impl State {
                 let formats = reader.formats(true)?;
                 let count = reader.u16()?;
                 if count != statement.parameter_types().len() {
-                    return Err(malformed(
-                        "bind parameter count does not match prepared statement",
+                    let required = statement.parameter_types().len();
+                    return Err(SqlError::new(
+                        "08P01",
+                        format!(
+                            "bind message supplies {count} parameters, but prepared statement \"{statement_name}\" requires {required}"
+                        ),
                     ));
                 }
                 let formats = expand_formats(&formats, count)?;
@@ -813,8 +824,10 @@ impl State {
                             session.evaluation_context(),
                         )
                         .map_err(|mut error| {
-                            if matches!(ty, Type::Uuid | Type::Halfvec(_) | Type::Vector(_))
-                                && format == 1
+                            if matches!(
+                                *ty,
+                                sql::tid::TYPE | Type::Uuid | Type::Halfvec(_) | Type::Vector(_)
+                            ) && format == 1
                                 && error.code == "22P03"
                             {
                                 error.message = format!(
@@ -867,6 +880,7 @@ impl State {
                         values,
                         formats,
                         completed: None,
+                        returns_rows: statement.returns_rows(),
                     },
                 );
                 Ok(Reply::Complete(b'2'))
@@ -884,9 +898,9 @@ impl State {
                                 format!("prepared statement \"{name}\" does not exist"),
                             )
                         })?;
-                        let stored = if session.status() != b'E' || !stored.columns.is_empty() {
+                        let stored = if session.status() != b'E' || stored.plan.returns_rows() {
                             // Describe without a result tuple does not request a new plan.
-                            let refreshed = if stored.columns.is_empty() {
+                            let refreshed = if !stored.plan.returns_rows() {
                                 stored
                             } else {
                                 self.refresh_statement(name, session).await?
@@ -899,6 +913,7 @@ impl State {
                         let statement = &stored.plan;
                         let columns = statement.describe();
                         Ok(Reply::Description {
+                            returns_rows: statement.returns_rows(),
                             parameters: Some(statement.parameter_types().to_vec()),
                             formats: vec![0; columns.len()],
                             columns,
@@ -908,10 +923,11 @@ impl State {
                         let portal = self.portals.get(name).ok_or_else(|| {
                             SqlError::new("34000", format!("portal \"{name}\" does not exist"))
                         })?;
-                        if session.status() != b'E' || !portal.columns.is_empty() {
+                        if session.status() != b'E' || portal.returns_rows {
                             session.start_extended_command().await?;
                         }
                         Ok(Reply::Description {
+                            returns_rows: portal.returns_rows,
                             parameters: None,
                             columns: portal.columns.to_vec(),
                             formats: portal.formats.clone(),
@@ -952,6 +968,7 @@ impl State {
                     }
                     return Ok(Reply::Executed {
                         output: sql::Output {
+                            is_query: true,
                             relations: Default::default(),
                             columns: vec![],
                             rows: vec![],
@@ -977,8 +994,11 @@ impl State {
                 for (index, (column, format)) in
                     output.columns.iter().zip(&portal.formats).enumerate()
                 {
-                    if *format == 1 && !output.rows.is_empty() && (matches!(column.ty, Type::Domain(_) | Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))
-                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))))) {
+                    if *format != 1 || output.rows.is_empty() || column.ty == sql::tid::TYPE {
+                        continue;
+                    }
+                    if matches!(column.ty, Type::Domain(_) | Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))
+                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_) | sql::array::Element::Domain(_))))) {
                         return Err(SqlError::new("0A000","binary result format is unsupported for this type"));
                     }
                 }

@@ -889,6 +889,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
+        (Value::Tid(..), super::tid::TYPE) => true,
         (Value::Scalar(k, s), Type::Scalar(t)) => *k == t && k.parse(s, -1).as_ref() == Ok(value),
         (Value::Bits(s), ty) => super::bits::valid(s, ty),
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
@@ -928,6 +929,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
     }
 }
 pub struct Output {
+    pub is_query: bool,
     pub relations: super::regclass::RelationNames,
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<Value>>,
@@ -936,6 +938,7 @@ pub struct Output {
 impl Output {
     pub(super) fn command(tag: impl Into<String>) -> Self {
         Self {
+            is_query: false,
             relations: Default::default(),
             columns: vec![],
             rows: vec![],
@@ -1285,6 +1288,31 @@ pub(super) fn execute_with_notices(
             "0A000",
             "transaction control requires a session",
         )),
+        Statement::LockTable(name) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            table_with_path(catalog, &name, context.search_path)?;
+            Ok(Output::command("LOCK TABLE"))
+        }
+        Statement::ReindexTable(name, concurrent) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
+            table.rebuild_indexes()?;
+            if concurrent {
+                // The replacement indexes have new identities but retain their comments.
+                for index in table.index_names() {
+                    let old = catalog.relation_oids[index];
+                    let new = catalog.reserve_relation_oid()?;
+                    catalog.remap_relation_oid(index, new)?;
+                    if let Some(comments) = catalog.relation_comments.remove(&old) {
+                        catalog.relation_comments.insert(new, comments);
+                        catalog.description_catalog.take();
+                    }
+                }
+            }
+            catalog.tables.insert(name.name, table);
+            catalog.validate()?;
+            Ok(Output::command("REINDEX"))
+        }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
             let (target, vacuum, analyze) = match statement {
                 Statement::Vacuum(target, analyze) => (target, true, analyze),
@@ -1895,13 +1923,27 @@ fn bind_source<'a>(
                 kind: SourceKind::Working,
             })
         }
-        Source::Derived(query, alias, scalar) => {
+        Source::Derived(query, alias, scalar, labels) => {
             if let Some(name) = &alias {
                 add_qualifier(qualifiers, name)?;
             }
             // Bind against the catalog alone, without any columns from siblings.
             let mut plan = prepare_select_bound(*query, catalog, &[], None, context)?;
             let mut columns = plan.describe();
+            if labels.len() > columns.len() {
+                return Err(SqlError::new(
+                    "42P10",
+                    format!(
+                        "table \"{}\" has {} columns available but {} columns specified",
+                        alias.as_deref().unwrap_or_default(),
+                        columns.len(),
+                        labels.len()
+                    ),
+                ));
+            }
+            for (column, label) in columns.iter_mut().zip(labels) {
+                column.name = label;
+            }
             for column in &mut columns {
                 column.qualifier.clone_from(&alias);
             }
@@ -2795,7 +2837,15 @@ fn prepare_select_arm<'a>(
                 .iter()
                 .map(|e| (e, select.having.as_ref().and_then(bind::variable_position))),
         );
-        grouping::validate(&group_by, checks, &order, &plans, &columns)?;
+        let ordering =
+            order
+                .iter()
+                .zip(&select.order)
+                .filter_map(|((key, _), (expr, _))| match key {
+                    super::order::Key::Expression(e) => Some((e, bind::variable_position(expr))),
+                    _ => None,
+                });
+        grouping::validate(&group_by, checks.chain(ordering), &plans, &columns)?;
     }
     let mut plan = view_projection::inline(PreparedSelect {
         union: None,
@@ -2938,12 +2988,14 @@ impl PreparedSelect<'_> {
         let context = context.with_relations(&relations);
         let result = self.validate_execution(parameters, context).and_then(|()| {
             self.visit_rows(parameters, context, &mut |row| {
+                context.check_timeout()?;
                 rows.push(row.to_vec());
                 Ok(true)
             })
         });
         let failure = result.err();
         let output = Output {
+            is_query: true,
             relations,
             columns: self.describe(),
             tag: if failure.is_none() {

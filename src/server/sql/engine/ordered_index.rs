@@ -189,6 +189,7 @@ impl Definition {
                 ));
             }
             if !key.ty.is_mac()
+                && key.ty != crate::sql::tid::TYPE
                 && !matches!(
                     key.ty,
                     Type::Int2

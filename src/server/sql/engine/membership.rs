@@ -71,7 +71,7 @@ pub(super) fn group_json(query: &mut Select) -> Result<Option<Expr>> {
                 alias.as_ref().unwrap_or(&name.name) == qualifier
             }
             Source::Join(left, right, ..) => local(left, qualifier) || local(right, qualifier),
-            Source::Derived(_, Some(name), _) => name == qualifier,
+            Source::Derived(_, Some(name), ..) => name == qualifier,
             _ => false,
         }
     }
