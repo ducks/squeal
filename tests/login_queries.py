@@ -82,6 +82,26 @@ def observe(port):
         check('ROLLBACK TO SAVEPOINT edit')
         check('COMMIT')
         check('SELECT * FROM counters ORDER BY label')
+        check('CREATE TABLE memberships (member int, team int)')
+        check('CREATE TABLE allowed (topic int, team int)')
+        check('CREATE TABLE receipts (topic int, team int, seen int, stamp timestamp)')
+        check('CREATE UNIQUE INDEX receipt_key ON receipts (topic,team)')
+        check('INSERT INTO memberships VALUES (2,10),(3,20)')
+        check('INSERT INTO allowed VALUES (1,10),(2,20)')
+        source = ("INSERT INTO receipts (topic,team,seen,stamp) "
+                  "SELECT a.topic,a.team,2,'2026-01-10' FROM allowed a "
+                  "JOIN memberships m ON m.team=a.team WHERE m.member=2 AND a.topic=1 "
+                  "ON CONFLICT(topic,team) DO UPDATE SET seen=3 RETURNING seen")
+        check(source.replace('m.member=2', 'm.member=4'))
+        check(source)
+        check(source)
+        check('SELECT * FROM receipts')
+        check('INSERT INTO receipts (topic,team) SELECT topic,team FROM allowed ORDER BY topic DESC', '23505')
+        check('SELECT COUNT(*) FROM receipts')
+        check('INSERT INTO receipts (topic,team) SELECT topic FROM allowed WHERE false', '42601')
+        check('INSERT INTO receipts (topic,team) SELECT topic,team FROM allowed WHERE topic=2 RETURNING team')
+        check('INSERT INTO receipts SELECT topic+2,team,seen,stamp FROM receipts ORDER BY topic RETURNING topic')
+        check('SELECT * FROM receipts ORDER BY topic')
         for name, sql, values in [
             ('subnet', 'SELECT $1 <<= addr FROM networks ORDER BY id', (b'127.0.0.1',)),
             ('null_value', 'SELECT masklen($1)', (None,)),

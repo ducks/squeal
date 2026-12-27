@@ -72,9 +72,9 @@ use super::types::*;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) use write::PreparedInsert;
-pub(super) use write::prepare_utility;
 #[cfg(test)]
 pub(super) use write::{prepare_insert, prepare_insert_with_inferred_parameters};
+pub(super) use write::{prepare_insert_select, prepare_utility};
 pub(super) use write::{
     prepare_insert_with_context, prepare_insert_with_inferred_parameters_with_context,
 };
@@ -1487,6 +1487,11 @@ pub fn execute_with_context(
                 &[],
                 context,
             )
+        }
+        Statement::InsertSelect(name, columns, select, returning, conflict) => {
+            prepare_insert_select(name, columns, *select, catalog, context, conflict)?
+                .with_returning(&returning)?
+                .execute_with_context(catalog, &[], context)
         }
         Statement::Insert(name, columns, inputs, returning, conflict) => {
             prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?

@@ -139,6 +139,10 @@ impl PreparedStatement {
                     plan: Plan::Mutation(plan),
                 })
             }
+            Statement::InsertSelect(..) => Err(SqlError::new(
+                "0A000",
+                "prepared INSERT SELECT with a source is not supported",
+            )),
             Statement::Insert(name, columns, inputs, returning, conflict) => {
                 if conflict.is_some() {
                     return Err(SqlError::new(

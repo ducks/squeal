@@ -207,6 +207,13 @@ pub enum Statement {
         Vec<String>,
         Vec<Select>,
     ),
+    InsertSelect(
+        RelationName,
+        Option<Vec<String>>,
+        Box<Select>,
+        Vec<String>,
+        Option<Box<Conflict>>,
+    ),
     Insert(
         RelationName,
         Option<Vec<String>>,
@@ -2903,11 +2910,33 @@ impl Parser<'_> {
                 ));
             }
             if self.eat("select") {
-                let mut row = vec![self.expr(0)?];
-                while self.eat(",") {
-                    row.push(self.expr(0)?);
-                }
+                let select = self.select()?;
                 let conflict = self.conflict()?;
+                if !select.sources.is_empty()
+                    || select.filter.is_some()
+                    || !select.unions.is_empty()
+                    || !select.group_by.is_empty()
+                    || !select.order.is_empty()
+                    || select.limit.is_some()
+                    || select.offset.is_some()
+                    || !select.memberships.is_empty()
+                    || select.distinct
+                {
+                    return Ok(Statement::InsertSelect(
+                        name,
+                        columns,
+                        Box::new(select),
+                        self.returning()?,
+                        conflict,
+                    ));
+                }
+                let mut row = Vec::new();
+                for item in select.items {
+                    let Item::Expr(expr, _) = item else {
+                        return Err(self.fail("SELECT * requires a source"));
+                    };
+                    row.push(expr);
+                }
                 return Ok(Statement::Insert(
                     name,
                     columns,
@@ -3310,6 +3339,9 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
+        Statement::InsertSelect(_, _, select, _, _) => {
+            validate_select_enum_references(select, enums)
+        }
         Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
