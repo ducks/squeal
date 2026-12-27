@@ -301,7 +301,13 @@ fn prepare_bound(
                                 | Type::Int2
                                 | Type::Int4
                                 | Type::Int8
-                                | Type::Scalar(Scalar::Int2Vector | Scalar::OidVector)
+                                | Type::Scalar(
+                                    Scalar::Int2Vector
+                                        | Scalar::OidVector
+                                        | Scalar::Point
+                                        | Scalar::Line
+                                        | Scalar::Lseg
+                                )
                                 | Type::Timestamp(_)
                                 | Type::Timestamptz(_)
                                 | Type::Float4

@@ -53,6 +53,10 @@ pub enum Function {
     Int2VectorIn = 40,
     OidVectorIn = 54,
     XmlIn = 2893,
+    Point = 1440,
+    Lseg = 993,
+    Line = 1493,
+    LineEq = 1492,
     PointIn = 117,
     LsegIn = 119,
     PathIn = 121,
@@ -136,6 +140,10 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("int2vectorin", Function::Int2VectorIn),
     ("oidvectorin", Function::OidVectorIn),
     ("xml_in", Function::XmlIn),
+    ("point", Function::Point),
+    ("lseg", Function::Lseg),
+    ("line", Function::Line),
+    ("line_eq", Function::LineEq),
     ("point_in", Function::PointIn),
     ("lseg_in", Function::LsegIn),
     ("path_in", Function::PathIn),
@@ -356,7 +364,11 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::ToTsQuery
+                Function::Point
+                | Function::Line
+                | Function::Lseg
+                | Function::LineEq
+                | Function::ToTsQuery
                 | Function::ToTsVector
                 | Function::SetWeight
                 | Function::ArrayPosition

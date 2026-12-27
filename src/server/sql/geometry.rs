@@ -1,6 +1,8 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
+use super::bind::{self, Bound};
 use super::discovery::Kind;
 use super::float8::{self, Float8};
+use super::functions::Function;
 use super::types::*;
 
 type Point = [Float8; 2];
@@ -109,33 +111,45 @@ impl Reader<'_> {
         Ok(format!("<{},{}>", point(center), show(radius)))
     }
 
-    fn line(&mut self) -> Result<String> {
-        let [a, b, c] = if self.eat('{') {
+    fn line(&mut self) -> Result<[Float8; 3]> {
+        if self.eat('{') {
             let a = self.number()?;
             self.expect(',')?;
             let b = self.number()?;
             self.expect(',')?;
             let c = self.number()?;
             self.expect('}')?;
+            if !self.rest.is_empty() {
+                return Err(self.invalid());
+            }
             if a.get().abs() <= EPSILON && b.get().abs() <= EPSILON {
                 return Err(SqlError::new(
                     "22P02",
                     "invalid line specification: A and B cannot both be zero",
                 ));
             }
-            [a, b, c]
+            Ok([a, b, c])
         } else {
             let (_, points) = self.path(2, true)?;
-            line_through(points[0], points[1])?
-        };
-        Ok(format!("{{{},{},{}}}", show(a), show(b), show(c)))
+            if !self.rest.is_empty() {
+                return Err(self.invalid());
+            }
+            line_through(points[0], points[1], "22P02")
+        }
     }
 }
 
-fn line_through(p: Point, q: Point) -> Result<[Float8; 3]> {
+fn line([a, b, c]: [Float8; 3]) -> String {
+    format!("{{{},{},{}}}", show(a), show(b), show(c))
+}
+
+fn close(a: f64, b: f64) -> bool {
+    a == b || (a - b).abs() <= EPSILON
+}
+
+fn line_through(p: Point, q: Point, duplicate_code: &'static str) -> Result<[Float8; 3]> {
     let [x, y] = p.map(Float8::get);
     let [u, v] = q.map(Float8::get);
-    let close = |a: f64, b: f64| a == b || (a - b).abs() <= EPSILON;
     // A NaN requires exact equality of both coordinates for duplicate points.
     let duplicate = if [x, y, u, v].iter().any(|n| n.is_nan()) {
         p == q
@@ -144,7 +158,7 @@ fn line_through(p: Point, q: Point) -> Result<[Float8; 3]> {
     };
     if duplicate {
         return Err(SqlError::new(
-            "22P02",
+            duplicate_code,
             "invalid line specification: must be two distinct points",
         ));
     }
@@ -204,7 +218,7 @@ pub(super) fn parse(kind: Kind, text: &str) -> Result<String> {
     let output = match kind {
         Kind::Point => point(reader.pair()?),
         Kind::Circle => reader.circle()?,
-        Kind::Line => reader.line()?,
+        Kind::Line => line(reader.line()?),
         Kind::Box => {
             let (_, points) = reader.path(2, false)?;
             let (mut high, mut low) = (points[0], points[1]);
@@ -243,4 +257,106 @@ pub(super) fn parse(kind: Kind, text: &str) -> Result<String> {
         return Err(reader.invalid());
     }
     Ok(output)
+}
+
+pub(super) fn bind(
+    function: Function,
+    a: Bound,
+    b: Bound,
+    name: &str,
+    position: usize,
+) -> Result<Bound> {
+    let (operand, ty) = match function {
+        Function::Point => (Type::Float8, Type::Scalar(Kind::Point)),
+        Function::Line => (Type::Scalar(Kind::Point), Type::Scalar(Kind::Line)),
+        Function::Lseg => (Type::Scalar(Kind::Point), Type::Scalar(Kind::Lseg)),
+        Function::LineEq => (Type::Scalar(Kind::Line), Type::Bool),
+        _ => unreachable!(),
+    };
+    for input in [a.ty, b.ty] {
+        if input != Type::Unknown
+            && input != operand
+            && !(operand == Type::Float8
+                && matches!(
+                    input.numeric_base(),
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric | Type::Float4
+                ))
+        {
+            return Err(SqlError::new("42883", "unsupported geometric operands").at(position));
+        }
+    }
+    Ok(Bound {
+        kind: bind::Kind::Geometry(
+            function,
+            Box::new(bind::coerce(a, operand)?),
+            Box::new(bind::coerce(b, operand)?),
+        ),
+        ty,
+        label: name.into(),
+    })
+}
+
+fn reader<'a>(text: &'a str, name: &'static str) -> Reader<'a> {
+    Reader {
+        source: text,
+        rest: text,
+        name,
+    }
+}
+
+fn line_eq(a: [Float8; 3], b: [Float8; 3]) -> Result<bool> {
+    if a.iter().chain(&b).any(|n| n.get().is_nan()) {
+        return Ok(a == b);
+    }
+    // Geometric equality is approximate and proportional, so it cannot
+    // use the ordinary scalar ordering or an equality join key.
+    let (a, b) = (a.map(Float8::get), b.map(Float8::get));
+    let i = usize::from(b[0].abs() <= EPSILON);
+    let ratio = a[i] / b[i];
+    if ratio.is_infinite() && a[i].is_finite() {
+        return Err(SqlError::new("22003", "value out of range: overflow"));
+    }
+    if ratio == 0.0 && a[i] != 0.0 && b[i].is_finite() {
+        return Err(SqlError::new("22003", "value out of range: underflow"));
+    }
+    for (x, y) in a.into_iter().zip(b) {
+        let product = ratio * y;
+        if product.is_infinite() && ratio.is_finite() && y.is_finite() {
+            return Err(SqlError::new("22003", "value out of range: overflow"));
+        }
+        if product == 0.0 && ratio != 0.0 && y != 0.0 {
+            return Err(SqlError::new("22003", "value out of range: underflow"));
+        }
+        if !close(x, product) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> {
+    match (function, a, b) {
+        (_, Value::Null, _) | (_, _, Value::Null) => Ok(Value::Null),
+        (Function::Point, Value::Float8(x), Value::Float8(y)) => {
+            Ok(Value::Scalar(Kind::Point, point([x, y])))
+        }
+        (Function::Lseg, Value::Scalar(Kind::Point, p), Value::Scalar(Kind::Point, q)) => {
+            Ok(Value::Scalar(Kind::Lseg, format!("[{p},{q}]")))
+        }
+        (Function::Line, Value::Scalar(Kind::Point, p), Value::Scalar(Kind::Point, q)) => {
+            let coeffs = line_through(
+                reader(&p, "point").pair()?,
+                reader(&q, "point").pair()?,
+                "22023",
+            )?;
+            Ok(Value::Scalar(Kind::Line, line(coeffs)))
+        }
+        (Function::LineEq, Value::Scalar(Kind::Line, p), Value::Scalar(Kind::Line, q)) => {
+            Ok(Value::Bool(line_eq(
+                reader(&p, "line").line()?,
+                reader(&q, "line").line()?,
+            )?))
+        }
+        _ => Err(SqlError::new("XX000", "invalid geometric operands")),
+    }
 }

@@ -39,6 +39,7 @@ pub enum Kind {
     Lower(Box<Bound>),
     Md5(Box<Bound>),
     CurrentSchemas(Box<Bound>),
+    Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
@@ -149,6 +150,7 @@ pub(super) fn validate_enum_references(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::Geometry(_, a, b)
         | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
@@ -229,6 +231,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::Geometry(_, a, b)
         | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
@@ -1081,6 +1084,16 @@ fn bind_depth(
                     )
                     .at(expr.position));
                 }
+                let line = Type::Scalar(super::discovery::Kind::Line);
+                if op == "=" && (a.ty == line || b.ty == line) {
+                    return super::geometry::bind(
+                        super::functions::Function::LineEq,
+                        a,
+                        b,
+                        "?column?",
+                        expr.position,
+                    );
+                }
                 super::array_cast::require_concrete(a.ty)?;
                 super::array_cast::require_concrete(b.ty)?;
                 super::json::no_operator(a.ty, b.ty, op, expr.position)?;
@@ -1689,6 +1702,14 @@ fn bind_depth(
             let a = child(&args[0])?;
             let b = child(&args[1])?;
             let kind = match named(name) {
+                Some(
+                    function @ (Function::Point
+                    | Function::Line
+                    | Function::Lseg
+                    | Function::LineEq),
+                ) => {
+                    return super::geometry::bind(function, a, b, name, expr.position);
+                }
                 Some(
                     function @ (Function::ToTsQuery | Function::ToTsVector | Function::SetWeight),
                 ) => {
@@ -2309,6 +2330,11 @@ pub fn evaluate(
             row,
             parameters,
             context,
+        )?,
+        Kind::Geometry(function, a, b) => super::geometry::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
         )?,
         Kind::TextSearch(function, a, b) => super::tsvector::search::evaluate(
             *function,
