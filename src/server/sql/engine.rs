@@ -2226,7 +2226,8 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     }
     // Skipping candidates must never suppress an error or change volatile evaluation.
     let safe_operand = |expr: &Bound| {
-        integer_column(expr).is_some() || matches!(expr.kind, Kind::Literal(Value::Integer(_)))
+        integer_column(expr).is_some()
+            || matches!(expr.kind, Kind::Literal(Value::Integer(_) | Value::Text(_)))
     };
     for (first, other) in [(a, b), (b, a)] {
         if let Some((l, r)) = equality_pair(first, width) {
@@ -2241,7 +2242,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
                     && safe_operand(x)
                     && safe_operand(y)
                     && x.ty == y.ty
-                    && matches!(x.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
+                    && matches!(
+                        x.ty,
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid | Type::Text | Type::Name
+                    )
                 {
                     return Some((JoinProbe::Direct(JoinKey(l, None)), JoinKey(r, None)));
                 }
