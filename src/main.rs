@@ -92,7 +92,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile boolean|comments|core|core-diagnostic|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile boolean|comments|md5|core|core-diagnostic|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -129,6 +129,7 @@ fn options() -> Result<Options> {
         [
             "boolean",
             "comments",
+            "md5",
             "core",
             "core-diagnostic",
             "transactions-probe"
@@ -142,8 +143,8 @@ fn options() -> Result<Options> {
     );
     ensure!(!opt.timeout.is_zero(), "timeout must be positive");
     ensure!(
-        !opt.negative || ["boolean", "comments"].contains(&opt.profile.as_str()),
-        "negative control supports only standalone boolean/comments profiles"
+        !opt.negative || ["boolean", "comments", "md5"].contains(&opt.profile.as_str()),
+        "negative control supports only standalone boolean/comments/md5 profiles"
     );
     ensure!(
         opt.engine != "squeal" || opt.server.is_some(),
@@ -214,11 +215,12 @@ fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
                     dependency_audit: match name {
                         "boolean" => "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules",
                         "comments" => "standalone: six literal SELECTs with aliases and SQL comments; no fixture tables, functions, or modules",
+                        "md5" => "standalone: fourteen literal SELECTs using built-in md5 on text and bytea with equality and aliases, no fixture tables or modules",
                         _ => "conservative: all prior schedule stages required; minimal standalone prerequisites not established",
                     }.into(),
                     possible_c_dependency: c_module,
                     schedule_stage: stage,
-                    prerequisite_tests: if ["boolean", "comments"].contains(&name) { vec![] } else { prior.clone() },
+                    prerequisite_tests: if ["boolean", "comments", "md5"].contains(&name) { vec![] } else { prior.clone() },
                     squeal_blockers: blockers,
                 });
             }

@@ -274,6 +274,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
         | Kind::Masklen(e)
+        | Kind::Md5(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
