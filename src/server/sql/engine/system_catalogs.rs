@@ -297,6 +297,7 @@ fn type_catalog() -> Table {
                 let kind = match ty {
                     Type::Domain(_) => b'd',
                     Type::Any
+                    | Type::Record
                     | Type::Void
                     | Type::Cstring
                     | Type::AnyArray

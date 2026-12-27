@@ -81,6 +81,10 @@ impl Mutation {
         let target_len = table.columns.len();
         let mut schema = table.columns.clone();
         let qualifier = scope.alias.unwrap_or_else(|| target.name.clone());
+        let mut aliases = BTreeMap::new();
+        if target.name != qualifier {
+            aliases.insert(target.name.clone(), qualifier.clone());
+        }
         for column in &mut schema {
             column.qualifier = Some(qualifier.clone());
         }
@@ -149,7 +153,8 @@ impl Mutation {
         let mut filter = predicates
             .first()
             .map(|expr| {
-                bind::bind_with_context(expr, &schema, binding).and_then(bind::boolean_expr)
+                bind::bind_with_aliases(expr, &schema, &aliases, binding)
+                    .and_then(bind::boolean_expr)
             })
             .transpose()?;
         let parameter_types = if let Some(context) = inference {
@@ -171,7 +176,7 @@ impl Mutation {
             .returning
             .into_iter()
             .map(|(expr, alias)| {
-                let bound = bind::bind_with_context(&expr, &schema, binding)?;
+                let bound = bind::bind_with_aliases(&expr, &schema, &aliases, binding)?;
                 let Kind::Column(i) = bound.kind else {
                     return Err(SqlError::new(
                         "0A000",

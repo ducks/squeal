@@ -1,0 +1,16 @@
+what = "Support serial primary keys and DELETE target aliases for the upstream delete regression."
+why = "The PostgreSQL fixture uses an owned sequence, a generated primary key and an aliased DELETE target."
+how = "Expand serial columns into typed sequences, early-bound defaults, NOT NULL constraints and ownership. Stage inline primary keys with the table and resolve mutation qualifiers against the alias."
+backup = "Reject temporary serial columns, conflicting defaults and multiple primary keys. Discard all staged objects if any DDL step fails."
+
+[context]
+id = "054-upstream-delete"
+status = "complete"
+branch = "feature/upstream-delete"
+depends_on = ["011b150-delete", "011b22-sequence-ownership", "011b20-sequence-defaults"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c", "src/backend/parser/parse_relation.c", "src/backend/commands/sequence.c", "src/test/regress/sql/delete.sql", "src/test/regress/expected/delete.out"]
+acceptance = ["Match the original delete output, including the alias error hint. Compare sequence and key behavior across errors, rollback, restart and drop."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/serial_delete.py", "python3 tests/delete_rows.py"]
+evidence = ["docs/SERIAL-DELETE.md"]

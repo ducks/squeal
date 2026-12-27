@@ -28,6 +28,7 @@ fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>)
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

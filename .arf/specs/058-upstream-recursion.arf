@@ -1,0 +1,16 @@
+what = "Run recursive functions and serial-key deletes in the standalone profile"
+why = "Both upstream files create all of their own fixtures."
+how = "Audit dependencies, integrate row constructors and verify unchanged files in the full schedule."
+backup = "Retain all differences and withhold prerequisite-dependent matches."
+
+[context]
+id = "058-upstream-recursion"
+status = "in_progress"
+branch = "feature/upstream-recursion"
+depends_on = ["053-sql-recursion","054-upstream-delete","055-optional-regex","056-setup-hash","057-row-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/delete.sql","src/test/regress/sql/infinite_recurse.sql"]
+acceptance = ["Verify both files against reference and Squeal in the audited subset and the original schedule."]
+validation = ["make lint test test-upstream-sql", "make test-standalone-reference test-standalone test-setup test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

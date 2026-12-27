@@ -89,6 +89,8 @@ impl Settings {
             } else {
                 super::SearchPath::Public
             },
+            sql_depth: 0,
+            sql_calls: None,
             row_number: None,
             memberships: None,
             working_rows: None,

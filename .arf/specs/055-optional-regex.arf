@@ -1,0 +1,15 @@
+what = "Support optional parenthesized groups in bounded regex matching and replacement."
+why = "The platform guard in infinite_recurse.sql matches both ppc64 and powerpc64 version strings."
+how = "Pair optional group boundaries while parsing. Use zero-width transitions in the existing forward predicate and reverse endpoint scans."
+backup = "Reject group repetition, alternatives inside groups, backreferences and replacement escapes."
+[context]
+id = "055-optional-regex"
+status = "complete"
+branch = "feature/optional-regex"
+depends_on = ["029-name-regex"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/backend/regex/regcomp.c","src/test/regress/sql/infinite_recurse.sql"]
+acceptance = ["Compare positive and negative platform guards, nested optional terms, nullable matches, malformed inputs, regex substitution and prepared calls with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/optional_regex.py", "python3 tests/query_regex.py", "python3 tests/search_fields.py"]
+evidence = ["docs/OPTIONAL-REGEX.md"]

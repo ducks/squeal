@@ -5,7 +5,7 @@ backup = "Keep unmet prerequisites blocked, including file matches that depend o
 
 [context]
 id = "051-setup-declarations"
-status = "in_progress"
+status = "complete"
 branch = "feature/setup-declarations"
 depends_on = ["043-sql-functions","044-user-ranges","046-async-notify","047-shared-fixtures","050-schema-grants"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/test_setup.sql","src/test/regress/sql/async.sql"]
 acceptance = ["Verify both engines on async and identify remaining setup failures."]
 validation = ["make lint test test-upstream-sql", "make test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/051-setup-declarations.json"]

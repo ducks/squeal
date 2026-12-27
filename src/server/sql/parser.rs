@@ -33,6 +33,7 @@ pub enum ExprKind {
     Is(Box<Expr>, Option<bool>, bool, bool),
     Call(String, Vec<Expr>),
     RoutineCall(RelationName, Vec<Expr>),
+    Row(Vec<Expr>),
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
@@ -187,6 +188,14 @@ pub struct MutationScope {
     pub returning: Vec<(Expr, Option<String>)>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CreateOptions {
+    pub space: Option<String>,
+    pub parents: Vec<RelationName>,
+    pub serial: Vec<usize>,
+    pub primary: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     CreateTablespace(String, String),
@@ -221,8 +230,7 @@ pub enum Statement {
         RelationName,
         Vec<ColumnDefinition>,
         Vec<(String, String)>,
-        Vec<RelationName>,
-        Option<String>,
+        Box<CreateOptions>,
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
@@ -1300,6 +1308,9 @@ impl Parser<'_> {
     }
 
     fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
+        if s == "row" {
+            return Ok(ExprKind::Row(self.arguments()?));
+        }
         Ok(match s.as_str() {
             "normalize" => {
                 let value = self.expr(0)?;
@@ -3257,6 +3268,7 @@ impl Parser<'_> {
                 ));
             }
             self.expect("(")?;
+            let mut options = CreateOptions::default();
             let mut columns = Vec::new();
             let mut checks = Vec::new();
             loop {
@@ -3311,11 +3323,44 @@ impl Parser<'_> {
                     ));
                 }
                 let column = self.identifier()?;
-                let ty = self.datatype()?;
-                let mut nullability = None;
+                let serial = if self.eat("serial") || self.eat("serial4") {
+                    Some(Type::Int4)
+                } else if self.eat("bigserial") || self.eat("serial8") {
+                    Some(Type::Int8)
+                } else if self.eat("smallserial") || self.eat("serial2") {
+                    Some(Type::Int2)
+                } else {
+                    None
+                };
+                let ty = if let Some(ty) = serial {
+                    if temporary || name.schema.as_deref() == Some("pg_temp") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "temporary serial columns are not supported",
+                        ));
+                    }
+                    options.serial.push(columns.len());
+                    ty
+                } else {
+                    self.datatype()?
+                };
+                let mut nullability = serial.map(|_| true);
                 let mut constraint_name: Option<String> = None;
                 let mut default = None;
                 loop {
+                    if self.eat("primary") {
+                        self.expect("key")?;
+                        if options.primary.replace(column.clone()).is_some() {
+                            return Err(SqlError::new(
+                                "42P16",
+                                format!(
+                                    "multiple primary keys for table \"{}\" are not allowed",
+                                    name.name
+                                ),
+                            ));
+                        }
+                        continue;
+                    }
                     let explicit = if self.eat("constraint") {
                         if let Some(Token {
                             kind: TokenKind::Word(word),
@@ -3346,7 +3391,7 @@ impl Parser<'_> {
                         None
                     };
                     if self.eat("default") {
-                        if default.is_some() {
+                        if default.is_some() || serial.is_some() {
                             return Err(SqlError::new(
                                 "42601",
                                 format!(
@@ -3367,6 +3412,7 @@ impl Parser<'_> {
                             && !self.is("not")
                             && !self.is("null")
                             && !self.is("default")
+                            && !self.is("primary")
                             && !self.is("constraint")
                         {
                             return Err(SqlError::new(
@@ -3430,7 +3476,6 @@ impl Parser<'_> {
                 }
                 self.expect(",")?;
             }
-            let mut parents = Vec::new();
             if self.eat("inherits") {
                 if name.schema.as_deref() == Some("pg_temp") {
                     return Err(SqlError::new(
@@ -3440,23 +3485,24 @@ impl Parser<'_> {
                 }
                 self.expect("(")?;
                 loop {
-                    parents.push(self.relation_name()?);
+                    options.parents.push(self.relation_name()?);
                     if self.eat(")") {
                         break;
                     }
                     self.expect(",")?;
                 }
             }
-            let space = if self.eat("tablespace") {
+            options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
             } else {
                 None
             };
-            return Ok(Statement::Create(name, columns, checks, parents, space));
+            return Ok(Statement::Create(name, columns, checks, Box::new(options)));
         }
         if self.eat("delete") {
             self.expect("from")?;
             let name = self.relation_name()?;
+            let alias = self.optional_relation_alias()?;
             if self.is("using") {
                 return Err(SqlError::new("0A000", "DELETE USING is not supported"));
             }
@@ -3466,6 +3512,7 @@ impl Parser<'_> {
                 None,
                 self.mutation_filter()?,
                 Box::new(MutationScope {
+                    alias,
                     returning: self.mutation_returning()?,
                     ..Default::default()
                 }),
@@ -4348,6 +4395,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {
