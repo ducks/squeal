@@ -114,10 +114,22 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        if !query.group_by.is_empty() || !query.unions.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "grouped or compound view definitions are not supported",
+            ));
+        }
         let mut context = context.with_enums(catalog.enum_types());
         context.routines = Some(&catalog.routines);
         let initial =
             prepare_select_with_parameters_with_context(query.clone(), catalog, &[], context)?;
+        if !initial.sums.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "SUM in stored views is not supported",
+            ));
+        }
         let columns = initial.describe();
         // Output aliases resolve before source names in ORDER BY. Store that decision.
         for ((expr, _), (key, _)) in query.order.iter_mut().zip(&initial.order) {
@@ -266,7 +278,10 @@ impl StoredQuery {
         }
         let stored: Self = serde_json::from_slice(bytes)
             .map_err(|_| limit("invalid stored view query encoding"))?;
-        if stored.version != 1 {
+        if !stored.query.group_by.is_empty() {
+            return Err(limit("unsupported grouped view definition"));
+        }
+        if stored.version != 1 || !stored.query.unions.is_empty() {
             return Err(limit("unsupported stored view query version"));
         }
         Ok(stored)
@@ -309,6 +324,9 @@ impl StoredQuery {
         self.validate_source_graph(catalog)?;
         let query = self.resolved_query(catalog)?;
         let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
+        if !plan.sums.is_empty() {
+            return Err(limit("invalid stored aggregate view"));
+        }
         let columns = plan.describe();
         if columns.len() != self.columns.len()
             || columns

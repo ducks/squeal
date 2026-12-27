@@ -1,0 +1,16 @@
+what = "Combine bounded SELECT arms with UNION and UNION ALL"
+why = "Discourse tag visibility combines direct tag assignments and tag group assignments."
+how = "Bind each arm in its own scope, resolve common column types, combine rows left-to-right and apply global ordering and pagination."
+backup = "Reject stored compound views, unsupported set expressions and resource overruns."
+
+[context]
+id = "011b128-union"
+status = "complete"
+branch = "feature/union"
+depends_on = ["011b127-index-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c", "src/backend/parser/parse_coerce.c", "src/backend/optimizer/prep/prepunion.c"]
+acceptance = ["Compare duplicate and NULL handling, type resolution, independent FROM scopes, output aliases, global ordering and pagination.", "Verify extended parameters, bounded execution and snapshots."]
+validation = ["cargo build --bin squeal && python3 tests/union.py", "cargo test --bin squeal union"]
+evidence = ["docs/UNION.md"]

@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b128 through 011b132 [tag counts](../docs/TAG-COUNTS.md) cover UNION,
+UNION ALL, GROUP BY and integer SUM. Populated tag queries matched
+PostgreSQL in 80 observations per WAL layout. The next application
+blockers are nested IN and NOT IN subqueries and a derived table.
+
 011b124 through 011b127 [primary key discovery](../docs/INDEX-CATALOG.md)
 verified 379 primary keys and 22 tables without one. A development
 Discourse instance initialized against Squeal with updated dependencies

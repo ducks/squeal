@@ -1,0 +1,16 @@
+what = "Group filtered SELECT inputs by bound expressions and validate grouped references"
+why = "Discourse projects tag names and slugs when grouping by the tags primary key."
+how = "Bind keys with input-name precedence and group before projection, sorting and pagination. Recognize functional dependencies on complete primary keys for each table instance."
+backup = "Reject unsupported grouping forms, volatile keys and grouped stored views explicitly."
+
+[context]
+id = "011b129-group-by"
+status = "complete"
+branch = "feature/group-by"
+depends_on = ["011b127-index-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/parser/parse_agg.c", "src/backend/catalog/pg_constraint.c", "src/backend/executor/nodeAgg.c"]
+acceptance = ["Verify duplicate and NULL keys, alias and ordinal binding, primary key dependencies, joins, filters, ORDER BY, limits, metadata and extended execution against PostgreSQL.", "Reject ungrouped references and enforce grouping budgets."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/group_by.py"]
+evidence = ["docs/GROUP-BY.md"]

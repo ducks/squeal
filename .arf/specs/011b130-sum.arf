@@ -1,0 +1,16 @@
+what = "Aggregate integer columns with SUM"
+why = "The Discourse tag list totals per-category topic counts and sorts by the resulting alias."
+how = "Bind integral input expressions separately from result columns. Accumulate exact totals after filtering and project one row for an empty global aggregate."
+backup = "Restrict SUM to whole target and ordering expressions. Reject unsupported types, stored aggregate views and invalid ungrouped references."
+
+[context]
+id = "011b130-sum"
+status = "complete"
+branch = "feature/sum"
+depends_on = ["011b127-index-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_aggregate.dat", "src/backend/executor/nodeAgg.c", "src/backend/utils/adt/numeric.c"]
+acceptance = ["Check integer return types, NULLs, empty inputs, alias sorting, limits, invalid mixing, joins and parameterized binary output against PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/sum.py", "make lint test"]
+evidence = ["docs/SUM.md"]

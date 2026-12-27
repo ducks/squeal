@@ -1,0 +1,258 @@
+use super::super::order::Key;
+use super::super::parser::{Expr, ExprKind};
+use super::*;
+use std::collections::btree_map::Entry;
+
+pub(super) fn bind(
+    expressions: &[Expr],
+    projections: &[Bound],
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+    context: BindingContext,
+) -> Result<Vec<Bound>> {
+    let mut keys = Vec::new();
+    for expr in expressions {
+        let source = || bind::bind_with_aliases(expr, columns, aliases, context);
+        let mut key = match &expr.kind {
+            ExprKind::Literal(Value::Integer(n), Type::Int4) => {
+                if *n <= 0 || *n as usize > projections.len() {
+                    return Err(SqlError::new(
+                        "42P10",
+                        format!("GROUP BY position {n} is not in select list"),
+                    )
+                    .at(expr.position));
+                }
+                projections[*n as usize - 1].clone()
+            }
+            ExprKind::Literal(..) => {
+                return Err(
+                    SqlError::new("42601", "non-integer constant in GROUP BY").at(expr.position)
+                );
+            }
+            // Unlike ORDER BY, a bare grouping name prefers an input column.
+            ExprKind::Column(None, name) if !columns.iter().any(|c| c.name == *name) => {
+                let mut matches = projections.iter().filter(|p| p.label == *name);
+                if let Some(first) = matches.next() {
+                    if matches.any(|p| p != first) {
+                        return Err(SqlError::new(
+                            "42702",
+                            format!("GROUP BY \"{name}\" is ambiguous"),
+                        )
+                        .at(expr.position));
+                    }
+                    first.clone()
+                } else {
+                    source()?
+                }
+            }
+            _ => source()?,
+        };
+        if matches!(key.kind, Kind::Column(i) if i >= columns.len()) {
+            return Err(
+                SqlError::new("42803", "aggregate functions are not allowed in GROUP BY")
+                    .at(expr.position),
+            );
+        }
+        if bind::volatile(&key) {
+            return Err(
+                SqlError::new("0A000", "volatile grouping keys are not supported")
+                    .at(expr.position),
+            );
+        }
+        if key.ty == Type::Unknown {
+            key = bind::coerce(key, Type::Text)?;
+        }
+        super::super::array_cast::require_concrete(key.ty)?;
+        if matches!(key.ty, Type::PgNodeTree | Type::Cstring | Type::Json) {
+            return Err(SqlError::new(
+                "42883",
+                format!(
+                    "could not identify an equality operator for type {}",
+                    key.ty.name()
+                ),
+            )
+            .at(expr.position));
+        }
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
+}
+
+// Each table occurrence owns a distinct range of source column ordinals.
+fn dependent_columns(
+    plan: &SourcePlan<'_>,
+    start: usize,
+    keys: &[Bound],
+    allowed: &mut BTreeSet<usize>,
+) {
+    match &plan.kind {
+        SourceKind::Table(_, Some(pk)) => {
+            if pk.iter().all(|column| {
+                keys.iter()
+                    .any(|key| matches!(key.kind, Kind::Column(i) if i == start + column))
+            }) {
+                allowed.extend(start..start + plan.columns.len());
+            }
+        }
+        SourceKind::Join(left, right, ..) => {
+            dependent_columns(left, start, keys, allowed);
+            dependent_columns(right, start + left.columns.len(), keys, allowed);
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn validate(
+    keys: &[Bound],
+    projections: &[Bound],
+    order: &[(Key, bool)],
+    plans: &[SourcePlan<'_>],
+    columns: &[Column],
+) -> Result<()> {
+    let mut allowed = BTreeSet::new();
+    let mut start = 0;
+    for plan in plans {
+        dependent_columns(plan, start, keys, &mut allowed);
+        start += plan.columns.len();
+    }
+    let mut used = BTreeSet::new();
+    for expr in projections {
+        view_projection::columns_outside(expr, keys, &mut used);
+    }
+    for (key, _) in order {
+        if let Key::Expression(expr) = key {
+            view_projection::columns_outside(expr, keys, &mut used);
+        }
+    }
+    for &index in used.difference(&allowed) {
+        if let Some(column) = columns.get(index) {
+            let name = match &column.qualifier {
+                Some(qualifier) => format!("{qualifier}.{}", column.name),
+                None => column.name.clone(),
+            };
+            return Err(SqlError::new(
+                "42803",
+                format!(
+                    "column \"{name}\" must appear in the GROUP BY clause or be used in an aggregate function"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn charge(bytes: usize, extra: usize) -> Result<usize> {
+    bytes
+        .checked_add(extra)
+        .filter(|&n| n <= MAX_BYTES)
+        .ok_or_else(|| limit("group memory limit exceeded"))
+}
+
+pub(super) fn scan(
+    plan: &PreparedSelect<'_>,
+    parameters: &[Value],
+    context: EvaluationContext,
+    visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+) -> Result<()> {
+    let mut groups = BTreeMap::new();
+    let mut bytes = 0;
+    // The implicit group of an aggregate query exists even on empty input.
+    if plan.group_by.is_empty() {
+        let width: usize = plan.plans.iter().map(|p| p.columns.len()).sum();
+        bytes = charge(bytes, width * std::mem::size_of::<Value>())?;
+        groups.insert(
+            Vec::new(),
+            (vec![Value::Null; width], sum::State::default()),
+        );
+    }
+    let mut scanned = 0;
+    view_execution::scan(&plan.plans, parameters, context, &mut |row| {
+        scanned += 1;
+        if scanned > MAX_ROWS {
+            return Err(limit("group input row limit exceeded"));
+        }
+        if let Some(filter) = &plan.filter {
+            if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
+                return Ok(true);
+            }
+        }
+        let mut key = Vec::with_capacity(plan.group_by.len());
+        let mut retained = bytes;
+        for expression in &plan.group_by {
+            let value = bind::evaluate(expression, row, parameters, context)?;
+            retained = charge(retained, value.bytes())?;
+            key.push(value);
+        }
+        // BTreeMap uses the same typed equality as DISTINCT, including NULL keys.
+        let (_, totals) = match groups.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                for value in row {
+                    retained = charge(retained, value.bytes())?;
+                }
+                bytes = retained;
+                entry.insert((row.to_vec(), sum::State::default()))
+            }
+        };
+        let previous = totals.bytes();
+        totals.accumulate(&plan.sums, row, parameters, context)?;
+        bytes = charge(bytes, totals.bytes() - previous)?;
+        Ok(true)
+    })?;
+    for (mut row, totals) in groups.into_values() {
+        totals.append(&plan.sums, &mut row)?;
+        if !visit(&row)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::run;
+
+    #[test]
+    fn grouping_charges_retained_keys_and_rows_before_limit() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE items (v bytea)", &mut catalog).unwrap();
+        let bytes = (MAX_BYTES / 2 - 24) / 4;
+        let input = |n| vec![vec![Value::Bytes(vec![0; n])]].into();
+        catalog.tables.get_mut("items").unwrap().rows = input(bytes);
+        let sql = "SELECT 1 FROM items GROUP BY v LIMIT 1";
+        let one = run(sql, &mut catalog).unwrap();
+        assert_eq!(one.rows, vec![vec![Value::Integer(1)]]);
+        catalog.tables.get_mut("items").unwrap().rows = input(bytes + 1);
+        let error = run(sql, &mut catalog).err().unwrap();
+        assert_eq!(error.code, "54000");
+        assert_eq!(error.message, "group memory limit exceeded");
+    }
+
+    #[test]
+    fn grouping_rechecks_primary_key_dependencies_after_ddl() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE items (id int, name text)", &mut catalog).unwrap();
+        run(
+            "ALTER TABLE items ADD CONSTRAINT pk PRIMARY KEY (id)",
+            &mut catalog,
+        )
+        .unwrap();
+        run("INSERT INTO items VALUES (1,'abc')", &mut catalog).unwrap();
+        let sql = "SELECT name FROM items GROUP BY id";
+        let Statement::Select(select) = crate::sql::parser::parse(sql).unwrap() else {
+            unreachable!()
+        };
+        let snapshot = catalog.snapshot_for_select(&select, MAX_BYTES).unwrap();
+        run("ALTER TABLE items DROP CONSTRAINT pk", &mut catalog).unwrap();
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42803");
+        let rows = prepare_select(select, snapshot.catalog())
+            .unwrap()
+            .execute()
+            .unwrap()
+            .rows;
+        assert_eq!(rows, vec![vec![Value::Text("abc".into())]]);
+    }
+}

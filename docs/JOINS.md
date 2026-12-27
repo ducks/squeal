@@ -130,3 +130,15 @@ including duplicates. Candidate and memory limits remain in force.
 Other operators and computed operands retain the bounded nested loop.
 `make lint test` exercises a product above 10,000, repeated elements,
 NULL and empty arrays, duplicate right rows and probe exhaustion under LIMIT.
+
+## Mixed integer widths
+
+Slice 011b131 recognizes a direct smallint or integer column widened to a
+larger signed integer type for an equality join. Signed integers already
+share a representation. A second integer comparison may use a column
+and an integer literal, as in `stats.topic_count > 0`. The executor still
+checks the entire predicate on the matching rows. Narrowing conversions
+can raise errors and keep the original bounded nested loop.
+
+`make lint test` covers a product above 10,000, duplicates, nulls, outer
+rows, both operand orders and rejection of oversized narrowing joins.

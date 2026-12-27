@@ -79,7 +79,7 @@ impl<'a> Cursor<'a> {
             return Err(limit("join nesting limit exceeded"));
         }
         Ok(match &plan.kind {
-            SourceKind::Table(rows) => Self::Rows {
+            SourceKind::Table(rows, _) => Self::Rows {
                 rows: Cow::Borrowed(rows),
                 position: 0,
             },
@@ -275,7 +275,7 @@ impl<'a> Selection<'a> {
         context: EvaluationContext<'a>,
     ) -> Result<Self> {
         super::super::parameters::validate(plan.parameter_types(), parameters)?;
-        if plan.distinct || !plan.order.is_empty() {
+        if plan.distinct || !plan.group_by.is_empty() || !plan.order.is_empty() {
             return Ok(Self::Buffered(plan.materialized_rows(parameters, context)?));
         }
         let relations = context.relations.unwrap_or(&plan.relations);

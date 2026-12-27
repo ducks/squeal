@@ -75,8 +75,10 @@ impl Call {
             return Ok(None);
         };
         if select.distinct
+            || !select.unions.is_empty()
             || !select.sources.is_empty()
             || select.filter.is_some()
+            || !select.group_by.is_empty()
             || !select.order.is_empty()
             || select.limit.is_some()
             || select.offset.is_some()

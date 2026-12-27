@@ -15,6 +15,7 @@ mod enum_catalog;
 mod extensions;
 mod foreign_key;
 mod gin_array;
+mod grouping;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
@@ -47,10 +48,12 @@ mod routines;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
+mod sum;
 mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
+mod union;
 #[cfg(test)]
 mod validation_perf_tests;
 #[cfg(test)]
@@ -308,6 +311,17 @@ impl Catalog {
         budget: usize,
         path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
+        let mut inventory;
+        let select = if select.unions.is_empty() {
+            select
+        } else {
+            // View expansion and snapshot charging share one source inventory across arms.
+            inventory = select.clone();
+            for (_, arm) in inventory.unions.drain(..) {
+                inventory.sources.extend(arm.sources);
+            }
+            &inventory
+        };
         if let Some(snapshot) = self.snapshot_view_select(select, budget, path)? {
             return Ok(snapshot);
         }
@@ -1479,7 +1493,7 @@ struct SourcePlan<'a> {
 }
 
 enum SourceKind<'a> {
-    Table(&'a [Vec<Value>]),
+    Table(&'a [Vec<Value>], Option<&'a [usize]>),
     View(Box<PreparedSelect<'a>>),
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
@@ -1524,7 +1538,13 @@ fn bind_source<'a>(
                 (plan.describe(), SourceKind::View(Box::new(plan)))
             } else {
                 let table = table_with_path(catalog, &name, context.search_path)?;
-                (table.columns.clone(), SourceKind::Table(&table.rows))
+                (
+                    table.columns.clone(),
+                    SourceKind::Table(
+                        &table.rows,
+                        table.primary_key.as_ref().map(|key| key.columns.as_slice()),
+                    ),
+                )
             };
             let name = name.name;
             if !originals.insert(name.clone()) {
@@ -1604,6 +1624,24 @@ fn bind_source<'a>(
     }
 }
 
+fn integer_column(expr: &Bound) -> Option<usize> {
+    let column = match &expr.kind {
+        Kind::Cast(inner, _)
+            if matches!(
+                (inner.ty, expr.ty),
+                (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
+            ) =>
+        {
+            inner.as_ref()
+        }
+        _ => expr,
+    };
+    match column.kind {
+        Kind::Column(index) => Some(index),
+        _ => None,
+    }
+}
+
 // For large plain equality joins, probe only matching keys. Preserve input
 // order inside each bucket, including duplicate keys, and never match NULL.
 fn equality_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
@@ -1616,10 +1654,8 @@ fn equality_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
     {
         return None;
     }
-    let (Kind::Column(x), Kind::Column(y)) = (&a.kind, &b.kind) else {
-        return None;
-    };
-    let (l, r) = if x < y { (*x, *y) } else { (*y, *x) };
+    let (x, y) = (integer_column(a)?, integer_column(b)?);
+    let (l, r) = if x < y { (x, y) } else { (y, x) };
     if l >= width || r < width {
         return None;
     }
@@ -1684,8 +1720,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if op != "and" {
         return None;
     }
-    // Restrict residuals to plain column comparisons. Skipping candidates
-    // must never suppress an error or change volatile expression evaluation.
+    // Skipping candidates must never suppress an error or change volatile evaluation.
+    let safe_operand = |expr: &Bound| {
+        integer_column(expr).is_some() || matches!(expr.kind, Kind::Literal(Value::Integer(_)))
+    };
     for (first, other) in [(a, b), (b, a)] {
         if let Some((l, r)) = equality_pair(first, width) {
             if let Some((x, y)) = equality_pair(other, width) {
@@ -1696,8 +1734,8 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
             }
             if let Kind::Binary(op, x, y) = &other.kind {
                 if matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
-                    && matches!(x.kind, Kind::Column(_))
-                    && matches!(y.kind, Kind::Column(_))
+                    && safe_operand(x)
+                    && safe_operand(y)
                     && x.ty == y.ty
                     && matches!(x.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
                 {
@@ -1830,7 +1868,7 @@ fn source_rows(
         return Err(limit("join nesting limit exceeded"));
     }
     match &plan.kind {
-        SourceKind::Table(rows) => Ok(rows.to_vec()),
+        SourceKind::Table(rows, _) => Ok(rows.to_vec()),
         SourceKind::View(_) => Err(SqlError::new(
             "0A000",
             "view source requires a stopping scan",
@@ -1889,7 +1927,7 @@ fn scan_rows<'a>(
 ) -> Result<Cow<'a, [Vec<Value>]>> {
     if let [
         SourcePlan {
-            kind: SourceKind::Table(rows),
+            kind: SourceKind::Table(rows, _),
             ..
         },
     ] = plans
@@ -1925,10 +1963,13 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    union: Option<Box<union::Tail<'a>>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
+    sums: Vec<sum::Plan>,
+    group_by: Vec<Bound>,
     projections: Vec<Bound>,
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
@@ -1998,6 +2039,20 @@ fn prepare_select_bound<'a>(
     inference: Option<std::sync::Arc<super::inference::Context>>,
     binding: BindingContext,
 ) -> Result<PreparedSelect<'a>> {
+    if !select.unions.is_empty() {
+        return union::prepare(select, catalog, parameter_types, inference, binding);
+    }
+    prepare_select_arm(select, catalog, parameter_types, inference, binding, false)
+}
+
+fn prepare_select_arm<'a>(
+    select: Select,
+    catalog: &'a Catalog,
+    parameter_types: &[Type],
+    inference: Option<std::sync::Arc<super::inference::Context>>,
+    binding: BindingContext,
+    union_arm: bool,
+) -> Result<PreparedSelect<'a>> {
     super::parser::validate_select_enum_references(&select, catalog.enum_types())?;
     for ty in parameter_types {
         if !catalog.enum_type_valid(*ty) {
@@ -2041,6 +2096,7 @@ fn prepare_select_bound<'a>(
     } else {
         None
     };
+    let mut sums = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
@@ -2062,7 +2118,11 @@ fn prepare_select_bound<'a>(
                 }
             }
             Item::Expr(expr, alias) => {
-                let mut bound = bind::bind_with_aliases(&expr, &columns, &aliases, binding)?;
+                let mut bound = match sum::bind_sum(&expr, &columns, &aliases, binding, &mut sums)?
+                {
+                    Some(total) => total,
+                    None => bind::bind_with_aliases(&expr, &columns, &aliases, binding)?,
+                };
                 if let Some(alias) = alias {
                     bound.label = alias;
                 }
@@ -2080,7 +2140,15 @@ fn prepare_select_bound<'a>(
         .order
         .iter()
         .map(|(expr, desc)| {
-            let key = super::order::bind(expr, &projections, &columns, &aliases, binding)?;
+            let key =
+                if let Some(total) = sum::bind_sum(expr, &columns, &aliases, binding, &mut sums)? {
+                    match projections.iter().position(|p| *p == total) {
+                        Some(index) => super::order::Key::Output(index),
+                        None => super::order::Key::Expression(total),
+                    }
+                } else {
+                    super::order::bind(expr, &projections, &columns, &aliases, binding)?
+                };
             if let super::order::Key::Output(index) = &key {
                 if projections[*index].ty == Type::Unknown {
                     projections[*index] = bind::coerce(projections[*index].clone(), Type::Text)?;
@@ -2105,7 +2173,7 @@ fn prepare_select_bound<'a>(
         .collect::<Result<Vec<_>>>()?;
     // PostgreSQL matches ORDER BY against target expressions before resolving
     // unknown output literals to text. Early coercion can hide ambiguity.
-    if inference.is_none() || select.distinct {
+    if (!union_arm && inference.is_none()) || select.distinct {
         resolve_unknown_projections(&mut projections)?;
     }
     if select.distinct {
@@ -2124,6 +2192,7 @@ fn prepare_select_bound<'a>(
             ),
         ));
     }
+    let mut group_by = grouping::bind(&select.group_by, &projections, &columns, &aliases, binding)?;
     let mut offset = select
         .offset
         .as_ref()
@@ -2134,9 +2203,12 @@ fn prepare_select_bound<'a>(
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
-    let parameter_types = if let Some(context) = inference {
+    let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
         resolve_unknown_projections(&mut projections)?;
-        for projection in &mut projections {
+        for plan in &mut sums {
+            super::inference::finish(&mut plan.argument)?;
+        }
+        for projection in projections.iter_mut().chain(group_by.iter_mut()) {
             super::inference::finish(projection)?;
         }
         for plan in &mut plans {
@@ -2160,11 +2232,17 @@ fn prepare_select_bound<'a>(
     } else {
         parameter_types.to_vec()
     };
+    if !group_by.is_empty() || !sums.is_empty() {
+        grouping::validate(&group_by, &projections, &order, &plans, &columns)?;
+    }
     let mut plan = view_projection::inline(PreparedSelect {
+        union: None,
         relations: catalog.relation_names(),
         parameter_types,
         plans,
         filter,
+        sums,
+        group_by,
         projections,
         order,
         offset,
@@ -2186,7 +2264,7 @@ fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
 
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
-        SourceKind::Table(_) => {}
+        SourceKind::Table(..) => {}
         SourceKind::View(_) => {}
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
@@ -2320,9 +2398,12 @@ impl PreparedSelect<'_> {
         self.validate_execution(parameters, context)?;
         let Self {
             relations,
+            union: _,
             parameter_types: _,
             plans,
             filter,
+            sums,
+            group_by,
             projections,
             order,
             offset,
@@ -2354,8 +2435,9 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
+        let grouped = !group_by.is_empty() || !sums.is_empty();
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = &filter {
+            if let Some(filter) = filter.as_ref().filter(|_| !grouped) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -2403,7 +2485,11 @@ impl PreparedSelect<'_> {
             Ok(true)
         };
         if count != Some(0) {
-            view_execution::scan(plans, parameters, context, &mut visit)?;
+            if !grouped {
+                view_execution::scan(plans, parameters, context, &mut visit)?;
+            } else {
+                grouping::scan(self, parameters, context, &mut visit)?;
+            }
         }
         if *distinct {
             // All values in a column have one bound type. NULLs compare equal here,
