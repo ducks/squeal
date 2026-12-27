@@ -298,6 +298,8 @@ impl Catalog {
             ("proretset", Type::Bool),
         ];
         Table {
+            estimated_rows: None,
+            null_counts: None,
             primary_key: None,
             parents: Vec::new(),
             foreign_keys: Vec::new(),

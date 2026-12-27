@@ -1029,7 +1029,8 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
-        if matches!(statement, Statement::Vacuum(_)) && !matches!(self.ownership, Ownership::Idle) {
+        if matches!(statement, Statement::Vacuum(..)) && !matches!(self.ownership, Ownership::Idle)
+        {
             return Err(SqlError::new(
                 "25001",
                 "VACUUM cannot run inside a transaction block",
@@ -1209,7 +1210,9 @@ impl Session {
         }
         let write = matches!(
             statement,
-            Statement::Create(..)
+            Statement::Vacuum(..)
+                | Statement::Analyze(_)
+                | Statement::Create(..)
                 | Statement::CreateAs(..)
                 | Statement::CreateView(..)
                 | Statement::DropView(..)
@@ -1270,12 +1273,25 @@ impl Session {
                     tx.executed = true;
                     return Ok((output, notice));
                 }
+                let analyzed = match &statement {
+                    Statement::Analyze(target) => Some(target.clone()),
+                    _ => None,
+                };
                 let output = tx.committed.execute_working(
                     &mut tx.working,
                     statement,
                     &mut notices,
                     context,
                 )?;
+                if let Some(target) = analyzed {
+                    // pg_class estimates survive rollback. Column samples do not.
+                    let mut updated = tx.committed.catalog.clone();
+                    updated.copy_estimates(&tx.working, target.as_ref());
+                    tx.committed.publish(updated)?;
+                    for point in &mut tx.points {
+                        point.working.copy_estimates(&tx.working, target.as_ref());
+                    }
+                }
                 tx.dirty |= write;
                 tx.executed = true;
                 output
@@ -1287,10 +1303,18 @@ impl Session {
                     return Ok((select_rows(select, &catalog.catalog, failure)?, notice));
                 }
                 if write {
+                    let compact = match &statement {
+                        Statement::Vacuum(target, _) => Some(target.clone()),
+                        _ => None,
+                    };
                     let mut working = catalog.catalog.clone();
                     let output =
                         catalog.execute_working(&mut working, statement, &mut notices, context)?;
                     catalog.publish_transaction(working)?;
+                    // The staging clone no longer pins the committed row buffers.
+                    if let Some(target) = compact {
+                        catalog.catalog.compact_rows(target.as_ref());
+                    }
                     output
                 } else {
                     engine::execute_with_context(statement, &mut catalog.catalog, context)?

@@ -188,7 +188,8 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
-    Vacuum(Option<RelationName>),
+    Vacuum(Option<RelationName>, bool),
+    Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
@@ -2464,8 +2465,10 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
-        if self.eat("vacuum") {
-            if ["full", "freeze", "analyze", "analyse", "verbose", "("]
+        if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
+            let vacuum = self.eat("vacuum");
+            let analyze = self.eat("analyze") || self.eat("analyse");
+            if ["full", "freeze", "verbose", "("]
                 .iter()
                 .any(|option| self.is(option))
             {
@@ -2476,7 +2479,11 @@ impl Parser<'_> {
             } else {
                 Some(self.relation_name()?)
             };
-            return Ok(Statement::Vacuum(table));
+            return Ok(if vacuum {
+                Statement::Vacuum(table, analyze)
+            } else {
+                Statement::Analyze(table)
+            });
         }
         if self.eat("do") {
             return anonymous::statement(self);
@@ -3974,7 +3981,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
-        | Statement::Vacuum(_)
+        | Statement::Vacuum(..)
+        | Statement::Analyze(_)
         | Statement::Do(_)
         | Statement::CopyFrom(..) => Ok(()),
     }
