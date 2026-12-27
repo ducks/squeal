@@ -29,6 +29,7 @@ def observe(port, restarted=False):
             check('UPDATE widgets SET id=2 WHERE id=1', '23505')
             check("UPDATE widgets SET label='recovered' WHERE id=1 RETURNING label")
             check(snapshot)
+            check('SELECT * FROM timers ORDER BY id')
             return results
 
         check('CREATE TABLE moves(id int, label text, enabled bool, CONSTRAINT positive CHECK (id>0))')
@@ -77,6 +78,44 @@ def observe(port, restarted=False):
             record('execute', client.named_execute())
             client.sync()
         check(snapshot)
+
+        check('CREATE TABLE timers(id integer, msecs integer NOT NULL)')
+        check('INSERT INTO timers VALUES (1,10),(2,2147483640),(3,50)')
+        batch = ('UPDATE timers t SET msecs=LEAST(t.msecs::bigint+x.msecs,2147483647) '
+                 'FROM (SELECT 1 id, 70 msecs, 0 idx UNION ALL SELECT 2 id, 90 msecs, 1 idx) x '
+                 'WHERE x.id=t.id RETURNING x.idx,t.msecs AS result')
+        check(batch)
+        check('SELECT * FROM timers ORDER BY id')
+        check('UPDATE timers AS t SET msecs=x.id FROM (SELECT 5 id) AS x WHERE t.id=x.id RETURNING t.id')
+        check('UPDATE timers t SET msecs=x.id FROM timers x WHERE x.id=t.id AND x.id=1 '
+              'RETURNING t.msecs,x.msecs old_msecs')
+        check('UPDATE timers t SET msecs=id FROM timers x', '42702')
+        check('UPDATE timers t SET msecs=timers.id', '42P01')
+        check('UPDATE timers t SET msecs=t.id FROM timers t', '42712')
+        check('UPDATE timers SET msecs=1 FROM timers x RETURNING id', '42702')
+        check('UPDATE timers SET extra=1 FROM (SELECT 1 extra) x', '42703')
+        check('UPDATE timers t SET msecs=x.n FROM (SELECT 1 id,10 n UNION ALL SELECT 2,NULL) x '
+              'WHERE x.id=t.id', '23502')
+        check('SELECT * FROM timers ORDER BY id')
+        check('BEGIN')
+        check(batch.split(' RETURNING')[0])
+        check('SELECT * FROM timers ORDER BY id')
+        check('ROLLBACK')
+        check('SELECT * FROM timers ORDER BY id')
+        check('CREATE TABLE offsets (id int, delta int)')
+        check('INSERT INTO offsets VALUES (1,4),(1,4),(2,NULL)')
+        edit = ('UPDATE timers SET msecs=t.msecs+x.delta FROM timers t '
+                'JOIN offsets x ON t.id=x.id JOIN widgets w ON x.id=w.id '
+                'WHERE t.id=timers.id AND w.id=$1 RETURNING timers.msecs,t.msecs previous,x.delta')
+        record('parse', client.named_parse(edit, 'joined'))
+        record('describe', client.named_describe('joined'))
+        client.sync()
+        for delta in [7, 11]:
+            check(f'UPDATE offsets SET delta={delta} WHERE id=1')
+            record('bind', client.named_bind('joined', values=(b'1',)))
+            record('execute', client.named_execute())
+            client.sync()
+        check('SELECT * FROM timers ORDER BY id')
     return results
 
 

@@ -295,7 +295,7 @@ fn resolve_expr_collect(
     Ok(())
 }
 
-fn source(
+pub(super) fn source(
     source: &mut Source,
     relations: &RelationNames,
     targets: &mut Vec<u32>,

@@ -3,12 +3,13 @@ use super::*;
 pub(super) fn bind(
     assignments: Vec<(String, Expr)>,
     columns: &[Column],
+    target_len: usize,
     binding: BindingContext,
 ) -> Result<Vec<(usize, Bound)>> {
     let mut seen = BTreeSet::new();
     let mut plan = Vec::with_capacity(assignments.len());
     for (name, expr) in assignments {
-        let (index, column) = columns
+        let (index, column) = columns[..target_len]
             .iter()
             .enumerate()
             .find(|(_, column)| column.name == name)
@@ -35,11 +36,12 @@ pub(super) fn bind(
 pub(super) fn apply(
     assignments: &[(usize, Bound)],
     old: &[Value],
+    target_len: usize,
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Vec<Value>> {
-    let mut row = old.to_vec();
-    let mut bytes = old.iter().map(Value::bytes).sum::<usize>();
+    let mut row = old[..target_len].to_vec();
+    let mut bytes = row.iter().map(Value::bytes).sum::<usize>();
     for (index, expr) in assignments {
         // SET a = b, b = a must see the old values on both sides.
         let value = bind::evaluate(expr, old, parameters, context)?;
