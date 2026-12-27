@@ -315,6 +315,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    pub(crate) user: String,
     pub(crate) endpoint: notify::Endpoint,
     temporary: Option<Box<Catalog>>,
     message_time: Option<super::clock::MessageTime>,
@@ -665,6 +666,7 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            user: "postgres".into(),
             temporary: None,
             message_time: None,
             failed_transaction_time: None,
@@ -730,7 +732,7 @@ impl Session {
     async fn lock(&self) -> Result<OwnedMutexGuard<Database>, SqlError> {
         let wait = self.catalog.clone().lock_owned();
         let millis = self.settings.lock_timeout_millis();
-        let guard = if millis == 0 {
+        let mut guard = if millis == 0 {
             wait.await
         } else {
             tokio::time::timeout(Duration::from_millis(u64::from(millis)), wait)
@@ -738,6 +740,7 @@ impl Session {
                 .map_err(|_| SqlError::new("55P03", "canceling statement due to lock timeout"))?
         };
         guard.available()?;
+        guard.catalog.bootstrap_user(&self.user);
         Ok(guard)
     }
 
@@ -1281,10 +1284,14 @@ impl Session {
             }
             return Ok(result);
         }
+        if let Statement::GrantSelect(_, _, _, user) = &mut statement {
+            user.clone_from(&self.user);
+        }
         let write = matches!(
             statement,
             Statement::CreateTablespace(..)
                 | Statement::DropTablespace(_)
+                | Statement::GrantSelect(..)
                 | Statement::SchemaGrant(..)
                 | Statement::Vacuum(..)
                 | Statement::Analyze(_)

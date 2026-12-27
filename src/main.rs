@@ -189,6 +189,8 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "unicode" => "standalone: UTF8 database and built-in functions over literal VALUES",
         "delete" => "standalone: creates and drops delete_test with its own serial key and data",
         "infinite_recurse" => "standalone: creates its own recursive function and checks version()",
+        "select_having" => "standalone: creates and drops test_having with its own ten rows",
+        "init_privs" => "standalone: inspects initial ACLs and grants on built-in catalogs only",
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"

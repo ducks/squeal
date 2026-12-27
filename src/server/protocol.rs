@@ -179,7 +179,7 @@ async fn startup(
             send(stream, b'S', format!("{key}\0{value}\0").as_bytes()).await?;
         }
         send(stream, b'S', b"search_path\0\"$user\", public\0").await?;
-        let session = sql::Session::with_settings(
+        let mut session = sql::Session::with_settings(
             databases
                 .get(
                     params
@@ -191,6 +191,12 @@ async fn startup(
                 .clone(),
             settings,
         );
+        let user = &params["user"];
+        let mut end = user.len().min(63);
+        while !user.is_char_boundary(end) {
+            end -= 1;
+        }
+        session.user = user[..end].to_owned();
         let mut identity = session.endpoint.id.to_be_bytes().to_vec();
         let mut secret = [0; 4];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut secret)?;

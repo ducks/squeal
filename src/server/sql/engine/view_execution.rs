@@ -100,6 +100,7 @@ impl PreparedSelect<'_> {
             ..context
         };
         if self.distinct
+            || self.having.is_some()
             || !self.group_by.is_empty()
             || !self.aggregates.is_empty()
             || !self.order.is_empty()

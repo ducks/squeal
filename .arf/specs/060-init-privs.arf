@@ -1,0 +1,16 @@
+what = "Expose initial catalog privileges and transactional SELECT grants to CURRENT_USER."
+why = "PostgreSQL init_privs reads bootstrap privileges before granting privileges on catalog objects and individual columns."
+how = "Derive initial ACLs from native relation and namespace identities. Persist explicit relation and column privileges separately, keyed by OID and attribute number."
+backup = "Reject unsupported grantees and object types. Keep the bootstrap role model separate from authentication and access enforcement."
+
+[context]
+id = "060-init-privs"
+status = "complete"
+branch = "feature/init-privs"
+depends_on = ["050-schema-grants"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/aclchk.c","src/backend/utils/adt/acl.c","src/bin/initdb/initdb.c","src/include/catalog/pg_init_privs.h","src/test/regress/sql/init_privs.sql"]
+acceptance = ["Compare initial and current ACLs, grant and revoke operations, rollback and restart against PostgreSQL.", "Verify unchanged init_privs.sql using pg_regress."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/init_privs.py", "python3 tests/schema_grants.py"]
+evidence = ["docs/INIT-PRIVS.md"]

@@ -97,6 +97,8 @@ pub struct Select {
     pub filter: Option<Expr>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub group_by: Vec<Expr>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub having: Option<Expr>,
     pub order: Vec<(Expr, bool)>,
     pub limit: Option<Expr>,
     pub offset: Option<Expr>,
@@ -203,6 +205,7 @@ pub enum Statement {
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
+    GrantSelect(RelationName, Vec<String>, bool, String),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
@@ -1777,6 +1780,7 @@ impl Parser<'_> {
                 sources: vec![],
                 filter: None,
                 group_by: vec![],
+                having: None,
                 order: vec![],
                 limit: None,
                 offset: None,
@@ -1885,6 +1889,7 @@ impl Parser<'_> {
                         sources: Vec::new(),
                         filter: None,
                         group_by: Vec::new(),
+                        having: None,
                         order: Vec::new(),
                         limit: None,
                         offset: None,
@@ -2032,6 +2037,7 @@ impl Parser<'_> {
             sources,
             filter: None,
             group_by: vec![],
+            having: None,
             order: vec![],
             limit: None,
             offset: None,
@@ -2248,10 +2254,8 @@ impl Parser<'_> {
                     break;
                 }
             }
-            if self.is("having") {
-                return Err(SqlError::new("0A000", "HAVING is not supported"));
-            }
         }
+        let having = self.eat("having").then(|| self.expr(0)).transpose()?;
         Ok(Select {
             distinct,
             unions: Vec::new(),
@@ -2260,6 +2264,7 @@ impl Parser<'_> {
             sources,
             filter,
             group_by,
+            having,
             order: Vec::new(),
             limit: None,
             offset: None,
@@ -2291,6 +2296,7 @@ impl Parser<'_> {
             sources: vec![Source::Derived(Box::new(query), None, false)],
             filter: None,
             group_by: Vec::new(),
+            having: None,
             order: Vec::new(),
             limit: None,
             offset: None,
@@ -2515,6 +2521,34 @@ impl Parser<'_> {
             let grant = self.eat("grant");
             if !grant {
                 self.expect("revoke")?;
+            }
+            if self.eat("select") {
+                let mut columns = Vec::new();
+                if self.eat("(") {
+                    loop {
+                        columns.push(self.identifier()?);
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
+                self.expect("on")?;
+                self.eat("table");
+                let name = self.relation_name()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                if !self.eat("current_user") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only CURRENT_USER is supported for SELECT grants",
+                    ));
+                }
+                return Ok(Statement::GrantSelect(
+                    name,
+                    columns,
+                    grant,
+                    "postgres".into(),
+                ));
             }
             let mut privileges = 0;
             if self.eat("all") {
@@ -3578,6 +3612,7 @@ impl Parser<'_> {
                 if !select.sources.is_empty()
                     || select.filter.is_some()
                     || !select.unions.is_empty()
+                    || select.having.is_some()
                     || !select.group_by.is_empty()
                     || !select.order.is_empty()
                     || select.limit.is_some()
@@ -4247,6 +4282,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropSequence(_)
         | Statement::CreateTablespace(..)
         | Statement::DropTablespace(_)
+        | Statement::GrantSelect(..)
         | Statement::SchemaGrant(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
@@ -4279,6 +4315,7 @@ pub(super) fn validate_select_enum_references(
         .filter
         .iter()
         .chain(select.group_by.iter())
+        .chain(select.having.iter())
         .chain(select.limit.iter())
         .chain(select.offset.iter())
     {

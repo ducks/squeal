@@ -130,7 +130,7 @@ pub(super) fn attach_select(select: &mut Select, context: &Arc<Context>) -> Resu
     if let Some(e) = &mut select.filter {
         annotate(e, context, 0)?;
     }
-    for e in &mut select.group_by {
+    for e in select.group_by.iter_mut().chain(&mut select.having) {
         annotate(e, context, 0)?;
     }
     for query in &mut select.memberships {
