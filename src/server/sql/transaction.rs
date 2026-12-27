@@ -405,6 +405,7 @@ impl Session {
         };
         tx.executed = true;
         Ok(Output {
+            is_query: true,
             relations: Default::default(),
             columns: call.columns(),
             rows: vec![vec![value]],
@@ -584,6 +585,7 @@ impl Session {
             )),
         };
         Ok(Output {
+            is_query: true,
             relations: Default::default(),
             columns: call.columns(),
             rows: vec![vec![value]],

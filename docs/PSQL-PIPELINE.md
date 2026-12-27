@@ -17,9 +17,10 @@ also wait. Other lock modes and NOWAIT are outside this slice.
 
 REINDEX TABLE rebuilds stored secondary indexes and rechecks uniqueness
 from live rows. With CONCURRENTLY the rebuild runs on a snapshot outside
-the database guard. A changed database generation rejects publication
-with 40001, even for writes to other tables. This is stricter than
-PostgreSQL's online catch-up. Successful replacement assigns fresh index
+the database guard. If a concurrent commit invalidates the snapshot,
+the server discards it and retries once under the guard on current rows.
+A replacement table with the same name fails the identity check with
+40001. Successful replacement assigns fresh index
 OIDs and preserves comments. Both this operation and VACUUM commit before
 later pipeline commands can fail.
 

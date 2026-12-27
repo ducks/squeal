@@ -95,6 +95,7 @@ impl SettingsState {
             true,
         )?;
         Ok(Output {
+            is_query: true,
             relations: Default::default(),
             columns: call.columns(),
             rows: vec![vec![Value::Text(self.current.get(&name)?.1)]],
@@ -112,6 +113,7 @@ impl SettingsState {
                 let (name, value) = self.current.get(&name)?;
                 Ok((
                     Output {
+                        is_query: true,
                         relations: Default::default(),
                         columns: vec![Column {
                             qualifier: None,

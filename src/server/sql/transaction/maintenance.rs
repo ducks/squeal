@@ -38,6 +38,11 @@ impl Session {
             output
         } else {
             // Rebuild off-lock. Never replace a newer catalog with our snapshot.
+            let Statement::ReindexTable(name, _) = &statement else {
+                unreachable!()
+            };
+            let name = name.clone();
+            let identity = working.relation_identity(&name)?;
             let generation = db.generation;
             drop(db);
             let (rebuilt, output) = tokio::task::spawn_blocking(move || {
@@ -47,14 +52,29 @@ impl Session {
             .await
             .map_err(|_| SqlError::new("XX000", "index rebuild worker failed"))??;
             db = self.lock().await?;
-            if db.generation != generation {
-                return Err(SqlError::new(
-                    "40001",
-                    "database changed during concurrent index rebuild",
-                ));
+            context.check_timeout()?;
+            if db.generation == generation {
+                db.publish_transaction(rebuilt)?;
+                output
+            } else {
+                // The snapshot is stale. Retry once on current rows under the publication lock.
+                if db.catalog.relation_identity(&name)? != identity {
+                    return Err(SqlError::new(
+                        "40001",
+                        "relation changed during concurrent index rebuild",
+                    ));
+                }
+                drop(rebuilt);
+                let mut latest = db.catalog.clone();
+                let output = engine::execute_with_context(
+                    Statement::ReindexTable(name, true),
+                    &mut latest,
+                    context,
+                )?;
+                context.check_timeout()?;
+                db.publish_transaction(latest)?;
+                output
             }
-            db.publish_transaction(rebuilt)?;
-            output
         };
         drop(db);
         if extended {

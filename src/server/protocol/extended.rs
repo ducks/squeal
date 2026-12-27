@@ -968,6 +968,7 @@ impl State {
                     }
                     return Ok(Reply::Executed {
                         output: sql::Output {
+                            is_query: true,
                             relations: Default::default(),
                             columns: vec![],
                             rows: vec![],

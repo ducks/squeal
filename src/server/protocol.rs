@@ -450,7 +450,7 @@ async fn query(
                 session.evaluation_context()
             };
             let formats = vec![0; output.columns.len()];
-            if !output.columns.is_empty() || output.tag.starts_with("SELECT ") {
+            if !output.columns.is_empty() || output.is_query {
                 description(stream, &output.columns, &formats, name).await?;
             }
             send_reply(

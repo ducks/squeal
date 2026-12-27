@@ -929,6 +929,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
     }
 }
 pub struct Output {
+    pub is_query: bool,
     pub relations: super::regclass::RelationNames,
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<Value>>,
@@ -937,6 +938,7 @@ pub struct Output {
 impl Output {
     pub(super) fn command(tag: impl Into<String>) -> Self {
         Self {
+            is_query: false,
             relations: Default::default(),
             columns: vec![],
             rows: vec![],
@@ -2993,6 +2995,7 @@ impl PreparedSelect<'_> {
         });
         let failure = result.err();
         let output = Output {
+            is_query: true,
             relations,
             columns: self.describe(),
             tag: if failure.is_none() {

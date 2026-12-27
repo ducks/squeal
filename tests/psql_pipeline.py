@@ -41,6 +41,8 @@ def observe(port):
         check("INSERT INTO pipe_rows VALUES (1, 'one'), (2, 'two')")
         check('CREATE INDEX by_label ON pipe_rows (label)')
         records.append(response(query(c, 'SELECT')))
+        records.append(response(query(c, 'CREATE TABLE pipe_snapshot AS SELECT id FROM pipe_rows')))
+        records.append(response(query(c, 'SELECT FROM pipe_snapshot')))
         pipeline(command('SELECT'), command('SELECT FROM pipe_rows'))
         pipeline(command('SELECT $1', [b'one']), FLUSH,
                  command('SELECT $1, $2', [b'two', b'three']), SYNC, SYNC,
