@@ -23,7 +23,8 @@ def observe(port, native=False):
             assert error_code(events) == code, (sql, events)
             fields = [(c['name'], c['oid'], c['length'], c['modifier'])
                       for e in events if e['tag'] == 'T' for c in e['columns']]
-            results.append((sql, fields, rows(events), code))
+            messages = [e['fields']['M'] for e in events if e['tag'] == 'E' and code == '42P10']
+            results.append((sql, fields, rows(events), code, messages))
 
         def check(sql, code=None):
             record(sql, query(client, sql), code)
@@ -55,6 +56,17 @@ def observe(port, native=False):
               'ON q.id=i.id ORDER BY 1,2')
         check("SELECT q.rel FROM (SELECT 'items'::regclass AS rel) q")
         check("SELECT id FROM (SELECT id FROM (SELECT id FROM items) i WHERE id<3) q ORDER BY id")
+        check('SELECT x FROM (SELECT 1) d(x)')
+        check('SELECT q.x,q.alt FROM items AS q(x) ORDER BY x,alt')
+        check('SELECT q.* FROM (TABLE items) q(x,y) ORDER BY x,y')
+        check('SELECT * FROM (SELECT * FROM items) q(x,y) ORDER BY x,y')
+        check('SELECT * FROM items q(x,y,z)', '42P10')
+        check('SELECT * FROM (TABLE items) q(x,y,z)', '42P10')
+        check('SELECT * FROM (VALUES (1)) q(x,y)', '42P10')
+        check('SELECT x FROM (VALUES (-1),(+2)) q(x)')
+        for ty in ['float8', 'numeric']:
+            values = ','.join(f'({n}::{ty})' for n in [-2.5,-1.5,-0.5,0.0,0.5,1.5,2.5])
+            check(f'SELECT x, x::int2 AS int2_value FROM (VALUES {values}) t(x)')
         check(nested(6))
         for name, sql, values in [
             ('lookup', 'SELECT q.id FROM (SELECT id FROM items WHERE alt > $2) q WHERE q.id > $1 ORDER BY 1',
@@ -74,7 +86,6 @@ def observe(port, native=False):
                 (nested(7), '54000'),
                 ('SELECT * FROM ' + ','.join(f'(SELECT 1) d{i}' for i in range(17)), '54000'),
                 ('CREATE VIEW block AS SELECT d.v FROM (SELECT 1 AS v) d', '0A000'),
-                ('SELECT x FROM (SELECT 1) d(x)', '0A000'),
                 ('SELECT * FROM items t,(SELECT t.id) q', '42P01'),
             ]:
                 events = query(client, sql)

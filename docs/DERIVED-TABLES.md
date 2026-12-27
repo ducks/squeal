@@ -17,8 +17,11 @@ budgets. A LIMIT on the outer query does not promise early termination
 inside a join.
 
 The parser allows six nested SELECT levels and up to sixteen subqueries per
-statement. LATERAL, references to sibling inputs, column alias lists after
-a table alias, and stored views containing derived tables remain unsupported.
+statement. A column alias list after a table alias renames the leading
+columns of a table, parenthesized TABLE source, SELECT or VALUES. Extra
+aliases raise 42P10 after star expansion. VALUES accepts homogeneous
+literal columns with casts and unary signs. LATERAL, references to
+sibling inputs and stored views containing derived tables remain unsupported.
 Extended queries share a parameter scope across SELECT boundaries. Bound
 snapshots retain and charge physical input tables once even when a view,
 a derived source and a UNION arm reference the same table.

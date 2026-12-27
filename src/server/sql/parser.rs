@@ -74,7 +74,7 @@ pub enum Source {
     Table(RelationName, Option<String>),
     Only(RelationName, Option<String>),
     #[serde(skip)]
-    Derived(Box<Select>, Option<String>, bool),
+    Derived(Box<Select>, Option<String>, bool, Vec<String>),
     #[serde(skip)]
     Recursive(Box<Select>, Vec<String>, String),
     #[serde(skip)]
@@ -1765,8 +1765,18 @@ impl Parser<'_> {
             }
             let mut items = Vec::new();
             for (i, arg) in args.into_iter().enumerate() {
-                let ExprKind::Literal(_, ty) = &arg.kind else {
-                    return Err(SqlError::new("0A000", "VALUES requires literals"));
+                let mut inner = &arg;
+                let mut cast = None;
+                let ty = loop {
+                    match &inner.kind {
+                        ExprKind::Cast(expr, ty, ..) => {
+                            cast.get_or_insert(ty);
+                            inner = expr;
+                        }
+                        ExprKind::UnaryPlus(expr) | ExprKind::UnaryMinus(expr) => inner = expr,
+                        ExprKind::Literal(_, literal) => break cast.unwrap_or(literal),
+                        _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
+                    }
                 };
                 if rows.is_empty() {
                     types.push(*ty);
@@ -1799,21 +1809,22 @@ impl Parser<'_> {
         let alias = self.optional_relation_alias()?;
         let mut rows = rows.into_iter();
         let mut query = rows.next().unwrap();
+        query.unions = rows.map(|row| (true, row)).collect();
+        self.derived_source(query, alias)
+    }
+
+    fn derived_source(&mut self, query: Select, alias: Option<String>) -> Result<Source> {
+        let mut labels = Vec::new();
         if alias.is_some() && self.eat("(") {
-            let mut fields = query.items.iter_mut();
             loop {
-                let Some(Item::Expr(_, label)) = fields.next() else {
-                    return Err(SqlError::new("42P10", "too many VALUES column aliases"));
-                };
-                *label = Some(self.identifier()?);
+                labels.push(self.identifier()?);
                 if !self.eat(",") {
                     break;
                 }
             }
             self.expect(")")?;
         }
-        query.unions = rows.map(|row| (true, row)).collect();
-        Ok(Source::Derived(Box::new(query), alias, false))
+        Ok(Source::Derived(Box::new(query), alias, false, labels))
     }
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
@@ -1821,17 +1832,16 @@ impl Parser<'_> {
             if self.eat("values") {
                 return self.values_source();
             }
-            if self.eat("select") {
-                let query = self.nested_select()?;
+            if self.is("select") || self.is("table") {
+                let query = if self.eat("table") {
+                    Self::all_columns(Source::Table(self.relation_name()?, None))
+                } else {
+                    self.expect("select")?;
+                    self.nested_select()?
+                };
                 self.expect(")")?;
                 let alias = self.optional_relation_alias()?;
-                if self.is("(") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "derived column aliases are not supported",
-                    ));
-                }
-                return Ok(Source::Derived(Box::new(query), alias, false));
+                return self.derived_source(query, alias);
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -1902,6 +1912,7 @@ impl Parser<'_> {
                     }),
                     Some(alias),
                     false,
+                    Vec::new(),
                 ));
             }
             let args = self.arguments()?;
@@ -1914,6 +1925,9 @@ impl Parser<'_> {
             Ok(Source::Function(name.name, args))
         } else {
             let alias = self.optional_relation_alias()?;
+            if alias.is_some() && self.is("(") {
+                return self.derived_source(Self::all_columns(Source::Table(name, None)), alias);
+            }
             Ok(Source::Table(name, alias))
         }
     }
@@ -1992,15 +2006,23 @@ impl Parser<'_> {
                 {
                     return Err(unsupported());
                 }
-                outer
-                    .sources
-                    .push(Source::Derived(Box::new(query), Some(alias), false));
+                outer.sources.push(Source::Derived(
+                    Box::new(query),
+                    Some(alias),
+                    false,
+                    Vec::new(),
+                ));
                 return Ok(outer);
             }
             if query.sources.iter().any(|source| !matches!(source,Source::Table(table,_) if table.schema.is_some() || !names.contains(&table.name))) || !query.unions.is_empty() || !query.memberships.is_empty() {
                 return Err(SqlError::new("0A000","expected independent WITH inputs"));
             }
-            sources.push(Source::Derived(Box::new(query), Some(name), true));
+            sources.push(Source::Derived(
+                Box::new(query),
+                Some(name),
+                true,
+                Vec::new(),
+            ));
             if !self.eat(",") {
                 break;
             }
@@ -2294,19 +2316,28 @@ impl Parser<'_> {
             return Ok(query);
         }
         // Keep local ordering and pagination below the enclosing set operation.
-        Ok(Select {
+        Ok(Self::all_columns(Source::Derived(
+            Box::new(query),
+            None,
+            false,
+            Vec::new(),
+        )))
+    }
+
+    fn all_columns(source: Source) -> Select {
+        Select {
             distinct: false,
             unions: Vec::new(),
             memberships: Vec::new(),
             items: vec![Item::Star(None)],
-            sources: vec![Source::Derived(Box::new(query), None, false)],
+            sources: vec![source],
             filter: None,
             group_by: Vec::new(),
             having: None,
             order: Vec::new(),
             limit: None,
             offset: None,
-        })
+        }
     }
 
     fn select_tail(&mut self, mut query: Select) -> Result<Select> {
