@@ -84,6 +84,8 @@ pub enum Source {
     Working(String),
     #[serde(skip)]
     Subscripts(String, Vec<Expr>),
+    #[serde(skip)]
+    Series(String, Vec<Expr>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
     #[serde(skip)]
@@ -1910,6 +1912,15 @@ impl Parser<'_> {
                     RelationName::new(Some("pg_catalog".into()), super::regclass::NUMA_VIEW.into()),
                     Some(alias),
                 ));
+            }
+            if name.catalog_visible() && name.name == "generate_series" {
+                let args = self.arguments()?;
+                let alias = self.optional_relation_alias()?;
+                let source = Source::Series(alias.clone().unwrap_or(name.name), args);
+                if alias.is_some() && self.is("(") {
+                    return self.derived_source(Self::all_columns(source), alias);
+                }
+                return Ok(source);
             }
             if name.schema.is_some() {
                 return Err(SqlError::new(
@@ -4777,7 +4788,7 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
         Source::Recursive(query, ..) | Source::Derived(query, ..) => {
             validate_select_enum_references(query, enums)
         }
-        Source::Function(_, args) | Source::Subscripts(_, args) => {
+        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for arg in args {
                 validate_enum_expression(arg, enums)?;
             }

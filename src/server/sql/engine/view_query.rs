@@ -75,7 +75,7 @@ fn sources(
                 "stored views containing derived tables are not supported",
             ))
         }
-        Source::Function(..) | Source::Subscripts(..) => Err(SqlError::new(
+        Source::Function(..) | Source::Series(..) | Source::Subscripts(..) => Err(SqlError::new(
             "0A000",
             "stored view table functions are not supported",
         )),

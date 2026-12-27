@@ -397,7 +397,7 @@ pub(super) fn source(
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }
-        Source::Function(_, args) | Source::Subscripts(_, args) => {
+        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for arg in args {
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
