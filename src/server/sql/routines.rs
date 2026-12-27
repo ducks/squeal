@@ -5,6 +5,10 @@ use super::{
 
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
 pub(super) const MAX_ROUTINES: usize = 128;
 
@@ -19,18 +23,28 @@ pub struct Definition {
     pub sql: Option<Signature>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
+    #[serde(skip)]
+    programs: OnceLock<Arc<BTreeMap<u32, Bound>>>,
 }
+
+impl PartialEq for Registry {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version && self.definitions == other.definitions
+    }
+}
+impl Eq for Registry {}
 
 impl Default for Registry {
     fn default() -> Self {
         Self {
             version: 1,
             definitions: BTreeMap::new(),
+            programs: OnceLock::new(),
         }
     }
 }
@@ -68,8 +82,13 @@ impl Registry {
             .sum::<usize>()
     }
 
+    pub(super) fn invalidate(&mut self) {
+        self.programs.take();
+    }
+
     pub fn validate(&self) -> Result<()> {
         let mut names = BTreeSet::new();
+        let mut programs = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
         }
@@ -94,9 +113,10 @@ impl Registry {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
             if let Some(sql) = &definition.sql {
-                sql.compile(&definition.body)?;
+                programs.insert(*oid, sql.compile(&definition.body, self)?);
             }
         }
+        self.programs.get_or_init(|| Arc::new(programs));
         Ok(())
     }
 
@@ -194,9 +214,15 @@ fn scalar(expr: &Bound) -> bool {
             | Kind::CharLength(a)
             | Kind::Lower(a) => scalar(a),
             Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
-            Kind::BinaryString(_, args) | Kind::Coalesce(args) | Kind::MinMax(_, args) => {
-                args.iter().all(scalar)
+            Kind::Case(branches, fallback, test) => {
+                test.as_deref().is_none_or(scalar)
+                    && scalar(fallback)
+                    && branches.iter().all(|(a, b)| scalar(a) && scalar(b))
             }
+            Kind::SqlCall(_, args)
+            | Kind::BinaryString(_, args)
+            | Kind::Coalesce(args)
+            | Kind::MinMax(_, args) => args.iter().all(scalar),
             _ => false,
         }
 }
@@ -217,7 +243,7 @@ impl Signature {
         self.args.iter().map(|(_, ty)| *ty).collect()
     }
 
-    fn compile(&self, body: &str) -> Result<Bound> {
+    fn compile(&self, body: &str, registry: &Registry) -> Result<Bound> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
@@ -265,7 +291,15 @@ impl Signature {
         let [Item::Expr(expr, _)] = select.items.as_slice() else {
             return Err(unsupported());
         };
-        let bound = bind::bind(expr, &columns)?;
+        // Bind against signatures only. Expanding callees here would recurse during CREATE.
+        let bound = bind::bind_with_context(
+            expr,
+            &columns,
+            BindingContext {
+                routines: Some(registry),
+                ..Default::default()
+            },
+        )?;
         if !scalar(&bound) {
             return Err(unsupported());
         }
@@ -282,9 +316,7 @@ impl Signature {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
     oid: u32,
-    source: String,
     pub volatile: bool,
-    program: Bound,
 }
 
 pub(super) fn bind_call<'a>(
@@ -355,9 +387,7 @@ pub(super) fn bind_call<'a>(
     }
     let call = Call {
         oid,
-        source: definition.body.clone(),
         volatile: sql.volatility == b'v',
-        program: sql.compile(&definition.body)?,
     };
     Ok(Bound {
         kind: Kind::SqlCall(Box::new(call), values),
@@ -377,12 +407,20 @@ impl Call {
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
         }
-        let changed;
-        let program = if definition.body == self.source {
-            &self.program
-        } else {
-            changed = sql.compile(&definition.body)?;
-            &changed
+        let program = context
+            .routines
+            .and_then(|r| r.programs.get())
+            .and_then(|programs| programs.get(&self.oid))
+            .ok_or_else(missing)?;
+        // Bound total work as well as nesting for functions with many recursive branches.
+        let calls = AtomicUsize::new(0);
+        let count = context.sql_calls.unwrap_or(&calls);
+        if count.fetch_add(1, Ordering::Relaxed) >= 4096 {
+            return Err(SqlError::new("54000", "SQL function call limit exceeded"));
+        }
+        let context = EvaluationContext {
+            sql_calls: Some(count),
+            ..context
         };
         // Named parameters and $n reference the same once-evaluated argument list.
         bind::evaluate(program, values, values, context)

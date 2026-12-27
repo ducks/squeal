@@ -11,6 +11,8 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) sql_depth: u8,
+    pub(crate) sql_calls: Option<&'a std::sync::atomic::AtomicUsize>,
     pub(crate) row_number: Option<i64>,
     pub(crate) working_rows: Option<&'a [Vec<Value>]>,
     pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
@@ -31,6 +33,8 @@ impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
             working_rows: None,
+            sql_depth: 0,
+            sql_calls: None,
             row_number: None,
             memberships: None,
             search_path: super::SearchPath::default(),
@@ -66,6 +70,8 @@ impl<'a> EvaluationContext<'a> {
     {
         EvaluationContext {
             working_rows: self.working_rows,
+            sql_depth: self.sql_depth,
+            sql_calls: self.sql_calls,
             row_number: self.row_number,
             memberships: self.memberships,
             search_path: self.search_path,

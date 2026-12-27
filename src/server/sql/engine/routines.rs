@@ -236,6 +236,7 @@ impl Catalog {
             Some(oid) => oid,
             None => candidate.reserve_relation_oid()?,
         };
+        candidate.routines.invalidate();
         candidate.routines.definitions.insert(
             oid,
             super::super::routines::Definition {
@@ -272,6 +273,7 @@ impl Catalog {
                 .definitions
                 .remove(&old)
                 .expect("resolved function");
+            self.routines.invalidate();
             self.routines.definitions.insert(oid, definition);
         }
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
@@ -306,7 +308,16 @@ impl Catalog {
                 format!("cannot drop function {name}() because other objects depend on it"),
             ));
         }
-        self.routines.definitions.remove(&oid);
+        let mut remaining = self.routines.clone();
+        remaining.invalidate();
+        remaining.definitions.remove(&oid);
+        remaining.validate().map_err(|_| {
+            SqlError::new(
+                "2BP01",
+                format!("cannot drop function {name} because other objects depend on it"),
+            )
+        })?;
+        self.routines = remaining;
         self.routine_catalog.take();
         Ok(())
     }

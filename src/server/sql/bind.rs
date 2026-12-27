@@ -1561,8 +1561,11 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::DatabaseEncoding | Function::NumaAvailable)) =
-                named(name)
+            if let Some(
+                function @ (Function::Version
+                | Function::DatabaseEncoding
+                | Function::NumaAvailable),
+            ) = named(name)
             {
                 if !args.is_empty() {
                     return Err(
@@ -1571,6 +1574,7 @@ fn bind_depth(
                     );
                 }
                 let (value, ty) = match function {
+                    Function::Version => (Value::Text(super::functions::version()), Type::Text),
                     // Squeal has no libnuma backend or mapped shared buffer pool.
                     Function::NumaAvailable => (Value::Bool(false), Type::Bool),
                     _ => (Value::Text("UTF8".into()), Type::Name),
@@ -2050,6 +2054,14 @@ pub fn evaluate(
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Value> {
+    // Nested expressions also consume stack between SQL calls.
+    let mut context = context;
+    if context.sql_calls.is_some() {
+        if context.sql_depth >= 9 {
+            return Err(SqlError::new("54001", "stack depth limit exceeded"));
+        }
+        context.sql_depth += 1;
+    }
     let result = match &expr.kind {
         Kind::Random => super::functions::random()?,
         Kind::RandomUuid(_) => Value::Uuid(super::uuid::random()?),

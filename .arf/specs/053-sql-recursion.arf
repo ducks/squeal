@@ -1,0 +1,16 @@
+what = "Execute nested and recursive scalar SQL functions with bounded evaluation."
+why = "The upstream infinite_recurse test checks that recursive calls stop with a PostgreSQL stack-depth error and the server survives."
+how = "Bind SQL function bodies against the registry by OID without expanding callees. Execute calls under a runtime nesting guard and expose the actual build and platform with version()."
+backup = "Reject unresolved dependencies and excessive nesting, preserve transaction failure handling and prevent partial catalog changes."
+
+[context]
+id = "053-sql-recursion"
+status = "complete"
+branch = "feature/sql-recursion"
+depends_on = ["048-sql-return"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/functions.c","src/backend/utils/misc/stack_depth.c","src/backend/utils/adt/version.c","src/test/regress/sql/infinite_recurse.sql","src/test/regress/expected/infinite_recurse.out"]
+acceptance = ["Compare terminating, direct, indirect and failing recursive calls against PostgreSQL.", "Verify SQLSTATE 54001, stack depth limit exceeded and post-error session recovery."]
+validation = ["make lint test test-routines", "python3 tests/sql_recursion.py", "python3 tests/sql_functions.py", "python3 tests/sql_return.py"]
+evidence = ["docs/SQL-RECURSION.md"]
