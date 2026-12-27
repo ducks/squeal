@@ -5,6 +5,7 @@ pub enum Function {
     ColDescription = 1216,
     PgGetExpr = 1716,
     Now = 1299,
+    Random = 1598,
     CurrentSchemas = 1403,
     CharLength = 1381,
     TextLeft = 3060,
@@ -74,6 +75,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("col_description", Function::ColDescription),
     ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
+    ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
     ("char_length", Function::CharLength),
     ("left", Function::TextLeft),
@@ -253,6 +255,18 @@ pub(super) fn current_schemas(path: super::SearchPath, implicit: bool) -> super:
     }))
 }
 
+pub(super) fn random() -> super::types::Result<super::types::Value> {
+    use super::types::{SqlError, Value};
+
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| SqlError::new("58000", "could not generate random bytes"))?;
+    // PostgreSQL uses 52 random bits for a double in [0, 1).
+    let mantissa = u64::from_ne_bytes(bytes) >> 12;
+    let value = mantissa as f64 / (1_u64 << 52) as f64;
+    Ok(Value::Float8(super::float8::Float8::new(value)))
+}
+
 pub(super) fn text_left(mut text: String, count: i32) -> String {
     let end = if count < 0 {
         text.char_indices()
@@ -288,6 +302,13 @@ mod tests {
                 let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
                 assert!(
                     matches!(result.rows.as_slice(),[row] if matches!(row.as_slice(),[Value::Uuid(_)]))
+                );
+                continue;
+            }
+            if *function == Function::Random {
+                let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
+                assert!(
+                    matches!(&result.rows[0][0], Value::Float8(value) if (0.0..1.0).contains(&value.get()))
                 );
                 continue;
             }

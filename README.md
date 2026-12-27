@@ -49,6 +49,8 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 ## What works
 
+- [Interval epoch extraction](docs/INTERVAL-EPOCH.md) and decimal division
+  compute post ages. [Random ordering](docs/RANDOM-ORDER.md) samples suggested topics.
 - [COUNT](docs/COUNT.md) counts rows and non-NULL expressions.
   [Integer MAX](docs/INTEGER-MAX.md) preserves the input width. Both support filtered and grouped queries.
 - [Tag visibility](docs/TAG-VISIBILITY.md) uses [IN and NOT IN subqueries](docs/IN-SUBQUERIES.md)
