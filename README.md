@@ -49,6 +49,8 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 ## What works
 
+- [Tag visibility](docs/TAG-VISIBILITY.md) uses [IN and NOT IN subqueries](docs/IN-SUBQUERIES.md)
+  and [derived tables](docs/DERIVED-TABLES.md).
 - [Tag counts and assignments](docs/TAG-COUNTS.md) use [UNION](docs/UNION.md),
   [GROUP BY](docs/GROUP-BY.md) and [integer SUM](docs/SUM.md).
 - [Wider bounded joins](docs/WIDE-JOIN-SOURCES.md): 512 source columns with
@@ -164,8 +166,8 @@ current_schemas. [Column discovery](docs/COLUMN-CATALOGS.md) returns all
 3,716 column names in dump order. The first captured connection executes all 25 queries,
 with four [type discovery](docs/TYPE-DISCOVERY.md) differences. ActiveRecord also verifies
 [all 379 primary keys](docs/INDEX-CATALOG.md). A development instance
-boots with updated dependencies and plugins disabled. GET /latest.json
-returns HTTP 500 on the tag query's IN subquery.
+boots with updated dependencies and plugins disabled. A [Rack request for /latest.json](docs/TAG-VISIBILITY.md)
+returns HTTP 200 with three topics on the restored forum.
 
 ## Evidence, not just command tags
 

@@ -1,0 +1,16 @@
+what = "Exercise the anonymous Discourse tag visibility query on populated permission tables"
+why = "The restored forum contains no tags, so the request alone cannot verify permission filters."
+how = "Compare the application query and prepared variants with PostgreSQL under both WAL layouts. Change nested inputs, roll back and restart."
+backup = "Keep the fragment probes and record the next failure from the application request separately."
+
+[context]
+id = "011b135-tag-visibility"
+status = "complete"
+branch = "feature/tag-visibility"
+depends_on = ["011b133-derived-tables", "011b134-in-subqueries"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeSubplan.c", "src/backend/executor/nodeSubqueryscan.c"]
+acceptance = ["Compare populated anonymous tag totals and permissions, including prepared statement reuse and durable changes.", "Retry GET /latest.json on the restored fixture."]
+validation = ["make lint test", "make test-tag-visibility test-tag-counts", "make test-sql test-storage"]
+evidence = ["docs/TAG-VISIBILITY.md"]

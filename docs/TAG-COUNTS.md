@@ -30,8 +30,9 @@ plugins disabled initialized against the restored database. ActiveRecord
 executed the three fragments individually, each returning zero rows as
 expected. The full GET /latest.json still returned HTTP 500. Its tag
 visibility predicate contains nested IN and NOT IN subqueries and a
-derived table. Squeal rejects the first IN subquery with SQLSTATE 0A000.
-The fragment tests do not establish a successful request.
+derived table. The first IN subquery raised SQLSTATE 0A000 at this stage.
+The later [tag visibility tests](TAG-VISIBILITY.md) cover the complete
+query and a successful request.
 
 ## Verification
 

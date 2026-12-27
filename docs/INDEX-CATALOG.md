@@ -66,8 +66,6 @@ A Rack mock GET of /latest.json reached ListController#latest. Theme,
 category, topic, user and post reads succeeded. The request returned
 HTTP 500 with PG::FeatureNotSupported for IN subqueries while counting
 tags. That query includes nested IN and NOT IN, UNION, GROUP BY and SUM.
-The original dependency locks, plugins and a successful HTTP response
-remain unverified.
-
-The later [tag query tests](TAG-COUNTS.md) verify UNION, GROUP BY and
-integer SUM independently of the remaining subqueries.
+The later [tag visibility tests](TAG-VISIBILITY.md) verify the full
+query and a successful response with the same development setup.
+The original dependency locks and plugins remain unverified.
