@@ -511,6 +511,15 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             args.push("--copy-from-dir".into());
             args.push(source.join("src/test/regress/data").display().to_string());
         }
+        if matches!(
+            opt.profile.as_str(),
+            "core" | "core-diagnostic" | "standalone" | "copyencoding"
+        ) {
+            let scratch = regress_output.join("results");
+            fs::create_dir(&scratch)?;
+            args.push("--copy-scratch-dir".into());
+            args.push(scratch.display().to_string());
+        }
         args
     };
     report.server_program = Some(server.display().to_string());

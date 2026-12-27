@@ -4206,12 +4206,12 @@ pub fn parse_with_enums(sql: &str, enums: &super::enums::Registry) -> Result<Sta
     parse_with_path(sql, Some(enums), super::SearchPath::Public)
 }
 
-pub fn parse_with_path(
+fn statement_parser<'a>(
     sql: &str,
-    enums: Option<&super::enums::Registry>,
+    enums: Option<&'a super::enums::Registry>,
     search_path: super::SearchPath,
-) -> Result<Statement> {
-    let mut parser = Parser {
+) -> Result<Parser<'a>> {
+    Ok(Parser {
         enums,
         search_path,
         source: sql.chars().collect(),
@@ -4221,7 +4221,74 @@ pub fn parse_with_path(
         subquery_count: 0,
         subquery_depth: 0,
         memberships: None,
+    })
+}
+
+pub(super) struct Export {
+    pub select: Select,
+    pub path: String,
+    pub encoding: Option<String>,
+}
+
+pub(super) fn copy_export(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+) -> Option<Result<Export>> {
+    let prefix = sql.trim_start();
+    if !prefix.starts_with("--")
+        && !prefix.starts_with("/*")
+        && !prefix
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case("copy"))
+    {
+        return None;
+    }
+    // Ordinary statements, including malformed ones, still use their normal parser.
+    let mut parser = statement_parser(sql, enums, search_path).ok()?;
+    if !parser.eat("copy") || !parser.eat("(") {
+        return None;
+    }
+    Some(export_query(parser))
+}
+
+fn export_query(mut parser: Parser<'_>) -> Result<Export> {
+    parser.expect("select")?;
+    let select = parser.select()?;
+    parser.expect(")")?;
+    parser.expect("to")?;
+    let Some(TokenKind::String(path)) = parser.tokens.get(parser.cursor).map(|t| &t.kind) else {
+        return Err(SqlError::new(
+            "0A000",
+            "COPY query export requires a file path",
+        ));
     };
+    let path = path.clone();
+    parser.cursor += 1;
+    let (csv, encoding) = parser.copy_options()?;
+    if !csv {
+        return Err(SqlError::new(
+            "0A000",
+            "COPY query export requires CSV format",
+        ));
+    }
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(parser.fail("unexpected trailing COPY clause"));
+    }
+    Ok(Export {
+        select,
+        path,
+        encoding,
+    })
+}
+
+pub fn parse_with_path(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+) -> Result<Statement> {
+    let mut parser = statement_parser(sql, enums, search_path)?;
     let result = parser.statement()?;
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {

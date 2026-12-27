@@ -1,0 +1,16 @@
+what = "Allow bounded CSV exports into a private opt-in scratch directory"
+why = "The upstream encoding checks round-trip a CSV file through the server."
+how = "Pin the scratch directory and exclusively create CSV files. Restrict reads and rewrites to files created during this process."
+backup = "Deny writes by default and refuse existing targets, path traversal, replacement files and unsupported encodings."
+
+[context]
+id = "070-copy-export"
+status = "complete"
+branch = "feature/copy-export"
+depends_on = ["065-copy-csv","069-sql-copy-export"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copyencoding.sql","src/backend/commands/copyto.c"]
+acceptance = ["Compare exported bytes, row counts and rollback behavior against PostgreSQL.", "Test isolation from source files, existing files and links across restarts."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/copy_export.py && python3 tests/copy_directory.py"]
+evidence = ["docs/COPY-SCRATCH.md"]
