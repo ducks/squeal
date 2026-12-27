@@ -19,6 +19,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    synchronous_commit: String,
     default_tablespace: String,
     xmloption: String,
     row_security: bool,
@@ -39,6 +40,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            synchronous_commit: "on".into(),
             default_tablespace: String::new(),
             xmloption: "content".into(),
             row_security: true,
@@ -108,6 +110,7 @@ impl Settings {
     pub fn canonical_name(name: &str) -> Result<&'static str> {
         match name.to_ascii_lowercase().as_str() {
             "max_identifier_length" => Ok("max_identifier_length"),
+            "synchronous_commit" => Ok("synchronous_commit"),
             "default_tablespace" => Ok("default_tablespace"),
             "default_table_access_method" => Ok("default_table_access_method"),
             "client_min_messages" => Ok("client_min_messages"),
@@ -139,6 +142,7 @@ impl Settings {
             "max_identifier_length" => {
                 return Ok((canonical, (super::types::Type::Name.size() - 1).to_string()));
             }
+            "synchronous_commit" => &self.synchronous_commit,
             "default_tablespace" => &self.default_tablespace,
             "default_table_access_method" => "heap",
             "client_min_messages" => &self.client_min_messages,
@@ -188,6 +192,25 @@ impl Settings {
                     "55P02",
                     "parameter \"max_identifier_length\" cannot be changed",
                 ));
+            }
+            "synchronous_commit" => {
+                // Durable commits always flush local WAL before acknowledgement.
+                self.synchronous_commit = match value.to_ascii_lowercase().as_str() {
+                    "on" | "true" | "yes" | "1" => "on",
+                    "local" => "local",
+                    "remote_write" | "remote_apply" | "off" | "false" | "no" | "0" => {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only synchronous local commits are supported",
+                        ));
+                    }
+                    _ => {
+                        return Err(invalid().hint(
+                            "Available values: local, remote_write, remote_apply, on, off.",
+                        ));
+                    }
+                }
+                .into();
             }
             "default_tablespace" => {
                 // Both choices use the database's sole native storage location.

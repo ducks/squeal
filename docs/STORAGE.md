@@ -25,6 +25,18 @@ Symlinks, unexpected files and missing WAL files are rejected. This assumes a
 trusted server user and parent directory, not protection from that user's own
 concurrent filesystem modifications.
 
+## Synchronous commit
+
+The session setting `synchronous_commit` defaults to `on`. With no synchronous
+standbys, `on` and `local` both require the existing local WAL flush for durable
+writes. The on aliases are true, yes and 1. Asynchronous and remote modes return
+0A000. Selecting a policy cannot make an in-memory database durable.
+
+The first SET in PostgreSQL 18.7 test_setup now executes. This establishes no
+whole-file pass. Run `nix-shell --run 'cargo build --bin squeal && python3 tests/synchronous_commit.py'`
+to compare 41 statements, check six rejected values and verify seven committed
+rows and the default setting after a forced restart.
+
 ## Files and ordering
 
 Each database has a WAL and an optional checkpoint. A file header identifies its
