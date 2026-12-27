@@ -181,6 +181,7 @@ pub enum Type {
     Timestamptz(Option<u8>),
     Name,
     Char,
+    PgNodeTree,
     Cstring,
     Unknown,
 }
@@ -240,6 +241,7 @@ impl Type {
             "oid" => Ok(Self::Oid),
             "regproc" => Ok(Self::Regproc),
             "regclass" => Ok(Self::Regclass),
+            "pg_node_tree" => Ok(Self::PgNodeTree),
             "cstring" => Ok(Self::Cstring),
             _ => Err(SqlError::new(
                 "42704",
@@ -283,6 +285,7 @@ impl Type {
             Self::Regclass => "regclass",
             Self::Name => "name",
             Self::Char => "char",
+            Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
@@ -331,6 +334,7 @@ impl Type {
             Self::Char => "\"char\"",
             Self::Name => "name",
             Self::Unknown => "unknown",
+            Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
         }
     }
@@ -370,6 +374,7 @@ impl Type {
             Self::Regclass => 2205,
             Self::Name => 19,
             Self::Char => 18,
+            Self::PgNodeTree => 194,
             Self::Cstring => 2275,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
@@ -615,6 +620,16 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    super::column_functions::validate_cast(source, target)?;
+    if source == Type::PgNodeTree || target == Type::PgNodeTree {
+        if source == Type::PgNodeTree || value == Value::Null {
+            return Ok(value);
+        }
+        return Err(SqlError::new(
+            "0A000",
+            "cannot accept a value of type pg_node_tree",
+        ));
+    }
     if target == Type::Any {
         return if value == Value::Null {
             Ok(value)

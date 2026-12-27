@@ -1,0 +1,248 @@
+use super::bind::{Bound, Kind, coerce};
+use super::functions::Function;
+use super::types::*;
+
+pub(super) fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if (source == Type::PgNodeTree || target == Type::PgNodeTree)
+        && source != target
+        && !matches!(
+            (source, target),
+            (Type::Unknown, Type::PgNodeTree) | (Type::PgNodeTree, Type::Text)
+        )
+    {
+        return Err(SqlError::new(
+            "42846",
+            format!(
+                "cannot cast type {} to {}",
+                source.display_name(),
+                target.display_name()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn bind(
+    function: Function,
+    a: Bound,
+    b: Bound,
+    name: &str,
+    position: usize,
+) -> Result<Bound> {
+    let (first, second) = if function == Function::PgGetExpr {
+        (Type::PgNodeTree, Type::Oid)
+    } else {
+        (Type::Oid, Type::Int4)
+    };
+    let accepts = |source: Type, target: Type| {
+        let source = source.domain_base();
+        source == Type::Unknown
+            || source == target
+            || matches!(
+                (source, target),
+                (
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Regclass | Type::Regproc,
+                    Type::Oid
+                ) | (Type::Int2, Type::Int4)
+            )
+    };
+    if !accepts(a.ty, first) || !accepts(b.ty, second) {
+        return Err(SqlError::new(
+            "42883",
+            format!(
+                "function {name}({}, {}) does not exist",
+                a.ty.display_name(),
+                b.ty.display_name()
+            ),
+        )
+        .at(position));
+    }
+    Ok(Bound {
+        kind: Kind::ColumnFunction(
+            function,
+            Box::new(coerce(a, first)?),
+            Box::new(coerce(b, second)?),
+        ),
+        ty: Type::Text,
+        label: name.into(),
+    })
+}
+
+pub(super) fn evaluate(
+    function: Function,
+    a: Value,
+    b: Value,
+    context: EvaluationContext,
+) -> Result<Value> {
+    Ok(match (function, a, b) {
+        (Function::FormatType, Value::Integer(oid), modifier) => {
+            let modifier = match modifier {
+                Value::Null => None,
+                Value::Integer(n) => Some(n as i32),
+                _ => return Err(SqlError::new("XX000", "invalid type modifier")),
+            };
+            Value::Text(format_type(oid as u32, modifier, context)?)
+        }
+        (_, Value::Null, _) | (_, _, Value::Null) => Value::Null,
+        (Function::ColDescription, Value::Integer(oid), Value::Integer(column)) => context
+            .relations
+            .and_then(|r| r.comments.get(&(oid as u32)))
+            .and_then(|comments| comments.get(&(column as u32)))
+            .cloned()
+            .map_or(Value::Null, Value::Text),
+        (Function::PgGetExpr, Value::Text(expression), Value::Integer(oid)) => {
+            // pg_attrdef already deparsed the native default in its catalog snapshot.
+            let oid = oid as u32;
+            if oid == 0
+                || super::regclass::catalog_name(oid).is_some()
+                || context
+                    .relations
+                    .is_some_and(|r| r.names.values().any(|id| *id == oid))
+            {
+                Value::Text(expression)
+            } else {
+                Value::Null
+            }
+        }
+        _ => return Err(SqlError::new("XX000", "invalid catalog function arguments")),
+    })
+}
+
+fn format_type(oid: u32, modifier: Option<i32>, context: EvaluationContext) -> Result<String> {
+    use super::vector_catalog::Kind::{Dense, Half};
+    match oid {
+        0 => return Ok("-".into()),
+        705 => return Ok("unknown".into()),
+        194 => return Ok(Type::PgNodeTree.name().into()),
+        _ => {}
+    }
+    if let Some(ty) = super::functions::input_functions()
+        .map(|(ty, _)| ty)
+        .find(|ty| ty.oid() as u32 == oid)
+    {
+        return match ty {
+            Type::Array(element) => Ok(format!("{}[]", format_builtin(element.ty(), modifier)?)),
+            _ => format_builtin(ty, modifier),
+        };
+    }
+    let registry = context
+        .enums
+        .unwrap_or_else(|| super::enums::empty_registry());
+    let name = if let Some(definition) = registry.definition(oid) {
+        super::regclass::quote(&definition.name)
+    } else if registry.hstore_oid() == Some(oid) {
+        "hstore".into()
+    } else {
+        let name = if registry.vector.type_oid(Dense) == Some(oid) {
+            "vector"
+        } else if registry.vector.type_oid(Half) == Some(oid) {
+            "halfvec"
+        } else {
+            return Ok("???".into());
+        };
+        match modifier {
+            Some(n) if n > 0 => format!("{name}({n})"),
+            _ => name.into(),
+        }
+    };
+    Ok(if context.search_path == super::SearchPath::Empty {
+        format!("public.{name}")
+    } else {
+        name
+    })
+}
+
+fn format_builtin(ty: Type, modifier: Option<i32>) -> Result<String> {
+    use super::discovery::Kind::{Bpchar, Interval, Time};
+    let n = modifier.unwrap_or(-1);
+    Ok(match ty {
+        Type::Domain(domain) => format!("information_schema.{}", domain.name()),
+        Type::Any => "\"any\"".into(),
+        Type::Bit(_) if n < 0 && modifier.is_some() => "\"bit\"".into(),
+        Type::Scalar(Bpchar) if n < 0 && modifier.is_some() => "bpchar".into(),
+        Type::Bit(_) | Type::Varbit(_) if n >= 0 => format!("{}({n})", ty.display_name()),
+        Type::Varchar(_) | Type::Scalar(Bpchar) if n > 4 => {
+            format!("{}({})", ty.display_name(), n - 4)
+        }
+        Type::Numeric if n >= 4 => {
+            // Numeric packs a precision and a signed 11-bit scale after VARHDRSZ.
+            let precision = (n - 4) >> 16;
+            let scale = (((n - 4) & 0x7ff) ^ 1024) - 1024;
+            format!("numeric({precision},{scale})")
+        }
+        Type::Scalar(Time) if n >= 0 => format!("time({n}) without time zone"),
+        Type::Timestamp(_) if n >= 0 => format!("timestamp({n}) without time zone"),
+        Type::Timestamptz(_) if n >= 0 => format!("timestamp({n}) with time zone"),
+        Type::Scalar(Interval) if n >= 0 => interval(n)?,
+        _ => ty.display_name().into(),
+    })
+}
+
+fn interval(modifier: i32) -> Result<String> {
+    // PostgreSQL datetime.h field masks occupy the high half of interval typmods.
+    let fields = match modifier >> 16 {
+        0x0004 => " year",
+        0x0002 => " month",
+        0x0008 => " day",
+        0x0400 => " hour",
+        0x0800 => " minute",
+        0x1000 => " second",
+        0x0006 => " year to month",
+        0x0408 => " day to hour",
+        0x0c08 => " day to minute",
+        0x1c08 => " day to second",
+        0x0c00 => " hour to minute",
+        0x1c00 => " hour to second",
+        0x1800 => " minute to second",
+        0x7fff => "",
+        _ => {
+            return Err(SqlError::new(
+                "XX000",
+                format!("invalid INTERVAL typmod: 0x{modifier:x}"),
+            ));
+        }
+    };
+    Ok(match modifier & 0xffff {
+        0xffff => format!("interval{fields}"),
+        precision => format!("interval{fields}({precision})"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{bind, regclass::RelationNames};
+
+    #[test]
+    fn get_expr_uses_the_native_tree_and_statement_relation_snapshot() {
+        let mut names = RelationNames::default();
+        names.names.insert("notes".into(), 16384);
+        let context = EvaluationContext::default().with_relations(&names);
+        let column = |i, ty| Bound {
+            kind: Kind::Column(i),
+            ty,
+            label: String::new(),
+        };
+        let expr = bind(
+            Function::PgGetExpr,
+            column(0, Type::PgNodeTree),
+            column(1, Type::Oid),
+            "pg_get_expr",
+            1,
+        )
+        .unwrap();
+        let tree = Value::Text("'note'::text".into());
+        for (value, oid, expected) in [
+            (tree.clone(), Value::Integer(16384), tree.clone()),
+            (tree.clone(), Value::Integer(0), tree.clone()),
+            (tree.clone(), Value::Integer(99999), Value::Null),
+            (tree, Value::Null, Value::Null),
+            (Value::Null, Value::Integer(16384), Value::Null),
+        ] {
+            assert_eq!(
+                bind::evaluate(&expr, &[value, oid], &[], context).unwrap(),
+                expected
+            );
+        }
+    }
+}

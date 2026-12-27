@@ -1,0 +1,16 @@
+what = "Bind and evaluate column metadata functions"
+why = "Column discovery needs SQL type names, column comments and default expressions."
+how = "Resolve type modifiers and relation identity in statement context. Represent native deparsed defaults as an internal pg_node_tree value."
+backup = "Reject external tree input and storage. Keep general PostgreSQL node deserialization and the pretty-print overload out of scope."
+
+[context]
+id = "011b120-column-functions"
+status = "complete"
+branch = "feature/column-functions"
+depends_on = ["011b117-information-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/format_type.c", "src/backend/utils/adt/ruleutils.c", "src/backend/catalog/system_functions.sql", "src/include/catalog/pg_proc.dat", "src/include/catalog/pg_type.dat"]
+acceptance = ["Compare type modifiers, comments, NULL cases and errors against PostgreSQL.", "Exercise native pg_get_expr with live, absent and zero relation identities.", "Reject external pg_node_tree values and table columns."]
+validation = ["cargo test column_functions", "cargo build && python3 tests/column_functions.py"]
+evidence = ["docs/COLUMN-FUNCTIONS.md"]

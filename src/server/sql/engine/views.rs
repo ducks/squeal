@@ -315,6 +315,7 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
+                            | Type::PgNodeTree
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange

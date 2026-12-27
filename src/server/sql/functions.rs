@@ -1,6 +1,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Function {
+    FormatType = 1081,
+    ColDescription = 1216,
+    PgGetExpr = 1716,
     Now = 1299,
     CurrentSchemas = 1403,
     CharLength = 1381,
@@ -66,6 +69,9 @@ pub enum Function {
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
+    ("format_type", Function::FormatType),
+    ("col_description", Function::ColDescription),
+    ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
     ("current_schemas", Function::CurrentSchemas),
     ("char_length", Function::CharLength),
@@ -291,6 +297,9 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::FormatType | Function::ColDescription | Function::PgGetExpr => {
+                    format!("SELECT {name}(NULL,NULL)")
+                }
                 Function::CharLength => format!("SELECT {name}('aé雪')"),
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::DomainIn => format!(
