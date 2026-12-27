@@ -31,6 +31,7 @@ pub enum Kind {
     Binary(String, Box<Bound>, Box<Bound>),
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
+    ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -119,6 +120,7 @@ pub(super) fn validate_enum_references(
         Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
+        | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -184,6 +186,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
+        | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -566,6 +569,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
         ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
+        | ExprKind::ExtractEpoch(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
@@ -686,6 +690,19 @@ fn bind_depth(
             Type::Timestamptz(*precision),
             "current_timestamp".into(),
         ),
+        ExprKind::ExtractEpoch(inner) => {
+            let input = child(inner)?;
+            if input.ty != Type::Scalar(super::discovery::Kind::Interval) {
+                return Err(
+                    SqlError::new("0A000", "EXTRACT EPOCH requires an interval").at(expr.position)
+                );
+            }
+            (
+                Kind::ExtractEpoch(Box::new(input)),
+                Type::Numeric,
+                "extract".into(),
+            )
+        }
         ExprKind::UnaryPlus(inner) | ExprKind::UnaryMinus(inner) => {
             let negative = matches!(expr.kind, ExprKind::UnaryMinus(_));
             let mut bound = child(inner)?;
@@ -831,6 +848,28 @@ fn bind_depth(
             let mut a = child(a)?;
             let b_expr = b;
             let mut b;
+            if matches!(op.as_str(), "-" | "/") {
+                b = child(b_expr)?;
+                let ty = match (op.as_str(), a.ty, b.ty) {
+                    (
+                        "-",
+                        Type::Timestamp(_) | Type::Timestamptz(_),
+                        Type::Timestamp(_) | Type::Timestamptz(_),
+                    ) => Type::Scalar(super::discovery::Kind::Interval),
+                    ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => {
+                        Type::Numeric
+                    }
+                    _ => {
+                        return Err(SqlError::new("0A000", "unsupported arithmetic operands")
+                            .at(expr.position));
+                    }
+                };
+                return Ok(Bound {
+                    kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                    ty,
+                    label: "?column?".into(),
+                });
+            }
             if op == "->>" {
                 b = child(b_expr)?;
                 match (a.ty, b.ty) {
@@ -1563,6 +1602,18 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "-" => super::clock_types::subtract(
+                    a,
+                    evaluate(b, row, parameters, context)?,
+                    context,
+                )?,
+                "/" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Numeric(n), Value::Integer(divisor)) => {
+                        Value::Numeric(n.divide_integer(divisor)?)
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid division operands")),
+                },
                 "~~" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Text(text), Value::Text(pattern)) => {
@@ -1833,6 +1884,9 @@ pub fn evaluate(
             }
             _ => return Err(SqlError::new("XX000", "invalid current_schemas argument")),
         },
+        Kind::ExtractEpoch(input) => {
+            super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
+        }
         Kind::CharLength(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Text(text) => Value::Integer(text.chars().count() as i64),

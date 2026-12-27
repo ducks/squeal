@@ -185,6 +185,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         | ExprKind::Attribute(..)
         | ExprKind::Column(..) => {}
         ExprKind::Cast(e, ..)
+        | ExprKind::ExtractEpoch(e)
         | ExprKind::UnaryPlus(e)
         | ExprKind::UnaryMinus(e)
         | ExprKind::Not(e)
@@ -259,6 +260,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
+        | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)

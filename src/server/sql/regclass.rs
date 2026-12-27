@@ -257,7 +257,8 @@ fn resolve_expr_collect(
                 }
             }
         }
-        ExprKind::UnaryPlus(inner)
+        ExprKind::ExtractEpoch(inner)
+        | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => resolve_expr_collect(inner, relations, targets, path)?,

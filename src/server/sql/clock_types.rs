@@ -298,3 +298,56 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
         _ => unreachable!(),
     }
 }
+
+pub(super) fn subtract(left: Value, right: Value, context: EvaluationContext) -> Result<Value> {
+    let (a, b) = match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Timestamp(a), Value::Timestamp(b))
+        | (Value::Timestamptz(a), Value::Timestamptz(b)) => (a, b),
+        (Value::Timestamp(a), Value::Timestamptz(b)) => {
+            (super::timestamptz::from_timestamp(a, context.timezone)?, b)
+        }
+        (Value::Timestamptz(a), Value::Timestamp(b)) => {
+            (a, super::timestamptz::from_timestamp(b, context.timezone)?)
+        }
+        _ => return Err(SqlError::new("XX000", "invalid timestamp operands")),
+    };
+    let out_of_range = || SqlError::new("22008", "interval out of range");
+    let text = if matches!(a, i64::MIN | i64::MAX) || matches!(b, i64::MIN | i64::MAX) {
+        if a == b {
+            return Err(out_of_range());
+        }
+        if a < b { "-infinity" } else { "infinity" }.to_owned()
+    } else {
+        let delta = i128::from(a.checked_sub(b).ok_or_else(out_of_range)?);
+        Interval {
+            months: 0,
+            days: delta / DAY,
+            micros: delta % DAY,
+        }
+        .postgres()
+    };
+    Ok(Value::Scalar(Kind::Interval, text))
+}
+
+pub(super) fn epoch(input: Value) -> Result<Value> {
+    let text = match input {
+        Value::Null => return Ok(Value::Null),
+        Value::Scalar(Kind::Interval, text) => text,
+        _ => return Err(SqlError::new("XX000", "invalid epoch input")),
+    };
+    if text.ends_with("infinity") {
+        return Err(unsupported());
+    }
+    let v = Interval::read(&text)?;
+    // PostgreSQL uses 365.25 days per whole year and 30 per remaining month.
+    let micros =
+        (v.months / 12) * (365 * DAY + DAY / 4) + (v.months % 12 * 30 + v.days) * DAY + v.micros;
+    let sign = if micros < 0 { "-" } else { "" };
+    let n = micros.abs();
+    Ok(Value::Numeric(super::numeric::input(&format!(
+        "{sign}{}.{:06}",
+        n / SECOND,
+        n % SECOND
+    ))?))
+}

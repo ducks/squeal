@@ -15,6 +15,7 @@ pub(super) struct StoredQuery {
 fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>) -> Result<()> {
     match &mut expr.kind {
         ExprKind::Cast(e, ..)
+        | ExprKind::ExtractEpoch(e)
         | ExprKind::UnaryPlus(e)
         | ExprKind::UnaryMinus(e)
         | ExprKind::Not(e)

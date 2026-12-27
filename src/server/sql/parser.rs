@@ -21,6 +21,7 @@ pub enum ExprKind {
     Column(Option<String>, String),
     Attribute(String, usize, Type),
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
+    ExtractEpoch(Box<Expr>),
     UnaryPlus(Box<Expr>),
     UnaryMinus(Box<Expr>),
     Not(Box<Expr>),
@@ -878,7 +879,7 @@ impl Parser<'_> {
                     Some(TokenKind::String(_))
                 ) {
                     let ty = self.named_datatype(None, &s, true)?;
-                    let value = self.expr(8)?;
+                    let value = self.expr(10)?;
                     ExprKind::Cast(Box::new(value), ty, None, Some(s))
                 } else if self.eat("(") {
                     self.function_call(s)?
@@ -911,7 +912,7 @@ impl Parser<'_> {
                     self.cursor += 1;
                     literal
                 } else {
-                    let inner = self.expr(7)?;
+                    let inner = self.expr(9)?;
                     if s == "+" {
                         ExprKind::UnaryPlus(Box::new(inner))
                     } else if let ExprKind::Literal(Value::Integer(number), _) = inner.kind {
@@ -1047,8 +1048,15 @@ impl Parser<'_> {
                 ) {
                     return Err(self.fail("expected string literal after type declaration"));
                 }
-                let value = self.expr(8)?;
+                let value = self.expr(10)?;
                 ExprKind::Cast(Box::new(value), ty, None, Some(label))
+            }
+            TokenKind::Word(s) if s == "extract" && self.eat("(") => {
+                self.expect("epoch")?;
+                self.expect("from")?;
+                let input = self.expr(0)?;
+                self.expect(")")?;
+                ExprKind::ExtractEpoch(Box::new(input))
             }
             TokenKind::Word(s) => {
                 if self.eat("(") {
@@ -1067,7 +1075,7 @@ impl Parser<'_> {
                             .is_some())
                 {
                     let ty = self.named_datatype(None, &s, false)?;
-                    let value = self.expr(8)?;
+                    let value = self.expr(10)?;
                     let label = matches!(ty, Type::Enum(_)).then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)
                 } else if self.eat(".") {
@@ -1144,7 +1152,7 @@ impl Parser<'_> {
                 };
                 continue;
             }
-            if self.is("::") && minimum <= 7 {
+            if self.is("::") && minimum <= 9 {
                 let cast_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
                 let (ty, label) = self.cast_datatype()?;
@@ -1175,7 +1183,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
-                "||", "~~",
+                "||", "~~", "-", "/",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1184,6 +1192,8 @@ impl Parser<'_> {
                 break;
             };
             let precedence = match operator {
+                "-" => 7,
+                "/" => 8,
                 "or" => 1,
                 "and" => 2,
                 "->" | "->>" | "?" | "@>" | "<@" | "||" | "~~" => 6,
@@ -1279,7 +1289,7 @@ impl Parser<'_> {
             Some(TokenKind::String(_))
         ) {
             let ty = self.named_datatype(Some(&schema), &name, quoted)?;
-            let value = self.expr(8)?;
+            let value = self.expr(10)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
             if schema != "pg_catalog" && schema != "public" {
@@ -3044,7 +3054,8 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_type(*ty, enums)?;
             validate_enum_expression(inner, enums)
         }
-        ExprKind::UnaryPlus(inner)
+        ExprKind::ExtractEpoch(inner)
+        | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, _, _, _) => validate_enum_expression(inner, enums),

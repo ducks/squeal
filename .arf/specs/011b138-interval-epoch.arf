@@ -1,0 +1,16 @@
+what = "Compute post ages with timestamp subtraction and interval epoch extraction"
+why = "The topic controller converts elapsed seconds to rounded days before fetching suggested topics."
+how = "Subtract timestamps at microsecond precision, convert mixed inputs using the session zone, extract numeric seconds and divide by signed integers with decimal rounding."
+backup = "Restrict extraction to interval epoch and division to numeric over integer. Reject nonfinite numeric results."
+
+[context]
+id = "011b138-interval-epoch"
+status = "complete"
+branch = "feature/epoch-interval"
+depends_on = ["011b137-integer-max"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c", "src/backend/utils/adt/numeric.c"]
+acceptance = ["Compare fractional and negative ages, mixed time zones, NULLs, error codes and binary results.", "Retry the restored topic request."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/epoch_interval.py"]
+evidence = ["docs/INTERVAL-EPOCH.md"]
