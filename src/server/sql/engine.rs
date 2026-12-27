@@ -58,6 +58,7 @@ mod routines;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
+pub(super) mod serial;
 mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
@@ -1105,6 +1106,11 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<String>,
 ) -> Result<Output> {
+    if serial::needs_expansion(&statement) {
+        return serial::expand(statement, catalog, |step, staged| {
+            execute_with_notices(step, staged, context, notices)
+        });
+    }
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
@@ -1288,11 +1294,11 @@ pub(super) fn execute_with_notices(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let (name, definitions, check_definitions, source, parents) = match statement {
-                Statement::Create(name, definitions, checks, parents) => {
+                Statement::Create(name, definitions, checks, options) => {
                     let (definitions, parents) = inheritance::columns(
                         catalog,
                         definitions,
-                        parents,
+                        options.parents,
                         context.search_path,
                         notices,
                     )?;

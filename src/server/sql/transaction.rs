@@ -100,6 +100,12 @@ impl Database {
         notices: &mut Vec<String>,
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
+        if engine::serial::needs_expansion(&statement) {
+            // Reserve each generated identity before a default can bind to it.
+            return engine::serial::expand(statement, working, |step, staged| {
+                self.execute_working(staged, step, notices, context)
+            });
+        }
         let new_relation = match &statement {
             Statement::Create(name, ..) | Statement::CreateAs(name, ..) => {
                 Some((name.name.clone(), false))
