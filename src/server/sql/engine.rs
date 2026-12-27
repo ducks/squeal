@@ -1174,6 +1174,13 @@ pub(super) fn execute_with_notices(
             )?;
             Ok(Output::command("CREATE EXTENSION"))
         }
+        Statement::SchemaGrant(name, privileges, grant) => {
+            let mut candidate = catalog.clone();
+            candidate.namespaces.grant(name, privileges, grant)?;
+            candidate.validate()?;
+            catalog.namespaces = candidate.namespaces;
+            Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
+        }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;

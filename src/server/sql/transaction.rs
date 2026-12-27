@@ -1210,7 +1210,8 @@ impl Session {
         }
         let write = matches!(
             statement,
-            Statement::Vacuum(..)
+            Statement::SchemaGrant(..)
+                | Statement::Vacuum(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
                 | Statement::CreateAs(..)

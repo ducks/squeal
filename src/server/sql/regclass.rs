@@ -34,6 +34,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) schema_grants: BTreeMap<String, u8>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
     pub(crate) names: BTreeMap<String, u32>,
