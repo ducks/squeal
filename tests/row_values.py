@@ -50,6 +50,9 @@ def observe(port, native=False):
         assert error_code(client.parse("SELECT ROW($1)")) == '42P18'
         client.sync()
         if native:
+            for depth in [1, 16]:
+                sql = 'SELECT ' + 'ROW(' * depth + '1' + ')' * depth
+                assert not error_code(query(client, sql))
             check_limit = [
                 "SELECT ROW(" + ','.join('1' for _ in range(129)) + ')',
                 'SELECT ' + 'ROW(' * 17 + '1' + ')' * 17,
@@ -58,6 +61,7 @@ def observe(port, native=False):
             for sql in check_limit:
                 events = query(client, sql)
                 assert error_code(events) == '54000', (sql[:120], events[:1])
+            assert not error_code(query(client, 'SELECT 1'))
             for sql in ["SELECT ROW(1) = ROW(1)", "SELECT DISTINCT ROW(i) FROM records"]:
                 assert error_code(query(client, sql)) == '0A000', sql
     return results

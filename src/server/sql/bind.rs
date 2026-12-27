@@ -853,6 +853,37 @@ fn bind_depth(
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
     }
+    // Nested records need only their fields. Keep the full scalar binder off this path.
+    if let ExprKind::Row(args) = &expr.kind {
+        super::record::check_width(args.len())?;
+        let mut fields = Vec::with_capacity(args.len());
+        for field in args {
+            fields.push(bind_depth(
+                field,
+                columns,
+                depth + 1,
+                inaccessible,
+                aliases,
+                context,
+            )?);
+        }
+        return Ok(Bound {
+            kind: Kind::Row(fields),
+            ty: Type::Record,
+            label: "row".into(),
+        });
+    }
+    bind_scalar(expr, columns, depth, inaccessible, aliases, context)
+}
+
+fn bind_scalar(
+    expr: &Expr,
+    columns: &[Column],
+    depth: usize,
+    inaccessible: Option<&BTreeSet<String>>,
+    aliases: Option<&BTreeMap<String, String>>,
+    context: BindingContext,
+) -> Result<Bound> {
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases, context);
     let coerce = |expr, target| coerce_with_context(expr, target, context);
     let coerce_mode =
@@ -1360,14 +1391,7 @@ fn bind_depth(
         ExprKind::Field(inner, name) => {
             return super::record::bind_field(child(inner)?, name, expr.position);
         }
-        ExprKind::Row(args) => {
-            super::record::check_width(args.len())?;
-            (
-                Kind::Row(args.iter().map(child).collect::<Result<_>>()?),
-                Type::Record,
-                "row".into(),
-            )
-        }
+        ExprKind::Row(_) => unreachable!("rows are bound before scalar dispatch"),
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
@@ -2113,6 +2137,18 @@ pub fn evaluate(
         }
         context.sql_depth += 1;
     }
+    if let Kind::Row(fields) = &expr.kind {
+        return super::record::evaluate(fields, row, parameters, context);
+    }
+    evaluate_scalar(expr, row, parameters, context)
+}
+
+fn evaluate_scalar(
+    expr: &Bound,
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
     let result = match &expr.kind {
         Kind::Random => super::functions::random()?,
         Kind::RandomUuid(_) => Value::Uuid(super::uuid::random()?),
@@ -2157,7 +2193,7 @@ pub fn evaluate(
                 .clone(),
             _ => return Err(SqlError::new("XX000", "expected record value")),
         },
-        Kind::Row(fields) => super::record::evaluate(fields, row, parameters, context)?,
+        Kind::Row(_) => unreachable!("rows are evaluated before scalar dispatch"),
         Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
         Kind::GroupedSelect(key, slot) => {
             let key = evaluate(key, row, parameters, context)?;
