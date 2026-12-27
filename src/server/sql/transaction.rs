@@ -276,6 +276,7 @@ pub struct Session {
     settings: super::settings_state::SettingsState,
     sequence_currvals: BTreeMap<u64, i64>,
     sequence_last: Option<u64>,
+    notices: Vec<String>,
 }
 
 impl Session {
@@ -603,6 +604,7 @@ impl Session {
             settings: super::settings_state::SettingsState::new(defaults),
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
+            notices: Vec::new(),
         }
     }
 
@@ -823,11 +825,16 @@ impl Session {
         }
     }
 
+    pub(crate) fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
     pub async fn query_partial(
         &mut self,
         sql: &str,
     ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
         let mut failure = None;
+        self.notices.clear();
         let result = if matches!(self.ownership, Ownership::Implicit(_)) {
             Err(SqlError::new(
                 "0A000",
@@ -835,6 +842,9 @@ impl Session {
             ))
         } else {
             match self.parse_statement(sql).await {
+                Ok(Statement::Do(body)) => {
+                    self.execute_block(&body).await.map(|output| (output, None))
+                }
                 Ok(statement) => {
                     self.execute_statement_partial(statement, &mut failure)
                         .await
@@ -846,6 +856,23 @@ impl Session {
             self.fail();
         }
         result.map(|(output, notice)| (output, notice, failure))
+    }
+
+    async fn execute_block(&mut self, body: &str) -> Result<Output, SqlError> {
+        if self.status() == b'E' {
+            return Err(Self::aborted());
+        }
+        match &self.ownership {
+            Ownership::Explicit(tx) => tx.committed.available()?,
+            _ => {
+                let _guard = self.lock().await?;
+            }
+        }
+        let result = parser::execute_anonymous(body, self.command_context(), &mut self.notices);
+        if !self.settings.allows_notice() {
+            self.notices.clear();
+        }
+        result.map(|_| Output::command("DO"))
     }
 
     pub async fn start_copy(

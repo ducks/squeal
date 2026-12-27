@@ -32,6 +32,7 @@ pub(crate) mod halfvec_type;
 pub(crate) mod hstore;
 mod hstore_cast;
 mod hstore_functions;
+mod identifiers;
 mod in_list;
 pub(crate) mod inet;
 mod inference;

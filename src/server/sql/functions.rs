@@ -11,6 +11,9 @@ pub enum Function {
     CurrentSchemas = 1403,
     CharLength = 1381,
     Length = 1317,
+    ParseIdent = 1268,
+    Repeat = 1622,
+    Format = 3539,
     Masklen = 697,
     Lower = 870,
     Md5 = 2311,
@@ -102,6 +105,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("current_schemas", Function::CurrentSchemas),
     ("char_length", Function::CharLength),
     ("length", Function::Length),
+    ("parse_ident", Function::ParseIdent),
+    ("repeat", Function::Repeat),
+    ("format", Function::Format),
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
     ("md5", Function::Md5),
@@ -386,6 +392,7 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
+                Function::Repeat => format!("SELECT {name}(NULL,NULL)"),
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),

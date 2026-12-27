@@ -1,0 +1,16 @@
+what = "Parse qualified SQL identifiers and format quoted names in anonymous PL/pgSQL blocks"
+why = "The upstream name regression checks strict identifier parsing, length before and after name-array conversion, and RAISE NOTICE output."
+how = "Use scalar expression binding for parse_ident, repeat, format, text concatenation and subscripting. Evaluate local assignments and notices in a bounded anonymous block."
+backup = "Reject unimplemented statement forms, unsupported format modifiers and unbounded results."
+
+[context]
+id = "028-upstream-name"
+status = "in_progress"
+branch = "feature/upstream-name"
+depends_on = ["011b115-scalar-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/misc.c","src/backend/utils/adt/varlena.c","src/backend/parser/scan.l","src/pl/plpgsql/src/pl_exec.c","src/test/regress/sql/name.sql","src/test/regress/expected/name.out"]
+acceptance = ["Compare qualified identifiers, quoting, array length, formatting and anonymous notices with the pinned reference.", "Verify the standalone name regression including regular expression support."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/parse_ident.py"]
+evidence = ["docs/PARSE-IDENT.md"]
