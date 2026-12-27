@@ -181,9 +181,10 @@ with four [type discovery](docs/TYPE-DISCOVERY.md) differences. ActiveRecord als
 boots with updated dependencies and plugins disabled. The [Rack smoke test](docs/TOPIC-LINKS.md)
 retrieves the latest list and all three listed topics, including five posts.
 A [Chromium write probe](docs/DISCOURSE-REPLY.md) signs in and posts a reply
-that survives reload and Squeal restart. It uses cached Rails schema metadata
-with tagging and search indexing disabled. The probe checks private message
-tracking and persisted reading times.
+that survives reload and Squeal restart. ActiveRecord discovers indexes
+[directly from Squeal](docs/INDEX-CATALOG.md#live-index-definitions).
+The probe checks private message tracking and persisted reading times
+with tagging and search indexing disabled.
 
 ## Evidence, not just command tags
 

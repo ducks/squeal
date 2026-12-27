@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 pub(super) struct ColumnCatalogs {
     attributes: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
+    pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: OnceLock<Result<Box<Table>>>,
 }
 

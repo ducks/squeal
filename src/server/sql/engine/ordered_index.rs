@@ -7,23 +7,23 @@ use std::cmp::Ordering;
 pub(super) struct Definition {
     pub(super) name: Box<str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    include: Option<Box<Included>>,
-    columns: Box<[usize]>,
+    pub(super) include: Option<Box<Included>>,
+    pub(super) columns: Box<[usize]>,
     // Legacy definitions omit ordering and use ASC NULLS LAST for every key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    order: Option<Box<[IndexOrder]>>,
+    pub(super) order: Option<Box<[IndexOrder]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    predicate: Option<Box<str>>,
+    pub(super) predicate: Option<Box<str>>,
     // Expression slots follow the physical columns in the comparison row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expressions: Option<Box<[String]>>,
+    pub(super) expressions: Option<Box<[String]>>,
     positions: Vec<usize>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Included {
-    columns: Box<[usize]>,
+pub(super) struct Included {
+    pub(super) columns: Box<[usize]>,
     // The nth payload belongs to positions[n], regardless of key direction.
     payloads: Vec<Vec<Value>>,
 }

@@ -31,6 +31,8 @@ pub(super) fn bind(
 ) -> Result<Bound> {
     let (first, second) = if function == Function::PgGetExpr {
         (Type::PgNodeTree, Type::Oid)
+    } else if function == Function::ObjDescription {
+        (Type::Oid, Type::Name)
     } else {
         (Type::Oid, Type::Int4)
     };
@@ -84,6 +86,18 @@ pub(super) fn evaluate(
             Value::Text(format_type(oid as u32, modifier, context)?)
         }
         (_, Value::Null, _) | (_, _, Value::Null) => Value::Null,
+        (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
+            if class == "pg_class" {
+                context
+                    .relations
+                    .and_then(|r| r.comments.get(&(oid as u32)))
+                    .and_then(|c| c.get(&0))
+                    .cloned()
+                    .map_or(Value::Null, Value::Text)
+            } else {
+                Value::Null
+            }
+        }
         (Function::ColDescription, Value::Integer(oid), Value::Integer(column)) => context
             .relations
             .and_then(|r| r.comments.get(&(oid as u32)))
@@ -106,6 +120,78 @@ pub(super) fn evaluate(
         }
         _ => return Err(SqlError::new("XX000", "invalid catalog function arguments")),
     })
+}
+
+pub(super) fn index_definition(mut args: Vec<Bound>, position: usize) -> Result<Bound> {
+    let invalid = || {
+        SqlError::new(
+            "42883",
+            "expected pg_get_indexdef(oid) or pg_get_indexdef(oid, integer, boolean)",
+        )
+        .at(position)
+    };
+    if !matches!(args.len(), 1 | 3) {
+        return Err(invalid());
+    }
+    for (arg, target) in args.iter_mut().zip([Type::Oid, Type::Int4, Type::Bool]) {
+        if arg.ty != target
+            && arg.ty != Type::Unknown
+            && !matches!(
+                (arg.ty, target),
+                (
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Regclass,
+                    Type::Oid
+                ) | (Type::Int2, Type::Int4)
+            )
+        {
+            return Err(invalid());
+        }
+        *arg = coerce(arg.clone(), target)?;
+    }
+    Ok(Bound {
+        kind: Kind::IndexDefinition(args),
+        label: "pg_get_indexdef".into(),
+        ty: Type::Text,
+    })
+}
+
+pub(super) fn definition(args: &[Value], context: EvaluationContext) -> Result<Value> {
+    if args.contains(&Value::Null) {
+        return Ok(Value::Null);
+    }
+    let (oid, column, pretty) = match args {
+        [Value::Integer(oid)] => (*oid, 0, false),
+        [Value::Integer(oid), Value::Integer(n), Value::Bool(pretty)] => (*oid, *n, *pretty),
+        _ => return Err(SqlError::new("XX000", "invalid index definition arguments")),
+    };
+    let Some(definition) = context
+        .relations
+        .and_then(|r| r.indexes.entries.get(&(oid as u32)))
+    else {
+        return Ok(Value::Null);
+    };
+    if column == 0 {
+        if pretty {
+            return Err(SqlError::new(
+                "0A000",
+                "pretty printing complete index definitions is unsupported",
+            ));
+        }
+        return Ok(Value::Text(definition.sql.clone()));
+    }
+    Ok(Value::Text(
+        definition
+            .columns
+            .get((column - 1) as usize)
+            .map(|key| {
+                if pretty {
+                    key.pretty.as_ref().unwrap_or(&key.sql).clone()
+                } else {
+                    key.sql.clone()
+                }
+            })
+            .unwrap_or_default(),
+    ))
 }
 
 fn format_type(oid: u32, modifier: Option<i32>, context: EvaluationContext) -> Result<String> {

@@ -30,10 +30,34 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
     pub(crate) names: BTreeMap<String, u32>,
     pub(crate) enums: super::enums::Registry,
     pub(crate) routines: super::routines::Registry,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct IndexDefinitions {
+    pub entries: BTreeMap<u32, IndexDefinition>,
+    pub bytes: usize,
+}
+#[derive(Debug)]
+pub(crate) struct IndexDefinition {
+    pub sql: String,
+    pub columns: Vec<IndexKey>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct IndexKey {
+    pub sql: String,
+    pub pretty: Option<String>,
+}
+
+impl From<String> for IndexKey {
+    fn from(sql: String) -> Self {
+        Self { sql, pretty: None }
+    }
 }
 
 impl RelationNames {
@@ -47,6 +71,7 @@ impl RelationNames {
                 .values()
                 .map(|entries| 256 + entries.values().map(|text| 512 + text.len()).sum::<usize>())
                 .sum::<usize>()
+            + self.indexes.bytes
             + self.enums.bytes()
             + self.routines.bytes()
     }
@@ -306,7 +331,7 @@ pub(super) fn source(
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }
-        Source::Function(_, args) => {
+        Source::Function(_, args) | Source::Subscripts(_, args) => {
             for arg in args {
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
@@ -327,7 +352,9 @@ pub(crate) fn resolve_select(
 ) -> Result<Vec<u32>> {
     let mut targets = Vec::new();
     for item in &mut select.items {
-        if let Item::Expr(expr, _) = item {
+        if let Item::Subscripts(query, ..) = item {
+            targets.extend(resolve_select(query, relations, path)?);
+        } else if let Item::Expr(expr, _) = item {
             resolve_expr_collect(expr, relations, &mut targets, path)?;
         }
     }

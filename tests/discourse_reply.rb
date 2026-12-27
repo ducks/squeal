@@ -5,6 +5,14 @@ def prepare_reply_member(connection)
     connection.select_value("SELECT nonce FROM squeal_probe") == ENV.fetch("SQUEAL_PROBE_NONCE")
   abort "expected tagging disabled" if SiteSetting.tagging_enabled
 
+  indexes = connection.indexes("user_emails").index_by(&:name)
+  email = indexes.fetch("index_user_emails_on_email")
+  primary = indexes.fetch("index_user_emails_on_user_id_and_primary")
+  abort "unexpected user email indexes" unless indexes.size == 4 &&
+    email.unique && email.columns == "lower((email)::text)" &&
+    primary.unique && primary.columns == %w[user_id primary] && primary.where == '"primary"'
+  puts "ActiveRecord discovered #{indexes.size} user email indexes from Squeal"
+
   # SearchIndexer also needs regular expressions and text search vectors.
   SearchIndexer.disable
   password = SecureRandom.hex(20)

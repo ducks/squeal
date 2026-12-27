@@ -45,6 +45,8 @@ pub enum ExprKind {
 pub enum Item {
     #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
+    #[serde(skip)]
+    Subscripts(Box<Select>, Option<String>, usize),
     Star(Option<String>),
     Expr(Expr, Option<String>),
 }
@@ -62,6 +64,8 @@ pub enum Source {
     Recursive(Box<Select>, Vec<String>, String),
     #[serde(skip)]
     Working(String),
+    #[serde(skip)]
+    Subscripts(String, Vec<Expr>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
@@ -1534,7 +1538,14 @@ impl Parser<'_> {
                     "qualified function names are not supported",
                 ));
             }
-            Ok(Source::Function(name.name, self.arguments()?))
+            let args = self.arguments()?;
+            if name.name == "generate_subscripts" {
+                return Ok(Source::Subscripts(
+                    self.optional_relation_alias()?.unwrap_or(name.name),
+                    args,
+                ));
+            }
+            Ok(Source::Function(name.name, args))
         } else {
             let alias = self.optional_relation_alias()?;
             Ok(Source::Table(name, alias))
@@ -1765,9 +1776,13 @@ impl Parser<'_> {
                 let query = self.nested_select()?;
                 self.expect(")")?;
                 let alias = self.optional_relation_alias()?;
-                let plans = self.memberships.as_mut().unwrap();
-                items.push(Item::ArraySelect(plans.len(), alias, position));
-                plans.push(query);
+                if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
+                    items.push(Item::Subscripts(Box::new(query), alias, position));
+                } else {
+                    let plans = self.memberships.as_mut().unwrap();
+                    items.push(Item::ArraySelect(plans.len(), alias, position));
+                    plans.push(query);
+                }
             } else if self.eat("*") {
                 items.push(Item::Star(None));
             } else if self
@@ -3474,7 +3489,9 @@ pub(super) fn validate_select_enum_references(
         validate_select_enum_references(arm, enums)?;
     }
     for item in &select.items {
-        if let Item::Expr(expression, _) = item {
+        if let Item::Subscripts(query, ..) = item {
+            validate_select_enum_references(query, enums)?;
+        } else if let Item::Expr(expression, _) = item {
             validate_enum_expression(expression, enums)?;
         }
     }
@@ -3534,7 +3551,7 @@ fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Resu
         Source::Recursive(query, ..) | Source::Derived(query, ..) => {
             validate_select_enum_references(query, enums)
         }
-        Source::Function(_, args) => {
+        Source::Function(_, args) | Source::Subscripts(_, args) => {
             for arg in args {
                 validate_enum_expression(arg, enums)?;
             }

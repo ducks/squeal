@@ -241,15 +241,15 @@ pub(super) struct Definition {
     pub(super) columns: Vec<usize>,
     pub(super) nulls_not_distinct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    predicate: Option<Box<str>>,
+    pub(super) predicate: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    lower_keys: Option<Box<[usize]>>,
+    pub(super) lower_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    md5_keys: Option<Box<[usize]>>,
+    pub(super) md5_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    date_keys: Option<Box<[usize]>>,
+    pub(super) date_keys: Option<Box<[usize]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    coalesce_keys: Option<Box<[(usize, i32)]>>,
+    pub(super) coalesce_keys: Option<Box<[(usize, i32)]>>,
 }
 
 impl Definition {

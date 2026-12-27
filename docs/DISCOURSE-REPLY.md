@@ -12,8 +12,8 @@ POST /session and POST /posts returned 200. Post 17 appeared as post
 number 3 in topic 10 and rendered again after reload. After killing and
 reopening Squeal, the test read back the unique raw body, member ID,
 nonempty cooked HTML, posts_count 3 and highest_post_number 3.
-The same restart recovered a new reading time of 1,003 ms on post
-number 1 and an increase from 5,000 to 6,003 ms on number 2. These
+The same restart recovered a new reading time of 1,001 ms on post
+number 1 and an increase from 5,000 to 6,001 ms on number 2. These
 are observed durations. The test checks for positive changes, since
 the exact increments depend on browser timing. The original 401-table
 store stays unchanged.
@@ -21,7 +21,7 @@ store stays unchanged.
 Run from Squeal with the pinned PostgreSQL reference available.
 
 ```sh
-make lint test test-login-queries test-row-mutations test-browser-queries
+make lint test test-index-catalog test-login-queries test-row-mutations test-browser-queries
 python3 tests/correlated_arrays.py
 make test-sql test-transactions test-extended-wire test-named-wire test-storage
 ```
@@ -35,19 +35,12 @@ passed all 203 storage tests.
 Use the same Discourse revisions and browser dependencies as the anonymous
 test. Provide the installed frontend dependencies for pretty-text,
 pretty-text-processor and discourse-markdown-it too, including xss.
-From the disposable checkout, generate Rails' development schema cache
-against a disposable PostgreSQL 18.7 restore of the **same** fixture with
-hstore, pg_trgm, unaccent and vector installed. Set PGPORT to that server
-and use the tester role and postgres database from the reference harness.
+Use a checkout without a db/schema_cache dump. The harness checks
+[all four user email indexes](INDEX-CATALOG.md#live-index-definitions)
+through the adapter before signing in. No reference server is required
+for the browser run.
 
-```sh
-bundle exec ruby -ractive_record -e '
-  ActiveRecord::Base.establish_connection(adapter: "postgresql", database: "postgres",
-    host: "127.0.0.1", port: ENV.fetch("PGPORT"), username: "tester")
-  ActiveRecord::Base.connection_pool.schema_cache.dump_to("db/schema_cache.yml")'
-```
-
-Stop the reference before running the browser. Set the development Redis,
+Set the development Redis,
 message bus, Node, Chromium and UNICORN_PORT variables as in the browser
 setup. DISCOURSE_ENV optionally names a wrapper executable for bundle.
 Pass the path to the stopped, freshly restored Squeal store.
@@ -59,7 +52,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-browser-read-state/`.
+`evidence/runs/20261227-browser-indexes/`.
 
 ## SQL exercised by the member session
 
@@ -98,11 +91,6 @@ The fixture exercises the empty group selection. The SQL comparisons
 also cover nonempty groups.
 
 ## Limitations
-
-Live index discovery needs ARRAY subqueries, generate_subscripts and
-pg_get_indexdef. The schema cache supplies metadata for this run.
-The standalone cache generator warned that it mapped embeddings to
-String. This path does not test vector operations.
 
 Tagging is off because signed-in tag lists require correlated JSON
 aggregation. The harness calls Discourse's SearchIndexer.disable because

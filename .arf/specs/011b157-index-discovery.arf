@@ -1,0 +1,16 @@
+what = "Read index definitions and comments from the live Squeal catalog"
+why = "Discourse validates user email uniqueness while creating a reply. ActiveRecord asks for index metadata on a cold schema cache."
+how = "Deparse registered indexes and evaluate ARRAY projections over generate_subscripts on indkey."
+backup = "Keep unsupported set returning expressions explicit and test discovery on a disposable restore."
+
+[context]
+id = "011b157-index-discovery"
+status = "complete"
+branch = "feature/index-discovery"
+depends_on = ["011b156-browser-read-state"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/ruleutils.c","src/backend/utils/adt/arrayfuncs.c","src/backend/catalog/system_functions.sql"]
+acceptance = ["Compare live ActiveRecord index lookup with PostgreSQL. Verify password login and reply without a schema cache dump."]
+validation = ["make lint test", "python3 tests/index_discovery.py"]
+evidence = ["docs/INDEX-CATALOG.md","docs/DISCOURSE-REPLY.md"]

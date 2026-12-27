@@ -41,6 +41,8 @@ pub enum Kind {
     ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
+    IndexDefinition(Vec<Bound>),
+    Subscripts(Box<Bound>, Box<Bound>, bool),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
@@ -137,6 +139,7 @@ pub(super) fn validate_enum_references(
         | Kind::Is(e, ..) => child(e)?,
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
+        | Kind::Subscripts(a, b, _)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -147,6 +150,7 @@ pub(super) fn validate_enum_references(
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::IndexDefinition(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -206,6 +210,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Is(e, ..) => volatile(e),
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
+        | Kind::Subscripts(a, b, _)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -213,6 +218,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::IndexDefinition(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -1361,6 +1367,10 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::PgGetIndexdef) {
+                let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::column_functions::index_definition(values, expr.position);
+            }
             if named(name) == Some(Function::Masklen) {
                 let invalid = || {
                     SqlError::new("42883", "masklen requires an inet argument").at(expr.position)
@@ -1554,6 +1564,7 @@ fn bind_depth(
                 ),
                 Some(
                     function @ (Function::FormatType
+                    | Function::ObjDescription
                     | Function::ColDescription
                     | Function::PgGetExpr),
                 ) => {
@@ -2063,6 +2074,21 @@ pub fn evaluate(
             Value::Text(text) => Value::Integer(text.chars().count() as i64),
             _ => return Err(SqlError::new("XX000", "invalid char_length argument")),
         },
+        Kind::IndexDefinition(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::column_functions::definition(&values, context)?
+        }
+        Kind::Subscripts(source, projection, descending) => super::engine::subscripts::evaluate(
+            source,
+            projection,
+            *descending,
+            row,
+            parameters,
+            context,
+        )?,
         Kind::ColumnFunction(function, a, b) => super::column_functions::evaluate(
             *function,
             evaluate(a, row, parameters, context)?,

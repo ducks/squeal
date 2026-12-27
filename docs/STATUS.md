@@ -2,6 +2,11 @@
 
 Updated 2026-12-27 UTC.
 
+011b157 verifies [live index discovery](INDEX-CATALOG.md#live-index-definitions).
+All 1,283 public index definitions and ordered column arrays in the
+synthetic restore matched PostgreSQL 18.7. ActiveRecord read four user
+email indexes and the browser reply passed without a schema cache dump.
+
 011b152 through 011b156 add [reading state](DISCOURSE-REPLY.md#reading-state).
 The browser now requires successful private message tracking and reading
 time updates. [UPDATE FROM](UPDATE.md) and [INSERT SELECT](INSERT-SELECT-SOURCE.md)
@@ -9,7 +14,7 @@ support the joined receipt queries.
 
 011b151 verifies [password login and a browser reply](DISCOURSE-REPLY.md).
 The third post on topic 10 survived reload and database restart. The probe
-uses a Rails schema cache with plugins, tagging and search indexing off.
+runs with plugins, tagging and search indexing off.
 
 011b148 through 011b150 add [UPDATE and DELETE](ROW-MUTATIONS.md).
 Both WAL layouts matched 99 PostgreSQL observations each. A disposable

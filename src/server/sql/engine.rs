@@ -11,7 +11,9 @@ mod comments;
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod index_definition;
 mod mutation;
+pub(super) mod subscripts;
 mod update;
 pub(super) use mutation::Mutation;
 mod delta;
@@ -321,7 +323,7 @@ fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(..) => {}
+            Source::Function(..) | Source::Subscripts(..) => {}
             Source::Join(left, right, _, _) => {
                 sources(left, names, depth + 1)?;
                 sources(right, names, depth + 1)?;
@@ -506,6 +508,9 @@ impl Catalog {
             next_relation_oid: self.next_relation_oid,
             ..Catalog::default()
         };
+        let definitions = self.index_definitions();
+        charge(&mut bytes, definitions.bytes, budget)?;
+        catalog.column_catalogs.definitions = std::sync::OnceLock::from(definitions);
         for (name, table) in columns {
             charge(
                 &mut bytes,
@@ -1642,6 +1647,10 @@ fn bind_source<'a>(
                 kind,
             })
         }
+        Source::Subscripts(..) => Err(SqlError::new(
+            "0A000",
+            "generate_subscripts requires an ARRAY projection",
+        )),
         Source::Function(name, args) => {
             if super::functions::named(&name) != Some(super::functions::Function::InputErrorInfo)
                 || args.len() != 2
@@ -2226,6 +2235,9 @@ fn prepare_select_arm<'a>(
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
+            Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
+                &query, alias, &columns, &aliases, binding,
+            )?),
             Item::ArraySelect(slot, alias, _) => {
                 let key =
                     bind::bind_with_aliases(&correlations[&slot], &columns, &aliases, binding)?;
@@ -2327,6 +2339,10 @@ fn prepare_select_arm<'a>(
     }
     if select.distinct {
         for expr in &projections {
+            // Catalog vectors use canonical space-separated integers for equality.
+            if super::discovery::vector_element(expr.ty).is_some() {
+                continue;
+            }
             super::array_cast::require_concrete(expr.ty)?;
         }
     }

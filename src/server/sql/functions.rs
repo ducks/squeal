@@ -2,6 +2,8 @@
 #[repr(u32)]
 pub enum Function {
     FormatType = 1081,
+    ObjDescription = 1215,
+    PgGetIndexdef = 1643,
     ColDescription = 1216,
     PgGetExpr = 1716,
     Now = 1299,
@@ -75,6 +77,8 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("format_type", Function::FormatType),
+    ("obj_description", Function::ObjDescription),
+    ("pg_get_indexdef", Function::PgGetIndexdef),
     ("col_description", Function::ColDescription),
     ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
@@ -328,6 +332,7 @@ mod tests {
             let sql = match function {
                 Function::ArrayPosition
                 | Function::FormatType
+                | Function::ObjDescription
                 | Function::ColDescription
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
