@@ -1,0 +1,16 @@
+what = "Refresh live row estimates and column null fractions during table maintenance"
+why = "The upstream fixture loader uses VACUUM ANALYZE after bulk imports."
+how = "Collect exact observations for bounded tables, expose pg_class.reltuples and pg_stats.null_frac and retain the last estimates through restart and rollback."
+backup = "Do not claim histograms, cost estimation or inheritance statistics."
+
+[context]
+id = "045-analyze-statistics"
+status = "in_progress"
+branch = "feature/analyze-statistics"
+depends_on = ["039-vacuum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/analyze.c","src/backend/commands/vacuum.c","src/backend/catalog/system_views.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Check estimates, column statistics, cache refresh, transaction rollback and durable recovery on real servers."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/analyze.py && python3 tests/vacuum.py"]
+evidence = ["docs/VACUUM.md"]

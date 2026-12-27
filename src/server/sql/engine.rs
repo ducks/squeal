@@ -246,6 +246,10 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    estimated_rows: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    null_counts: Option<(usize, Vec<usize>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -348,6 +352,28 @@ impl Catalog {
     pub(super) fn tables_empty(&self) -> bool {
         self.tables.is_empty()
     }
+    pub(super) fn copy_estimates(&mut self, source: &Self, target: Option<&RelationName>) {
+        for (name, table) in &mut self.tables {
+            if target.is_some_and(|t| &t.name != name)
+                || self.relation_oids.get(name) != source.relation_oids.get(name)
+            {
+                continue;
+            }
+            if let Some(updated) = source.tables.get(name) {
+                table.estimated_rows = updated.estimated_rows;
+            }
+        }
+        self.class_catalog.take();
+    }
+
+    pub(super) fn compact_rows(&mut self, target: Option<&RelationName>) {
+        for (name, table) in &mut self.tables {
+            if target.is_none_or(|t| &t.name == name) {
+                table.rows.compact();
+            }
+        }
+    }
+
     pub(super) fn contains_table(&self, name: &str) -> bool {
         self.tables.contains_key(name)
     }
@@ -401,7 +427,7 @@ impl Catalog {
             .map(|name| table_with_path(self, name, path))
             .transpose()?;
         let mut columns = Vec::new();
-        for relation in ["pg_attribute", "pg_attrdef", "pg_index"] {
+        for relation in ["pg_attribute", "pg_attrdef", "pg_index", "pg_stats"] {
             if let Some(name) = names
                 .iter()
                 .find(|n| n.catalog_visible() && n.name == relation)
@@ -658,6 +684,13 @@ impl Catalog {
                 || table.columns.is_empty()
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_ROWS
+                || table.estimated_rows.is_some_and(|rows| rows > MAX_ROWS)
+                || table.null_counts.as_ref().is_some_and(|(sample, counts)| {
+                    *sample == 0
+                        || *sample > MAX_ROWS
+                        || counts.len() != table.columns.len()
+                        || counts.iter().any(|n| n > sample)
+                })
                 || table
                     .not_null
                     .iter()
@@ -1131,21 +1164,39 @@ pub fn execute_with_context(
             "0A000",
             "transaction control requires a session",
         )),
-        Statement::Vacuum(target) => {
-            if let Some(name) = target {
-                require_writable(&name)?;
-                table_with_path(catalog, &name, context.search_path)?;
-                let target = catalog
-                    .tables
-                    .get_mut(&name.name)
-                    .ok_or_else(|| SqlError::new("0A000", "VACUUM requires a stored table"))?;
-                target.rows.compact();
-            } else {
-                for table in catalog.tables.values_mut() {
-                    table.rows.compact();
+        statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
+            let (target, vacuum, analyze) = match statement {
+                Statement::Vacuum(target, analyze) => (target, true, analyze),
+                Statement::Analyze(target) => (target, false, true),
+                _ => unreachable!(),
+            };
+            if let Some(name) = &target {
+                require_writable_with_path(name, context.search_path, "relation")?;
+                table_with_path(catalog, name, context.search_path)?;
+            }
+            for (name, table) in &mut catalog.tables {
+                if target.as_ref().is_some_and(|t| &t.name != name) {
+                    continue;
+                }
+                // All live rows fit the default statistics sample.
+                table.estimated_rows = Some(table.rows.len());
+                if analyze && !table.rows.is_empty() {
+                    let mut counts = vec![0; table.columns.len()];
+                    for row in table.rows.iter() {
+                        for (count, value) in counts.iter_mut().zip(row) {
+                            *count += usize::from(matches!(value, Value::Null));
+                        }
+                    }
+                    table.null_counts = Some((table.rows.len(), counts));
                 }
             }
-            Ok(Output::command("VACUUM"))
+            catalog.class_catalog.take();
+            catalog.column_catalogs = Default::default();
+            catalog.validate()?;
+            if vacuum {
+                catalog.compact_rows(target.as_ref());
+            }
+            Ok(Output::command(if vacuum { "VACUUM" } else { "ANALYZE" }))
         }
         Statement::Do(_) => Err(SqlError::new("0A000", "anonymous blocks require a session")),
         Statement::Empty => Ok(Output::command("")),
@@ -1352,6 +1403,8 @@ pub fn execute_with_context(
             catalog.tables.insert(
                 name,
                 Table {
+                    estimated_rows: None,
+                    null_counts: None,
                     primary_key: None,
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),

@@ -88,7 +88,9 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Vacuum(Some(name)) | Insert(name, ..) | Drop(name) => sources.table(self, name),
+            Vacuum(Some(name), _) | Analyze(Some(name)) | Insert(name, ..) | Drop(name) => {
+                sources.table(self, name)
+            }
             Select(query) => sources.select(self, query),
             InsertSelect(name, _, query, ..) => {
                 sources.table(self, name);

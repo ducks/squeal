@@ -65,6 +65,10 @@ impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
             + self
+                .null_counts
+                .as_ref()
+                .map_or(0, |(_, counts)| std::mem::size_of_val(counts.as_slice()))
+            + self
                 .foreign_keys
                 .iter()
                 .map(foreign_key::Definition::bytes)
