@@ -1,3 +1,8 @@
+use super::{
+    bind::{self, Bound, Column, Kind},
+    parser::{self, Item, Statement},
+};
+
 use super::types::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +15,8 @@ pub struct Definition {
     pub namespace: u32,
     pub name: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sql: Option<Signature>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,11 +42,19 @@ impl Registry {
         })
     }
 
+    pub(super) fn lookup(&self, schema: &str, name: &str) -> Option<(u32, &Definition)> {
+        let oid = self.resolve(schema, name)?;
+        Some((oid, &self.definitions[&oid]))
+    }
+
     pub fn bytes(&self) -> usize {
         1024 + self
             .definitions
             .values()
-            .map(|d| 2048 + 4 * (d.schema.len() + d.name.len() + d.body.len()))
+            .map(|d| {
+                2048 + d.sql.as_ref().map_or(0, |s| s.args.len() * 512)
+                    + 4 * (d.schema.len() + d.name.len() + d.body.len())
+            })
             .sum::<usize>()
     }
 
@@ -60,6 +75,9 @@ impl Registry {
             {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
+            if let Some(sql) = &definition.sql {
+                sql.compile(&definition.body)?;
+            }
         }
         Ok(())
     }
@@ -74,7 +92,270 @@ impl Registry {
         let definition = self
             .definitions
             .get(&oid)
+            .filter(|d| d.sql.is_none())
             .ok_or_else(|| SqlError::new("42704", "trigger function identity no longer exists"))?;
         super::plpgsql::Program::compile(&definition.body)?.invoke(columns, row, context)
+    }
+}
+
+pub(super) fn conflicts_with_public_function(name: &str) -> bool {
+    super::functions::named(name).is_some()
+        || super::extensions::HSTORE_FUNCTIONS.contains(&name)
+        || super::extensions::TRIGRAM_FUNCTIONS.contains(&name)
+        || super::keywords::QUOTED.contains(&name)
+        || matches!(
+            name,
+            "count"
+                | "sum"
+                | "min"
+                | "max"
+                | "bool_or"
+                | "json_agg"
+                | "row_number"
+                | "json_build_object"
+                | "unaccent"
+                | "nextval"
+                | "currval"
+                | "lastval"
+                | "setval"
+                | "set_config"
+        )
+        || super::vector_functions::named(name).is_some()
+}
+
+pub(super) const MAX_ARGS: usize = 16;
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    pub source: String,
+    pub sql: Option<Signature>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signature {
+    pub args: Vec<(Option<String>, Type)>,
+    pub result: Type,
+    pub strict: bool,
+    pub volatility: u8,
+    pub parallel: u8,
+}
+
+impl Definition {
+    pub(super) fn types(&self) -> Vec<Type> {
+        self.sql.as_ref().map_or_else(Vec::new, Signature::types)
+    }
+}
+
+fn supported(ty: Type) -> bool {
+    matches!(
+        ty,
+        Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text
+    )
+}
+
+fn scalar(expr: &Bound) -> bool {
+    (supported(expr.ty) || expr.ty == Type::Unknown)
+        && match &expr.kind {
+            Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
+            Kind::Cast(a, _)
+            | Kind::UnaryPlus(a)
+            | Kind::UnaryMinus(a)
+            | Kind::Not(a)
+            | Kind::Is(a, ..)
+            | Kind::CharLength(a)
+            | Kind::Lower(a) => scalar(a),
+            Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
+            Kind::Coalesce(args) | Kind::MinMax(_, args) => args.iter().all(scalar),
+            _ => false,
+        }
+}
+
+fn implicit(from: Type, to: Type) -> bool {
+    from == to
+        || from == Type::Unknown
+        || matches!(
+            (from, to),
+            (Type::Int2, Type::Int4 | Type::Int8)
+                | (Type::Int4, Type::Int8)
+                | (Type::Varchar(_) | Type::Name, Type::Text)
+        )
+}
+
+impl Signature {
+    pub(super) fn types(&self) -> Vec<Type> {
+        self.args.iter().map(|(_, ty)| *ty).collect()
+    }
+
+    fn compile(&self, body: &str) -> Result<Bound> {
+        let unsupported =
+            || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
+        if self.args.len() > MAX_ARGS
+            || !supported(self.result)
+            || !matches!(self.volatility, b'i' | b's' | b'v')
+            || !matches!(self.parallel, b's' | b'r' | b'u')
+        {
+            return Err(unsupported());
+        }
+        let mut names = BTreeSet::new();
+        let mut columns = Vec::new();
+        for (name, ty) in &self.args {
+            if !supported(*ty)
+                || name
+                    .as_ref()
+                    .is_some_and(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
+            {
+                return Err(unsupported());
+            }
+            if name.as_ref().is_some_and(|n| !names.insert(n)) {
+                return Err(SqlError::new("42P13", "parameter name used more than once"));
+            }
+            columns.push(Column {
+                qualifier: None,
+                name: name.clone().unwrap_or_default(),
+                ty: *ty,
+            });
+        }
+        let Statement::Select(mut select) = parser::parse(body)? else {
+            return Err(unsupported());
+        };
+        if select.distinct
+            || !select.unions.is_empty()
+            || !select.memberships.is_empty()
+            || !select.sources.is_empty()
+            || select.filter.is_some()
+            || !select.group_by.is_empty()
+            || !select.order.is_empty()
+            || select.limit.is_some()
+            || select.offset.is_some()
+        {
+            return Err(unsupported());
+        }
+        super::parameters::resolve(&mut select, &self.types())?;
+        let [Item::Expr(expr, _)] = select.items.as_slice() else {
+            return Err(unsupported());
+        };
+        let bound = bind::bind(expr, &columns)?;
+        if !scalar(&bound) {
+            return Err(unsupported());
+        }
+        if !implicit(bound.ty, self.result) {
+            return Err(SqlError::new(
+                "42P13",
+                "return type mismatch in SQL function",
+            ));
+        }
+        bind::coerce(bound, self.result)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    oid: u32,
+    source: String,
+    pub volatile: bool,
+    program: Bound,
+}
+
+pub(super) fn bind_call(
+    oid: u32,
+    definition: &Definition,
+    args: Vec<Bound>,
+    context: BindingContext,
+) -> Result<Bound> {
+    let missing = || {
+        SqlError::new(
+            "42883",
+            format!(
+                "function {} does not exist for these argument types",
+                definition.name
+            ),
+        )
+    };
+    let Some(sql) = &definition.sql else {
+        if args.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "trigger functions can only be called as triggers",
+            ));
+        }
+        return Err(missing());
+    };
+    if args.len() != sql.args.len() {
+        return Err(missing());
+    }
+    let mut values = Vec::new();
+    for (arg, (_, target)) in args.into_iter().zip(&sql.args) {
+        if !implicit(arg.ty, *target) {
+            return Err(missing());
+        }
+        values.push(bind::coerce_with_context(arg, *target, context)?);
+    }
+    let call = Call {
+        oid,
+        source: definition.body.clone(),
+        volatile: sql.volatility == b'v',
+        program: sql.compile(&definition.body)?,
+    };
+    Ok(Bound {
+        kind: Kind::SqlCall(Box::new(call), values),
+        ty: sql.result,
+        label: definition.name.clone(),
+    })
+}
+
+impl Call {
+    pub(super) fn invoke(&self, values: &[Value], context: EvaluationContext) -> Result<Value> {
+        let missing = || SqlError::new("42704", "SQL function identity no longer exists");
+        let definition = context
+            .routines
+            .and_then(|r| r.definitions.get(&self.oid))
+            .ok_or_else(missing)?;
+        let sql = definition.sql.as_ref().ok_or_else(missing)?;
+        if sql.strict && values.contains(&Value::Null) {
+            return Ok(Value::Null);
+        }
+        let changed;
+        let program = if definition.body == self.source {
+            &self.program
+        } else {
+            changed = sql.compile(&definition.body)?;
+            &changed
+        };
+        // Named parameters and $n reference the same once-evaluated argument list.
+        bind::evaluate(program, values, values, context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sql::{Catalog, run};
+
+    #[test]
+    fn stored_sql_functions_are_revalidated() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE FUNCTION plus(a int,b int) RETURNS int LANGUAGE SQL AS 'SELECT a + b'",
+            &mut catalog,
+        )
+        .unwrap();
+        for (path, value) in [
+            ("/body", serde_json::json!("DELETE FROM samples")),
+            ("/sql/parallel", serde_json::json!(0)),
+            ("/sql/volatility", serde_json::json!(0)),
+            ("/sql/args/0/0", serde_json::json!("b")),
+            ("/sql/result", serde_json::json!("Text")),
+        ] {
+            let mut json = serde_json::to_value(&catalog).unwrap();
+            let entry = json["routines"]["definitions"]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap();
+            *entry.pointer_mut(path).unwrap() = value;
+            let bad: Catalog = serde_json::from_value(json).unwrap();
+            assert!(bad.validate().is_err(), "{path}");
+        }
     }
 }

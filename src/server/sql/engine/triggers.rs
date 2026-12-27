@@ -59,7 +59,11 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
         if trigger.name.is_empty()
             || trigger.name.contains('\0')
             || previous.is_some_and(|name| name >= &trigger.name)
-            || !catalog.routines.definitions.contains_key(&trigger.function)
+            || catalog
+                .routines
+                .definitions
+                .get(&trigger.function)
+                .is_none_or(|d| d.sql.is_some())
         {
             return Err(limit("invalid stored trigger identity or order"));
         }
@@ -106,6 +110,7 @@ pub(super) fn create(
     let oid = catalog
         .routines
         .resolve(&schema, &function.name)
+        .filter(|id| catalog.routines.definitions[id].sql.is_none())
         .ok_or_else(|| SqlError::new("42883", format!("function {function}() does not exist")))?;
     let mut candidate = catalog.clone();
     let table = candidate

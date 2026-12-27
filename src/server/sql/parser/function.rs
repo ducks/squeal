@@ -1,0 +1,122 @@
+use super::*;
+use crate::sql::routines::{Body, MAX_ARGS, Signature};
+
+fn unique<T>(slot: &mut Option<T>, value: T) -> Result<()> {
+    if slot.replace(value).is_some() {
+        return Err(SqlError::new(
+            "42601",
+            "conflicting or redundant function options",
+        ));
+    }
+    Ok(())
+}
+
+impl Parser<'_> {
+    pub(super) fn function_arguments(
+        &mut self,
+        named: bool,
+    ) -> Result<Vec<(Option<String>, Type)>> {
+        self.expect("(")?;
+        let mut args = Vec::new();
+        if !self.eat(")") {
+            loop {
+                if args.len() == MAX_ARGS {
+                    return Err(SqlError::new("54000", "too many function arguments"));
+                }
+                let has_name = named
+                    && matches!(
+                        self.tokens.get(self.cursor + 1).map(|t| &t.kind),
+                        Some(TokenKind::Word(_) | TokenKind::Quoted(_))
+                    );
+                let name = if has_name {
+                    Some(self.identifier()?)
+                } else {
+                    None
+                };
+                args.push((name, self.datatype()?));
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        Ok(args)
+    }
+
+    pub(super) fn create_function(&mut self, replace: bool) -> Result<Statement> {
+        let name = self.relation_name()?;
+        let args = self.function_arguments(true)?;
+        self.expect("returns")?;
+        let result = if self.eat("trigger") {
+            None
+        } else {
+            Some(self.datatype()?)
+        };
+        let (mut language, mut body, mut strict, mut volatility, mut parallel) =
+            (None, None, None, None, None);
+        while self.cursor < self.tokens.len() && !self.is(";") {
+            if self.eat("language") {
+                unique(&mut language, self.identifier()?)?;
+            } else if self.eat("as") {
+                let Some(TokenKind::String(s)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+                else {
+                    return Err(self.fail("expected function body string"));
+                };
+                unique(&mut body, s.clone())?;
+                self.cursor += 1;
+            } else if self.eat("strict") {
+                unique(&mut strict, true)?;
+            } else if self.eat("immutable") {
+                unique(&mut volatility, b'i')?;
+            } else if self.eat("stable") {
+                unique(&mut volatility, b's')?;
+            } else if self.eat("volatile") {
+                unique(&mut volatility, b'v')?;
+            } else if self.eat("parallel") {
+                unique(
+                    &mut parallel,
+                    match self.identifier()?.as_str() {
+                        "safe" => b's',
+                        "restricted" => b'r',
+                        "unsafe" => b'u',
+                        _ => return Err(self.fail("invalid parallel option")),
+                    },
+                )?;
+            } else {
+                return Err(SqlError::new("0A000", "function option is not supported"));
+            }
+        }
+        let sql = match (language.as_deref(), result) {
+            (Some("sql"), Some(result)) => Some(Signature {
+                args,
+                result,
+                strict: strict.unwrap_or(false),
+                volatility: volatility.unwrap_or(b'v'),
+                parallel: parallel.unwrap_or(b'u'),
+            }),
+            (Some("plpgsql"), None)
+                if args.is_empty()
+                    && strict.is_none()
+                    && parallel.is_none()
+                    && volatility.is_none() =>
+            {
+                None
+            }
+            (None, _) => return Err(self.fail("no language specified")),
+            _ => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported function language or signature",
+                ));
+            }
+        };
+        Ok(Statement::CreateFunction(
+            name,
+            Body {
+                source: body.ok_or_else(|| self.fail("no function body specified"))?,
+                sql,
+            },
+            replace,
+        ))
+    }
+}

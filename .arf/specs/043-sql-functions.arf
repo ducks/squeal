@@ -1,0 +1,16 @@
+what = "Execute durable scalar LANGUAGE SQL functions with typed arguments."
+why = "PostgreSQL test_setup.sql defines integer and text partition helpers as strict immutable SQL functions."
+how = "Parse and validate a bounded signature and one scalar SELECT. Bind named and positional arguments using the normal expression binder and evaluate typed calls in the SQL executor."
+backup = "Reject non-scalar queries, recursive calls, unsupported types, overloads and other languages. Preserve existing trigger routines."
+
+[context]
+id = "043-sql-functions"
+status = "complete"
+branch = "feature/sql-functions"
+depends_on = ["011b75-durable-trigger-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/functioncmds.c","src/backend/executor/functions.c","src/backend/parser/parse_func.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Compare callable setup functions, strict NULL behavior, result metadata, typed parameters, errors and replacement with PostgreSQL.", "Read back catalog metadata and call stored functions after process restart."]
+validation = ["make lint test test-routines", "python3 tests/sql_functions.py", "python3 tests/check_function_bodies.py"]
+evidence = ["docs/SQL-FUNCTIONS.md"]
