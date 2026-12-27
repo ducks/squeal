@@ -17,7 +17,12 @@ Each test records:
 Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
-Boolean and comments have separately audited standalone exceptions. Other tests retain
+The standalone audit in `src/main.rs` covers boolean, comments, md5, oid,
+lseg, line, path and euc_kr. These use built-ins and literal expressions or
+tables they create themselves. The encoding test requires the runner's UTF8
+database. The standalone batch passes the selected names to pg_regress in
+schedule order in one fresh database. Use an individual name as the profile
+for a fresh database per file or a negative control. Other tests retain
 the conservative closure of all earlier schedule stages; no new minimal closures
 are inferred from an output match.
 

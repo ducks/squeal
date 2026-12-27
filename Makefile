@@ -313,6 +313,29 @@ bench-compare:
 	cargo build --release --bin squeal
 	python3 scripts/bench-compare.py
 
+CORE_REFERENCE ?= .cache/reference
+UPSTREAM_RUN = cargo run -- run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600
+
+.PHONY: test-standalone test-standalone-reference test-core test-upstream-sql
+test-standalone:
+	cargo build
+	$(UPSTREAM_RUN) --engine squeal --server target/debug/squeal --profile standalone
+
+test-standalone-reference:
+	$(UPSTREAM_RUN) --engine reference --profile standalone
+
+test-core:
+	cargo build
+	$(UPSTREAM_RUN) --engine squeal --server target/debug/squeal --profile core-diagnostic
+
+test-upstream-sql:
+	cargo build --bin squeal
+	python3 tests/md5_function.py
+	python3 tests/oid_input.py
+	python3 tests/geometry_lines.py
+	python3 tests/path.py
+	python3 tests/euc_kr.py
+
 test-upstream:
 	cargo build
 	cargo run -- run --engine squeal --server target/debug/squeal --profile boolean
