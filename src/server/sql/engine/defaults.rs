@@ -105,6 +105,7 @@ fn supported_type(ty: Type) -> bool {
         && !matches!(
             ty,
             Type::Unknown
+                | Type::PgNodeTree
                 | Type::Cstring
                 | Type::AnyArray
                 | Type::AnyRange

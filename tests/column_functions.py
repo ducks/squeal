@@ -1,0 +1,86 @@
+"""Compare column metadata function calls with PostgreSQL 18.7."""
+from contextlib import closing
+import json
+from pathlib import Path
+import tempfile
+
+from array_cases import _conversation
+from copy_cases import error_code, query
+from extended_protocol_reference import Client
+from search_path_reference import rows
+from storage import Server
+from transaction_timeout_reference import reference
+
+
+def observe(port):
+    results = []
+    with closing(Client(port)) as client:
+        def check(sql, code=None):
+            events = query(client, sql)
+            assert error_code(events) == code, (sql, events)
+            results.append((sql, code, rows(events)))
+
+        for oid, modifiers in [
+            (0, [-1]), (999999, [None]), (194, [-1]), (705, [None]),
+            (23, [None, 7]), (22, [-1]), (30, [-1]), (1007, [-1]),
+            (18, [-1]), (1042, [None, -1, 14]), (1043, [-1, 4, 259]),
+            (1015, [259]), (1560, [None, -1, 0, 9]), (1562, [None, 8]),
+            (1700, [None, -1, 655366, 657410]), (1231, [655366]),
+            (1083, [6]), (1114, [None, 0]), (1184, [-1, 3]),
+            (1186, [None, 2147418115, (0x1c08 << 16) + 2]),
+            (12437, [-1]), (3904, [-1]),
+        ]:
+            for modifier in modifiers:
+                n = 'NULL' if modifier is None else modifier
+                check(f'SELECT pg_catalog.format_type({oid}, {n})')
+        check('SELECT format_type(NULL, 1), format_type(23::int2, 1::int2)')
+        check('SELECT format_type(1186, 3)', 'XX000')
+        check('SELECT format_type(true, 0)', '42883')
+        check('SELECT pg_get_expr(NULL::pg_node_tree, 0), pg_get_expr(NULL, NULL)')
+        check("SELECT pg_get_expr('fake', 0)", '0A000')
+        check("SELECT pg_get_expr('fake'::text, 0)", '42883')
+        check('SELECT col_description(NULL, 1), col_description(0, NULL)')
+        check('CREATE TABLE notes (a int, b text)')
+        check("COMMENT ON TABLE notes IS 'table'")
+        check("COMMENT ON COLUMN notes.b IS 'column 雪'")
+        lookup = ("SELECT pg_catalog.col_description('notes'::regclass, 0), "
+                  "col_description('notes'::regclass, 1), col_description('notes'::regclass, 2), "
+                  "col_description('notes'::regclass, -1)")
+        check(lookup)
+        check("SELECT col_description(oid, 2::int2) FROM pg_class WHERE relname = 'notes'")
+        check('BEGIN')
+        check("COMMENT ON COLUMN notes.b IS 'changed'")
+        check(lookup)
+        check('ROLLBACK')
+        check(lookup)
+        check('COMMENT ON COLUMN notes.b IS NULL')
+        check(lookup)
+        check('DROP TABLE notes')
+        sql = 'SELECT format_type($1, 259) AS value'
+        results.append((sql, _conversation(client, sql, 26, b'1043', 0, 0)))
+    return results
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix='squeal-column-functions-') as temp:
+        base = Path(temp)
+        pg = reference(base)
+        try:
+            expected = observe(pg.port)
+        finally:
+            pg.kill()
+        server = Server(base / 's', base)
+        try:
+            actual = observe(server.port)
+            with closing(Client(server.port)) as client:
+                events = query(client, 'CREATE TABLE forbidden (tree pg_node_tree)')
+                assert error_code(events) == '42P16', events
+        finally:
+            server.kill()
+        for left, right in zip(expected, actual, strict=True):
+            assert left == right, (left, right)
+    print(json.dumps(dict(comparisons=len(expected), upstream_pass_credit=0)))
+
+
+if __name__ == '__main__':
+    main()

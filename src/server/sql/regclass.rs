@@ -27,6 +27,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
     pub(crate) names: BTreeMap<String, u32>,
     pub(crate) enums: super::enums::Registry,
     pub(crate) routines: super::routines::Registry,
@@ -38,6 +39,11 @@ impl RelationNames {
             .keys()
             .map(|name| name.len() + 160)
             .sum::<usize>()
+            + self
+                .comments
+                .values()
+                .map(|entries| 256 + entries.values().map(|text| 512 + text.len()).sum::<usize>())
+                .sum::<usize>()
             + self.enums.bytes()
             + self.routines.bytes()
     }

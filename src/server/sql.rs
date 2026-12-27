@@ -9,6 +9,7 @@ mod case;
 mod char_type;
 pub(crate) mod clock;
 mod clock_types;
+mod column_functions;
 pub(crate) mod copy_input;
 mod cstring;
 pub(crate) mod date;

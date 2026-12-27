@@ -633,6 +633,7 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
+                            | Type::PgNodeTree
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange
@@ -1151,7 +1152,12 @@ pub fn execute_with_context(
             for (column, ty, required, default) in definitions {
                 if matches!(
                     ty,
-                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::Any | Type::AnyEnum
+                    Type::PgNodeTree
+                        | Type::Cstring
+                        | Type::AnyArray
+                        | Type::AnyRange
+                        | Type::Any
+                        | Type::AnyEnum
                 ) {
                     return Err(SqlError::new(
                         "42P16",
@@ -2013,10 +2019,9 @@ fn prepare_select_bound<'a>(
             super::array_cast::require_concrete(expr.ty)?;
         }
     }
-    if let Some(expr) = projections
-        .iter()
-        .find(|expr| select.distinct && matches!(expr.ty, Type::Cstring | Type::Json))
-    {
+    if let Some(expr) = projections.iter().find(|expr| {
+        select.distinct && matches!(expr.ty, Type::PgNodeTree | Type::Cstring | Type::Json)
+    }) {
         return Err(SqlError::new(
             "42883",
             format!(

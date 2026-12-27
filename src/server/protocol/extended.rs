@@ -135,6 +135,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         2205 => Ok(Type::Regclass),
         19 => Ok(Type::Name),
         18 => Ok(Type::Char),
+        194 => Ok(Type::PgNodeTree),
         2275 => Ok(Type::Cstring),
         2277 => Ok(Type::AnyArray),
         _ => Err(SqlError::new(

@@ -10,7 +10,7 @@ pub fn bind(
     let name = if greatest { "GREATEST" } else { "LEAST" };
     let (ty, args) = bind::common_type(args, positions, name, context)?;
     super::array_cast::require_concrete(ty)?;
-    if matches!(ty, Type::Cstring | Type::Json) {
+    if matches!(ty, Type::PgNodeTree | Type::Cstring | Type::Json) {
         return Err(SqlError::new(
             "42883",
             format!(

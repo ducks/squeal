@@ -25,6 +25,7 @@ impl Catalog {
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         super::super::regclass::RelationNames {
             names: self.relation_oids.clone(),
+            comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),
             routines: self.routines.clone(),
         }
