@@ -383,3 +383,9 @@ test-topic-queries:
 	python3 tests/recursive_cte.py
 	python3 tests/distinct_from.py
 	python3 tests/topic_links.py
+
+.PHONY: test-browser-queries
+test-browser-queries: test-wire
+	python3 tests/insert_returning.py
+	python3 tests/union.py
+	python3 tests/lower_text.py

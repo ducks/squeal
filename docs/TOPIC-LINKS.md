@@ -15,8 +15,8 @@ the restored development forum.
 The test verifies the topic ID on each post and checks that its cooked
 HTML is nonempty. It checks a fixed fixture, so changes to the forum can
 invalidate the expected IDs. This was an anonymous Rack run with updated
-dependencies and plugins disabled. Browser rendering, the original locks
-and authenticated requests remain unverified.
+dependencies and plugins disabled. The [browser probe](BROWSER-TOPICS.md) subsequently verified anonymous
+navigation. Original locks and authenticated requests remain unverified.
 
 The [populated link test](../tests/topic_links.py) runs the full five-way
 join separately. It verifies that hidden posts and restricted categories

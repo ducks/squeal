@@ -1,0 +1,16 @@
+what = "Verify anonymous Discourse navigation from the latest page through every listed topic"
+why = "The JSON probe misses development asset writes, site preload queries and client rendering."
+how = "Run Puma on loopback against a disposable Squeal fixture, navigate with Chromium and check the rendered post IDs, text and new stylesheet cache row."
+backup = "Block off-origin requests, report the specific missing optimized icon and keep generated assets, browser profiles and screenshots outside Git."
+
+[context]
+id = "011b147-browser-topics"
+status = "complete"
+branch = "feature/browser-topics"
+depends_on = ["011b146-text-lower"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["doc/src/sgml/protocol.sgml"]
+acceptance = ["Verify all three topic links, five rendered posts and a new common stylesheet with its source map on the synthetic fixture."]
+validation = ["make test-browser-queries", "bundle exec ruby ~/dev/squeal/tests/discourse_browser.rb"]
+evidence = ["docs/BROWSER-TOPICS.md"]

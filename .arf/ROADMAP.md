@@ -13,6 +13,12 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b143 through 011b147 [browser navigation](../docs/BROWSER-TOPICS.md)
+verify the latest HTML page and all three listed topics through Chromium.
+This work follows release 20261227. It covers development asset writes,
+parenthesized UNION inputs and theme ordering. Original dependency locks,
+plugins, authenticated sessions and a fully read-only database remain open.
+
 011b133 through 011b135 [tag visibility](../docs/TAG-VISIBILITY.md) add
 uncorrelated IN and NOT IN subqueries and derived tables. The full query
 matched 41 observations per WAL layout. The development Rack request for
@@ -26,7 +32,7 @@ subcategory lookup.
 011b140 through 011b142 add [recursive traversal](../docs/RECURSIVE-CTE.md),
 [NULL-safe comparisons](../docs/DISTINCT-FROM.md) and [integer MIN](../docs/TOPIC-LINKS.md).
 On the restored development forum, all three listed topics returned HTTP 200
-with the expected five posts. Browser rendering and plugins remain unverified.
+with the expected five posts.
 
 011b128 through 011b132 [tag counts](../docs/TAG-COUNTS.md) cover UNION,
 UNION ALL, GROUP BY and integer SUM. Populated tag queries matched
