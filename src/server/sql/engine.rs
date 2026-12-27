@@ -889,6 +889,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
+        (Value::Tid(..), super::tid::TYPE) => true,
         (Value::Scalar(k, s), Type::Scalar(t)) => *k == t && k.parse(s, -1).as_ref() == Ok(value),
         (Value::Bits(s), ty) => super::bits::valid(s, ty),
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),

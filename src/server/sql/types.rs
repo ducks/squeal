@@ -559,6 +559,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Integer(i64),
+    Tid(u32, u16),
     Scalar(super::discovery::Kind, String),
     Bits(String),
     Text(String),
@@ -592,6 +593,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Tid(b, o) => Some(format!("({b},{o})")),
             Self::Record(value) => Some(value.output().to_owned()),
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
@@ -757,6 +759,13 @@ pub fn cast_context(
             (Value::Scalar(_, text), Type::Scalar(target)) if source.is_mac() => {
                 super::mac::convert(&text, target)
             }
+            (Value::Tid(b, o), _) => cast_context(
+                Value::Text(format!("({b},{o})")),
+                Type::Text,
+                target,
+                explicit,
+                context,
+            ),
             (v @ Value::Scalar(k, _), _) => {
                 let mut text = v.wire_with_context(context).unwrap();
                 if k == super::discovery::Kind::Bpchar {
@@ -921,6 +930,7 @@ pub fn cast_context(
         (Value::Byte(value), Type::Text) => Value::Text(super::char_type::output(value)),
         (value, Type::Name) => {
             let mut text = match value {
+                Value::Tid(b, o) => format!("({b},{o})"),
                 Value::Array(value) => super::array::output(&value, context),
                 Value::Inet(value) => value.output(false),
                 Value::Jsonb(value) => super::jsonb::output(&value),

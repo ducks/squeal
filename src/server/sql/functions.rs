@@ -22,6 +22,7 @@ pub enum Function {
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
+    OctetLength = 1374,
     CharLength = 1381,
     Length = 1317,
     ParseIdent = 1268,
@@ -101,6 +102,18 @@ pub enum Function {
     CircleGe = 1467,
     CircleIn = 1450,
     MoneyIn = 886,
+    TidIn = 48,
+    TidOut = 49,
+    TidSend = 2439,
+    TidEq = 1292,
+    TidNe = 1265,
+    TidGt = 2790,
+    TidLt = 2791,
+    TidGe = 2792,
+    TidLe = 2793,
+    BtTidCmp = 2794,
+    TidLarger = 2795,
+    TidSmaller = 2796,
     MacaddrIn = 436,
     Macaddr8In = 4110,
     MacTrunc = 753,
@@ -153,6 +166,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
     ("char_length", Function::CharLength),
+    ("octet_length", Function::OctetLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
     ("repeat", Function::Repeat),
@@ -231,6 +245,18 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("circle_ge", Function::CircleGe),
     ("circle_in", Function::CircleIn),
     ("cash_in", Function::MoneyIn),
+    ("tidin", Function::TidIn),
+    ("tidout", Function::TidOut),
+    ("tidsend", Function::TidSend),
+    ("tideq", Function::TidEq),
+    ("tidne", Function::TidNe),
+    ("tidgt", Function::TidGt),
+    ("tidlt", Function::TidLt),
+    ("tidge", Function::TidGe),
+    ("tidle", Function::TidLe),
+    ("bttidcmp", Function::BtTidCmp),
+    ("tidlarger", Function::TidLarger),
+    ("tidsmaller", Function::TidSmaller),
     ("macaddr_in", Function::MacaddrIn),
     ("macaddr8_in", Function::Macaddr8In),
     ("macaddr8_set7bit", Function::MacSet7),
@@ -296,6 +322,7 @@ impl Function {
             Self::CircleIn => Type::Scalar(super::discovery::Kind::Circle),
             Self::MoneyIn => Type::Scalar(super::discovery::Kind::Money),
             Self::Macaddr8In => Type::Scalar(super::discovery::Kind::Macaddr8),
+            Self::TidIn => super::tid::TYPE,
             Self::MacaddrIn => Type::Scalar(super::discovery::Kind::Macaddr),
             Self::BpcharIn => Type::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeIn => Type::Scalar(super::discovery::Kind::Time),
@@ -509,6 +536,15 @@ mod tests {
                 }
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized
+                | Function::TidEq
+                | Function::TidNe
+                | Function::TidLt
+                | Function::TidGt
+                | Function::TidLe
+                | Function::TidGe
+                | Function::BtTidCmp
+                | Function::TidLarger
+                | Function::TidSmaller
                 | Function::ConvertFrom
                 | Function::Point
                 | Function::CircleDistance
@@ -538,7 +574,9 @@ mod tests {
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
-                Function::Length | Function::CharLength => format!("SELECT {name}('aé雪')"),
+                Function::Length | Function::CharLength | Function::OctetLength => {
+                    format!("SELECT {name}('aé雪')")
+                }
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::DomainIn => format!(
                     "SELECT {name}(NULL,{},-1)",
@@ -571,6 +609,7 @@ mod tests {
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
+                Function::OctetLength => vec![Value::Integer(6)],
                 Function::Length | Function::CharLength => vec![Value::Integer(3)],
                 Function::TextLeft => vec![Value::Text("aé".into())],
                 Function::BoolEq => vec![Value::Bool(false)],

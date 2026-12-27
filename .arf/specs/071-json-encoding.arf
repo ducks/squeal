@@ -1,0 +1,16 @@
+what = "Support JSON and JSONB field extraction with PostgreSQL Unicode decoding and context."
+why = "The upstream json_encoding file distinguishes escaped JSON source, decoded text and canonical JSONB."
+how = "Retain JSON source spans, use strict string decoding on extraction, and select canonical JSONB nodes by key or array index. Include bounded UTF-8 excerpts in errors and count text bytes for octet_length."
+backup = "Keep invalid escape syntax, unmappable Unicode, missing keys and JSON null distinct. Preserve existing parser and storage limits."
+
+[context]
+id = "071-json-encoding"
+status = "complete"
+branch = "feature/json-encoding"
+depends_on = ["011b13-json", "011b15-jsonb", "011b104-jsonb-field-text", "068-copy-encoding"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/jsonfuncs.c", "src/common/jsonapi.c", "src/backend/utils/adt/jsonb.c", "src/backend/utils/adt/varlena.c", "src/include/catalog/pg_proc.dat", "src/test/regress/sql/json_encoding.sql", "src/test/regress/expected/json_encoding.out"]
+acceptance = ["Match unchanged json_encoding output. Compare raw and decoded fields, duplicate keys, indices, NULLs, nested values, extended parameters and Unicode error context."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/json_encoding.py", "python3 tests/jsonb_field_text.py", "python3 tests/sql_differential.py --json-only", "python3 tests/sql_differential.py --jsonb-only"]
+evidence = ["docs/JSON-ENCODING.md"]

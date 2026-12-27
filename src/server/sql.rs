@@ -80,6 +80,7 @@ mod settings_state;
 mod tests;
 mod text_like;
 mod text_search_fields;
+pub(crate) mod tid;
 pub(crate) mod timestamp;
 pub(crate) mod timestamptz;
 pub(crate) mod timezone;
