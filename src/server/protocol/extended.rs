@@ -271,6 +271,7 @@ fn decode_with_relations(
         (Type::Array(element), _) => {
             Ok(Value::Array(Box::new(sql::array::decode(bytes, element)?)))
         }
+        (sql::tid::TYPE, _) => sql::tid::decode(bytes),
         (Type::Domain(_) | Type::Any | Type::Scalar(_), _) => {
             Err(SqlError::new("0A000", "binary scalar input is unsupported"))
         }
@@ -393,6 +394,7 @@ pub(super) fn encode(
         ));
     }
     Ok(match (value, ty) {
+        (Value::Tid(b, o), sql::tid::TYPE) => Some(sql::tid::binary(*b, *o)),
         (Value::Scalar(..), _) => {
             return Err(SqlError::new(
                 "0A000",
@@ -813,8 +815,10 @@ impl State {
                             session.evaluation_context(),
                         )
                         .map_err(|mut error| {
-                            if matches!(ty, Type::Uuid | Type::Halfvec(_) | Type::Vector(_))
-                                && format == 1
+                            if matches!(
+                                *ty,
+                                sql::tid::TYPE | Type::Uuid | Type::Halfvec(_) | Type::Vector(_)
+                            ) && format == 1
                                 && error.code == "22P03"
                             {
                                 error.message = format!(
@@ -977,8 +981,11 @@ impl State {
                 for (index, (column, format)) in
                     output.columns.iter().zip(&portal.formats).enumerate()
                 {
-                    if *format == 1 && !output.rows.is_empty() && (matches!(column.ty, Type::Domain(_) | Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))
-                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))))) {
+                    if *format != 1 || output.rows.is_empty() || column.ty == sql::tid::TYPE {
+                        continue;
+                    }
+                    if matches!(column.ty, Type::Domain(_) | Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))
+                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_) | sql::array::Element::Domain(_))))) {
                         return Err(SqlError::new("0A000","binary result format is unsupported for this type"));
                     }
                 }

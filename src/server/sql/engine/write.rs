@@ -303,6 +303,7 @@ fn prepare_bound(
                                 | Type::Int8
                                 | Type::Scalar(
                                     Scalar::Int2Vector
+                                        | Scalar::Tid
                                         | Scalar::OidVector
                                         | Scalar::Point
                                         | Scalar::Line

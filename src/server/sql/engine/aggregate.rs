@@ -132,11 +132,12 @@ pub(super) fn bind_aggregate(
                     | Type::Float4
                     | Type::Float8
                     | Type::Timestamp(_)
+                    | crate::sql::tid::TYPE
                     | Type::Timestamptz(_)
             ) {
                 return Err(SqlError::new(
                     "0A000",
-                    "only integer, floating point and timestamp MIN and MAX inputs are supported",
+                    "only integer, floating point, TID and timestamp MIN and MAX inputs are supported",
                 )
                 .at(expr.position));
             }
@@ -213,14 +214,14 @@ pub(super) fn bind_aggregate(
 #[derive(Default)]
 pub(super) struct State {
     totals: Vec<Option<i128>>,
-    floats: BTreeMap<usize, Value>,
+    extrema: BTreeMap<usize, Value>,
     json: BTreeMap<usize, String>,
 }
 
 impl State {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of_val(self.totals.as_slice())
-            + self.floats.len() * (std::mem::size_of::<Value>() + 64)
+            + self.extrema.len() * (std::mem::size_of::<Value>() + 64)
             + self.json.values().map(|s| s.capacity() + 64).sum::<usize>()
     }
 
@@ -247,9 +248,9 @@ impl State {
                 (_, Some(Value::Null)) => {}
                 (
                     op @ (Operation::Min(_) | Operation::Max(_)),
-                    Some(n @ (Value::Float4(_) | Value::Float8(_))),
+                    Some(n @ (Value::Tid(..) | Value::Float4(_) | Value::Float8(_))),
                 ) => {
-                    let best = self.floats.entry(index).or_insert_with(|| n.clone());
+                    let best = self.extrema.entry(index).or_insert_with(|| n.clone());
                     // The PostgreSQL transition functions keep the newer value on ties.
                     let replace = match op {
                         Operation::Min(_) => n <= *best,
@@ -300,7 +301,7 @@ impl State {
                     }
                 }
                 None if plan.operation == Operation::Count => Value::Integer(0),
-                None => self.floats.remove(&i).unwrap_or(Value::Null),
+                None => self.extrema.remove(&i).unwrap_or(Value::Null),
                 Some(n) if plan.operation == Operation::Sum(Type::Numeric) => {
                     Value::Numeric(crate::sql::numeric::input(&n.to_string())?)
                 }
