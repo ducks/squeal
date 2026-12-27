@@ -1,0 +1,16 @@
+what = "Bind and execute nested uncorrelated IN and NOT IN selects"
+why = "The tag visibility filter tests permission and category membership with nested set operations."
+how = "Bind each select in its own scope and evaluate one-column membership sets lazily per execution, preserving empty set and NULL semantics. Collect sources for portal snapshots."
+backup = "Restrict keys to supported comparison types and reject correlated references, stored subqueries and oversized results."
+
+[context]
+id = "011b134-in-subqueries"
+status = "complete"
+branch = "feature/in-subqueries"
+depends_on = ["011b132-tag-counts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeSubplan.c", "src/backend/parser/parse_expr.c"]
+acceptance = ["Check true, false and unknown outcomes, empty selects, nested set operations, parameters, snapshots and resource limits."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/in_subqueries.py"]
+evidence = ["docs/IN-SUBQUERIES.md"]

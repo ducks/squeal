@@ -21,6 +21,7 @@ mod hstore_tests;
 mod index;
 mod index_predicate;
 mod materialized_select;
+pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
 mod ordered_index;
@@ -312,14 +313,22 @@ impl Catalog {
         path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
         let mut inventory;
-        let select = if select.unions.is_empty() {
+        let select = if select.unions.is_empty() && select.memberships.is_empty() {
             select
         } else {
             // View expansion and snapshot charging share one source inventory across arms.
             inventory = select.clone();
-            for (_, arm) in inventory.unions.drain(..) {
-                inventory.sources.extend(arm.sources);
+            fn collect(query: &Select, sources: &mut Vec<Source>) {
+                for child in query
+                    .memberships
+                    .iter()
+                    .chain(query.unions.iter().map(|(_, arm)| arm))
+                {
+                    sources.extend(child.sources.iter().cloned());
+                    collect(child, sources);
+                }
             }
+            collect(select, &mut inventory.sources);
             &inventory
         };
         if let Some(snapshot) = self.snapshot_view_select(select, budget, path)? {
@@ -1964,6 +1973,7 @@ fn scan_rows<'a>(
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
     union: Option<Box<union::Tail<'a>>>,
+    memberships: Vec<PreparedSelect<'a>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
@@ -2061,6 +2071,21 @@ fn prepare_select_arm<'a>(
     }
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(&catalog.routines);
+    let mut memberships = Vec::new();
+    let mut types = Vec::new();
+    for query in select.memberships {
+        let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
+        if inner.projections.len() != 1 {
+            return Err(SqlError::new("42601", "subquery has too many columns"));
+        }
+        types.push(inner.projections[0].ty);
+        inner.relations = Default::default();
+        memberships.push(inner);
+    }
+    let binding = BindingContext {
+        membership_types: &types,
+        ..binding
+    };
     let mut columns = Vec::new();
     let mut qualifiers = BTreeSet::new();
     let mut aliases = BTreeMap::new();
@@ -2205,6 +2230,9 @@ fn prepare_select_arm<'a>(
         .transpose()?;
     let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
         resolve_unknown_projections(&mut projections)?;
+        for inner in &mut memberships {
+            finish_nested_inference(inner)?;
+        }
         for plan in &mut sums {
             super::inference::finish(&mut plan.argument)?;
         }
@@ -2237,6 +2265,7 @@ fn prepare_select_arm<'a>(
     }
     let mut plan = view_projection::inline(PreparedSelect {
         union: None,
+        memberships,
         relations: catalog.relation_names(),
         parameter_types,
         plans,
@@ -2258,6 +2287,36 @@ fn resolve_unknown_projections(projections: &mut [Bound]) -> Result<()> {
         if projection.ty == Type::Unknown {
             *projection = bind::coerce(projection.clone(), Type::Text)?;
         }
+    }
+    Ok(())
+}
+
+fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
+    use super::inference::finish;
+    for expr in plan
+        .projections
+        .iter_mut()
+        .chain(&mut plan.filter)
+        .chain(&mut plan.group_by)
+        .chain(&mut plan.count)
+        .chain(&mut plan.offset)
+        .chain(plan.sums.iter_mut().map(|sum| &mut sum.argument))
+    {
+        finish(expr)?;
+    }
+    for (key, _) in &mut plan.order {
+        if let super::order::Key::Expression(expr) = key {
+            finish(expr)?;
+        }
+    }
+    for source in &mut plan.plans {
+        finish_source_inference(source)?;
+    }
+    for inner in &mut plan.memberships {
+        finish_nested_inference(inner)?;
+    }
+    if let Some(tail) = &mut plan.union {
+        tail.finish_inference()?;
     }
     Ok(())
 }
@@ -2399,6 +2458,7 @@ impl PreparedSelect<'_> {
         let Self {
             relations,
             union: _,
+            memberships: _,
             parameter_types: _,
             plans,
             filter,

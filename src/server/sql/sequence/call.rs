@@ -76,6 +76,7 @@ impl Call {
         };
         if select.distinct
             || !select.unions.is_empty()
+            || !select.memberships.is_empty()
             || !select.sources.is_empty()
             || select.filter.is_some()
             || !select.group_by.is_empty()

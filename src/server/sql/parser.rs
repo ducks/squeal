@@ -33,6 +33,8 @@ pub enum ExprKind {
     MinMax(bool, Vec<Expr>),
     Case(Vec<(Expr, Expr)>, Box<Expr>),
     In(Box<Expr>, Vec<Expr>, bool),
+    #[serde(skip)]
+    InSelect(Box<Expr>, usize, bool),
     ScalarArray(String, Box<Expr>, Box<Expr>, bool),
     Array(Vec<Expr>, Option<super::array::Element>),
 }
@@ -58,6 +60,8 @@ pub struct Select {
     pub distinct: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unions: Vec<(bool, Select)>,
+    #[serde(skip)]
+    pub memberships: Vec<Select>,
     pub items: Vec<Item>,
     pub sources: Vec<Source>,
     pub filter: Option<Expr>,
@@ -443,6 +447,9 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     cursor: usize,
     depth: usize,
+    subquery_count: usize,
+    subquery_depth: usize,
+    memberships: Option<Vec<Select>>,
 }
 impl Parser<'_> {
     fn is(&self, value: &str) -> bool {
@@ -848,6 +855,13 @@ impl Parser<'_> {
         if self.depth > 64 {
             return Err(SqlError::new("54000", "expression nesting limit exceeded"));
         }
+        let left = self.expression_atom()?;
+        let result = self.expression_tail(left, minimum);
+        self.depth -= 1;
+        result
+    }
+
+    fn expression_atom(&mut self) -> Result<Expr> {
         let token = self
             .tokens
             .get(self.cursor)
@@ -1062,7 +1076,11 @@ impl Parser<'_> {
             }
             _ => return Err(self.fail("unsupported expression")),
         };
-        let mut left = Expr { kind, position };
+        Ok(Expr { kind, position })
+    }
+
+    fn expression_tail(&mut self, mut left: Expr, minimum: u8) -> Result<Expr> {
+        let position = left.position;
         let mut in_or_like_seen = false;
         loop {
             let negated = self.is("not")
@@ -1093,8 +1111,19 @@ impl Parser<'_> {
                 }
                 self.expect("in")?;
                 self.expect("(")?;
-                if self.is("select") {
-                    return Err(SqlError::new("0A000", "IN subqueries are not supported"));
+                if self.eat("select") {
+                    let query = self.nested_select()?;
+                    self.expect(")")?;
+                    let plans = self.memberships.as_mut().ok_or_else(|| {
+                        SqlError::new("0A000", "IN subqueries require a SELECT expression")
+                    })?;
+                    let slot = plans.len();
+                    plans.push(query);
+                    left = Expr {
+                        position: operator_position,
+                        kind: ExprKind::InSelect(Box::new(left), slot, negated),
+                    };
+                    continue;
                 }
                 let mut args = Vec::new();
                 loop {
@@ -1193,7 +1222,6 @@ impl Parser<'_> {
                 kind: ExprKind::Binary(operator.into(), Box::new(left), Box::new(right)),
             };
         }
-        self.depth -= 1;
         Ok(left)
     }
     fn array_elements(&mut self, nesting: usize) -> Result<Vec<Expr>> {
@@ -1424,7 +1452,19 @@ impl Parser<'_> {
         Ok(source)
     }
 
+    fn nested_select(&mut self) -> Result<Select> {
+        if self.subquery_depth >= 6 || self.subquery_count >= 16 {
+            return Err(SqlError::new("54000", "subquery limit exceeded"));
+        }
+        self.subquery_count += 1;
+        self.subquery_depth += 1;
+        let query = self.select();
+        self.subquery_depth -= 1;
+        query
+    }
+
     fn select_arm(&mut self) -> Result<Select> {
+        let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
         if distinct {
             if self.eat("on") {
@@ -1505,6 +1545,7 @@ impl Parser<'_> {
         Ok(Select {
             distinct,
             unions: Vec::new(),
+            memberships: std::mem::replace(&mut self.memberships, outer).unwrap(),
             items,
             sources,
             filter,
@@ -1528,6 +1569,9 @@ impl Parser<'_> {
             self.expect("select")?;
             query.unions.push((all, self.select_arm()?));
         }
+        let outer = self
+            .memberships
+            .replace(std::mem::take(&mut query.memberships));
         let mut order = Vec::new();
         if self.eat("order") {
             self.expect("by")?;
@@ -1560,6 +1604,7 @@ impl Parser<'_> {
                 break;
             }
         }
+        query.memberships = std::mem::replace(&mut self.memberships, outer).unwrap();
         query.order = order;
         query.limit = limit;
         query.offset = offset;
@@ -2681,6 +2726,9 @@ fn parse_type_name_inner(
         tokens: tokenize(name)?,
         cursor: 0,
         depth: 0,
+        subquery_count: 0,
+        subquery_depth: 0,
+        memberships: None,
     };
     let ty = parser.datatype()?;
     if parser.cursor != parser.tokens.len() {
@@ -2782,6 +2830,9 @@ pub fn parse_with_path(
         tokens: tokenize(sql)?,
         cursor: 0,
         depth: 0,
+        subquery_count: 0,
+        subquery_depth: 0,
+        memberships: None,
     };
     let result = parser.statement()?;
     parser.eat(";");
@@ -2803,6 +2854,9 @@ pub(super) fn stored_expression(sql: &str) -> Result<Expr> {
         tokens: tokenize(sql)?,
         cursor: 0,
         depth: 0,
+        subquery_count: 0,
+        subquery_depth: 0,
+        memberships: None,
     };
     let expr = parser.expr(0)?;
     if parser.cursor != parser.tokens.len() {
@@ -2874,6 +2928,9 @@ pub(super) fn validate_select_enum_references(
     select: &Select,
     enums: &super::enums::Registry,
 ) -> Result<()> {
+    for query in &select.memberships {
+        validate_select_enum_references(query, enums)?;
+    }
     for (_, arm) in &select.unions {
         validate_select_enum_references(arm, enums)?;
     }
@@ -2984,6 +3041,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             }
             validate_enum_expression(fallback, enums)
         }
+        ExprKind::InSelect(left, ..) => validate_enum_expression(left, enums),
         ExprKind::In(left, args, _) => {
             validate_enum_expression(left, enums)?;
             for arg in args {

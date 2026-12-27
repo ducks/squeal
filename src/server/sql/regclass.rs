@@ -282,6 +282,7 @@ fn resolve_expr_collect(
             }
             resolve_expr_collect(other, relations, targets, path)?;
         }
+        ExprKind::InSelect(left, ..) => resolve_expr_collect(left, relations, targets, path)?,
         ExprKind::In(left, args, _) => {
             resolve_expr_collect(left, relations, targets, path)?;
             for arg in args {
@@ -337,6 +338,9 @@ pub(crate) fn resolve_select(
     }
     for expr in &mut select.group_by {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
+    }
+    for query in &mut select.memberships {
+        targets.extend(resolve_select(query, relations, path)?);
     }
     for (_, arm) in &mut select.unions {
         targets.extend(resolve_select(arm, relations, path)?);
