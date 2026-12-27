@@ -409,7 +409,8 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "::", "<=", ">=", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~", "^+", "^-",
+                    "::", "<=", ">=", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~", "!~", "^+",
+                    "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1284,7 +1285,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "|", "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
+                "<@", "|", "||", "~~", "~", "!~", "<<=", "+", "-", "/", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1298,12 +1299,14 @@ impl Parser<'_> {
                 "^" => 9,
                 "or" => 1,
                 "and" => 2,
-                "->" | "->>" | "?" | "@@" | "|" | "@>" | "<@" | "||" | "~~" | "~" | "<<=" => 6,
+                "->" | "->>" | "?" | "@@" | "|" | "@>" | "<@" | "||" | "~~" | "~" | "!~"
+                | "<<=" => 6,
                 _ => 4,
             };
             if precedence < minimum {
                 break;
             }
+            let operator_position = self.tokens[self.cursor].position;
             self.cursor += 1;
             if matches!(operator, "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
                 && (self.is("any") || self.is("some") || self.is("all"))
@@ -1332,7 +1335,11 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position,
+                position: if matches!(operator, "~" | "!~") {
+                    operator_position
+                } else {
+                    position
+                },
                 kind: ExprKind::Binary(operator.into(), Box::new(left), Box::new(right)),
             };
         }

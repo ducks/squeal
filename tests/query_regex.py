@@ -30,7 +30,7 @@ def observe(port, native=False):
         check("CREATE TABLE probes (seq integer, input varchar, pattern text)")
         inputs = ['', 'a', 'aaa', 'ababa', 'bba', 'cba', '雪é', 'a\nb', '|', '١', '13<-><0><12>']
         patterns = ['', '^', '$', '^$', '.', 'a*', 'a+', 'a?a', 'a.*a', 'a|ab', 'b$|^a',
-                    'aa|a+', 'a*|b', '|a', 'a|', '.*', r'\d+', r'\|', r'<->|<\d+>']
+                    'aa|a+', 'a*|b', '|a', 'a|', '.*', r'\d+', r'\|', r'<->|<\d+>', '[a-c]+', '[^a-z0-9]', '[]-]']
         pairs = [(t, p) for t in inputs for p in patterns]
         for start in range(0, len(pairs), 50):
             check("INSERT INTO probes VALUES " + ','.join(
@@ -50,7 +50,7 @@ def observe(port, native=False):
             client.sync()
         if native:
             for pattern, replacement, flags, code in [
-                ('[abc]', 'x', 'g', '0A000'), ('a', r'\&', 'g', '0A000'),
+                ('[[:alpha:]]', 'x', 'g', '0A000'), ('a', r'\&', 'g', '0A000'),
                 ('a', 'b', 'i', '0A000'), ('a'*4097, 'b', 'g', '54000'),
             ]:
                 sql = f"SELECT regexp_replace('a','{pattern}','{replacement}','{flags}')"

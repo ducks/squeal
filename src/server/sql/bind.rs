@@ -1019,12 +1019,16 @@ fn bind_depth(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~~" | "~~*" | "~") {
+            } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~") {
                 b = child(b_expr)?;
-                if ![a.ty, b.ty]
-                    .iter()
-                    .all(|ty| matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown))
-                {
+                if ![a.ty, b.ty].iter().all(|ty| {
+                    matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown)
+                        || (*ty == Type::Name && matches!(op.as_str(), "~" | "!~"))
+                }) {
+                    if matches!(op.as_str(), "~" | "!~") {
+                        return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
+                            .at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+                    }
                     return Err(
                         SqlError::new("42883", "operator does not exist for these types")
                             .at(expr.position),
@@ -2000,11 +2004,11 @@ pub fn evaluate(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid inet operands")),
                 },
-                "~" => match (a, evaluate(b, row, parameters, context)?) {
+                "~" | "!~" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
-                    (Value::Text(text), Value::Text(pattern)) => {
-                        Value::Bool(super::text_search_fields::matches(&text, &pattern)?)
-                    }
+                    (Value::Text(text), Value::Text(pattern)) => Value::Bool(
+                        super::text_search_fields::matches(&text, &pattern)? != (op == "!~"),
+                    ),
                     _ => {
                         return Err(SqlError::new(
                             "XX000",
