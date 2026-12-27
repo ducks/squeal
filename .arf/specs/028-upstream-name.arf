@@ -5,9 +5,9 @@ backup = "Reject unimplemented statement forms, unsupported format modifiers and
 
 [context]
 id = "028-upstream-name"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-name"
-depends_on = ["011b115-scalar-discovery"]
+depends_on = ["011b115-scalar-discovery", "029-name-regex"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/utils/adt/misc.c","src/backend/utils/adt/varlena.c","src/backend/parser/scan.l","src/pl/plpgsql/src/pl_exec.c","src/test/regress/sql/name.sql","src/test/regress/expected/name.out"]
