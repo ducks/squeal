@@ -15,6 +15,7 @@ Slice 037 raises the verified total to 14/235.
 Slice 051 raises the verified total to 15/235.
 Slice 058 raises the verified total to 17/235.
 Slice 067 raises the verified total to 19/235.
+Slice 073 raises the verified total to 20/235.
 See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work
