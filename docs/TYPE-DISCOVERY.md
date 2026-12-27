@@ -68,3 +68,14 @@ passed. The [strict replay](DISCOURSE-BOOT-REPLAY.md) still exits 1 with
 Counts alone cannot establish equality. The capture includes database-local
 identities, domains and automatically generated composite types. The
 strict comparator still checks row order, bytes and command tags.
+
+## 011b116
+
+The catalog vectors and their arrays use text input and output with a
+10,000-element limit per vector. int2vector requires a space or end after
+a decimal number. oidvector uses the OID scanner, including signed values,
+base prefixes and adjacent tokens. Binary I/O and vector operators remain
+unsupported. In the Nix shell, `python3 tests/catalog_vectors.py` matched
+96 observations on each WAL layout including restart. Running
+`python3 tests/type_discovery.py` verified 96 built-in type records and
+their routine metadata. Both are included in `make test-type-discovery`.

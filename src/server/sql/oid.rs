@@ -17,6 +17,10 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
 }
 
 pub fn parse(input: &str) -> Result<u32> {
+    parse_number(input, false).map(|(value, _)| value)
+}
+
+pub(super) fn parse_number(input: &str, vector: bool) -> Result<(u32, &str)> {
     let invalid = || {
         SqlError::new(
             "22P02",
@@ -63,7 +67,7 @@ pub fn parse(input: &str) -> Result<u32> {
         return Err(invalid());
     }
     let number = number.ok_or_else(range)?;
-    if !text[end..].chars().all(whitespace) {
+    if !vector && !text[end..].chars().all(whitespace) {
         return Err(invalid());
     }
     // uint32in_subr accepts signed spellings whose strtoul result agrees after
@@ -77,7 +81,7 @@ pub fn parse(input: &str) -> Result<u32> {
     if unsigned != oid as u64 && unsigned != oid as i32 as i64 as u64 {
         return Err(range());
     }
-    Ok(oid)
+    Ok((oid, &text[end..]))
 }
 
 #[cfg(test)]

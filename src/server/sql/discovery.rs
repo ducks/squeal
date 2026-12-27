@@ -4,7 +4,7 @@ macro_rules! scalar_types {
     ($($kind:ident, $name:literal, $display:literal, $oid:literal, $elem:literal, $array:literal, $size:literal;)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
         pub enum Kind { $($kind,)+ }
-        pub const KINDS: [Kind; 14] = [$(Kind::$kind,)+];
+        pub const KINDS: [Kind; 16] = [$(Kind::$kind,)+];
         impl Kind {
             pub fn name(self)-> &'static str { match self { $(Self::$kind => $name,)+ } }
             pub fn display_name(self)-> &'static str { match self { $(Self::$kind => $display,)+ } }
@@ -18,6 +18,8 @@ macro_rules! scalar_types {
     };
 }
 scalar_types! {
+    Int2Vector, "int2vector", "int2vector", 22, 21, 1006, -1;
+    OidVector, "oidvector", "oidvector", 30, 26, 1013, -1;
     Xml, "xml", "xml", 142, 0, 143, -1;
     Point, "point", "point", 600, 701, 1017, 16;
     Lseg, "lseg", "lseg", 601, 600, 1018, 32;
@@ -43,6 +45,7 @@ impl Kind {
             return Err(SqlError::new("54000", "invalid or oversized scalar input"));
         }
         let canonical = match self {
+            Self::Int2Vector | Self::OidVector => catalog_vector(self, text)?,
             Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod)?,
             Self::Cidr | Self::Macaddr | Self::Money => super::address_money::parse(self, text)?,
             Self::Bpchar if typmod >= 4 => {
@@ -75,6 +78,52 @@ impl Kind {
             return Err(SqlError::new("54000", "scalar output limit exceeded"));
         }
         Ok(Value::Scalar(self, canonical))
+    }
+}
+
+fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {
+    let mut values = Vec::new();
+    loop {
+        input = input.trim_start_matches(|c: char| matches!(c, ' ' | '\t'..='\r'));
+        if input.is_empty() {
+            return Ok(values.join(" "));
+        }
+        if values.len() == 10_000 {
+            return Err(SqlError::new(
+                "54000",
+                "catalog vector element limit exceeded",
+            ));
+        }
+        if kind == Kind::OidVector {
+            let (value, tail) = super::oid::parse_number(input, true)?;
+            values.push(value.to_string());
+            input = tail;
+        } else {
+            // int2vectorin requires a literal space after each decimal token.
+            let sign = usize::from(input.starts_with(['+', '-']));
+            let digits = input[sign..].bytes().take_while(u8::is_ascii_digit).count();
+            let (token, tail) = input.split_at(sign + digits);
+            let invalid = || {
+                SqlError::new(
+                    "22P02",
+                    format!("invalid input syntax for type smallint: \"{input}\""),
+                )
+            };
+            if digits == 0 {
+                return Err(invalid());
+            }
+            let value = token.parse::<i16>().map_err(|_| {
+                SqlError::new(
+                    "22003",
+                    format!("value \"{input}\" is out of range for type smallint"),
+                )
+            })?;
+            if !tail.is_empty() && !tail.starts_with(' ') {
+                return Err(invalid());
+            }
+            values.push(value.to_string());
+            input = tail;
+        }
     }
 }
 
