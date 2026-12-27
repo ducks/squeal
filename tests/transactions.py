@@ -105,10 +105,15 @@ class TransactionTest(unittest.TestCase):
         self.query(waiter, 'SELECT * FROM tx_abandoned', b'E', '42P01')
         self.query(waiter, 'ROLLBACK')
 
+    def test_batch_leaves_explicit_block_open(self):
+        sock = self.client()
+        self.query(sock, 'BEGIN; SELECT 1', b'T')
+        self.query(sock, 'ROLLBACK')
+
     def test_unsupported_transaction_forms_fail_explicitly(self):
         sock = self.client()
         for statement in ['BEGIN ISOLATION LEVEL READ COMMITTED', 'BEGIN READ ONLY',
-                          'BEGIN; SELECT 1', 'COMMIT AND CHAIN']:
+                          'COMMIT AND CHAIN']:
             self.query(sock, statement, error='0A000')
         self.query(sock, 'SAVEPOINT x', error='25P01')
 

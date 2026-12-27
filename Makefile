@@ -368,6 +368,7 @@ test-upstream-sql:
 	python3 tests/catalog_oid_indexes.py
 	python3 tests/in_subqueries.py
 	python3 tests/catalog_vectors.py
+	python3 tests/join_using.py
 	python3 tests/json_encoding.py
 	python3 tests/copy_encoding_conversion.py
 	python3 tests/serial_delete.py
@@ -453,6 +454,7 @@ test-tag-visibility:
 	python3 tests/derived_tables.py
 	python3 tests/catalog_oid_indexes.py
 	python3 tests/catalog_vectors.py
+	python3 tests/join_using.py
 	python3 tests/tag_visibility.py
 
 .PHONY: test-topic-queries

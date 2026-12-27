@@ -77,6 +77,10 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
                 resolve_expr(expr, types, 0)?;
             }
         }
+        Source::Using(left, right, ..) => {
+            resolve_source(left, types, depth + 1)?;
+            resolve_source(right, types, depth + 1)?;
+        }
         Source::Join(left, right, on, _) => {
             resolve_source(left, types, depth + 1)?;
             resolve_source(right, types, depth + 1)?;

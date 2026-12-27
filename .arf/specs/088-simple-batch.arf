@@ -1,0 +1,16 @@
+what = "Execute multiple commands in a PostgreSQL simple Query message."
+why = "The copyselect regression uses psql commands that combine COPY, SELECT and error paths in a single message."
+how = "Find statement boundaries from lexer tokens and preflight syntax. Use one implicit transaction for each group separated by transaction exits, emit command results in order and report readiness once."
+backup = "Stop at the first error. Discard implicit writes and retain explicit failed transaction and savepoint recovery semantics. Continue to restrict extended Parse to one statement."
+
+[context]
+id = "088-simple-batch"
+status = "complete"
+branch = "feature/simple-batch"
+depends_on = ["086-copy-stdout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c", "src/backend/access/transam/xact.c", "src/test/regress/sql/copyselect.sql", "src/test/regress/expected/copyselect.out"]
+acceptance = ["Compare statement framing, COPY IN and OUT, quoted semicolons, settings, syntax positions, rollback, explicit boundaries and savepoint recovery across both databases."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/simple_batch.py", "python3 tests/transactions.py", "python3 tests/set_config.py", "python3 tests/copy_stdout.py"]
+evidence = ["docs/SIMPLE-BATCH.md"]

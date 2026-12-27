@@ -223,10 +223,20 @@ fn joins_are_bounded_and_reject_unsupported_forms() {
         "SELECT * FROM join_bound AS a FULL JOIN join_bound AS b ON true",
         "SELECT * FROM join_bound AS a NATURAL JOIN join_bound AS b",
         "SELECT * FROM join_bound AS a CROSS JOIN join_bound AS b",
-        "SELECT * FROM join_bound AS a JOIN join_bound AS b USING (n)",
+        "SELECT * FROM join_bound AS a JOIN join_bound AS b USING ()",
     ] {
         assert!(run(sql, &mut catalog).is_err(), "{sql}");
     }
+    assert_eq!(
+        run(
+            "SELECT * FROM join_bound AS a JOIN join_bound AS b USING (n)",
+            &mut catalog
+        )
+        .unwrap()
+        .rows
+        .len(),
+        101
+    );
     let mut deep = "SELECT * FROM join_bound AS a0".to_string();
     for n in 1..=65 {
         deep.push_str(&format!(" JOIN join_bound AS a{n} ON true"));

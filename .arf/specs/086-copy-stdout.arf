@@ -1,0 +1,16 @@
+what = "Stream text and CSV COPY TO STDOUT records to PostgreSQL clients."
+why = "The upstream copyselect file uses table and SELECT exports through SQL and psql commands."
+how = "Resolve direct tables without descendants, use SELECT planning and execution, then emit CopyOutResponse, one CopyData frame per record and CopyDone. Preserve transaction ownership through the last frame and render explicit client encodings."
+backup = "Reject direct view exports, unsupported binary options and invalid query destinations. Preserve partial output followed by a failure without a successful CopyDone."
+
+[context]
+id = "086-copy-stdout"
+status = "complete"
+branch = "feature/copy-stdout"
+depends_on = ["069-sql-copy-export", "070-copy-export", "073-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copy.c", "src/backend/commands/copyto.c", "src/backend/parser/gram.y", "src/test/regress/sql/copyselect.sql", "src/test/regress/expected/copyselect.out"]
+acceptance = ["Compare exact COPY frames, psql output, headers, forced quoting, empty results, transactional visibility, escaping and errors. Retain bounded CSV file export behavior."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/copy_stdout.py", "python3 tests/copy_export.py", "python3 tests/copy_roundtrip.py"]
+evidence = ["docs/COPY-STDOUT.md"]

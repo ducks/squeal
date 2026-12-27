@@ -1,0 +1,16 @@
+what = "Bind common columns for inner and left joins with USING."
+why = "Upstream copyselect joins two named relations on a shared key."
+how = "Track the visible column order separately from the input tuple and bind equality for each common key."
+backup = "Reject unsupported type coercions and duplicate or ambiguous keys."
+
+[context]
+id = "087-join-using"
+status = "complete"
+branch = "feature/join-using"
+depends_on = ["007i2b-left-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/test/regress/sql/copyselect.sql"]
+acceptance = ["Match ordered projections, qualified keys, null extension and key errors against PostgreSQL."]
+validation = ["make lint test", "python3 tests/join_using.py"]
+evidence = ["docs/JOIN-USING.md"]
