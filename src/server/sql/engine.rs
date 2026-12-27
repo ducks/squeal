@@ -912,6 +912,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
                 && super::timestamptz::round(*value, precision)
                     .is_ok_and(|rounded| rounded == *value)
         }
+        (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
         (Value::Text(text), Type::Text) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
@@ -1576,7 +1577,14 @@ pub(super) fn execute_with_notices(
                         if values.len() == MAX_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
-                        for value in row {
+                        // Catch unsupported projected representations before the WAL commit.
+                        for (value, column) in row.iter().zip(&columns) {
+                            if !stored_value_valid(value, column.ty) {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    format!("cannot store projected column {}", column.name),
+                                ));
+                            }
                             bytes = bytes
                                 .checked_add(value.bytes())
                                 .filter(|n| *n <= MAX_BYTES)

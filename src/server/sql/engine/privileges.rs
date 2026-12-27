@@ -34,6 +34,19 @@ fn acl(items: Vec<String>) -> Value {
     ))
 }
 
+pub(super) fn valid_acl(text: &str) -> bool {
+    let context = EvaluationContext::default();
+    crate::sql::array::input(text, Element::Text, false, context).is_ok_and(|array| {
+        array.dimensions.len() == 1
+            && array.dimensions[0].lower == 1
+            && array
+                .values
+                .iter()
+                .all(|item| matches!(item, Value::Text(s) if s.contains('=') && s.contains('/')))
+            && crate::sql::array::output(&array, context) == text
+    })
+}
+
 fn role(name: &str) -> String {
     if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         name.into()

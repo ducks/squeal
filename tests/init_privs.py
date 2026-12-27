@@ -37,6 +37,9 @@ def observe(port, restart=False):
         check(INITIAL)
         check(CURRENT)
         check(COLUMNS)
+        if not restart:
+            check("CREATE TABLE acl_snapshot AS SELECT relname, relacl FROM pg_class WHERE relname IN ('pg_authid','pg_proc')")
+        check('SELECT * FROM acl_snapshot ORDER BY relname')
         if restart:
             check(LOCAL)
             check('DROP TABLE priv_test')
@@ -84,6 +87,10 @@ def main():
             try:
                 actual.extend(observe(db.port, restart))
                 with closing(NamedClient(db.port)) as client:
+                    if not restart:
+                        check_sql = "CREATE TABLE as_select1 AS SELECT * FROM pg_class WHERE relkind = 'r'"
+                        assert error_code(query(client, check_sql)) is None
+                    assert rows(query(client, "SELECT relname FROM as_select1 WHERE relname = 'pg_proc'")) == [['pg_proc']]
                     assert error_code(query(client, 'GRANT SELECT ON pg_proc TO PUBLIC')) == '0A000'
             finally:
                 db.kill()
