@@ -28,3 +28,15 @@ Publish the archive and checksum together on GitHub.
 
 SQL compatibility, wire compatibility and storage-format versions are documented
 separately. A Date-Ver increase alone does not imply any of them are compatible.
+
+## 20261227 verification
+
+With Rust 1.86, `make release` built the extracted source with locked
+dependencies. The binary reported `squeal 20261227` and returned 42 over a
+loopback connection. Verify the archive with
+`cd dist && sha256sum -c squeal-20261227-source.tar.gz.sha256`.
+
+`make lint test test-topic-queries test-wire test-extended-wire test-named-wire`
+passed lint, 423 Rust tests (six ignored), 24 Python tests, 168 topic query
+observations and 55 wire tests. See the [release notes](20261227.md) for
+build instructions and limitations.

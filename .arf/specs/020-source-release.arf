@@ -5,7 +5,7 @@ backup = "Keep publication separate from packaging and omit host-specific binary
 
 [context]
 id = "020-source-release"
-status = "in_progress"
+status = "complete"
 branch = "release/20261227"
 depends_on = ["011b142-topic-links"]
 spec = ".arf/SPEC.md"
