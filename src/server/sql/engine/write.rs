@@ -1,3 +1,4 @@
+use super::super::discovery::Kind as Scalar;
 use super::super::parser::{Conflict, ExprKind, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
@@ -296,7 +297,12 @@ fn prepare_bound(
                     if unknown
                         && matches!(
                             target,
-                            Type::Timestamp(_)
+                            Type::Oid
+                                | Type::Int2
+                                | Type::Int4
+                                | Type::Int8
+                                | Type::Scalar(Scalar::Int2Vector | Scalar::OidVector)
+                                | Type::Timestamp(_)
                                 | Type::Timestamptz(_)
                                 | Type::Float4
                                 | Type::Float8
