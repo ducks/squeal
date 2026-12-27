@@ -34,6 +34,7 @@ pub enum Kind {
     CharLength(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
+    ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
     StringInput(Vec<Bound>),
@@ -125,6 +126,7 @@ pub(super) fn validate_enum_references(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::ColumnFunction(_, a, b)
+        | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
             child(a)?;
@@ -188,6 +190,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::ColumnFunction(_, a, b)
+        | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
@@ -1380,6 +1383,9 @@ fn bind_depth(
                 ) => {
                     return super::column_functions::bind(function, a, b, name, expr.position);
                 }
+                Some(Function::ArrayPosition) => {
+                    return super::array_position::bind(a, b, expr.position, context);
+                }
                 Some(Function::TextLeft) => {
                     if !matches!(
                         a.ty.string_cast_type(),
@@ -1806,6 +1812,10 @@ pub fn evaluate(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
             context,
+        )?,
+        Kind::ArrayPosition(array, needle) => super::array_position::evaluate(
+            evaluate(array, row, parameters, context)?,
+            evaluate(needle, row, parameters, context)?,
         )?,
         Kind::TextLeft(text, count) => match (
             evaluate(text, row, parameters, context)?,
