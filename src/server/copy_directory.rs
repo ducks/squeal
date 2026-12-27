@@ -1,10 +1,13 @@
 use crate::sql::{SqlError, copy_input::MAX_BYTES};
 use anyhow::{Context, ensure};
+use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::Arc;
+use std::sync::Mutex;
 
 pub struct CopyDirectory {
     prefix: String,
@@ -35,20 +38,20 @@ fn child(parent: &File, name: &str, flags: i32) -> io::Result<File> {
 }
 
 fn denied() -> SqlError {
-    SqlError::new("42501", "COPY source is not permitted")
+    SqlError::new("42501", "COPY path is not permitted")
 }
 
 impl CopyDirectory {
-    pub fn open(path: &str) -> anyhow::Result<Self> {
+    pub fn open(path: &str, option: &str) -> anyhow::Result<Self> {
         let path = path.trim_end_matches('/');
         ensure!(
             path.starts_with('/'),
-            "--copy-from-dir requires an absolute non-root directory"
+            "{option} requires an absolute non-root directory"
         );
         let mut directory = File::open("/")?;
         for component in path[1..].split('/') {
             directory = child(&directory, component, libc::O_DIRECTORY)
-                .context("invalid --copy-from-dir directory")?;
+                .with_context(|| format!("invalid {option} directory"))?;
         }
         Ok(Self {
             prefix: format!("{path}/"),
@@ -89,11 +92,115 @@ impl CopyDirectory {
         }
         Ok(data)
     }
+}
 
-    pub async fn load(directory: Option<Arc<Self>>, path: String) -> Result<Vec<u8>, SqlError> {
-        let directory = directory.ok_or_else(denied)?;
-        tokio::task::spawn_blocking(move || directory.read(&path))
+#[derive(Default)]
+pub struct Directories {
+    pub source: Option<CopyDirectory>,
+    pub scratch: Option<CopyDirectory>,
+    files: Mutex<BTreeMap<String, File>>,
+}
+
+fn io_error() -> SqlError {
+    SqlError::new("58030", "COPY scratch file I/O failed")
+}
+
+impl Directories {
+    fn scratch_file(&self, path: &str) -> Result<(&File, CString), SqlError> {
+        let dir = self.scratch.as_ref().ok_or_else(denied)?;
+        let name = path.strip_prefix(&dir.prefix).ok_or_else(denied)?;
+        if !name.ends_with(".csv") || name.starts_with('.') || name.contains('/') {
+            return Err(denied());
+        }
+        Ok((&dir.directory, CString::new(name).map_err(|_| denied())?))
+    }
+
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<(), SqlError> {
+        let (dir, name) = self.scratch_file(path)?;
+        if bytes.len() > MAX_BYTES {
+            return Err(SqlError::new("54000", "COPY output exceeds 8 MiB limit"));
+        }
+        let mut files = self.files.lock().map_err(|_| io_error())?;
+        if !files.contains_key(path) {
+            if files.len() >= 32 {
+                return Err(SqlError::new("54000", "COPY scratch file limit exceeded"));
+            }
+            // SAFETY: the directory is pinned and name is a single NUL-terminated component.
+            let fd = unsafe {
+                libc::openat(
+                    dir.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDWR
+                        | libc::O_CREAT
+                        | libc::O_EXCL
+                        | libc::O_CLOEXEC
+                        | libc::O_NOFOLLOW,
+                    0o600 as libc::mode_t,
+                )
+            };
+            if fd < 0 {
+                return Err(
+                    if io::Error::last_os_error().kind() == io::ErrorKind::AlreadyExists {
+                        denied()
+                    } else {
+                        io_error()
+                    },
+                );
+            }
+            // SAFETY: openat returned a new descriptor owned by this process.
+            files.insert(path.to_owned(), unsafe { File::from_raw_fd(fd) });
+        }
+        let file = &files[path];
+        Self::verify(dir, &name, file)?;
+        file.write_all_at(bytes, 0)
+            .and_then(|_| file.set_len(bytes.len() as u64))
+            .map_err(|_| io_error())
+    }
+
+    fn verify(dir: &File, name: &CString, file: &File) -> Result<(), SqlError> {
+        let current = child(
+            dir,
+            name.to_str().map_err(|_| denied())?,
+            libc::O_NONBLOCK | libc::O_NOCTTY,
+        )
+        .map_err(|_| denied())?
+        .metadata()
+        .map_err(|_| denied())?;
+        let pinned = file.metadata().map_err(|_| io_error())?;
+        if pinned.nlink() != 1 || current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+            return Err(denied());
+        }
+        Ok(())
+    }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, SqlError> {
+        if let Some(source) = &self.source {
+            if path.starts_with(&source.prefix) {
+                return source.read(path);
+            }
+        }
+        let (dir, name) = self.scratch_file(path)?;
+        let files = self.files.lock().map_err(|_| io_error())?;
+        let file = files.get(path).ok_or_else(denied)?;
+        Self::verify(dir, &name, file)?;
+        let len = file.metadata().map_err(|_| io_error())?.len();
+        if len > MAX_BYTES as u64 {
+            return Err(SqlError::new("54000", "COPY input exceeds 8 MiB limit"));
+        }
+        let mut bytes = vec![0; len as usize];
+        file.read_exact_at(&mut bytes, 0).map_err(|_| io_error())?;
+        Ok(bytes)
+    }
+
+    pub async fn load(self: Arc<Self>, path: String) -> Result<Vec<u8>, SqlError> {
+        tokio::task::spawn_blocking(move || self.read(&path))
             .await
-            .map_err(|_| SqlError::new("58030", "COPY reader failed"))?
+            .map_err(|_| io_error())?
+    }
+
+    pub async fn save(self: Arc<Self>, path: String, bytes: Vec<u8>) -> Result<(), SqlError> {
+        tokio::task::spawn_blocking(move || self.write(&path, &bytes))
+            .await
+            .map_err(|_| io_error())?
     }
 }

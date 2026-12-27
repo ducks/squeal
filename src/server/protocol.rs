@@ -1,6 +1,6 @@
 mod extended;
 mod idle;
-use crate::copy_directory::CopyDirectory;
+use crate::copy_directory::Directories;
 use crate::sql;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
@@ -330,7 +330,7 @@ async fn query(
     data: &[u8],
     session: &mut sql::Session,
     idle: &mut idle::Timer,
-    copy_directory: Option<Arc<CopyDirectory>>,
+    copy_directory: Arc<Directories>,
 ) -> Result<()> {
     ensure!(data.last() == Some(&0), "query missing terminator");
     ensure!(
@@ -347,30 +347,45 @@ async fn query(
         }
     };
     let prior_context = session.evaluation_context();
-    let result = match session.start_copy(text).await {
-        Ok(Some(mut input)) => {
-            if let Some(path) = input.path.take() {
-                match CopyDirectory::load(copy_directory, path)
-                    .await
-                    .and_then(|data| input.push(&data))
-                {
-                    Ok(()) => session
-                        .finish_copy(input)
-                        .await
-                        .map(|output| (output, None, None)),
-                    Err(error) => {
-                        session.fail();
-                        Err(error)
-                    }
-                }
-            } else {
-                receive_copy(stream, session, input)
-                    .await?
-                    .map(|(output, notice)| (output, notice, None))
-            }
+    let result = if let Some(export) = session.copy_export(text).await {
+        let result = match export {
+            Ok((path, bytes, output)) => copy_directory
+                .save(path, bytes)
+                .await
+                .map(|_| (output, None, None)),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            session.fail();
         }
-        Ok(None) => session.query_partial(text).await,
-        Err(failure) => Err(failure),
+        result
+    } else {
+        match session.start_copy(text).await {
+            Ok(Some(mut input)) => {
+                if let Some(path) = input.path.take() {
+                    match copy_directory
+                        .load(path)
+                        .await
+                        .and_then(|data| input.push(&data))
+                    {
+                        Ok(()) => session
+                            .finish_copy(input)
+                            .await
+                            .map(|output| (output, None, None)),
+                        Err(error) => {
+                            session.fail();
+                            Err(error)
+                        }
+                    }
+                } else {
+                    receive_copy(stream, session, input)
+                        .await?
+                        .map(|(output, notice)| (output, notice, None))
+                }
+            }
+            Ok(None) => session.query_partial(text).await,
+            Err(failure) => Err(failure),
+        }
     };
     send_notices(stream, session.take_notices()).await?;
     match result {
@@ -469,7 +484,7 @@ async fn receive_copy(
 pub async fn session(
     mut stream: TcpStream,
     databases: Arc<crate::Databases>,
-    copy_directory: Option<Arc<CopyDirectory>>,
+    copy_directory: Arc<Directories>,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
     let Some(mut session) = startup(&mut stream, &databases).await? else {
