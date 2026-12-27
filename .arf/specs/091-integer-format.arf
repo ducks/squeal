@@ -1,0 +1,16 @@
+what = "Format integer digits with PostgreSQL decimal scaling."
+why = "The upstream int4 file checks overflow of both the V factor and its product."
+how = "Bind the integer and text overload, check powers of ten and multiplication separately and apply sign padding or overflow placeholders."
+backup = "Reject unsupported masks explicitly and bound the output."
+
+[context]
+id = "091-integer-format"
+status = "complete"
+branch = "feature/integer-format"
+depends_on = ["080-upstream-int2"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/int4.sql","src/backend/utils/adt/formatting.c","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare signs, scale, width and overflow including a zero input with an oversized multiplier."]
+validation = ["make lint test", "python3 tests/integer_format.py"]
+evidence = ["docs/INTEGER-FORMAT.md"]
