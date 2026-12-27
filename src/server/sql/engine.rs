@@ -51,6 +51,7 @@ mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
+mod union;
 #[cfg(test)]
 mod validation_perf_tests;
 #[cfg(test)]
@@ -308,6 +309,17 @@ impl Catalog {
         budget: usize,
         path: super::SearchPath,
     ) -> Result<SelectSnapshot> {
+        let mut inventory;
+        let select = if select.unions.is_empty() {
+            select
+        } else {
+            // View expansion and snapshot charging share one source inventory across arms.
+            inventory = select.clone();
+            for (_, arm) in inventory.unions.drain(..) {
+                inventory.sources.extend(arm.sources);
+            }
+            &inventory
+        };
         if let Some(snapshot) = self.snapshot_view_select(select, budget, path)? {
             return Ok(snapshot);
         }
@@ -1925,6 +1937,7 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    union: Option<Box<union::Tail<'a>>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
@@ -1997,6 +2010,20 @@ fn prepare_select_bound<'a>(
     parameter_types: &[Type],
     inference: Option<std::sync::Arc<super::inference::Context>>,
     binding: BindingContext,
+) -> Result<PreparedSelect<'a>> {
+    if !select.unions.is_empty() {
+        return union::prepare(select, catalog, parameter_types, inference, binding);
+    }
+    prepare_select_arm(select, catalog, parameter_types, inference, binding, false)
+}
+
+fn prepare_select_arm<'a>(
+    select: Select,
+    catalog: &'a Catalog,
+    parameter_types: &[Type],
+    inference: Option<std::sync::Arc<super::inference::Context>>,
+    binding: BindingContext,
+    union_arm: bool,
 ) -> Result<PreparedSelect<'a>> {
     super::parser::validate_select_enum_references(&select, catalog.enum_types())?;
     for ty in parameter_types {
@@ -2105,7 +2132,7 @@ fn prepare_select_bound<'a>(
         .collect::<Result<Vec<_>>>()?;
     // PostgreSQL matches ORDER BY against target expressions before resolving
     // unknown output literals to text. Early coercion can hide ambiguity.
-    if inference.is_none() || select.distinct {
+    if (!union_arm && inference.is_none()) || select.distinct {
         resolve_unknown_projections(&mut projections)?;
     }
     if select.distinct {
@@ -2134,7 +2161,7 @@ fn prepare_select_bound<'a>(
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
-    let parameter_types = if let Some(context) = inference {
+    let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
         resolve_unknown_projections(&mut projections)?;
         for projection in &mut projections {
             super::inference::finish(projection)?;
@@ -2161,6 +2188,7 @@ fn prepare_select_bound<'a>(
         parameter_types.to_vec()
     };
     let mut plan = view_projection::inline(PreparedSelect {
+        union: None,
         relations: catalog.relation_names(),
         parameter_types,
         plans,
@@ -2320,6 +2348,7 @@ impl PreparedSelect<'_> {
         self.validate_execution(parameters, context)?;
         let Self {
             relations,
+            union: _,
             parameter_types: _,
             plans,
             filter,

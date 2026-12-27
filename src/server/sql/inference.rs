@@ -128,6 +128,9 @@ fn attach_select(select: &mut Select, context: &Arc<Context>) -> Result<()> {
     if let Some(e) = &mut select.filter {
         annotate(e, context, 0)?;
     }
+    for (_, arm) in &mut select.unions {
+        attach_select(arm, context)?;
+    }
     for (e, _) in &mut select.order {
         annotate(e, context, 0)?;
     }

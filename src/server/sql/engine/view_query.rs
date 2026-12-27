@@ -114,6 +114,12 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        if !query.unions.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "UNION in stored views is not supported",
+            ));
+        }
         let mut context = context.with_enums(catalog.enum_types());
         context.routines = Some(&catalog.routines);
         let initial =
@@ -266,7 +272,7 @@ impl StoredQuery {
         }
         let stored: Self = serde_json::from_slice(bytes)
             .map_err(|_| limit("invalid stored view query encoding"))?;
-        if stored.version != 1 {
+        if stored.version != 1 || !stored.query.unions.is_empty() {
             return Err(limit("unsupported stored view query version"));
         }
         Ok(stored)

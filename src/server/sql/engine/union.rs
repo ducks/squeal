@@ -1,0 +1,319 @@
+use super::super::{inference, order, parser::ExprKind};
+use super::*;
+use std::cmp::Ordering;
+
+pub(super) struct Tail<'a> {
+    arms: Vec<(bool, PreparedSelect<'a>)>,
+    order: Vec<(usize, bool)>,
+    offset: Option<Bound>,
+    count: Option<Bound>,
+}
+
+pub(super) fn prepare<'a>(
+    mut select: Select,
+    catalog: &'a Catalog,
+    parameter_types: &[Type],
+    inference: Option<std::sync::Arc<inference::Context>>,
+    binding: BindingContext,
+) -> Result<PreparedSelect<'a>> {
+    let mut binding = binding.with_enums(catalog.enum_types());
+    binding.routines = Some(&catalog.routines);
+    let unions = std::mem::take(&mut select.unions);
+    let order = std::mem::take(&mut select.order);
+    let offset = select.offset.take();
+    let count = select.limit.take();
+    let arm = |query| {
+        prepare_select_arm(
+            query,
+            catalog,
+            parameter_types,
+            inference.clone(),
+            binding,
+            true,
+        )
+    };
+    let positions = |query: &Select| {
+        query
+            .items
+            .iter()
+            .map_while(|item| match item {
+                Item::Expr(expr, _) => Some(expr.position),
+                Item::Star(_) => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first_positions = positions(&select);
+    let mut first = arm(select)?;
+    let mut arms: Vec<(bool, PreparedSelect<'a>)> = Vec::new();
+    for (all, query) in unions {
+        let right_positions = positions(&query);
+        let mut right = arm(query)?;
+        if right.projections.len() != first.projections.len() {
+            return Err(SqlError::new(
+                "42601",
+                "each UNION query must have the same number of columns",
+            ));
+        }
+        // Type resolution is pairwise. Two unknowns form text before the next arm.
+        for (i, (left, next)) in first
+            .projections
+            .iter_mut()
+            .zip(&mut right.projections)
+            .enumerate()
+        {
+            let locations = [
+                first_positions.get(i).copied().unwrap_or(1),
+                right_positions.get(i).copied().unwrap_or(1),
+            ];
+            let (ty, mut coerced) = bind::common_type(
+                vec![left.clone(), next.clone()],
+                &locations,
+                "UNION",
+                binding,
+            )?;
+            if !all {
+                super::super::array_cast::require_concrete(ty)?;
+                if matches!(ty, Type::PgNodeTree | Type::Cstring | Type::Json) {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!(
+                            "could not identify an equality operator for type {}",
+                            ty.name()
+                        ),
+                    ));
+                }
+            }
+            // Moving a lossy conversion ahead of DISTINCT could merge unequal rows.
+            if (left.ty != ty && (first.distinct || arms.iter().any(|(all, p)| !all || p.distinct)))
+                || (next.ty != ty && right.distinct)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "UNION conversions following DISTINCT are not supported",
+                ));
+            }
+            if ty != left.ty {
+                for (_, previous) in &mut arms {
+                    let p = &mut previous.projections[i];
+                    *p = bind::coerce_with_context(p.clone(), ty, binding)?;
+                }
+            }
+            *next = coerced.pop().unwrap();
+            *left = coerced.pop().unwrap();
+        }
+        // The compound statement supplies a shared relation registry to all arms.
+        right.relations = Default::default();
+        arms.push((all, right));
+    }
+
+    let aliases = BTreeMap::new();
+    // Even identical expressions in the first arm produce independent output columns.
+    let outputs: Vec<_> = first
+        .projections
+        .iter()
+        .enumerate()
+        .map(|(i, expr)| Bound {
+            kind: Kind::Column(i),
+            ty: expr.ty,
+            label: expr.label.clone(),
+        })
+        .collect();
+    let mut keys = Vec::new();
+    for (expr, descending) in order {
+        if !matches!(&expr.kind, ExprKind::Column(..) | ExprKind::Literal(..)) {
+            return Err(
+                SqlError::new("0A000", "invalid UNION/INTERSECT/EXCEPT ORDER BY clause")
+                    .at(expr.position),
+            );
+        }
+        let order::Key::Output(index) = order::bind(&expr, &outputs, &[], &aliases, binding)?
+        else {
+            return Err(SqlError::new(
+                "0A000",
+                "UNION ordering requires a result column",
+            ));
+        };
+        keys.push((index, descending));
+    }
+    let mut offset = offset
+        .as_ref()
+        .map(|e| bind::pagination_with_aliases(e, &[], "OFFSET", &aliases, binding))
+        .transpose()?;
+    let mut count = count
+        .as_ref()
+        .map(|e| bind::pagination_with_aliases(e, &[], "LIMIT", &aliases, binding))
+        .transpose()?;
+    if let Some(context) = inference {
+        // All arms share one inference context. A later arm may supply a parameter's type.
+        for bound in offset.iter_mut().chain(count.iter_mut()) {
+            inference::finish(bound)?;
+        }
+        let types = context.resolved_types()?;
+        for plan in std::iter::once(&mut first).chain(arms.iter_mut().map(|(_, plan)| plan)) {
+            for projection in plan.projections.iter_mut().chain(plan.filter.iter_mut()) {
+                inference::finish(projection)?;
+            }
+            for source in &mut plan.plans {
+                finish_source_inference(source)?;
+            }
+            plan.parameter_types.clone_from(&types);
+            view_execution::inherit_parameters(plan);
+        }
+    }
+    first.union = Some(Box::new(Tail {
+        arms,
+        order: keys,
+        offset,
+        count,
+    }));
+    Ok(first)
+}
+
+impl Tail<'_> {
+    pub(super) fn visit(
+        &self,
+        first: &PreparedSelect<'_>,
+        parameters: &[Value],
+        context: EvaluationContext,
+        consume: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let relations = context.relations.unwrap_or(&first.relations);
+        let context = context.with_relations(relations);
+        let offset = page_count(self.offset.as_ref(), "OFFSET", parameters, context)?.unwrap_or(0);
+        let count =
+            page_count(self.count.as_ref(), "LIMIT", parameters, context)?.unwrap_or(u64::MAX);
+        if count == 0 {
+            return Ok(());
+        }
+        let stream = self.order.is_empty() && self.arms.iter().all(|(all, _)| *all);
+        let mut rows = Vec::new();
+        let mut seen = 0u64;
+        let mut bytes = relations.bytes();
+        let mut done = false;
+        for (all, arm) in
+            std::iter::once((true, first)).chain(self.arms.iter().map(|(all, arm)| (*all, arm)))
+        {
+            arm.visit_single(parameters, context, &mut |row| {
+                seen += 1;
+                bytes += row.iter().map(Value::bytes).sum::<usize>();
+                if seen > MAX_ROWS as u64 || bytes > MAX_BYTES {
+                    return Err(limit("UNION input limit exceeded"));
+                }
+                if stream {
+                    if seen > offset {
+                        done = !consume(row)? || seen - offset == count;
+                    }
+                } else {
+                    rows.push(row.to_vec());
+                }
+                Ok(!done)
+            })?;
+            if done {
+                return Ok(());
+            }
+            if !all {
+                rows.sort_unstable();
+                rows.dedup();
+            }
+        }
+        if !self.order.is_empty() {
+            rows.sort_by(|a, b| {
+                for &(index, descending) in &self.order {
+                    let cmp = match (&a[index], &b[index]) {
+                        (Value::Null, Value::Null) => Ordering::Equal,
+                        (Value::Null, _) => Ordering::Greater,
+                        (_, Value::Null) => Ordering::Less,
+                        (x, y) => x.cmp(y),
+                    };
+                    if !cmp.is_eq() {
+                        return if descending { cmp.reverse() } else { cmp };
+                    }
+                }
+                Ordering::Equal
+            });
+        }
+        let start = offset.min(rows.len() as u64) as usize;
+        let length = count.min((rows.len() - start) as u64) as usize;
+        for row in &rows[start..start + length] {
+            if !consume(row)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{parser, run};
+
+    fn select(sql: &str) -> Select {
+        let Statement::Select(query) = parser::parse(sql).unwrap() else {
+            panic!("expected SELECT");
+        };
+        query
+    }
+
+    #[test]
+    fn union_snapshot_preserves_both_arms_and_deduplicates_sources() {
+        let mut catalog = Catalog::default();
+        for sql in [
+            "CREATE TABLE a (id int)",
+            "CREATE TABLE b (id int)",
+            "INSERT INTO a VALUES (1)",
+            "INSERT INTO b VALUES (2)",
+        ] {
+            run(sql, &mut catalog).unwrap();
+        }
+        let sql = "SELECT id FROM a UNION ALL SELECT id FROM b ORDER BY 1";
+        let query = select(sql);
+        let snapshot = catalog.snapshot_for_select(&query, MAX_BYTES).unwrap();
+        let budget = snapshot.payload_bytes();
+        assert!(catalog.snapshot_for_select(&query, budget - 1).is_err());
+        assert!(
+            catalog
+                .snapshot_for_select(
+                    &select(
+                        "SELECT id FROM a UNION SELECT id FROM b UNION SELECT id FROM public.b"
+                    ),
+                    budget
+                )
+                .is_ok()
+        );
+        run("DROP TABLE b", &mut catalog).unwrap();
+        let rows = prepare_select(query, snapshot.catalog())
+            .unwrap()
+            .execute()
+            .unwrap()
+            .rows;
+        assert_eq!(rows, [vec![Value::Integer(1)], vec![Value::Integer(2)]]);
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42P01");
+    }
+
+    #[test]
+    fn union_distinct_charges_inputs_and_all_stops_at_limit() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE t (id int)", &mut catalog).unwrap();
+        let values = vec!["(1)"; 100].join(",");
+        run(&format!("INSERT INTO t VALUES {values}"), &mut catalog).unwrap();
+        let left = "SELECT a.id FROM t a, t b";
+        let err = run(&format!("{left} UNION SELECT 1 LIMIT 1"), &mut catalog)
+            .err()
+            .unwrap();
+        assert_eq!(err.code, "54000");
+        let output = run(&format!("{left} UNION ALL SELECT 1 LIMIT 1"), &mut catalog).unwrap();
+        assert_eq!(output.rows, [vec![Value::Integer(1)]]);
+        assert_eq!(
+            parser::parse(&vec!["SELECT 1"; 17].join(" UNION ALL "))
+                .unwrap_err()
+                .code,
+            "54000"
+        );
+        let view = run(
+            "CREATE VIEW both_rows AS SELECT 1 AS a UNION SELECT 2",
+            &mut catalog,
+        );
+        assert_eq!(view.err().unwrap().code, "0A000");
+    }
+}
