@@ -1,0 +1,269 @@
+{
+  "note": "The unchanged async file passed. Character tests still depend on setup. The ICU collation test exited early.",
+  "runs": {
+    "test-standalone-reference": {
+      "engine_revision": "c6080ce386204d81de36db2fafd2492c20b93092",
+      "engine": "reference",
+      "profile": "standalone",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": true,
+      "regression_completed": true,
+      "storage_mode": "reference PostgreSQL disposable data directory",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+      "raw_output_matches": 15,
+      "squeal_upstream_passes": 0,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-standalone-reference\"",
+      "artifacts": "evidence/runs/1798408933865365535-3440145-reference",
+      "raw_matches": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "async",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "async",
+        "numa"
+      ],
+      "selected_count": 15,
+      "statuses": {
+        "not_run": 220,
+        "passed": 15
+      },
+      "raw_statuses": {
+        "not_run": 220,
+        "passed": 15
+      },
+      "sha256": {
+        "report.json": "84931513863aa7289a3258b4b01c58cefc0a4282cb27fa94c2536aa49af6c52b",
+        "pg_regress.log": "e15b386c14b4a50b0ec4c9f1f70e9356581766e0f7c2469d3bc18fd90a740a14"
+      }
+    },
+    "test-standalone": {
+      "engine_revision": "c6080ce386204d81de36db2fafd2492c20b93092",
+      "engine": "squeal",
+      "profile": "standalone",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": true,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "f9cfbd628fce26745c13efa93addb5af4298ec68257a8a6d23746f5862a0a7e4",
+      "raw_output_matches": 15,
+      "squeal_upstream_passes": 15,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-standalone\"",
+      "artifacts": "evidence/runs/1798409010001929147-3450643-squeal",
+      "raw_matches": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "async",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "async",
+        "numa"
+      ],
+      "selected_count": 15,
+      "statuses": {
+        "not_run": 220,
+        "passed": 15
+      },
+      "raw_statuses": {
+        "not_run": 220,
+        "passed": 15
+      },
+      "sha256": {
+        "report.json": "e0018d48b59079215c495e0de7d5a4f7cb231218be2032dc59fef0601c6251a4",
+        "pg_regress.log": "356561080a588824b5e1930157622f0808478883a64a307e66a0a2f85dd74057"
+      }
+    },
+    "test-setup": {
+      "engine_revision": "c6080ce386204d81de36db2fafd2492c20b93092",
+      "engine": "squeal",
+      "profile": "test_setup",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": false,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "31dc3ab9aa0dbf8c40570163724fc9b473e2c4ec7d02b47f732cef060d72dfff",
+      "raw_output_matches": 0,
+      "squeal_upstream_passes": 0,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-setup\"",
+      "artifacts": "evidence/runs/1798408936779735018-3442609-squeal",
+      "raw_matches": [],
+      "qualified": [],
+      "selected_count": 1,
+      "statuses": {
+        "failed": 1,
+        "not_run": 234
+      },
+      "raw_statuses": {
+        "failed": 1,
+        "not_run": 234
+      },
+      "sha256": {
+        "report.json": "01103edb3d42d5546a7a2f8dd44c9242d303008d94c3f72dc2f07a149d5e2cb5",
+        "regress/regression.diffs": "f504d29fbb04a4b6b14956aa87e02bd06237136d7f76626c2b9d81ef15578fbf",
+        "pg_regress.log": "7b209c3e75731c77173666e3bc18913b768923646e005828bcd61de4412e0f7a",
+        "regress/results/test_setup.out": "ce099f6cf3f46f5d88994b138bf5100f56f5f1825359c276e5ca8a5a45ef81e8"
+      },
+      "setup_errors": {
+        "unrecognized configuration parameter \"allow_in_place_tablespaces\"": 1,
+        "expected table": 3,
+        "function option is not supported": 3,
+        "type \"anyelement\" does not exist": 3
+      }
+    },
+    "test-core-release": {
+      "engine_revision": "c6080ce386204d81de36db2fafd2492c20b93092",
+      "engine": "squeal",
+      "profile": "core-diagnostic",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": false,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "31dc3ab9aa0dbf8c40570163724fc9b473e2c4ec7d02b47f732cef060d72dfff",
+      "raw_output_matches": 18,
+      "squeal_upstream_passes": 15,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-core-release\"",
+      "artifacts": "evidence/runs/1798408936787112869-3442611-squeal",
+      "raw_matches": [
+        "boolean",
+        "char",
+        "name",
+        "varchar",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "async",
+        "collate.icu.utf8",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "async",
+        "numa"
+      ],
+      "selected_count": 235,
+      "statuses": {
+        "failed": 1,
+        "passed": 15,
+        "blocked": 219
+      },
+      "raw_statuses": {
+        "failed": 217,
+        "passed": 18
+      },
+      "sha256": {
+        "report.json": "b2e765cd24f9e29e4406ce3e64af036abe9c494191957e1e1ed5bb297ccbfc82",
+        "regress/regression.diffs": "f092690106493a2e0c0493f8962bfd81cd29a15cc1bcb9425fc389040468318e",
+        "pg_regress.log": "b6ffb7be4d6e8cf0a37cba923c2aeed0e24d8407de87e39574a4384a70ce3c44",
+        "regress/results/test_setup.out": "ce099f6cf3f46f5d88994b138bf5100f56f5f1825359c276e5ca8a5a45ef81e8"
+      },
+      "setup_errors": {
+        "unrecognized configuration parameter \"allow_in_place_tablespaces\"": 1,
+        "expected table": 3,
+        "function option is not supported": 3,
+        "type \"anyelement\" does not exist": 3
+      }
+    }
+  }
+}

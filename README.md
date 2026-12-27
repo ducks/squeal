@@ -199,7 +199,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 
 | Check | Recorded result |
 | --- | --- |
-| Complete, unchanged upstream regression files | [**14/235**](evidence/milestones/037-upstream-platform.json) `boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `numa` |
+| Complete, unchanged upstream regression files | [**15/235**](evidence/milestones/051-setup-declarations.json) `boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `async`, `numa` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,086 statements matched PostgreSQL |
 | Rust / Python unit tests | 423 / 24 passed |
