@@ -1,9 +1,11 @@
+use super::super::parser::Conflict;
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
 
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
+    conflict: Option<Box<Conflict>>,
     copy_from: bool,
     returning: Vec<usize>,
     target_oid: Option<u32>,
@@ -258,6 +260,7 @@ fn prepare_bound(
         initial_types.to_vec()
     };
     Ok(PreparedInsert {
+        conflict: None,
         copy_from: false,
         returning: Vec::new(),
         target_oid: catalog.relation_oids.get(&name.name).copied(),
@@ -378,6 +381,11 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
 }
 
 impl PreparedInsert {
+    pub(in super::super) fn with_conflict(mut self, conflict: Option<Box<Conflict>>) -> Self {
+        self.conflict = conflict;
+        self
+    }
+
     pub(in super::super) fn validate_copy_defaults(
         &self,
         context: EvaluationContext,
@@ -511,7 +519,8 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
-        if target.triggers.is_empty()
+        if self.conflict.is_none()
+            && target.triggers.is_empty()
             && self.rows.len() > MAX_ROWS.saturating_sub(target.rows.len())
         {
             return Err(limit("table row limit exceeded"));
@@ -599,6 +608,56 @@ impl PreparedInsert {
         let has_triggers = !target.triggers.is_empty();
         let remaining = MAX_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
+        let conflict_update = match self.conflict.as_deref() {
+            Some(Conflict::Update(names, assignments, filter)) => {
+                let mut key = Vec::new();
+                for name in names {
+                    let i = target
+                        .columns
+                        .iter()
+                        .position(|c| &c.name == name)
+                        .ok_or_else(|| {
+                            SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                        })?;
+                    if !key.contains(&i) {
+                        key.push(i);
+                    }
+                }
+                let primary = target.primary_key.as_ref().is_some_and(|pk| {
+                    pk.columns.len() == key.len() && pk.columns.iter().all(|i| key.contains(i))
+                });
+                let mut matched = primary;
+                let mut nulls_equal = false;
+                for index in &target.unique_indexes {
+                    if index.matches_key(&key) {
+                        matched = true;
+                        nulls_equal |= index.nulls_not_distinct;
+                    }
+                }
+                if !matched {
+                    return Err(SqlError::new(
+                        "42P10",
+                        "there is no unique or exclusion constraint matching the ON CONFLICT specification",
+                    ));
+                }
+                let returning = self
+                    .returning
+                    .iter()
+                    .map(|&i| self.schema[i].0.clone())
+                    .collect();
+                let stmt = Statement::Mutation(
+                    self.target.clone(),
+                    Some(assignments.clone()),
+                    filter.clone(),
+                    returning,
+                    vec![],
+                );
+                super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
+                let update = Mutation::prepare(stmt, catalog, None, context.into())?;
+                Some((key, nulls_equal, update))
+            }
+            _ => None,
+        };
         let mut keys = UniqueKeys::new(target)?;
         let columns = self.describe();
         for input in self.rows {
@@ -618,7 +677,7 @@ impl PreparedInsert {
                     bytes = before_row;
                     continue;
                 }
-                if staged.len() >= remaining {
+                if self.conflict.is_none() && staged.len() >= remaining {
                     return Err(limit("table row limit exceeded"));
                 }
             }
@@ -634,7 +693,26 @@ impl PreparedInsert {
                 }
             }
             checks::enforce(&self.check_plan, &row, &self.target.name)?;
-            keys.insert(&row)?;
+            if let Some((key, nulls_equal, update)) = &conflict_update {
+                let target = table(catalog, &self.target)?;
+                if let Some(i) = target.rows.iter().position(|old| {
+                    key.iter()
+                        .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
+                }) {
+                    return update.execute_matching(catalog, values, context, Some(i));
+                }
+            }
+            if let Err(error) = keys.insert(&row) {
+                if matches!(self.conflict.as_deref(), Some(Conflict::Nothing))
+                    && error.code == "23505"
+                {
+                    continue;
+                }
+                return Err(error);
+            }
+            if staged.len() >= remaining {
+                return Err(limit("table row limit exceeded"));
+            }
             staged.push(row);
         }
         foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
@@ -802,6 +880,9 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
+        | Statement::Savepoint(_)
+        | Statement::Release(_)
+        | Statement::RollbackTo(_)
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback

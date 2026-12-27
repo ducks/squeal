@@ -116,7 +116,7 @@ pub fn attach_rows(rows: &mut [Vec<Expr>], initial: &[Type]) -> Result<Arc<Conte
     Ok(context)
 }
 
-fn attach_select(select: &mut Select, context: &Arc<Context>) -> Result<()> {
+pub(super) fn attach_select(select: &mut Select, context: &Arc<Context>) -> Result<()> {
     for item in &mut select.items {
         if let Item::Expr(e, _) = item {
             annotate(e, context, 0)?;
@@ -155,7 +155,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     }
     match source {
         Source::Table(..) | Source::Working(_) => {}
-        Source::Derived(query, _) | Source::Recursive(query, ..) => attach_select(query, context)?,
+        Source::Derived(query, ..) | Source::Recursive(query, ..) => attach_select(query, context)?,
         Source::Function(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;
@@ -178,7 +178,8 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         ExprKind::Parameter(index, _) => {
             expr.kind = ExprKind::InferredParameter(*index, context.clone())
         }
-        ExprKind::Default
+        ExprKind::ScalarSelect(_)
+        | ExprKind::Default
         | ExprKind::CurrentTimestamp(_)
         | ExprKind::InferredParameter(..)
         | ExprKind::Literal(..)
@@ -243,6 +244,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Random
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
+        | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
         Kind::ScalarArray(plan) => {
@@ -263,6 +265,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Masklen(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)

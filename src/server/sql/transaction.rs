@@ -192,7 +192,16 @@ impl Database {
     }
 }
 
+struct Savepoint {
+    name: String,
+    working: Catalog,
+    dirty: bool,
+    settings: super::settings_state::SettingsState,
+}
+
 struct Transaction {
+    points: Vec<Savepoint>,
+    failed: bool,
     started_at: super::clock::MessageTime,
     committed: OwnedMutexGuard<Database>,
     working: Catalog,
@@ -437,9 +446,11 @@ impl Session {
     ) -> Result<super::PreparedStatement, SqlError> {
         let result = async {
             let statement = self.parse_statement(sql).await?;
-            if matches!(statement, Statement::Commit | Statement::Rollback)
-                || (matches!(statement, Statement::Empty)
-                    && matches!(self.ownership, Ownership::FailedExplicit))
+            if matches!(
+                statement,
+                Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)
+            ) || (matches!(statement, Statement::Empty)
+                && matches!(self.ownership, Ownership::FailedExplicit))
             {
                 return super::PreparedStatement::utility(statement, initial_types);
             }
@@ -509,7 +520,10 @@ impl Session {
             statement.validate_parameters(values)?;
             match &statement.plan {
                 super::prepared::Plan::Utility(syntax) => {
-                    if !matches!(syntax, Statement::Commit | Statement::Rollback) {
+                    if !matches!(
+                        syntax,
+                        Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)
+                    ) {
                         self.start_extended_command().await?;
                     }
                     self.execute_statement(syntax.clone()).await
@@ -607,6 +621,7 @@ impl Session {
     pub fn status(&self) -> u8 {
         match self.ownership {
             Ownership::Idle => b'I',
+            Ownership::Explicit(ref tx) if tx.failed => b'E',
             Ownership::FailedExplicit => b'E',
             Ownership::Implicit(_) | Ownership::Explicit(_) => b'T',
         }
@@ -617,6 +632,12 @@ impl Session {
     }
 
     pub fn extended_error(&mut self) {
+        if let Ownership::Explicit(tx) = &mut self.ownership {
+            if !tx.points.is_empty() {
+                tx.failed = true;
+                return;
+            }
+        }
         self.settings.finish(false);
         let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
         self.failed_transaction_time = match &previous {
@@ -654,6 +675,9 @@ impl Session {
     }
 
     pub async fn start_extended_command(&mut self) -> Result<(), SqlError> {
+        if self.status() == b'E' {
+            return Err(Self::aborted());
+        }
         match &self.ownership {
             Ownership::FailedExplicit => Err(Self::aborted()),
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available(),
@@ -671,6 +695,8 @@ impl Session {
                     committed,
                     working,
                     dirty: false,
+                    points: Vec::new(),
+                    failed: false,
                     executed: false,
                 });
                 Ok(())
@@ -902,7 +928,8 @@ impl Session {
             return Ok((Output::command(""), None));
         }
         if matches!(statement, Statement::Commit | Statement::Rollback) {
-            let commit = matches!(statement, Statement::Commit);
+            let commit = matches!(statement, Statement::Commit)
+                && !matches!(&self.ownership,Ownership::Explicit(tx) if tx.failed);
             if commit && matches!(self.ownership, Ownership::Idle | Ownership::FailedExplicit) {
                 // A retry cannot turn an uncertain durable commit into success.
                 let _guard = self.lock().await?;
@@ -952,10 +979,53 @@ impl Session {
                 )),
             };
         }
-        if matches!(self.ownership, Ownership::FailedExplicit) {
+        if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
-        if let Statement::Insert(name, columns, inputs, returning) = &statement {
+        if let Statement::Savepoint(name) | Statement::Release(name) | Statement::RollbackTo(name) =
+            &statement
+        {
+            let Ownership::Explicit(tx) = &mut self.ownership else {
+                return Err(if matches!(self.ownership, Ownership::FailedExplicit) {
+                    Self::aborted()
+                } else {
+                    SqlError::new("25P01", "savepoint requires a transaction block")
+                });
+            };
+            if matches!(statement, Statement::Savepoint(_)) {
+                if tx.points.len() >= 8 {
+                    return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
+                }
+                tx.points.push(Savepoint {
+                    name: name.clone(),
+                    working: tx.working.clone(),
+                    dirty: tx.dirty,
+                    settings: self.settings.clone(),
+                });
+                return Ok((Output::command("SAVEPOINT"), None));
+            }
+            let index = tx
+                .points
+                .iter()
+                .rposition(|p| &p.name == name)
+                .ok_or_else(|| {
+                    SqlError::new("3B001", format!("savepoint \"{name}\" does not exist"))
+                })?;
+            if matches!(statement, Statement::Release(_)) {
+                tx.points.truncate(index);
+                return Ok((Output::command("RELEASE"), None));
+            }
+            tx.points.truncate(index + 1);
+            let point = &tx.points[index];
+            tx.working = point.working.clone();
+            tx.working.merge_sequence_state(&tx.committed.catalog);
+            tx.working.merge_relation_allocator(&tx.committed.catalog);
+            tx.dirty = point.dirty;
+            tx.failed = false;
+            self.settings.restore(&point.settings);
+            return Ok((Output::command("ROLLBACK"), None));
+        }
+        if let Statement::Insert(name, columns, inputs, returning, conflict) = &statement {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             let plan = match &self.ownership {
@@ -972,7 +1042,11 @@ impl Session {
                 _ => unreachable!(),
             };
             let output = self
-                .execute_prepared_insert(plan.with_returning(returning)?, &[])
+                .execute_prepared_insert(
+                    plan.with_returning(returning)?
+                        .with_conflict(conflict.clone()),
+                    &[],
+                )
                 .await?;
             if idle {
                 self.sync().await?;

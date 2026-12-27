@@ -86,7 +86,7 @@ impl<'a> Cursor<'a> {
             SourceKind::InputErrorInfo(_)
             | SourceKind::Working
             | SourceKind::Recursive(_)
-            | SourceKind::Derived(_) => Self::Function {
+            | SourceKind::Derived(..) => Self::Function {
                 plan,
                 parameters,
                 context,

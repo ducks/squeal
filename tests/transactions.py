@@ -108,13 +108,31 @@ class TransactionTest(unittest.TestCase):
     def test_unsupported_transaction_forms_fail_explicitly(self):
         sock = self.client()
         for statement in ['BEGIN ISOLATION LEVEL READ COMMITTED', 'BEGIN READ ONLY',
-                          'BEGIN; SELECT 1', 'COMMIT AND CHAIN', 'SAVEPOINT x']:
+                          'BEGIN; SELECT 1', 'COMMIT AND CHAIN']:
             self.query(sock, statement, error='0A000')
+        self.query(sock, 'SAVEPOINT x', error='25P01')
+
+    def test_savepoint_recovery(self):
+        sock = self.client()
         self.query(sock, 'BEGIN', b'T')
-        self.query(sock, 'SAVEPOINT x', b'E', '0A000')
-        self.query(sock, 'ROLLBACK TO x', b'E', '0A000')
-        self.query(sock, 'ABORT')
-        self.query(sock, 'SELECT 3')
+        self.query(sock, 'CREATE TABLE nested (n int)', b'T')
+        self.query(sock, 'INSERT INTO nested VALUES (1)', b'T')
+        original = self.rows(self.query(sock, 'SELECT * FROM nested', b'T'))
+        self.query(sock, 'SAVEPOINT x', b'T')
+        self.query(sock, 'UPDATE nested SET n=2', b'T')
+        self.query(sock, 'SAVEPOINT x', b'T')
+        self.query(sock, 'DELETE FROM nested', b'T')
+        self.query(sock, 'SELECT missing', b'E', '42703')
+        self.query(sock, 'SELECT * FROM nested', b'E', '25P02')
+        self.query(sock, 'ROLLBACK TO SAVEPOINT x', b'T')
+        self.assertEqual(self.rows(self.query(sock, 'SELECT * FROM nested', b'T')),
+                         self.rows(self.query(sock, 'SELECT 2', b'T')))
+        self.query(sock, 'RELEASE SAVEPOINT x', b'T')
+        self.query(sock, 'ROLLBACK TO absent', b'E', '3B001')
+        self.query(sock, 'ROLLBACK TO x', b'T')
+        self.query(sock, 'RELEASE x', b'T')
+        self.query(sock, 'COMMIT')
+        self.assertEqual(self.rows(self.query(sock, 'SELECT * FROM nested')), original)
 
     def test_warnings_and_invalid_encoding_state(self):
         sock = self.client()

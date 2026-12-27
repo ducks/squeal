@@ -7,6 +7,10 @@ require "puma"
 initial_ids = ActiveRecord::Base.connection_pool.with_connection do |connection|
   db = connection.raw_connection
   abort "unexpected database endpoint" unless db.host == "127.0.0.1" && db.port == db_port
+  if ENV.key?("SQUEAL_PROBE_NONCE")
+    require_relative "discourse_reply"
+    prepare_reply_member(connection)
+  end
   connection.select_values("SELECT id FROM stylesheet_cache WHERE target = 'common'")
 end
 

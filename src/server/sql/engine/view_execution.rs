@@ -11,7 +11,7 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
                     inherit_parameters(inner);
                 }
             }
-            SourceKind::View(inner) | SourceKind::Derived(inner) => {
+            SourceKind::View(inner) | SourceKind::Derived(inner, _) => {
                 inner.parameter_types = types.to_vec();
                 inherit_parameters(inner);
             }
@@ -45,7 +45,7 @@ pub(super) fn scan(
 ) -> Result<()> {
     if let [
         SourcePlan {
-            kind: SourceKind::View(inner) | SourceKind::Derived(inner),
+            kind: SourceKind::View(inner) | SourceKind::Derived(inner, false),
             ..
         },
     ] = plans

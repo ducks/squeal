@@ -34,6 +34,7 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
+    Masklen(Box<Bound>),
     Lower(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -56,6 +57,7 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
     In(Box<super::in_list::Plan>),
+    ScalarSelect(usize),
     InSelect(Box<Bound>, usize, bool),
     ScalarArray(Box<super::scalar_array::Plan>),
 }
@@ -124,6 +126,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Masklen(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -191,6 +194,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Masklen(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -231,6 +235,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TransactionTimestamp(_)
         | Kind::InferredParameter(_)
         | Kind::Parameter(_)
+        | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => false,
     }
@@ -590,7 +595,8 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
-        ExprKind::Default
+        ExprKind::ScalarSelect(_)
+        | ExprKind::Default
         | ExprKind::CurrentTimestamp(_)
         | ExprKind::Literal(..)
         | ExprKind::Parameter(..)
@@ -852,7 +858,7 @@ fn bind_depth(
             let mut a = child(a)?;
             let b_expr = b;
             let mut b;
-            if matches!(op.as_str(), "+" | "-" | "/") {
+            if matches!(op.as_str(), "+" | "-" | "/" | "*") {
                 b = child(b_expr)?;
                 let ty = match (op.as_str(), a.ty, b.ty) {
                     (
@@ -873,6 +879,14 @@ fn bind_depth(
                         Type::Timestamp(_) | Type::Timestamptz(_),
                         Type::Timestamp(_) | Type::Timestamptz(_),
                     ) => Type::Scalar(super::discovery::Kind::Interval),
+                    (
+                        "*",
+                        interval @ Type::Scalar(super::discovery::Kind::Interval),
+                        Type::Int2 | Type::Int4,
+                    ) => interval,
+                    ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+                        Type::Timestamp(None)
+                    }
                     ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => {
                         Type::Numeric
                     }
@@ -920,6 +934,20 @@ fn bind_depth(
             if ["and", "or"].contains(&op.as_str()) {
                 a = boolean_expr(a)?;
                 b = boolean_expr(child(b_expr)?)?;
+            } else if op == "<<=" {
+                b = child(b_expr)?;
+                if ![a.ty, b.ty]
+                    .iter()
+                    .all(|ty| matches!(ty, Type::Inet | Type::Unknown))
+                {
+                    return Err(SqlError::new(
+                        "42883",
+                        "network containment requires inet operands",
+                    )
+                    .at(expr.position));
+                }
+                a = coerce_with_context(a, Type::Inet, context)?;
+                b = coerce_with_context(b, Type::Inet, context)?;
             } else if op == "~~" {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
@@ -1091,6 +1119,13 @@ fn bind_depth(
                 context,
             );
         }
+        ExprKind::ScalarSelect(slot) => {
+            let ty = *context
+                .membership_types
+                .get(*slot)
+                .ok_or_else(|| SqlError::new("0A000", "scalar subquery outside its scope"))?;
+            (Kind::ScalarSelect(*slot), ty, "?column?".into())
+        }
         ExprKind::InSelect(left, slot, negate) => {
             let needle = child(left)?;
             let ty = *context
@@ -1188,7 +1223,9 @@ fn bind_depth(
                 format!("function {} does not exist", name),
             ));
         }
-        ExprKind::Call(name, _) if matches!(name.as_str(), "sum" | "count" | "min" | "max") => {
+        ExprKind::Call(name, _)
+            if matches!(name.as_str(), "sum" | "count" | "min" | "max" | "bool_or") =>
+        {
             return Err(SqlError::new(
                 "42803",
                 format!("aggregate {name} is not allowed in this context"),
@@ -1306,7 +1343,26 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::CharLength | Function::Lower)) = named(name) {
+            if named(name) == Some(Function::Masklen) {
+                let invalid = || {
+                    SqlError::new("42883", "masklen requires an inet argument").at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                if !matches!(input.ty, Type::Unknown | Type::Inet) {
+                    return Err(invalid());
+                }
+                return Ok(Bound {
+                    kind: Kind::Masklen(Box::new(coerce_with_context(input, Type::Inet, context)?)),
+                    ty: Type::Int4,
+                    label: name.clone(),
+                });
+            }
+            if let Some(function @ (Function::Length | Function::CharLength | Function::Lower)) =
+                named(name)
+            {
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires a text argument"))
                         .at(expr.position)
@@ -1569,6 +1625,10 @@ pub fn evaluate(
             ));
         }
         Kind::Literal(value) => value.clone(),
+        Kind::ScalarSelect(slot) => context
+            .memberships
+            .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+            .scalar(*slot, parameters, context)?,
         Kind::InSelect(needle, slot, negate) => {
             let value = evaluate(needle, row, parameters, context)?;
             context
@@ -1652,6 +1712,7 @@ pub fn evaluate(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
+                "*" => super::clock_types::scale(a, evaluate(b, row, parameters, context)?)?,
                 "-" => super::clock_types::subtract(
                     a,
                     evaluate(b, row, parameters, context)?,
@@ -1663,6 +1724,13 @@ pub fn evaluate(
                         Value::Numeric(n.divide_integer(divisor)?)
                     }
                     _ => return Err(SqlError::new("XX000", "invalid division operands")),
+                },
+                "<<=" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Inet(ip), Value::Inet(network)) => {
+                        Value::Bool(ip.contained_by(network))
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid inet operands")),
                 },
                 "~~" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -1941,6 +2009,11 @@ pub fn evaluate(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
+        Kind::Masklen(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Inet(ip) => Value::Integer(i64::from(ip.masklen())),
+            _ => return Err(SqlError::new("XX000", "invalid masklen operand")),
+        },
         Kind::Lower(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Text(mut text) => {

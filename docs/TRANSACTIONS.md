@@ -10,7 +10,13 @@ step. ROLLBACK drops it. Both rows and schema participate: table creation, drops
 and inserts can be rolled back. INSERT remains statement-atomic inside and
 outside explicit transactions.
 
-An error discards the working catalog, releases its lock, and marks an explicit
+SAVEPOINT stores up to eight nested catalog and session settings snapshots.
+ROLLBACK TO restores the most recent matching snapshot, keeps it for reuse
+and discards nested snapshots. RELEASE discards that point and its children.
+Sequence advances survive rollback. With an active savepoint an error keeps
+the lock and private state so ROLLBACK TO can recover from E.
+
+Without a savepoint an error discards the working catalog, releases its lock, and marks an explicit
 transaction aborted. Other sessions can proceed while its status remains E.
 Further supported ordinary
 statements return SQLSTATE 25P02. ROLLBACK clears the state; COMMIT in the aborted
@@ -39,7 +45,7 @@ times out, a response detects disconnect, or its task is cancelled. With zero,
 disconnect is not detected while acquisition is pending. Connection limits and
 shutdown cancellation remain in effect. This is a coarse serialized model, not
 PostgreSQL MVCC or table/row-level locking. SQL isolation-level declarations,
-read-only/deferrable modes, savepoints, transaction chaining and multi-statement
+read-only/deferrable modes, transaction chaining and multi-statement
 query messages are explicitly unsupported.
 
 Catalog cloning copies metadata and shares immutable row collections. Appending

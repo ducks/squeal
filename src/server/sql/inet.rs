@@ -24,6 +24,21 @@ pub struct Inet {
 }
 
 impl Inet {
+    pub fn masklen(self) -> u8 {
+        self.bits
+    }
+
+    pub fn contained_by(self, network: Self) -> bool {
+        if self.family != network.family || self.bits < network.bits {
+            return false;
+        }
+        let whole = usize::from(network.bits / 8);
+        let remaining = network.bits % 8;
+        self.address[..whole] == network.address[..whole]
+            && (remaining == 0
+                || (self.address[whole] ^ network.address[whole]) >> (8 - remaining) == 0)
+    }
+
     pub fn valid(self) -> bool {
         match self.family {
             2 => self.bits <= 32 && self.address[4..].iter().all(|b| *b == 0),

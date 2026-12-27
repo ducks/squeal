@@ -69,7 +69,7 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
     }
     match source {
         Source::Table(..) | Source::Working(_) => {}
-        Source::Derived(query, _) | Source::Recursive(query, ..) => resolve_select(query, types)?,
+        Source::Derived(query, ..) | Source::Recursive(query, ..) => resolve_select(query, types)?,
         Source::Function(_, args) => {
             for expr in args {
                 resolve_expr(expr, types, 0)?;
@@ -93,7 +93,8 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
             // Leave missing declarations to normal binding order and diagnostics.
             *ty = index.checked_sub(1).and_then(|n| types.get(n)).copied();
         }
-        ExprKind::Default
+        ExprKind::ScalarSelect(_)
+        | ExprKind::Default
         | ExprKind::CurrentTimestamp(_)
         | ExprKind::Literal(..)
         | ExprKind::Attribute(..)

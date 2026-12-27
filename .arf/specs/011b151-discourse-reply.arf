@@ -1,0 +1,16 @@
+what = "Log in and submit a reply from a browser against the restored development fixture"
+why = "Anonymous reads do not exercise the authentication and reply write paths."
+how = "Use a disposable member credential, normal Chromium form submission and a real Squeal database. Compare newly required SQL against PostgreSQL."
+backup = "Keep the synthetic restore unchanged and report any unimplemented SQL explicitly."
+
+[context]
+id = "011b151-discourse-reply"
+status = "complete"
+branch = "feature/discourse-reply"
+depends_on = ["011b150-delete", "011b149-update"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/network.c", "doc/src/sgml/protocol.sgml"]
+acceptance = ["Check the authenticated user, successful post submission and rendered reply after reload."]
+validation = ["python3 tests/login_queries.py", "make lint test"]
+evidence = ["docs/DISCOURSE-REPLY.md"]

@@ -272,7 +272,12 @@ impl Definition {
     }
 
     pub(super) fn supports_reference(&self, column: usize) -> bool {
-        self.columns == [column]
+        self.matches_key(&[column])
+    }
+
+    pub(super) fn matches_key(&self, key: &[usize]) -> bool {
+        self.columns.len() == key.len()
+            && self.columns.iter().all(|k| key.contains(k))
             && self.predicate.is_none()
             && self.lower_keys.is_none()
             && self.md5_keys.is_none()

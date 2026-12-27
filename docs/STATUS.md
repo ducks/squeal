@@ -2,16 +2,21 @@
 
 Updated 2026-12-27 UTC.
 
+011b151 verifies [password login and a browser reply](DISCOURSE-REPLY.md).
+The third post on topic 10 survived reload and database restart. The probe
+uses a Rails schema cache with plugins, tagging and search indexing off.
+Private message tracking and reading time updates still fail.
+
 011b148 through 011b150 add [UPDATE and DELETE](ROW-MUTATIONS.md).
 Both WAL layouts matched 99 PostgreSQL observations each. A disposable
 copy of the Discourse restore passed direct SQL edits and deletion with
-rollback and restart. Authenticated Rails writes remain open.
+rollback and restart.
 
 011b143 through 011b147 [browser navigation](BROWSER-TOPICS.md)
 verify the latest HTML page and all three listed topics through Chromium.
 This work follows release 20261227. It covers development asset writes,
 parenthesized UNION inputs and theme ordering. Original dependency locks,
-plugins, authenticated sessions and a fully read-only database remain open.
+plugins and a fully read-only database remain open.
 
 011b133 through 011b135 [tag visibility](TAG-VISIBILITY.md) add
 uncorrelated IN and NOT IN subqueries and derived tables. The full query

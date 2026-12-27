@@ -396,3 +396,8 @@ test-row-mutations:
 	python3 tests/update.py
 	python3 tests/delete_rows.py
 	python3 tests/row_mutations.py
+
+.PHONY: test-login-queries
+test-login-queries:
+	cargo build --bin squeal
+	python3 tests/login_queries.py

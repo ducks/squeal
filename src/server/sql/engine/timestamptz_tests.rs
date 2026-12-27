@@ -159,7 +159,7 @@ fn insertion_copy_recovery_and_default_bounds_preserve_timestamptz_identity() {
     let mut catalog = Catalog::default();
     crate::sql::run("CREATE TABLE instants (at timestamptz)", &mut catalog).unwrap();
     let query = parser::parse("INSERT INTO instants VALUES ('2000-01-01')").unwrap();
-    let Statement::Insert(name, columns, inputs, _) = query else {
+    let Statement::Insert(name, columns, inputs, _, _) = query else {
         panic!()
     };
     let plan = prepare_insert_with_context(

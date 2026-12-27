@@ -190,7 +190,7 @@ async fn disconnect_discards_implicit_and_promoted_work() {
 #[tokio::test]
 async fn prepared_insert_and_preparation_failure_share_cycle_ownership() {
     let (mut owner, mut observer) = fixture().await;
-    let Statement::Insert(name, columns, inputs, _) =
+    let Statement::Insert(name, columns, inputs, _, _) =
         parser::parse("INSERT INTO cycles VALUES ($1)").unwrap()
     else {
         panic!("insert");
@@ -234,7 +234,7 @@ async fn prepared_parameter_failure_aborts_prior_writes() {
         .extended_query("INSERT INTO cycles VALUES (1)")
         .await
         .unwrap();
-    let Statement::Insert(name, columns, inputs, _) =
+    let Statement::Insert(name, columns, inputs, _, _) =
         parser::parse("INSERT INTO cycles VALUES ($1)").unwrap()
     else {
         panic!("insert");

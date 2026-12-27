@@ -299,9 +299,48 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
     }
 }
 
+pub(super) fn scale(left: Value, right: Value) -> Result<Value> {
+    match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Scalar(Kind::Interval, text), Value::Integer(n)) => {
+            if text.ends_with("infinity") {
+                return Err(unsupported());
+            }
+            let mut v = Interval::read(&text)?;
+            if v.months != 0 || v.days != 0 {
+                return Err(unsupported());
+            }
+            v.micros *= i128::from(n);
+            i64::try_from(v.micros).map_err(|_| overflow())?;
+            Ok(Value::Scalar(Kind::Interval, v.postgres()))
+        }
+        _ => Err(unsupported()),
+    }
+}
+
 pub(super) fn subtract(left: Value, right: Value, context: EvaluationContext) -> Result<Value> {
     let (a, b) = match (left, right) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Timestamp(a), Value::Scalar(Kind::Interval, text)) => {
+            if text.ends_with("infinity") {
+                return Err(unsupported());
+            }
+            let duration = Interval::read(&text)?;
+            if duration.months != 0 {
+                return Err(unsupported());
+            }
+            if matches!(a, i64::MIN | i64::MAX) {
+                return Ok(Value::Timestamp(a));
+            }
+            let result = i128::from(a) - duration.days * DAY - duration.micros;
+            return i64::try_from(result)
+                .ok()
+                .filter(|v| {
+                    (super::timestamp::MIN_TIMESTAMP..super::timestamp::END_TIMESTAMP).contains(v)
+                })
+                .map(Value::Timestamp)
+                .ok_or_else(|| SqlError::new("22008", "timestamp out of range"));
+        }
         (Value::Timestamp(a), Value::Timestamp(b))
         | (Value::Timestamptz(a), Value::Timestamptz(b)) => (a, b),
         (Value::Timestamp(a), Value::Timestamptz(b)) => {

@@ -4,6 +4,7 @@ use crate::sql::parser::{Expr, ExprKind};
 #[derive(PartialEq)]
 enum Operation {
     Count,
+    BoolOr,
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -21,6 +22,30 @@ pub(super) fn bind_aggregate(
     context: BindingContext,
     plans: &mut Vec<Plan>,
 ) -> Result<Option<Bound>> {
+    if let ExprKind::MinMax(_, args) | ExprKind::Coalesce(args) = &expr.kind {
+        if !args.iter().any(|e| matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"min"|"max"|"sum"|"count"|"bool_or"))) {
+            return Ok(None);
+        }
+        let mut inputs = Vec::new();
+        for arg in args {
+            inputs.push(
+                match bind_aggregate(arg, columns, aliases, context, plans)? {
+                    Some(total) => total,
+                    None => bind::bind_with_aliases(arg, columns, aliases, context)?,
+                },
+            );
+        }
+        let positions = args.iter().map(|e| e.position).collect::<Vec<_>>();
+        if let ExprKind::MinMax(greatest, _) = expr.kind {
+            return super::super::minmax::bind(greatest, inputs, &positions, context).map(Some);
+        }
+        let (ty, args) = bind::common_type(inputs, &positions, "COALESCE", context)?;
+        return Ok(Some(Bound {
+            kind: Kind::Coalesce(args),
+            ty,
+            label: "coalesce".into(),
+        }));
+    }
     let ExprKind::Call(name, args) = &expr.kind else {
         return Ok(None);
     };
@@ -28,13 +53,25 @@ pub(super) fn bind_aggregate(
     let (operation, argument) = match (name.as_str(), args.as_slice()) {
         ("count", []) => (Operation::Count, None),
         ("count", [arg]) => (Operation::Count, Some(bind_arg(arg)?)),
+        ("bool_or", [arg]) => {
+            let value = bind_arg(arg)?;
+            if !matches!(value.ty, Type::Bool | Type::Unknown) {
+                return Err(
+                    SqlError::new("42883", "bool_or requires a boolean argument").at(expr.position),
+                );
+            }
+            (Operation::BoolOr, Some(bind::boolean_expr(value)?))
+        }
         ("min" | "max", [arg]) => {
             let argument = bind_arg(arg)?;
-            let ty = argument.ty.domain_base();
-            if !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8) {
+            let ty = argument.ty.domain_base().base_type();
+            if !matches!(
+                ty,
+                Type::Int2 | Type::Int4 | Type::Int8 | Type::Timestamp(_) | Type::Timestamptz(_)
+            ) {
                 return Err(SqlError::new(
                     "0A000",
-                    "only integer MIN and MAX inputs are supported",
+                    "only integer and timestamp MIN and MAX inputs are supported",
                 )
                 .at(expr.position));
             }
@@ -72,7 +109,7 @@ pub(super) fn bind_aggregate(
             };
             (Operation::Sum(output), Some(argument))
         }
-        ("sum" | "count" | "min" | "max", _) => {
+        ("sum" | "count" | "bool_or" | "min" | "max", _) => {
             return Err(
                 SqlError::new("42883", format!("{name} requires one argument")).at(expr.position),
             );
@@ -81,6 +118,7 @@ pub(super) fn bind_aggregate(
     };
     let output = match operation {
         Operation::Count => Type::Int8,
+        Operation::BoolOr => Type::Bool,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
     let index = if let Some(index) = plans.iter().position(|p| {
@@ -133,11 +171,20 @@ impl State {
             match (&plan.operation, value) {
                 (_, Some(Value::Null)) => {}
                 (Operation::Count, _) => *total = Some(total.unwrap_or(0) + 1),
-                (Operation::Min(_), Some(Value::Integer(n))) => {
+                (Operation::BoolOr, Some(Value::Bool(value))) => {
+                    *total = Some(total.unwrap_or(0) | i128::from(value));
+                }
+                (
+                    Operation::Min(_),
+                    Some(Value::Integer(n) | Value::Timestamp(n) | Value::Timestamptz(n)),
+                ) => {
                     let n = i128::from(n);
                     *total = Some(total.map_or(n, |previous| previous.min(n)));
                 }
-                (Operation::Max(_), Some(Value::Integer(n))) => {
+                (
+                    Operation::Max(_),
+                    Some(Value::Integer(n) | Value::Timestamp(n) | Value::Timestamptz(n)),
+                ) => {
                     let n = i128::from(n);
                     *total = Some(total.map_or(n, |previous| previous.max(n)));
                 }
@@ -159,9 +206,19 @@ impl State {
                 Some(n) if plan.operation == Operation::Sum(Type::Numeric) => {
                     Value::Numeric(crate::sql::numeric::input(&n.to_string())?)
                 }
-                Some(n) => Value::Integer(
-                    i64::try_from(n).map_err(|_| SqlError::new("22003", "bigint out of range"))?,
-                ),
+                Some(n) => {
+                    let n = i64::try_from(n)
+                        .map_err(|_| SqlError::new("22003", "bigint out of range"))?;
+                    match plan.operation {
+                        Operation::BoolOr => Value::Bool(n != 0),
+                        Operation::Min(Type::Timestamp(_)) | Operation::Max(Type::Timestamp(_)) => {
+                            Value::Timestamp(n)
+                        }
+                        Operation::Min(Type::Timestamptz(_))
+                        | Operation::Max(Type::Timestamptz(_)) => Value::Timestamptz(n),
+                        _ => Value::Integer(n),
+                    }
+                }
             };
             row.push(value);
         }

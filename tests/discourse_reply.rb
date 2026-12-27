@@ -1,0 +1,25 @@
+# Use only on the copied synthetic fixture started by discourse_reply.py.
+def prepare_reply_member(connection)
+  abort "expected a disposable fixture" unless Rails.env.development? &&
+    connection.select_value("SELECT username FROM users WHERE id=2") == "squeal_member" &&
+    connection.select_value("SELECT nonce FROM squeal_probe") == ENV.fetch("SQUEAL_PROBE_NONCE")
+  abort "expected tagging disabled" if SiteSetting.tagging_enabled
+
+  # SearchIndexer also needs regular expressions and text search vectors.
+  SearchIndexer.disable
+  password = SecureRandom.hex(20)
+  salt = SecureRandom.hex(16)
+  algorithm = UserPassword::TARGET_PASSWORD_ALGORITHM
+  digest = PasswordHasher.hash_password(password: password, salt: salt, algorithm: algorithm)
+  changed = connection.update(<<~SQL)
+    UPDATE user_passwords SET password_salt=#{connection.quote(salt)},
+      password_algorithm=#{connection.quote(algorithm)}, password_hash=#{connection.quote(digest)},
+      password_expired_at=NULL WHERE user_id=2
+  SQL
+  abort "missing password row" unless changed == 1
+  connection.update(<<~SQL)
+    UPDATE email_tokens SET confirmed=TRUE
+    WHERE user_id=2 AND email='squeal-member@example.invalid'
+  SQL
+  ENV["SQUEAL_MEMBER_PASSWORD"] = password
+end

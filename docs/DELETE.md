@@ -7,8 +7,9 @@ DELETE FROM public.posts WHERE id = 42 RETURNING id, title;
 The optional WHERE predicate selects rows for removal. NULL and false
 leave the row in place. Omitting WHERE selects every row. RETURNING reads
 unqualified columns from the deleted rows, including repeated columns.
-The command tag reports the number removed. Target aliases, USING,
-subqueries in predicates and RETURNING expressions are outside this slice.
+The command tag reports the number removed. Predicates support uncorrelated membership
+subqueries, including ORDER BY and OFFSET for session cleanup. Target aliases,
+USING and RETURNING expressions remain unsupported.
 
 ## Incoming integer references
 
@@ -29,7 +30,7 @@ parent updates.
 
 Run `python3 tests/delete_rows.py` in the Nix shell after building the
 debug server and pinned PostgreSQL 18.7 reference tools. Squeal matched
-49 observations on each WAL layout including prepared execution, rollback,
+62 observations on each WAL layout including prepared execution, rollback,
 self-references, key reuse and parent-key error details. The native test
 restarts Squeal with both WAL layouts, compares these observations and
 checks unsupported actions separately.
