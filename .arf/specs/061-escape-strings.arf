@@ -1,0 +1,16 @@
+what = "Decode PostgreSQL E-string hexadecimal bytes and Unicode escapes."
+why = "The copyencoding fixture writes a Japanese character expressed as a Unicode escape. Other SQL string fixtures combine UTF-8 bytes, code points and UTF-16 surrogate pairs."
+how = "Scan octal and hexadecimal bytes alongside fixed-width Unicode escapes. Combine consecutive high and low surrogates and validate the completed literal as UTF-8."
+backup = "Reject NUL, invalid bytes, incomplete Unicode escapes, invalid scalar values and unpaired surrogates with PostgreSQL diagnostics."
+
+[context]
+id = "061-escape-strings"
+status = "complete"
+branch = "feature/escape-strings"
+depends_on = ["028-upstream-name", "032-upstream-unicode"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/scan.l", "src/backend/utils/mb/mbutils.c", "src/common/wchar.c", "src/test/regress/sql/strings.sql", "src/test/regress/expected/strings.out", "src/test/regress/sql/copyencoding.sql"]
+acceptance = ["Compare literal results and errors, including SQLSTATE, message, position and hint, over simple and extended queries. Verify unchanged Unicode normalization tests."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/escape_strings.py", "python3 tests/unicode_sql.py"]
+evidence = ["docs/ESCAPE-STRINGS.md"]
