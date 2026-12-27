@@ -303,6 +303,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)

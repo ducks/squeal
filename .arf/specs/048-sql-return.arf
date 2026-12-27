@@ -1,0 +1,16 @@
+what = "Resolve overloaded SQL functions and execute scalar RETURN bodies."
+why = "PostgreSQL test_setup declares both bytea and text signatures of fipshash with SQL-standard RETURN syntax."
+how = "Track function identity by schema, name and input types. Use typed scalar expressions, sha2 for SHA-256, hex encoding and character-counted substrings."
+backup = "Reject ambiguous calls and unsupported syntax. Retain distinct durable identities across replacement, drop, rollback and restart."
+
+[context]
+id = "048-sql-return"
+status = "complete"
+branch = "feature/sql-return"
+depends_on = ["043-sql-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/functioncmds.c","src/backend/parser/parse_func.c","src/backend/utils/adt/cryptohashfuncs.c","src/backend/utils/adt/encode.c","src/backend/utils/adt/varlena.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify distinct durable overloads, catalog metadata, typed calls, ambiguous calls and recovery against PostgreSQL.", "Exercise the unchanged setup declarations and compare real scalar results."]
+validation = ["make lint test test-routines", "python3 tests/sql_functions.py", "python3 tests/sql_return.py", "python3 tests/type_discovery.py"]
+evidence = ["docs/SQL-RETURN.md"]

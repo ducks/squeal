@@ -36,15 +36,25 @@ impl Default for Registry {
 }
 
 impl Registry {
-    pub fn resolve(&self, schema: &str, name: &str) -> Option<u32> {
-        self.definitions.iter().find_map(|(oid, definition)| {
-            (definition.schema == schema && definition.name == name).then_some(*oid)
-        })
+    pub(super) fn named<'a>(
+        &'a self,
+        schema: &'a str,
+        name: &'a str,
+    ) -> impl Iterator<Item = (u32, &'a Definition)> {
+        self.definitions
+            .iter()
+            .filter(move |(_, d)| d.schema == schema && d.name == name)
+            .map(|(oid, d)| (*oid, d))
     }
 
-    pub(super) fn lookup(&self, schema: &str, name: &str) -> Option<(u32, &Definition)> {
-        let oid = self.resolve(schema, name)?;
-        Some((oid, &self.definitions[&oid]))
+    pub(super) fn resolve_signature(
+        &self,
+        schema: &str,
+        name: &str,
+        types: &[Type],
+    ) -> Option<u32> {
+        self.named(schema, name)
+            .find_map(|(oid, d)| (d.types() == types).then_some(oid))
     }
 
     pub fn bytes(&self) -> usize {
@@ -71,7 +81,15 @@ impl Registry {
                     .any(|s| s.is_empty() || s.len() > 63 || s.contains('\0'))
                 || definition.body.len() > super::plpgsql::MAX_BODY_BYTES
                 || definition.body.contains('\0')
-                || !names.insert((&definition.schema, &definition.name))
+                || !names.insert((
+                    &definition.schema,
+                    &definition.name,
+                    definition
+                        .types()
+                        .iter()
+                        .map(|ty| ty.oid())
+                        .collect::<Vec<_>>(),
+                ))
             {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
@@ -137,8 +155,18 @@ pub struct Signature {
     pub args: Vec<(Option<String>, Type)>,
     pub result: Type,
     pub strict: bool,
+    #[serde(default)]
+    pub leakproof: bool,
+    #[serde(default)]
+    pub return_body: bool,
     pub volatility: u8,
     pub parallel: u8,
+}
+
+impl Body {
+    pub(super) fn types(&self) -> Vec<Type> {
+        self.sql.as_ref().map_or_else(Vec::new, Signature::types)
+    }
 }
 
 impl Definition {
@@ -150,7 +178,7 @@ impl Definition {
 fn supported(ty: Type) -> bool {
     matches!(
         ty,
-        Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text
+        Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Bytea
     )
 }
 
@@ -166,7 +194,9 @@ fn scalar(expr: &Bound) -> bool {
             | Kind::CharLength(a)
             | Kind::Lower(a) => scalar(a),
             Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
-            Kind::Coalesce(args) | Kind::MinMax(_, args) => args.iter().all(scalar),
+            Kind::BinaryString(_, args) | Kind::Coalesce(args) | Kind::MinMax(_, args) => {
+                args.iter().all(scalar)
+            }
             _ => false,
         }
 }
@@ -257,38 +287,70 @@ pub struct Call {
     program: Bound,
 }
 
-pub(super) fn bind_call(
-    oid: u32,
-    definition: &Definition,
+pub(super) fn bind_call<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = (u32, &'a Definition)>,
     args: Vec<Bound>,
     context: BindingContext,
 ) -> Result<Bound> {
     let missing = || {
         SqlError::new(
             "42883",
-            format!(
-                "function {} does not exist for these argument types",
-                definition.name
-            ),
+            format!("function {name} does not exist for these argument types"),
         )
     };
-    let Some(sql) = &definition.sql else {
-        if args.is_empty() {
-            return Err(SqlError::new(
-                "0A000",
-                "trigger functions can only be called as triggers",
-            ));
+    let mut matches = Vec::new();
+    let mut best = 0;
+    for (oid, d) in candidates {
+        let types = d.types();
+        if args.len() != types.len() || !args.iter().zip(&types).all(|(a, t)| implicit(a.ty, *t)) {
+            continue;
         }
-        return Err(missing());
-    };
-    if args.len() != sql.args.len() {
-        return Err(missing());
+        let exact = args.iter().zip(&types).filter(|(a, t)| a.ty == **t).count();
+        if exact > best {
+            best = exact;
+            matches.clear();
+        }
+        if exact == best {
+            matches.push((oid, d, types));
+        }
     }
+    // PostgreSQL biases an unknown literal toward the string category.
+    for (index, arg) in args.iter().enumerate() {
+        if arg.ty == Type::Unknown && matches.iter().any(|(_, _, t)| t[index] == Type::Text) {
+            matches.retain(|(_, _, t)| t[index] == Type::Text);
+        }
+    }
+    if matches.len() > 1 {
+        let mut known = args.iter().map(|a| a.ty).filter(|t| *t != Type::Unknown);
+        if let Some(first) = known.next() {
+            if known.all(|t| t == first) {
+                let compatible = |types: &[Type]| {
+                    args.iter()
+                        .zip(types)
+                        .all(|(arg, t)| arg.ty != Type::Unknown || implicit(first, *t))
+                };
+                if matches.iter().filter(|(_, _, t)| compatible(t)).count() == 1 {
+                    matches.retain(|(_, _, t)| compatible(t));
+                }
+            }
+        }
+    }
+    if matches.len() > 1 {
+        return Err(SqlError::new(
+            "42725",
+            format!("function {name} is not unique"),
+        ));
+    }
+    let (oid, definition, _) = matches.pop().ok_or_else(missing)?;
+    let Some(sql) = &definition.sql else {
+        return Err(SqlError::new(
+            "0A000",
+            "trigger functions can only be called as triggers",
+        ));
+    };
     let mut values = Vec::new();
     for (arg, (_, target)) in args.into_iter().zip(&sql.args) {
-        if !implicit(arg.ty, *target) {
-            return Err(missing());
-        }
         values.push(bind::coerce_with_context(arg, *target, context)?);
     }
     let call = Call {

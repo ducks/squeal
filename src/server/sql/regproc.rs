@@ -34,7 +34,8 @@ pub fn input(value: &str) -> Result<u32> {
     if name.is_some_and(|name| {
         matches!(
             name.as_str(),
-            "trunc"
+            "substr"
+                | "trunc"
                 | "area"
                 | "center"
                 | "point"
@@ -65,7 +66,8 @@ pub fn output(value: u32) -> String {
     if value == 0 {
         "-".into()
     } else if let Some(
-        name @ ("trunc"
+        name @ ("substr"
+        | "trunc"
         | "area"
         | "center"
         | "point"
@@ -214,8 +216,17 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
             _ => None,
         };
         if let Some((schema, name)) = target {
-            if let Some(oid) = context.routines.and_then(|r| r.resolve(schema, name)) {
-                return Ok(oid);
+            if let Some(r) = context.routines {
+                let mut candidates = r.named(schema, name);
+                if let Some((oid, _)) = candidates.next() {
+                    if candidates.next().is_some() {
+                        return Err(SqlError::new(
+                            "42725",
+                            format!("more than one function named \"{value}\""),
+                        ));
+                    }
+                    return Ok(oid);
+                }
             }
         }
     }
@@ -294,8 +305,13 @@ pub fn input_with_context(value: &str, context: EvaluationContext) -> Result<u32
 pub fn output_with_context(oid: u32, context: EvaluationContext) -> String {
     if let Some(definition) = context.routines.and_then(|r| r.definitions.get(&oid)) {
         let quote = super::regclass::quote;
-        return if definition.schema == "public" && context.search_path == super::SearchPath::Public
-        {
+        return if definition.schema == "public"
+            && context.search_path == super::SearchPath::Public
+            && !context.routines.is_some_and(|r| {
+                r.named(&definition.schema, &definition.name)
+                    .nth(1)
+                    .is_some()
+            }) {
             quote(&definition.name)
         } else {
             format!("{}.{}", quote(&definition.schema), quote(&definition.name))

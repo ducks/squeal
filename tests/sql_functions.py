@@ -34,6 +34,9 @@ def observe(port, read_only=False):
     $$ language sql strict immutable parallel safe;""")
             check("CREATE FUNCTION fallback(text) RETURNS text STABLE PARALLEL RESTRICTED LANGUAGE SQL AS $$SELECT coalesce($1,'missing')$$")
             check("CREATE FUNCTION plus(a int, b int) RETURNS int LANGUAGE SQL AS 'SELECT a + $2'")
+            check("CREATE FUNCTION plus(text) RETURNS text AS 'SELECT $1' LANGUAGE SQL")
+            check("SELECT plus('hello'), plus(2,4)")
+            check("DROP FUNCTION plus(text)")
             check("CREATE TABLE samples(n int, t text)")
             check("INSERT INTO samples VALUES(4,'four'),(-1,''),(1,NULL)")
             check("CREATE FUNCTION plus(a int,b int) RETURNS int LANGUAGE SQL AS 'SELECT a'", "42723")
@@ -82,7 +85,6 @@ def unsupported(port):
                 "CREATE FUNCTION unsafe_fn() RETURNS int AS 'SELECT 1 WHERE false' LANGUAGE SQL",
                 "CREATE FUNCTION unsafe_fn() RETURNS int AS 'DELETE FROM samples' LANGUAGE SQL",
                 "CREATE FUNCTION unsafe_fn() RETURNS int AS 'SELECT 1' LANGUAGE SQL SECURITY DEFINER",
-                "CREATE FUNCTION plus(text) RETURNS text AS 'SELECT $1' LANGUAGE SQL",
                 "CREATE VIEW dependent AS SELECT plus(1,2) AS total"]:
             assert error_code(query(client,sql)) == '0A000', sql
         assert error_code(query(client, "SELECT unsafe_fn()")) == '42883'
@@ -91,7 +93,7 @@ def unsupported(port):
         assert error_code(query(client,sql)) == '54000'
 
 
-def main():
+def compare(observe, unsupported):
     with tempfile.TemporaryDirectory(prefix='squeal-sql-functions-') as temp:
         base = Path(temp)
         pg = reference(base)
@@ -116,4 +118,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    compare(observe, unsupported)
