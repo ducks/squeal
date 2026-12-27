@@ -303,7 +303,7 @@ impl SelectSnapshot {
     }
 }
 
-fn collect_query_sources<'a>(
+pub(super) fn collect_query_sources<'a>(
     select: &'a Select,
     names: &mut BTreeSet<&'a RelationName>,
 ) -> Result<()> {
@@ -2181,11 +2181,23 @@ fn prepare_select_arm<'a>(
             .items
             .iter()
             .any(|item| matches!(item, Item::ArraySelect(i, ..) if *i == slot));
+        let scalar = select.items.iter().any(|item| {
+            matches!(item, Item::Expr(Expr { kind: super::parser::ExprKind::ScalarSelect(i), .. }, _) if *i == slot)
+        });
         if array {
             correlations.insert(slot, membership::decorrelate(&mut query)?);
+        } else if scalar {
+            if let Some(outer) = membership::group_json(&mut query)? {
+                correlations.insert(slot, outer);
+            }
         }
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
-        if inner.projections.len() != if array { 2 } else { 1 } {
+        let width = if correlations.contains_key(&slot) {
+            2
+        } else {
+            1
+        };
+        if inner.projections.len() != width {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
         types.push(inner.projections[0].ty);
@@ -2238,6 +2250,27 @@ fn prepare_select_arm<'a>(
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
                 &query, alias, &columns, &aliases, binding,
             )?),
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::ScalarSelect(slot),
+                    ..
+                },
+                alias,
+            ) if correlations.contains_key(&slot) => {
+                let outer = &correlations[&slot];
+                let key = bind::bind_with_aliases(outer, &columns, &aliases, binding)?;
+                let key = membership::bind(
+                    key,
+                    memberships[slot].projections[1].ty,
+                    binding,
+                    outer.position,
+                )?;
+                projections.push(Bound {
+                    kind: Kind::GroupedSelect(Box::new(key), slot),
+                    ty: types[slot],
+                    label: alias.unwrap_or_else(|| memberships[slot].projections[0].label.clone()),
+                });
+            }
             Item::ArraySelect(slot, alias, _) => {
                 let key =
                     bind::bind_with_aliases(&correlations[&slot], &columns, &aliases, binding)?;

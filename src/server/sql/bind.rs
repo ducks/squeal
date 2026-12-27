@@ -59,6 +59,8 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
     In(Box<super::in_list::Plan>),
+    JsonBuildObject(Vec<Bound>),
+    GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
     ScalarSelect(usize),
     InSelect(Box<Bound>, usize, bool),
@@ -124,7 +126,8 @@ pub(super) fn validate_enum_references(
     }
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -148,6 +151,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
@@ -195,7 +199,8 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random | Kind::RandomUuid(_) => true,
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -216,6 +221,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
@@ -1248,7 +1254,10 @@ fn bind_depth(
             ));
         }
         ExprKind::Call(name, _)
-            if matches!(name.as_str(), "sum" | "count" | "min" | "max" | "bool_or") =>
+            if matches!(
+                name.as_str(),
+                "sum" | "count" | "min" | "max" | "bool_or" | "json_agg"
+            ) =>
         {
             return Err(SqlError::new(
                 "42803",
@@ -1364,6 +1373,15 @@ fn bind_depth(
                 return Ok(Bound {
                     kind: Kind::CurrentSchemas(Box::new(coerce(input, Type::Bool)?)),
                     ty: Type::Array(super::array::Element::Name),
+                    label: name.clone(),
+                });
+            }
+            if name == "json_build_object" {
+                let fields = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                super::json::check_object(&fields)?;
+                return Ok(Bound {
+                    kind: Kind::JsonBuildObject(fields),
+                    ty: Type::Json,
                     label: name.clone(),
                 });
             }
@@ -1658,6 +1676,14 @@ pub fn evaluate(
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
             .scalar(*slot, parameters, context)?,
+        Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
+        Kind::GroupedSelect(key, slot) => {
+            let key = evaluate(key, row, parameters, context)?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+                .grouped(*slot, key, parameters, context)?
+        }
         Kind::ArraySelect(key, slot, element) => {
             let key = evaluate(key, row, parameters, context)?;
             context

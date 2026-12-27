@@ -459,7 +459,7 @@ fn quoted_len(text: &str) -> usize {
         })
         .fold(2usize, usize::saturating_add)
 }
-fn write_string(text: &str, out: &mut String) {
+pub(super) fn write_string(text: &str, out: &mut String) {
     out.push('"');
     for ch in text.chars() {
         match ch {

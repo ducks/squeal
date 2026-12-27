@@ -61,6 +61,62 @@ pub(super) fn decorrelate(query: &mut Select) -> Result<Expr> {
     Ok(*outer)
 }
 
+// Group the inner aggregate by its equality key. Missing matches and NULL
+// keys return SQL NULL, the result of JSON_AGG on an empty input.
+pub(super) fn group_json(query: &mut Select) -> Result<Option<Expr>> {
+    fn local(source: &Source, qualifier: &str) -> bool {
+        match source {
+            Source::Table(name, alias) => alias.as_ref().unwrap_or(&name.name) == qualifier,
+            Source::Join(left, right, ..) => local(left, qualifier) || local(right, qualifier),
+            Source::Derived(_, Some(name), _) => name == qualifier,
+            _ => false,
+        }
+    }
+    if !matches!(query.items.as_slice(),
+        [Item::Expr(Expr { kind: ExprKind::Call(name, _), .. }, _)] if name == "json_agg"
+    ) {
+        return Ok(None);
+    }
+    let Some(Expr {
+        kind: ExprKind::Binary(op, left, right),
+        ..
+    }) = &query.filter
+    else {
+        return Ok(None);
+    };
+    if op != "=" {
+        return Ok(None);
+    }
+    let foreign = |expr: &Expr| matches!(&expr.kind, ExprKind::Column(Some(name), _) if !query.sources.iter().any(|source| local(source, name)));
+    let (outer, inner) = if foreign(left) {
+        (left, right)
+    } else if foreign(right) {
+        (right, left)
+    } else {
+        return Ok(None);
+    };
+    if !matches!(inner.kind, ExprKind::Column(..))
+        || query.sources.is_empty()
+        || query.distinct
+        || !query.group_by.is_empty()
+        || !query.order.is_empty()
+        || query.limit.is_some()
+        || query.offset.is_some()
+        || !query.unions.is_empty()
+        || !query.memberships.is_empty()
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "expected a single equality correlation for JSON_AGG",
+        ));
+    }
+    let outer = outer.as_ref().clone();
+    query.group_by.push(inner.as_ref().clone());
+    query.items.push(Item::Expr(inner.as_ref().clone(), None));
+    query.filter = None;
+    Ok(Some(outer))
+}
+
 pub(in super::super) fn bind(
     needle: Bound,
     output: Type,
@@ -107,9 +163,9 @@ pub(in super::super) fn bind(
 
 // Bound plans can execute repeatedly with different parameter values. Only the
 // current execution owns these sets. Short-circuited predicates never scan them.
-type ArrayGroups = BTreeMap<Value, Vec<Value>>;
+type CorrelatedGroups = BTreeMap<Value, Vec<Value>>;
 pub(crate) struct Inputs<'a> {
-    arrays: Vec<OnceLock<Result<ArrayGroups>>>,
+    arrays: Vec<OnceLock<Result<CorrelatedGroups>>>,
     plans: &'a [PreparedSelect<'a>],
     scalars: Vec<OnceLock<Result<Value>>>,
     sets: Vec<OnceLock<Result<BTreeSet<Value>>>>,
@@ -139,29 +195,27 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    pub(in super::super) fn array(
+    fn groups(
         &self,
         slot: usize,
-        key: Value,
-        element: Element,
         parameters: &[Value],
         context: EvaluationContext,
-    ) -> Result<Value> {
+    ) -> Result<&CorrelatedGroups> {
         let cell = self
             .arrays
             .get(slot)
-            .ok_or_else(|| SqlError::new("XX000", "invalid ARRAY subquery slot"))?;
+            .ok_or_else(|| SqlError::new("XX000", "invalid correlated subquery slot"))?;
         let groups = cell
             .get_or_init(|| {
-                let mut groups = ArrayGroups::new();
+                let mut groups = CorrelatedGroups::new();
                 let mut count = 0;
                 self.plans[slot].visit_rows(parameters, context, &mut |row| {
                     count += 1;
                     if count > MAX_ROWS {
-                        return Err(limit("ARRAY subquery row limit exceeded"));
+                        return Err(limit("correlated subquery row limit exceeded"));
                     }
                     let [value, group] = row else {
-                        return Err(SqlError::new("XX000", "invalid ARRAY subquery row"));
+                        return Err(SqlError::new("XX000", "invalid correlated subquery row"));
                     };
                     if group != &Value::Null {
                         let bytes =
@@ -174,7 +228,7 @@ impl<'a> Inputs<'a> {
                             + bytes
                             > MAX_BYTES
                         {
-                            return Err(limit("ARRAY subquery memory limit exceeded"));
+                            return Err(limit("correlated subquery memory limit exceeded"));
                         }
                         groups.entry(group.clone()).or_default().push(value.clone());
                     }
@@ -184,6 +238,36 @@ impl<'a> Inputs<'a> {
             })
             .as_ref()
             .map_err(Clone::clone)?;
+        Ok(groups)
+    }
+
+    pub(in super::super) fn grouped(
+        &self,
+        slot: usize,
+        key: Value,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let groups = self.groups(slot, parameters, context)?;
+        match groups.get(&key).map(Vec::as_slice) {
+            None => Ok(Value::Null),
+            Some([value]) => Ok(value.clone()),
+            _ => Err(SqlError::new(
+                "21000",
+                "more than one row returned by a subquery used as an expression",
+            )),
+        }
+    }
+
+    pub(in super::super) fn array(
+        &self,
+        slot: usize,
+        key: Value,
+        element: Element,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let groups = self.groups(slot, parameters, context)?;
         let values = groups.get(&key).cloned().unwrap_or_default();
         let dimensions = if values.is_empty() {
             vec![]
