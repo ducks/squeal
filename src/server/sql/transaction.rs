@@ -680,6 +680,10 @@ impl Session {
         }
     }
 
+    pub fn client_encoding(&self) -> &'static str {
+        self.settings.client_encoding()
+    }
+
     pub fn parameter_status_changes(&mut self) -> Vec<(String, String)> {
         self.settings.changes()
     }
@@ -919,6 +923,15 @@ impl Session {
                 Err(error) => Err(error),
             }
         };
+        let result = result.and_then(|(output, notice)| {
+            let encoding = self.client_encoding();
+            if !super::encoding::utf8(encoding) {
+                for column in &output.columns {
+                    super::encoding::encode(&column.name, encoding)?;
+                }
+            }
+            Ok((output, notice))
+        });
         if result.is_err() || failure.is_some() {
             self.fail();
         }
@@ -1194,6 +1207,7 @@ impl Session {
             };
             let output = self.execute_prepared_insert(plan, &[]).await?;
             if idle {
+                super::encoding::check_output(&output, self.client_encoding(), context)?;
                 self.sync().await?;
             }
             return Ok((output, None));
@@ -1388,6 +1402,7 @@ impl Session {
                     let mut working = catalog.catalog.clone();
                     let output =
                         catalog.execute_working(&mut working, statement, &mut notices, context)?;
+                    super::encoding::check_output(&output, self.client_encoding(), context)?;
                     catalog.publish_transaction(working)?;
                     // The staging clone no longer pins the committed row buffers.
                     if let Some(target) = compact {
