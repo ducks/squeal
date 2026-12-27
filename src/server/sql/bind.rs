@@ -687,8 +687,11 @@ pub(super) fn comparison(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
-    super::array_cast::require_concrete(a.ty)?;
-    super::array_cast::require_concrete(b.ty)?;
+    for ty in [a.ty, b.ty] {
+        if ty != Type::Scalar(super::discovery::Kind::Bpchar) {
+            super::array_cast::require_concrete(ty)?;
+        }
+    }
     super::json::no_operator(a.ty, b.ty, op, position)?;
     if a.ty == Type::PgNodeTree || b.ty == Type::PgNodeTree {
         return Err(SqlError::new(
@@ -738,6 +741,8 @@ pub(super) fn comparison(
             Type::Vector(a.with_dimensions(None))
         }
         (Type::Name, Type::Text) | (Type::Text, Type::Name) => Type::Text,
+        (Type::Scalar(super::discovery::Kind::Bpchar), Type::Text)
+        | (Type::Text, Type::Scalar(super::discovery::Kind::Bpchar)) => Type::Text,
         (Type::Char, Type::Text) | (Type::Text, Type::Char) => Type::Text,
         (Type::Char, Type::Name) | (Type::Name, Type::Char) => Type::Text,
         (Type::Unknown, t) | (t, Type::Unknown) => t.base_type(),
@@ -1652,7 +1657,11 @@ fn bind_depth(
                     let value = child(arg)?;
                     if !matches!(
                         value.ty.string_cast_type(),
-                        Type::Unknown | Type::Text | Type::Name | Type::Char
+                        Type::Unknown
+                            | Type::Text
+                            | Type::Name
+                            | Type::Char
+                            | Type::Scalar(super::discovery::Kind::Bpchar)
                     ) {
                         return Err(invalid());
                     }
@@ -1770,7 +1779,11 @@ fn bind_depth(
                 let input = child(arg)?;
                 if !matches!(
                     input.ty.string_cast_type(),
-                    Type::Unknown | Type::Text | Type::Name | Type::Char
+                    Type::Unknown
+                        | Type::Text
+                        | Type::Name
+                        | Type::Char
+                        | Type::Scalar(super::discovery::Kind::Bpchar)
                 ) {
                     return Err(invalid());
                 }
@@ -1965,7 +1978,11 @@ fn bind_depth(
                 Some(Function::TextLeft) => {
                     if !matches!(
                         a.ty.string_cast_type(),
-                        Type::Unknown | Type::Text | Type::Name | Type::Char
+                        Type::Unknown
+                            | Type::Text
+                            | Type::Name
+                            | Type::Char
+                            | Type::Scalar(super::discovery::Kind::Bpchar)
                     ) || !matches!(b.ty, Type::Unknown | Type::Int2 | Type::Int4)
                     {
                         return Err(SqlError::new(

@@ -75,12 +75,13 @@ mod tests {
     #[test]
     fn internal_char_requires_quoted_sql_type_and_valid_storage() {
         let mut catalog = Catalog::default();
+        run("CREATE TABLE fixed (value char)", &mut catalog).unwrap();
         assert_eq!(
-            run("CREATE TABLE bad (value char)", &mut catalog)
-                .err()
+            run("SELECT value FROM fixed", &mut catalog)
                 .unwrap()
-                .code,
-            "0A000"
+                .columns[0]
+                .ty,
+            Type::Character(1)
         );
         run("CREATE TABLE bytes (value \"char\")", &mut catalog).unwrap();
         run("INSERT INTO bytes VALUES ('')", &mut catalog).unwrap();

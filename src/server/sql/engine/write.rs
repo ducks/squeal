@@ -412,7 +412,10 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
     let target = column.ty.domain_base();
     if bound.ty.domain_base() != target
         && bound.ty != Type::Unknown
-        && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
+        && !matches!(
+            target,
+            Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Name
+        )
         && !matches!((bound.ty, target), (Type::Text, Type::Char))
         && !matches!(
             (bound.ty.numeric_base(), target.numeric_base()),

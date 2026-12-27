@@ -820,6 +820,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
                     .is_ok_and(|rounded| rounded == *value)
         }
         (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
+            !s.contains('\0') && s.chars().count() == width as usize
+        }
         (Value::Text(text), Type::Varchar(length)) => super::varchar::valid(text, length),
         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
         (Value::Inet(value), Type::Inet) => value.valid(),

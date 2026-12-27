@@ -143,7 +143,9 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
-        Type::Text | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => DEFAULT_COLLATION,
+        Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => {
+            DEFAULT_COLLATION
+        }
         // information_schema explicitly uses C even for its varchar domains.
         Type::Name
         | Type::Domain(Domain::CharacterData | Domain::SqlIdentifier | Domain::YesOrNo) => {
@@ -252,6 +254,7 @@ fn type_catalog() -> Table {
                     | Type::PgNodeTree
                     | Type::Json
                     | Type::Jsonb
+                    | Type::Character(_)
                     | Type::Scalar(_)
                     | Type::Bit(_)
                     | Type::Varbit(_)
