@@ -1,0 +1,16 @@
+what = "Compute exact finite decimal products with combined display scale"
+why = "Discourse multiplies the numeric weights for category priority and topic state before applying the search rank."
+how = "Accumulate products of significant decimal digits, propagate carries and normalize the decimal point and sign. Preserve the sum of display scales."
+backup = "Keep the existing bounded finite numeric representation and fail if a product exceeds the display limit."
+
+[context]
+id = "011b170-numeric-product"
+status = "complete"
+branch = "feature/numeric-product"
+depends_on = ["011b138-interval-epoch"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/numeric.c"]
+acceptance = ["Check exact products, signed values, scale, carries, zero and output bounds. Exercise the SQL binder and wire results during ranking integration."]
+validation = ["cargo test --bin squeal numeric::tests", "cargo build --bin squeal && python3 tests/numeric_product.py"]
+evidence = ["docs/NUMERIC-PRODUCT.md"]

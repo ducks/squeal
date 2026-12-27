@@ -483,6 +483,7 @@ fn combine_filters(inner: Option<Bound>, outer: Option<Bound>) -> Option<Bound> 
                     ty: Type::Bool,
                     label: "?column?".into(),
                 }),
+                None,
             ),
             ty: Type::Bool,
             label: "?column?".into(),
@@ -600,6 +601,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
+        | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_) => {}
         Kind::ScalarArray(plan) => {
@@ -660,7 +662,10 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
                 referenced_columns(arg, used);
             }
         }
-        Kind::Case(branches, fallback) => {
+        Kind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                referenced_columns(test, used);
+            }
             for (condition, value) in branches {
                 referenced_columns(condition, used);
                 referenced_columns(value, used);
@@ -701,6 +706,7 @@ fn rewrite(
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
+        | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
@@ -764,7 +770,10 @@ fn rewrite(
                 child(arg)?;
             }
         }
-        Kind::Case(branches, fallback) => {
+        Kind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                child(test)?;
+            }
             for (condition, value) in branches {
                 child(condition)?;
                 child(value)?;

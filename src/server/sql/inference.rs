@@ -214,7 +214,10 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
                 annotate(e, context, depth + 1)?;
             }
         }
-        ExprKind::Case(branches, fallback) => {
+        ExprKind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                annotate(test, context, depth + 1)?;
+            }
             for (a, b) in branches {
                 annotate(a, context, depth + 1)?;
                 annotate(b, context, depth + 1)?;
@@ -246,6 +249,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Random
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
+        | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
@@ -308,7 +312,10 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
                 finish(e)?;
             }
         }
-        Kind::Case(branches, fallback) => {
+        Kind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                finish(test)?;
+            }
             for (a, b) in branches {
                 finish(a)?;
                 finish(b)?;

@@ -56,6 +56,17 @@ fn membership_is_bounded_and_binds_all_elements() {
 }
 
 #[test]
+fn searched_case_decodes_legacy_stored_expression() {
+    let expr = parser::Expr {
+        kind: parser::ExprKind::Literal(Value::Null, Type::Unknown),
+        position: 1,
+    };
+    let legacy = serde_json::json!({"Case": [[[expr, expr]], expr]});
+    let decoded: parser::ExprKind = serde_json::from_value(legacy).unwrap();
+    assert!(matches!(decoded, parser::ExprKind::Case(_, _, None)));
+}
+
+#[test]
 fn searched_case_rejects_excessive_depth_and_binds_unreachable_branches() {
     let mut catalog = Catalog::default();
     let query = format!(
@@ -70,7 +81,7 @@ fn searched_case_rejects_excessive_depth_and_binds_unreachable_branches() {
             "42703",
         ),
         ("SELECT CASE WHEN 1 THEN 1 END LIMIT 0", "42804"),
-        ("SELECT CASE 1 WHEN 1 THEN 2 END", "0A000"),
+        ("SELECT CASE 1 WHEN 1 THEN 2 WHEN false THEN 3 END", "42883"),
     ] {
         assert_eq!(run(query, &mut catalog).err().unwrap().code, code);
     }

@@ -127,9 +127,10 @@ impl PreparedSelect<'_> {
                     return Ok(true);
                 }
             }
+            let projection_context = context.with_row_number(seen);
             let mut projected = Vec::with_capacity(self.projections.len());
             for expression in &self.projections {
-                let value = bind::evaluate(expression, row, parameters, context)?;
+                let value = bind::evaluate(expression, row, parameters, projection_context)?;
                 bytes = bytes
                     .checked_add(value.bytes())
                     .filter(|bytes| *bytes <= MAX_BYTES)

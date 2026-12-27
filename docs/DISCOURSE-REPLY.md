@@ -12,8 +12,8 @@ POST /session and POST /posts returned 200. Post 17 appeared as post
 number 3 in topic 10 and rendered again after reload. After killing and
 reopening Squeal, the test read back the unique raw body, member ID,
 nonempty cooked HTML, posts_count 3 and highest_post_number 3.
-The same restart recovered a new reading time of 1,000 ms on post
-number 1 and an increase from 5,000 to 6,000 ms on number 2. These
+The same restart recovered a new reading time of 1,001 ms on post
+number 1 and an increase from 5,000 to 6,001 ms on number 2. These
 are observed durations. The test checks for positive changes, since
 the exact increments depend on browser timing. The original 401-table
 store stays unchanged.
@@ -21,7 +21,7 @@ store stays unchanged.
 Run from Squeal with the pinned PostgreSQL reference available.
 
 ```sh
-make lint test test-query-match test-index-catalog test-login-queries test-search-tags test-row-mutations test-browser-queries
+make lint test test-topic-ranking test-query-match test-index-catalog test-login-queries test-search-tags test-row-mutations test-browser-queries
 python3 tests/correlated_arrays.py
 make test-sql test-transactions test-extended-wire test-named-wire test-storage
 ```
@@ -52,7 +52,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-query-match/`.
+`evidence/runs/20261227-topic-ranking/`.
 
 ## SQL exercised by the member session
 
@@ -114,12 +114,17 @@ searches the stored vectors directly with the Discourse prefix and
 weight expression. It finds post 17 with a normalized score of
 0.23076923 for basil.
 
+The [grouped topic search](TOPIC-RANKING.md) checks garden results in
+order, then looks for shade in the newly posted text. Chromium opens
+`/search?q=shade` and checks the displayed excerpt and the link to
+post number 3 on topic 10. It follows the link and verifies the reply body.
+
 ## Limitations
 
 The harness verifies the Rails connection before reading the stylesheet
 because the browser can exceed Squeal’s 30-second idle socket deadline.
 The probe covers plain ASCII text with simple and English configurations.
-The grouped topic search page remains open. See [query limits](QUERY-MATCH.md).
+See [query limits](QUERY-MATCH.md) for supported search syntax.
 
 The probe requires both tracking endpoints to return HTTP 200.
 It reports the missing fixture icon, blocked development font and unavailable letter avatars when encountered.

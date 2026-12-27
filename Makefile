@@ -418,3 +418,11 @@ test-query-match:
 	python3 tests/query_rank.py
 	python3 tests/query_match.py
 	python3 tests/text_like.py
+
+.PHONY: test-topic-ranking
+test-topic-ranking:
+	cargo build --bin squeal
+	python3 tests/simple_case.py
+	python3 tests/row_number.py
+	python3 tests/numeric_product.py
+	python3 tests/topic_ranking.py

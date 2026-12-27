@@ -58,6 +58,7 @@ mod prepare_tests;
 mod prepared;
 #[cfg(test)]
 mod prepared_statement_tests;
+mod product;
 pub(crate) mod ranges;
 pub mod regclass;
 mod regproc;

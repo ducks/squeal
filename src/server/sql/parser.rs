@@ -32,7 +32,12 @@ pub enum ExprKind {
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
-    Case(Vec<(Expr, Expr)>, Box<Expr>),
+    // Existing stored searched CASE expressions have just the first two fields.
+    Case(
+        Vec<(Expr, Expr)>,
+        Box<Expr>,
+        #[serde(default)] Option<Box<Expr>>,
+    ),
     In(Box<Expr>, Vec<Expr>, bool),
     #[serde(skip)]
     ScalarSelect(usize),
@@ -43,6 +48,8 @@ pub enum ExprKind {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Item {
+    #[serde(skip)]
+    RowNumber(Option<String>, usize),
     #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
     #[serde(skip)]
@@ -1047,15 +1054,21 @@ impl Parser<'_> {
                 ExprKind::CurrentTimestamp(precision)
             }
             TokenKind::Word(s) if s == "case" => {
-                if !self.is("when") {
-                    return Err(SqlError::new("0A000", "simple CASE is not supported").at(position));
-                }
+                let test = if self.is("when") {
+                    None
+                } else {
+                    Some(Box::new(self.expr(0)?))
+                };
                 let mut branches = Vec::new();
-                while self.eat("when") {
+                loop {
+                    self.expect("when")?;
                     let condition = self.expr(0)?;
                     self.expect("then")?;
                     let result = self.expr(0)?;
                     branches.push((condition, result));
+                    if !self.is("when") {
+                        break;
+                    }
                 }
                 let fallback = if self.eat("else") {
                     self.expr(0)?
@@ -1066,7 +1079,7 @@ impl Parser<'_> {
                     }
                 };
                 self.expect("end")?;
-                ExprKind::Case(branches, Box::new(fallback))
+                ExprKind::Case(branches, Box::new(fallback), test)
             }
             TokenKind::Word(s) if s == "coalesce" && self.is("(") => {
                 self.expect("(")?;
@@ -1833,8 +1846,27 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                let alias = self.optional_relation_alias()?;
-                items.push(Item::Expr(expr, alias));
+                if matches!(&expr.kind, ExprKind::Call(name, args) if name == "row_number" && args.is_empty())
+                {
+                    if !self.eat("over") {
+                        return Err(SqlError::new(
+                            "42809",
+                            "window function row_number requires an OVER clause",
+                        )
+                        .at(expr.position));
+                    }
+                    if !self.eat("(") || !self.eat(")") {
+                        return Err(SqlError::new("0A000", "row_number supports only OVER ()")
+                            .at(expr.position));
+                    }
+                    items.push(Item::RowNumber(
+                        self.optional_relation_alias()?,
+                        expr.position,
+                    ));
+                } else {
+                    let alias = self.optional_relation_alias()?;
+                    items.push(Item::Expr(expr, alias));
+                }
             }
             if !self.eat(",") {
                 break;
@@ -3628,7 +3660,10 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             }
             Ok(())
         }
-        ExprKind::Case(branches, fallback) => {
+        ExprKind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                validate_enum_expression(test, enums)?;
+            }
             for (condition, value) in branches {
                 validate_enum_expression(condition, enums)?;
                 validate_enum_expression(value, enums)?;

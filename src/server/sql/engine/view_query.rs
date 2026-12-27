@@ -40,7 +40,10 @@ fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>)
                 expressions(arg, visit)?;
             }
         }
-        ExprKind::Case(branches, other) => {
+        ExprKind::Case(branches, other, test) => {
+            if let Some(test) = test {
+                expressions(test, visit)?;
+            }
             for (a, b) in branches {
                 expressions(a, visit)?;
                 expressions(b, visit)?;
@@ -198,6 +201,12 @@ impl StoredQuery {
                             items.push(Item::Expr(attribute(index, 0)?, Some(column.name.clone())));
                         }
                     }
+                }
+                Item::RowNumber(..) => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "window functions in views are not supported",
+                    ));
                 }
                 Item::Subscripts(..) => {
                     return Err(SqlError::new(
