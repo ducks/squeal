@@ -27,11 +27,8 @@ impl Session {
         sql: &str,
         parsed: Result<parser::Export, SqlError>,
     ) -> Result<Export, SqlError> {
-        if matches!(self.ownership, Ownership::Implicit(_)) {
-            return Err(SqlError::new(
-                "0A000",
-                "simple Query during an unsynchronized extended cycle is not supported",
-            ));
+        if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
+            return Err(Self::unsynchronized_query());
         }
         self.notices.clear();
         let export = match parsed {

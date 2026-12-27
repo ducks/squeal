@@ -127,8 +127,10 @@ def qualify():
                     other.close()
             compare('SHOW client_encoding')
             report['independent_sessions'] = True
+            compare("SELECT set_config('lock_timeout', '7s', false); SELECT 1")
+            compare("SHOW lock_timeout")
+            compare("RESET lock_timeout")
             for sql in [
-                "SELECT set_config('lock_timeout', '7s', false); SELECT 1",
                 "SELECT set_config('search_path', 'another_schema', false)",
                 "SELECT set_config('client_encoding', 'LATIN2', false)",
                 "SELECT set_config('lock_timeout', '0', false) WHERE false",

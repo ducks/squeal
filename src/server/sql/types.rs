@@ -186,6 +186,10 @@ impl SqlError {
             constraint: None,
         }
     }
+    pub(crate) fn offset(mut self, offset: usize) -> Self {
+        self.position = self.position.map(|p| p + offset);
+        self
+    }
     pub fn at(mut self, position: usize) -> Self {
         self.position = Some(position);
         self

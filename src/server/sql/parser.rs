@@ -1284,7 +1284,10 @@ impl Parser<'_> {
                     ExprKind::Column(None, s)
                 }
             }
-            _ => return Err(self.fail("unsupported expression")),
+            TokenKind::Symbol(s) if s == ";" => {
+                return Err(SqlError::new("42601", "syntax error at or near \";\"").at(position));
+            }
+            _ => return Err(self.fail("unsupported expression").at(position)),
         };
         Ok(Expr { kind, position })
     }
@@ -4493,6 +4496,55 @@ fn export_query(
         options,
         csv,
     })
+}
+
+// Token positions count characters, while Rust string slices use bytes.
+pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Vec<(usize, &str)>> {
+    if !sql.contains(';') {
+        return Ok(vec![(0, sql)]);
+    }
+    let mut statements = Vec::new();
+    let mut rest = sql;
+    let mut offset = 0;
+    let mut nonempty = false;
+    for token in tokenize(sql)? {
+        if !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
+            nonempty = true;
+            continue;
+        }
+        let bytes = rest
+            .char_indices()
+            .nth(token.position - offset - 1)
+            .unwrap()
+            .0
+            + 1;
+        let (statement, tail) = rest.split_at(bytes);
+        if nonempty {
+            statements.push((offset, statement));
+        }
+        nonempty = false;
+        offset = token.position;
+        rest = tail;
+    }
+    if nonempty {
+        statements.push((offset, rest));
+    }
+    if statements.len() > 1 {
+        // Syntax errors abort the whole message before any command executes.
+        // Reparse for execution because DDL and SET can affect name resolution.
+        for &(offset, text) in &statements {
+            let result = match copy_export(text, None, path) {
+                Some(export) => export.map(drop),
+                None => parse_with_path(text, None, path).map(drop),
+            };
+            if let Err(error) = result {
+                if error.code == "42601" {
+                    return Err(error.offset(offset));
+                }
+            }
+        }
+    }
+    Ok(statements)
 }
 
 pub fn parse_with_path(
