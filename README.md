@@ -6,9 +6,11 @@ Squeal is an independent engine working toward PostgreSQL compatibility. It spea
 the PostgreSQL wire protocol and runs its own parser, executor and storage engine.
 PostgreSQL is the behavioral reference and test source, not the execution backend.
 
-The first application milestone is a small read-only Discourse forum backed by
-Squeal. That gives us a real workload to build toward. The engine is general-purpose;
-there is no Discourse-specific query handling. A read-only forum remains open.
+[Chromium can browse a restored Discourse fixture](docs/BROWSER-TOPICS.md)
+through Rails backed by Squeal. The anonymous smoke test follows all three
+links from the latest list and checks five rendered posts. The development
+setup uses newer dependencies and disables plugins. The engine has no
+Discourse-specific query handling.
 
 **Experimental, local development only.** Squeal currently accepts loopback
 connections with trust authentication, serializes transactions behind a database
