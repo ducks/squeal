@@ -134,7 +134,10 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
                 resolve_expr(arg, types, depth + 1)?;
             }
         }
-        ExprKind::Case(branches, fallback) => {
+        ExprKind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                resolve_expr(test, types, depth + 1)?;
+            }
             for (condition, result) in branches {
                 resolve_expr(condition, types, depth + 1)?;
                 resolve_expr(result, types, depth + 1)?;

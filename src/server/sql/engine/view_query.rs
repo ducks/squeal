@@ -40,7 +40,10 @@ fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>)
                 expressions(arg, visit)?;
             }
         }
-        ExprKind::Case(branches, other) => {
+        ExprKind::Case(branches, other, test) => {
+            if let Some(test) = test {
+                expressions(test, visit)?;
+            }
             for (a, b) in branches {
                 expressions(a, visit)?;
                 expressions(b, visit)?;

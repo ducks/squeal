@@ -60,7 +60,7 @@ pub enum Kind {
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
-    Case(Vec<(Bound, Bound)>, Box<Bound>),
+    Case(Vec<(Bound, Bound)>, Box<Bound>, Option<Box<Bound>>),
     In(Box<super::in_list::Plan>),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
@@ -175,7 +175,10 @@ pub(super) fn validate_enum_references(
                 child(arg)?;
             }
         }
-        Kind::Case(branches, fallback) => {
+        Kind::Case(branches, fallback, test) => {
+            if let Some(test) = test {
+                child(test)?;
+            }
             for (a, b) in branches {
                 child(a)?;
                 child(b)?;
@@ -244,8 +247,10 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::HstoreCall(_, _, _, args)
         | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => args.iter().any(volatile),
-        Kind::Case(branches, fallback) => {
-            branches.iter().any(|(a, b)| volatile(a) || volatile(b)) || volatile(fallback)
+        Kind::Case(branches, fallback, test) => {
+            test.as_deref().is_some_and(volatile)
+                || branches.iter().any(|(a, b)| volatile(a) || volatile(b))
+                || volatile(fallback)
         }
         Kind::ScalarArray(plan) => volatile(&plan.left) || volatile(&plan.array),
         Kind::In(plan) => {
@@ -625,12 +630,16 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::Literal(..)
         | ExprKind::Parameter(..)
         | ExprKind::InferredParameter(..) => None,
-        ExprKind::Case(branches, fallback) => branches
-            .iter()
-            .find_map(|(condition, result)| {
-                variable_position(condition).or_else(|| variable_position(result))
+        ExprKind::Case(branches, fallback, test) => {
+            test.as_deref().and_then(variable_position).or_else(|| {
+                branches
+                    .iter()
+                    .find_map(|(condition, result)| {
+                        variable_position(condition).or_else(|| variable_position(result))
+                    })
+                    .or_else(|| variable_position(fallback))
             })
-            .or_else(|| variable_position(fallback)),
+        }
     }
 }
 
@@ -684,7 +693,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
         ExprKind::Cast(inner, ..) => preserves_label(inner),
-        ExprKind::Case(_, fallback) => preserves_label(fallback),
+        ExprKind::Case(_, fallback, _) => preserves_label(fallback),
         _ => false,
     }
 }
@@ -1219,14 +1228,27 @@ fn bind_depth(
             let (target, coerced) = common_type(args_bound, &positions, "COALESCE", context)?;
             (Kind::Coalesce(coerced), target, "coalesce".into())
         }
-        ExprKind::Case(branches, fallback) => {
+        ExprKind::Case(branches, fallback, test) => {
+            let test = if let Some(test) = test {
+                let bound = child(test)?;
+                // Match PostgreSQL's type choice before resolving individual WHEN operators.
+                Some(if bound.ty == Type::Unknown {
+                    coerce_with_context(bound, Type::Text, context)?
+                } else {
+                    bound
+                })
+            } else {
+                None
+            };
             let mut conditions = Vec::new();
             let mut results = Vec::new();
             let mut positions = Vec::new();
             for (condition, result) in branches {
                 conditions.push(super::case::condition(
+                    test.as_ref(),
                     child(condition)?,
                     condition.position,
+                    context,
                 )?);
                 results.push(child(result)?);
                 positions.push(result.position);
@@ -1241,8 +1263,8 @@ fn bind_depth(
                 conditions,
                 results,
                 positions,
-                fallback_bound,
-                fallback.position,
+                (fallback_bound, fallback.position),
+                test,
                 label,
                 context,
             );
@@ -1798,9 +1820,14 @@ pub fn evaluate(
         Kind::MinMax(greatest, args) => {
             super::minmax::evaluate(*greatest, args, row, parameters, context)?
         }
-        Kind::Case(branches, fallback) => {
-            super::case::evaluate(branches, fallback, row, parameters, context)?
-        }
+        Kind::Case(branches, fallback, test) => super::case::evaluate(
+            test.as_deref(),
+            branches,
+            fallback,
+            row,
+            parameters,
+            context,
+        )?,
         Kind::Coalesce(args) => {
             let mut value = Value::Null;
             for arg in args {

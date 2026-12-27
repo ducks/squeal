@@ -15,7 +15,12 @@ pub struct Plan {
     pub negate: bool,
 }
 
-fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Result<Type> {
+pub(super) fn comparison_type(
+    left: Type,
+    right: Type,
+    negate: bool,
+    position: usize,
+) -> Result<Type> {
     super::array_cast::require_concrete(left)?;
     super::array_cast::require_concrete(right)?;
     super::json::no_operator(left, right, if negate { "<>" } else { "=" }, position)?;
