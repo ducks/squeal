@@ -1,4 +1,4 @@
-# Server-side text COPY
+# Server-side text and CSV COPY
 
 By default file COPY returns SQLSTATE 42501 for a valid destination.
 The server option `--copy-from-dir /absolute/directory` grants **every
@@ -20,9 +20,9 @@ CREATE TABLE items (id int, label text);
 COPY items (id, label) FROM '/srv/import/items.tsv';
 ```
 
-This supports simple-query text COPY with the same UTF-8 decoder,
+This supports simple-query text and CSV COPY with the same UTF-8 decoder,
 defaults, constraints and transaction handling as COPY FROM STDIN.
-Limits are 8 MiB and 10000 rows per input. CSV, binary, custom options,
+Limits are 8 MiB and 10000 rows per input. Binary, custom options,
 PROGRAM, and server-side writes are unsupported. File errors abort the
 statement and put an explicit transaction in the failed state.
 
@@ -67,3 +67,14 @@ Unchanged test_setup.sql loaded 1000 rows into onek, 10000 into tenk1,
 50 into person and 5124 into road. The overall script failed. In this
 branch the inherited tables emp, student and stud_emp could not be created
 and other setup statements were unsupported.
+
+## CSV input
+
+Use WITH (FORMAT csv) or WITH CSV for the default comma delimiter and
+double quote. An empty unquoted field is NULL. A quoted empty field is
+empty text. Double a quote to include it inside a quoted field. Newlines
+inside quoted fields remain part of the text. A malformed later record
+aborts the entire statement. The same decoder handles files and STDIN.
+
+Run python3 tests/copy_csv.py to compare single-byte protocol frames,
+file input, stored values and errors against PostgreSQL.

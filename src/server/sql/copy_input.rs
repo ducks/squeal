@@ -7,14 +7,16 @@ type Rows = Vec<Vec<Option<String>>>;
 pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
     pub path: Option<String>,
+    csv: bool,
     data: Vec<u8>,
 }
 
 impl CopyInput {
-    pub(super) fn new(plan: engine::PreparedInsert, path: Option<String>) -> Self {
+    pub(super) fn new(plan: engine::PreparedInsert, path: Option<String>, csv: bool) -> Self {
         Self {
             plan,
             path,
+            csv,
             data: Vec::new(),
         }
     }
@@ -32,7 +34,11 @@ impl CopyInput {
     }
 
     pub(super) fn finish(self) -> Result<(engine::PreparedInsert, Rows), SqlError> {
-        let rows = decode(&self.data, self.width())?;
+        let rows = if self.csv {
+            decode_csv(&self.data, self.width())?
+        } else {
+            decode(&self.data, self.width())?
+        };
         Ok((self.plan, rows))
     }
 }
@@ -170,6 +176,61 @@ fn decode(data: &[u8], width: usize) -> Result<Vec<Vec<Option<String>>>, SqlErro
     Ok(rows)
 }
 
+fn decode_csv(data: &[u8], width: usize) -> Result<Rows, SqlError> {
+    let text = std::str::from_utf8(data)
+        .map_err(|_| SqlError::new("22021", "COPY input is not valid UTF8"))?;
+    if text.contains('\0') {
+        return Err(SqlError::new(
+            "22021",
+            "invalid byte sequence for encoding \"UTF8\": 0x00",
+        ));
+    }
+    let mut rows = Vec::new();
+    let mut chars = text.chars().peekable();
+    let mut ending = None;
+    while chars.peek().is_some() {
+        let mut row = Vec::new();
+        loop {
+            if row.len() == width {
+                return Err(bad("extra data after last expected column"));
+            }
+            let mut value = String::new();
+            let mut quoted = false;
+            let mut in_quotes = false;
+            let delimiter = loop {
+                match chars.next() {
+                    Some('"') if in_quotes && chars.peek() == Some(&'"') => {
+                        chars.next();
+                        value.push('"');
+                    }
+                    Some('"') => {
+                        quoted = true;
+                        in_quotes = !in_quotes;
+                    }
+                    Some(ch @ (',' | '\n' | '\r')) if !in_quotes => break Some(ch),
+                    Some(ch) => value.push(ch),
+                    None if in_quotes => return Err(bad("unterminated CSV quoted field")),
+                    None => break None,
+                }
+            };
+            row.push((quoted || !value.is_empty()).then_some(value));
+            if delimiter == Some(',') {
+                continue;
+            }
+            if let Some(ch) = delimiter {
+                let crlf = ch == '\r' && chars.next_if_eq(&'\n').is_some();
+                let style = (ch, crlf);
+                if ending.replace(style).is_some_and(|prior| prior != style) {
+                    return Err(bad("inconsistent COPY newline style"));
+                }
+            }
+            append(&mut rows, row, width)?;
+            break;
+        }
+    }
+    Ok(rows)
+}
+
 fn append(
     rows: &mut Vec<Vec<Option<String>>>,
     row: Vec<Option<String>>,
@@ -215,7 +276,7 @@ mod tests {
         super::super::run("CREATE TABLE copy_bounds (value text)", &mut catalog).unwrap();
         let name = super::super::relation::RelationName::new(None, "copy_bounds".into());
         let plan = engine::prepare_insert(name, None, vec![], &catalog, &[]).unwrap();
-        let mut input = CopyInput::new(plan, None);
+        let mut input = CopyInput::new(plan, None, false);
         input.push(&vec![b'a'; MAX_BYTES]).unwrap();
         assert_eq!(input.push(b"x").unwrap_err().code, "54000");
         assert_eq!(input.data.len(), MAX_BYTES);
