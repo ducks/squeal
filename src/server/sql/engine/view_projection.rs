@@ -30,6 +30,9 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     if !plan.plans.iter().any(contains_view) {
         return Ok(plan);
     }
+    if !plan.sums.is_empty() {
+        return Err(SqlError::new("0A000", "SUM over views is not supported"));
+    }
     if plan.plans.len() != 1 || !matches!(plan.plans[0].kind, SourceKind::View(_)) {
         return inline_joins(plan);
     }
@@ -159,6 +162,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                     let right = SourcePlan {
                         columns: logical_right,
                         kind: SourceKind::View(Box::new(PreparedSelect {
+                            sums: Vec::new(),
                             relations: Default::default(),
                             parameter_types: Vec::new(),
                             plans: vec![physical_right],
@@ -350,6 +354,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                 *input = SourcePlan {
                     columns,
                     kind: SourceKind::View(Box::new(PreparedSelect {
+                        sums: Vec::new(),
                         relations: Default::default(),
                         parameter_types: Vec::new(),
                         plans: vec![original],
@@ -534,7 +539,7 @@ fn references_volatile(expression: &Bound, columns: &[Bound]) -> bool {
         .any(|index| columns.get(index).is_some_and(bind::volatile))
 }
 
-fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
+pub(super) fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
     match &expression.kind {
         Kind::Column(index) => {
             used.insert(*index);
