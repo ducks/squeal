@@ -85,6 +85,7 @@ impl Settings {
             } else {
                 super::SearchPath::Public
             },
+            row_number: None,
             memberships: None,
             working_rows: None,
             relations: None,

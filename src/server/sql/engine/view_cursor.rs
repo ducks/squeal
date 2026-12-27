@@ -332,9 +332,11 @@ impl<'a> Selection<'a> {
                             continue;
                         }
                     }
+                    let projection_context = context.with_row_number(*seen);
                     let mut projected = Vec::with_capacity(plan.projections.len());
                     for expression in &plan.projections {
-                        let value = bind::evaluate(expression, &row, parameters, *context)?;
+                        let value =
+                            bind::evaluate(expression, &row, parameters, projection_context)?;
                         *bytes = bytes
                             .checked_add(value.bytes())
                             .filter(|bytes| *bytes <= MAX_BYTES)

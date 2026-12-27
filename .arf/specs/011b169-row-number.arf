@@ -1,0 +1,16 @@
+what = "Number filtered rows in input order with row_number() over()"
+why = "Discourse preserves the order of grouped search hits across a join by numbering the limited derived rows."
+how = "Project a one-based bigint ordinal at the SELECT boundary before final ordering and pagination."
+backup = "Reject partitioning, window ordering, frames and named windows."
+
+[context]
+id = "011b169-row-number"
+status = "complete"
+branch = "feature/row-number"
+depends_on = ["011b133-derived-tables"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/utils/adt/windowfuncs.c", "src/backend/executor/nodeWindowAgg.c"]
+acceptance = ["Compare limited derived inputs, joins, filtering, pagination, sorting and repeated execution against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/row_number.py && python3 tests/derived_tables.py"]
+evidence = ["docs/ROW-NUMBER.md"]

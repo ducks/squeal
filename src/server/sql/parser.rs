@@ -44,6 +44,8 @@ pub enum ExprKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     #[serde(skip)]
+    RowNumber(Option<String>, usize),
+    #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
     #[serde(skip)]
     Subscripts(Box<Select>, Option<String>, usize),
@@ -1833,8 +1835,27 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                let alias = self.optional_relation_alias()?;
-                items.push(Item::Expr(expr, alias));
+                if matches!(&expr.kind, ExprKind::Call(name, args) if name == "row_number" && args.is_empty())
+                {
+                    if !self.eat("over") {
+                        return Err(SqlError::new(
+                            "42809",
+                            "window function row_number requires an OVER clause",
+                        )
+                        .at(expr.position));
+                    }
+                    if !self.eat("(") || !self.eat(")") {
+                        return Err(SqlError::new("0A000", "row_number supports only OVER ()")
+                            .at(expr.position));
+                    }
+                    items.push(Item::RowNumber(
+                        self.optional_relation_alias()?,
+                        expr.position,
+                    ));
+                } else {
+                    let alias = self.optional_relation_alias()?;
+                    items.push(Item::Expr(expr, alias));
+                }
             }
             if !self.eat(",") {
                 break;

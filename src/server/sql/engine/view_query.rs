@@ -199,6 +199,12 @@ impl StoredQuery {
                         }
                     }
                 }
+                Item::RowNumber(..) => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "window functions in views are not supported",
+                    ));
+                }
                 Item::Subscripts(..) => {
                     return Err(SqlError::new(
                         "0A000",

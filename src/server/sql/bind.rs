@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    RowNumber,
     TransactionTimestamp(Option<u8>),
     RandomUuid(super::functions::Function),
     Random,
@@ -259,6 +260,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TransactionTimestamp(_)
         | Kind::InferredParameter(_)
         | Kind::Parameter(_)
+        | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => false,
@@ -1736,6 +1738,11 @@ pub fn evaluate(
             ));
         }
         Kind::Literal(value) => value.clone(),
+        Kind::RowNumber => Value::Integer(
+            context
+                .row_number
+                .ok_or_else(|| SqlError::new("XX000", "missing row number"))?,
+        ),
         Kind::ScalarSelect(slot) => context
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
