@@ -134,7 +134,17 @@ impl Database {
         } else {
             None
         };
+        // Class, family and support members reserve their identities together.
+        let hash_class = matches!(statement, Statement::CreateHashClass(..));
+        if hash_class {
+            working.merge_relation_allocator(&self.catalog);
+        }
         let output = engine::execute_with_context(statement, working, context)?;
+        if hash_class {
+            let mut reserved = self.catalog.clone();
+            reserved.merge_relation_allocator(working);
+            self.publish(reserved)?;
+        }
         if let Some((schema, name)) = new_function {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
@@ -1214,6 +1224,7 @@ impl Session {
                 | Statement::DropView(..)
                 | Statement::CommentView(..)
                 | Statement::CreateSchema(..)
+                | Statement::CreateHashClass(..)
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)

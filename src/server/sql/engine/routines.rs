@@ -131,32 +131,36 @@ impl Catalog {
         self.routines.resolve(schema, name)
     }
 
+    pub(super) fn available_user_oid(&self, oid: &u32) -> bool {
+        let registry = self.enum_types();
+        !(u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
+            || self.relation_oids.values().any(|id| id == oid)
+            || registry.definitions.contains_key(oid)
+            || registry
+                .hstore
+                .as_ref()
+                .is_some_and(|r| r.ids().any(|id| id == *oid))
+            || registry
+                .pg_trgm
+                .as_ref()
+                .is_some_and(|r| r.ids().any(|id| id == *oid))
+            || registry
+                .unaccent
+                .as_ref()
+                .is_some_and(|r| r.ids().any(|id| id == *oid))
+            || registry
+                .vector
+                .installation()
+                .is_some_and(|r| r.ids().contains(oid)))
+    }
+
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate()?;
-        let registry = self.enum_types();
         for (oid, definition) in &self.routines.definitions {
-            if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
+            if !self.available_user_oid(oid)
                 || definition.schema == "pg_catalog"
                 || definition.schema == "public" && conflicts_with_public_function(&definition.name)
                 || self.namespaces.oid(&definition.schema) != Some(definition.namespace)
-                || self.relation_oids.values().any(|id| id == oid)
-                || registry.definitions.contains_key(oid)
-                || registry
-                    .hstore
-                    .as_ref()
-                    .is_some_and(|r| r.ids().any(|id| id == *oid))
-                || registry
-                    .pg_trgm
-                    .as_ref()
-                    .is_some_and(|r| r.ids().any(|id| id == *oid))
-                || registry
-                    .unaccent
-                    .as_ref()
-                    .is_some_and(|r| r.ids().any(|id| id == *oid))
-                || registry
-                    .vector
-                    .installation()
-                    .is_some_and(|r| r.ids().contains(oid))
             {
                 return Err(limit("invalid stored function identity or namespace"));
             }
@@ -300,6 +304,7 @@ impl Catalog {
                 format!("cannot drop function {name}() because other objects depend on it"),
             ));
         }
+        self.remove_hash_support(oid);
         self.routines.definitions.remove(&oid);
         self.routine_catalog.take();
         Ok(())

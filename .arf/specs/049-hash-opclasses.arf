@@ -1,0 +1,16 @@
+what = "Register nondefault int4 and text hash operator classes and extended hash procedures."
+why = "The partition helpers in PostgreSQL test_setup.sql need typed equality and support functions bound to durable operator family identities."
+how = "Validate strategy 1 and function 2 signatures, reserve class and member identities, expose four linked catalog relations and follow optional function dependencies."
+backup = "Reject unsupported methods, types, operators and support slots. Restrict the catalogs to classes explicitly declared in this database."
+
+[context]
+id = "049-hash-opclasses"
+status = "complete"
+branch = "feature/hash-opclasses"
+depends_on = ["043-sql-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/opclasscmds.c","src/backend/access/hash/hashvalidate.c","src/include/catalog/pg_am.dat","src/include/catalog/pg_opclass.h","src/include/catalog/pg_opfamily.h","src/include/catalog/pg_amop.h","src/include/catalog/pg_amproc.h","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Execute both unmodified hash helper and class definitions, compare operator family joins and errors against the reference server, verify rollback, recovery and optional support dependencies."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/hash_opclasses.py", "python3 tests/sql_functions.py", "python3 tests/pg_class.py"]
+evidence = ["docs/HASH-OPCLASSES.md"]
