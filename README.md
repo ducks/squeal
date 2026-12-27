@@ -185,7 +185,9 @@ that survives reload and Squeal restart. ActiveRecord discovers indexes
 [directly from Squeal](docs/INDEX-CATALOG.md#live-index-definitions).
 The probe checks signed-in topic tags, private message tracking and
 reading times. It verifies the updated member and new reply search
-indexes after restart.
+indexes after restart. The signed-in [user search](docs/QUERY-MATCH.md)
+finds the member by prefix. The probe also ranks the recovered reply
+through SQL. Grouped topic search remains open.
 
 ## Evidence, not just command tags
 

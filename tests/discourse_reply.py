@@ -71,6 +71,11 @@ def run(store, work):
         assert "'grow':1A" in vector and "'captur':7B" in vector, vector
         assert "'basil':9C,14" in vector and "'summer':23" in vector, vector
         assert f"'{nonce}':25" in vector, vector
+        term = r"REGEXP_REPLACE(TO_TSQUERY('english', '''basil'':*ABCD')::text, '<->|<\d+>', '&', 'g')::tsquery"
+        results = query(db, f"SELECT post_id,ts_rank_cd(search_data,{term},0|32) AS score "
+                        f"FROM post_search_data WHERE search_data @@ {term} ORDER BY score DESC, post_id")
+        assert f"{post}|0.23076923" in results.splitlines(), results
+        print('Matched the recovered reply by tag and body with normalized score 0.23076923')
         print('Recovered refreshed member and weighted reply search rows')
         print('Recovered new and incremented reading times', first, second)
         print(f'Recovered post {post} by member {user} and topic counters after restart')

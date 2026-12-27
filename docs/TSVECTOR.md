@@ -2,9 +2,8 @@
 
 Slice 011b32 implements stored PostgreSQL tsvector values with type OID 3614 and
 executable input function tsvectorin, OID 3610. These are normalized lexemes with
-positions and weights. Tokenization, dictionaries, tsquery, matching, ranking and
-search indexes remain unimplemented. Storing a search vector does not qualify
-Discourse search or application boot.
+positions and weights. Later slices add [weighted indexing](SEARCH-VECTOR.md)
+and [query matching and ranking](QUERY-MATCH.md).
 
 ## Semantics
 

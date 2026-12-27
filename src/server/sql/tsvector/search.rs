@@ -19,12 +19,13 @@ pub(in crate::sql) fn bind(
 ) -> Result<Bound> {
     let name = crate::sql::functions::name_for_oid(function as u32).unwrap();
     let (a, b) = match function {
-        Function::ToTsVector => {
+        Function::ToTsVector | Function::ToTsQuery => {
             if matches!(left.kind, Kind::Parameter(..) | Kind::InferredParameter(..)) {
-                return Err(
-                    SqlError::new("0A000", "to_tsvector requires a literal configuration")
-                        .at(position),
-                );
+                return Err(SqlError::new(
+                    "0A000",
+                    format!("{name} requires a literal configuration"),
+                )
+                .at(position));
             }
             if left.ty != Type::Unknown
                 || !matches!(
@@ -33,7 +34,8 @@ pub(in crate::sql) fn bind(
                 )
             {
                 return Err(
-                    SqlError::new("42883", "expected to_tsvector(regconfig, text)").at(position),
+                    SqlError::new("42883", format!("expected {name}(regconfig, text)"))
+                        .at(position),
                 );
             }
             (Type::Text, Type::Text)
@@ -56,7 +58,11 @@ pub(in crate::sql) fn bind(
             Box::new(coerce(left, a)?),
             Box::new(coerce(right, b)?),
         ),
-        ty: Type::TsVector,
+        ty: if function == Function::ToTsQuery {
+            Type::TsQuery
+        } else {
+            Type::TsVector
+        },
         label: name.into(),
     })
 }
@@ -64,6 +70,9 @@ pub(in crate::sql) fn bind(
 pub(in crate::sql) fn evaluate(function: Function, left: Value, right: Value) -> Result<Value> {
     match (function, left, right) {
         (_, Value::Null, _) | (_, _, Value::Null) => Ok(Value::Null),
+        (Function::ToTsQuery, Value::Text(config), Value::Text(text)) => {
+            super::matching::normalize(&config, &text).map(Value::TsQuery)
+        }
         (Function::ToTsVector, Value::Text(config), Value::Text(text)) => {
             vector(&config, &text).map(Value::TsVector)
         }
@@ -90,7 +99,7 @@ fn checked(vector: TsVector) -> Result<TsVector> {
     Ok(vector)
 }
 
-fn vector(config: &str, text: &str) -> Result<TsVector> {
+pub(super) fn vector(config: &str, text: &str) -> Result<TsVector> {
     let english = match config.to_ascii_lowercase().as_str() {
         "english" | "pg_catalog.english" => true,
         "simple" | "pg_catalog.simple" => false,

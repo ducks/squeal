@@ -33,20 +33,22 @@ impl Atom {
     }
 }
 
-pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
-    if pattern.len() > MAX_PATTERN {
-        return Err(SqlError::new("54000", "regular expression too long"));
-    }
-    let mut pattern = pattern.chars().peekable();
+struct Branch {
+    start: bool,
+    end: bool,
+    terms: Vec<(Atom, Option<char>)>,
+}
+
+fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Branch> {
     let start = pattern.next_if_eq(&'^').is_some();
     let mut end = false;
     let mut terms = Vec::new();
     let unsupported = || SqlError::new("0A000", "unsupported regular expression syntax");
-    while let Some(c) = pattern.next() {
+    while let Some(c) = pattern.next_if(|c| *c != '|') {
         let atom = match c {
-            '$' if pattern.peek().is_none() => {
+            '$' if matches!(pattern.peek(), None | Some('|')) => {
                 end = true;
-                break;
+                continue;
             }
             '.' => Atom::Dot,
             '\\' => match pattern.next() {
@@ -60,7 +62,7 @@ pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
                     ));
                 }
             },
-            '^' | '$' | '(' | ')' | '[' | ']' | '{' | '}' | '|' => return Err(unsupported()),
+            '^' | '$' | '(' | ')' | '[' | ']' | '{' | '}' => return Err(unsupported()),
             '*' | '+' | '?' => {
                 return Err(SqlError::new(
                     "2201B",
@@ -74,6 +76,21 @@ pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
             return Err(unsupported());
         }
         terms.push((atom, repeat));
+    }
+    Ok(Branch { start, end, terms })
+}
+
+pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
+    if pattern.len() > MAX_PATTERN {
+        return Err(SqlError::new("54000", "regular expression too long"));
+    }
+    let mut pattern = pattern.chars().peekable();
+    let Branch { start, end, terms } = branch(&mut pattern)?;
+    if pattern.peek().is_some() {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported regular expression syntax",
+        ));
     }
     if terms.len().saturating_mul(text.len()) > MAX_STEPS {
         return Err(SqlError::new(
@@ -105,6 +122,111 @@ pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
     Ok(state[terms.len()])
 }
 
+// Scan backwards so each possible start gets the longest matching endpoint
+// in one pass. Encode an endpoint as its byte offset plus one, reserving zero
+// for no match. This distinguishes an empty match at offset zero.
+fn endpoints(text: &str, branch: Branch, longest: &mut [usize]) {
+    let Branch { start, end, terms } = branch;
+    let mut state = vec![0; terms.len() + 1];
+    for (offset, ch) in text
+        .char_indices()
+        .map(|(i, c)| (i, Some(c)))
+        .chain([(text.len(), None)])
+        .rev()
+    {
+        let mut diagonal = state[terms.len()];
+        state[terms.len()] = if !end || ch.is_none() { offset + 1 } else { 0 };
+        for (i, (atom, repeat)) in terms.iter().enumerate().rev() {
+            let same = state[i];
+            state[i] = if matches!(repeat, Some('*' | '?')) {
+                state[i + 1]
+            } else {
+                0
+            };
+            if ch.is_some_and(|c| atom.accepts(c)) {
+                state[i] = state[i].max(diagonal);
+                if matches!(repeat, Some('*' | '+')) {
+                    state[i] = state[i].max(same);
+                }
+            }
+            diagonal = same;
+        }
+        if !start || offset == 0 {
+            longest[offset] = longest[offset].max(state[0]);
+        }
+    }
+}
+
+pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -> Result<String> {
+    let mut global = false;
+    for flag in flags.chars() {
+        match flag {
+            'g' => global = true,
+            'c' | 's' | 't' => (),
+            'b' | 'e' | 'i' | 'm' | 'n' | 'p' | 'q' | 'w' | 'x' => {
+                return Err(SqlError::new(
+                    "0A000",
+                    "unsupported regular expression option",
+                ));
+            }
+            _ => {
+                return Err(SqlError::new(
+                    "22023",
+                    format!("invalid regular expression option: \"{flag}\""),
+                ));
+            }
+        }
+    }
+    if to.contains('\\') {
+        return Err(SqlError::new(
+            "0A000",
+            "replacement escapes are unsupported",
+        ));
+    }
+    if pattern.len() > MAX_PATTERN
+        || text.len() > 256 * 1024
+        || (pattern.len() + 1).saturating_mul(text.len() + 1) > MAX_STEPS
+    {
+        return Err(SqlError::new(
+            "54000",
+            "regular expression replacement limit exceeded",
+        ));
+    }
+
+    let mut pattern = pattern.chars().peekable();
+    let mut longest = vec![0; text.len() + 1];
+    loop {
+        endpoints(text, branch(&mut pattern)?, &mut longest);
+        if pattern.next_if_eq(&'|').is_none() {
+            break;
+        }
+    }
+
+    let mut result = String::new();
+    let mut copied = 0;
+    // Advance a character even after an empty match, leaving it for the
+    // next copy. Nonempty matches consume all intervening starts.
+    for i in text.char_indices().map(|(i, _)| i).chain([text.len()]) {
+        if i < copied || longest[i] == 0 {
+            continue;
+        }
+        if result.len() + (i - copied) + to.len() > MAX_BYTES {
+            return Err(SqlError::new("54000", "replacement result too large"));
+        }
+        result.push_str(&text[copied..i]);
+        result.push_str(to);
+        copied = longest[i] - 1;
+        if !global {
+            break;
+        }
+    }
+    if result.len() + text.len() - copied > MAX_BYTES {
+        return Err(SqlError::new("54000", "replacement result too large"));
+    }
+    result.push_str(&text[copied..]);
+    Ok(result)
+}
+
 #[test]
 fn explicit_scope_and_work_limits() {
     for pattern in ["[a-z]", "a|b", "(x)", r"\1", "a+?", "x{2}"] {
@@ -122,4 +244,18 @@ fn explicit_scope_and_work_limits() {
             .code,
         "54000"
     );
+}
+
+#[test]
+fn regexp_replace_limits() {
+    for (input, pattern, to) in [
+        ("a".repeat(256 * 1024 + 1), "x".into(), "x".into()),
+        ("a".repeat(8192), "a*".repeat(1024), "x".into()),
+        ("a".repeat(8192), "a".into(), "x".repeat(8192)),
+    ] {
+        assert_eq!(
+            regexp_replace(&input, &pattern, &to, "g").unwrap_err().code,
+            "54000"
+        );
+    }
 }

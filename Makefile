@@ -409,3 +409,12 @@ test-search-tags:
 	python3 tests/search_fields.py
 	python3 tests/search_vector.py
 	python3 tests/signed_in_tags.py
+
+.PHONY: test-query-match
+test-query-match:
+	cargo build --bin squeal
+	python3 tests/query_type.py
+	python3 tests/query_regex.py
+	python3 tests/query_rank.py
+	python3 tests/query_match.py
+	python3 tests/text_like.py

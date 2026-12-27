@@ -402,7 +402,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "::", "<=", ">=", "<>", "!=", "->", "@>", "<@", "||", "~~", "^+", "^-",
+                    "::", "<=", ">=", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1160,21 +1160,23 @@ impl Parser<'_> {
         loop {
             let negated = self.is("not")
                 && matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind),
-                    Some(TokenKind::Word(word)) if word == "in" || word == "like");
-            if minimum <= 5 && (self.is("in") || self.is("like") || negated) {
+                    Some(TokenKind::Word(word)) if matches!(word.as_str(), "in" | "like" | "ilike"));
+            if minimum <= 5 && (self.is("in") || self.is("like") || self.is("ilike") || negated) {
                 if in_or_like_seen {
-                    return Err(self.fail("chained IN or LIKE requires parentheses"));
+                    return Err(self.fail("chained IN, LIKE or ILIKE requires parentheses"));
                 }
                 in_or_like_seen = true;
                 let operator_position = self.tokens[self.cursor].position;
                 if negated {
                     self.cursor += 1;
                 }
-                if self.eat("like") {
+                let insensitive = self.eat("ilike");
+                if insensitive || self.eat("like") {
+                    let op = if insensitive { "~~*" } else { "~~" };
                     let right = self.expr(6)?;
                     left = Expr {
                         position,
-                        kind: ExprKind::Binary("~~".into(), Box::new(left), Box::new(right)),
+                        kind: ExprKind::Binary(op.into(), Box::new(left), Box::new(right)),
                     };
                     if negated {
                         left = Expr {
@@ -1268,8 +1270,8 @@ impl Parser<'_> {
                 continue;
             }
             let operator = [
-                "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
-                "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
+                "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
+                "<@", "|", "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1283,7 +1285,7 @@ impl Parser<'_> {
                 "^" => 9,
                 "or" => 1,
                 "and" => 2,
-                "->" | "->>" | "?" | "@>" | "<@" | "||" | "~~" | "~" | "<<=" => 6,
+                "->" | "->>" | "?" | "@@" | "|" | "@>" | "<@" | "||" | "~~" | "~" | "<<=" => 6,
                 _ => 4,
             };
             if precedence < minimum {

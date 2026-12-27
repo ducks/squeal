@@ -37,6 +37,7 @@ pub(super) fn stored_equal(left: &Value, right: &Value) -> bool {
             a.kind == b.kind && a.output(Default::default()) == b.output(Default::default())
         }
         (Value::Numeric(a), Value::Numeric(b)) => a.output() == b.output(),
+        (Value::TsQuery(a), Value::TsQuery(b)) => a.0 == b.0,
         (Value::Array(a), Value::Array(b)) => {
             a.element == b.element
                 && a.dimensions == b.dimensions

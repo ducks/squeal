@@ -78,6 +78,7 @@ pub(crate) mod timezone;
 mod transaction;
 mod trigram;
 mod trigram_functions;
+pub(crate) mod tsquery;
 pub(crate) mod tsvector;
 #[cfg(test)]
 mod type_namespace_tests;

@@ -57,5 +57,14 @@ module.exports = async function postReply(page, base, capture) {
   await reply.waitFor();
   await reply.scrollIntoViewIfNeeded();
   await capture("reply");
+  const search = await page.evaluate(async () => {
+    const response = await fetch("/search/query.json?term=squea&type_filter=user", {
+      headers: { "X-Requested-With": "XMLHttpRequest" },
+    });
+    if (!response.ok) throw new Error(`User search returned ${response.status}`);
+    return response.json();
+  });
+  assert.ok(search.users.some(user => user.id === 2 && user.username === "squeal_member"));
+  console.log("Verified signed-in prefix search for squeal_member");
   console.log("Verified reply", result.id, "on topic 10 after reload");
 };

@@ -1,0 +1,16 @@
+what = "Rank single-operand tsqueries using cover density"
+why = "Discourse uses ts_rank_cd to order matching posts with normalization 32."
+how = "Count positioned hits with default float4 weights and normalize in PostgreSQL order."
+backup = "Reject multi-operand ranking and custom weight arrays."
+
+[context]
+id = "011b165-query-rank"
+status = "complete"
+branch = "feature/query-rank"
+depends_on = ["011b159-search-vector","011b163-query-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tsrank.c"]
+acceptance = ["Compare float4 scores, prefix and weight filters, normalization masks, stripped positions, NULLs and ordered rows with PostgreSQL."]
+validation = ["python3 tests/query_rank.py"]
+evidence = ["docs/QUERY-RANK.md"]

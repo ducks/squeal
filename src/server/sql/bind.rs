@@ -44,6 +44,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    Rank(Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
@@ -158,6 +159,7 @@ pub(super) fn validate_enum_references(
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -230,6 +232,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -937,6 +940,9 @@ fn bind_depth(
                     label: "?column?".into(),
                 });
             }
+            if matches!(op.as_str(), "@@" | "|") {
+                return super::tsvector::matching::binary(op, a, child(b_expr)?, expr.position);
+            }
             if op == "->>" {
                 b = child(b_expr)?;
                 match (a.ty, b.ty) {
@@ -984,7 +990,7 @@ fn bind_depth(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~~" | "~") {
+            } else if matches!(op.as_str(), "~~" | "~~*" | "~") {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
@@ -1399,6 +1405,10 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::TsRankCd) {
+                let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::tsvector::matching::bind_rank(args, expr.position);
+            }
             if name == "json_build_object" {
                 let fields = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 super::json::check_object(&fields)?;
@@ -1412,15 +1422,16 @@ fn bind_depth(
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
             }
-            if named(name) == Some(Function::Replace) {
+            if let Some(function @ (Function::Replace | Function::RegexpReplace)) = named(name) {
+                let arity = if function == Function::Replace { 3 } else { 4 };
                 let invalid = || {
-                    SqlError::new("42883", "replace requires three text arguments")
+                    SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
                 };
-                if args.len() != 3 {
+                if args.len() != arity {
                     return Err(invalid());
                 }
-                let mut values = Vec::with_capacity(3);
+                let mut values = Vec::with_capacity(arity);
                 for arg in args {
                     let value = child(arg)?;
                     if !matches!(
@@ -1618,7 +1629,9 @@ fn bind_depth(
             let a = child(&args[0])?;
             let b = child(&args[1])?;
             let kind = match named(name) {
-                Some(function @ (Function::ToTsVector | Function::SetWeight)) => {
+                Some(
+                    function @ (Function::ToTsQuery | Function::ToTsVector | Function::SetWeight),
+                ) => {
                     return super::tsvector::search::bind(function, a, b, expr.position);
                 }
                 Some(function @ (Function::BoolEq | Function::BoolNe)) => Kind::Binary(
@@ -1815,6 +1828,11 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "@@" | "|" => super::tsvector::matching::evaluate(
+                    op,
+                    a,
+                    evaluate(b, row, parameters, context)?,
+                )?,
                 "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -1869,9 +1887,14 @@ pub fn evaluate(
                         ));
                     }
                 },
-                "~~" => match (a, evaluate(b, row, parameters, context)?) {
+                "~~" | "~~*" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
-                    (Value::Text(text), Value::Text(pattern)) => {
+                    (Value::Text(mut text), Value::Text(mut pattern)) => {
+                        // PostgreSQL's C locale folds only ASCII letters.
+                        if op == "~~*" {
+                            text.make_ascii_lowercase();
+                            pattern.make_ascii_lowercase();
+                        }
                         Value::Bool(super::text_like::matches(&text, &pattern)?)
                     }
                     _ => return Err(SqlError::new("XX000", "invalid LIKE operands")),
@@ -2037,6 +2060,13 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
         }
+        Kind::Rank(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::tsvector::matching::rank_value(&values)?
+        }
         Kind::Replace(args) => {
             let values = args
                 .iter()
@@ -2048,6 +2078,16 @@ pub fn evaluate(
                 values.as_slice()
             {
                 Value::Text(super::text_search_fields::replace(text.clone(), from, to)?)
+            } else if let [
+                Value::Text(text),
+                Value::Text(pattern),
+                Value::Text(to),
+                Value::Text(flags),
+            ] = values.as_slice()
+            {
+                Value::Text(super::text_search_fields::regexp_replace(
+                    text, pattern, to, flags,
+                )?)
             } else {
                 return Err(SqlError::new("XX000", "invalid replace arguments"));
             }

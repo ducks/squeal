@@ -118,7 +118,7 @@ def check_protocol(reference_port, squeal_port):
             ['1560', 'bit'], ['1561', '_bit'], ['1562', 'varbit'], ['1563', '_varbit'],
             ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2276', 'any'], ['2277', 'anyarray'],
             ['2950', 'uuid'], ['2951', '_uuid'], ['3500', 'anyenum'], ['3614', 'tsvector'],
-            ['3643', '_tsvector'], ['3802', 'jsonb'], ['3807', '_jsonb'], ['3831', 'anyrange'],
+            ['3615', 'tsquery'], ['3643', '_tsvector'], ['3645', '_tsquery'], ['3802', 'jsonb'], ['3807', '_jsonb'], ['3831', 'anyrange'],
             ['3904', 'int4range'], ['3905', '_int4range'], ['3906', 'numrange'], ['3907', '_numrange'],
             ['3908', 'tsrange'], ['3909', '_tsrange'], ['3910', 'tstzrange'], ['3911', '_tstzrange'],
             ['3912', 'daterange'], ['3913', '_daterange'], ['3926', 'int8range'], ['3927', '_int8range'],
