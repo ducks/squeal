@@ -53,6 +53,7 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
     In(Box<super::in_list::Plan>),
+    InSelect(Box<Bound>, usize, bool),
     ScalarArray(Box<super::scalar_array::Plan>),
 }
 
@@ -115,7 +116,8 @@ pub(super) fn validate_enum_references(
     }
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
-        Kind::Cast(e, _)
+        Kind::InSelect(e, ..)
+        | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
@@ -179,7 +181,8 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::RandomUuid(_) => true,
-        Kind::Cast(e, _)
+        Kind::InSelect(e, ..)
+        | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
@@ -561,7 +564,8 @@ pub fn pagination_with_aliases(
 fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
         ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
-        ExprKind::Cast(inner, ..)
+        ExprKind::InSelect(inner, ..)
+        | ExprKind::Cast(inner, ..)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
@@ -1029,6 +1033,19 @@ fn bind_depth(
                 context,
             );
         }
+        ExprKind::InSelect(left, slot, negate) => {
+            let needle = child(left)?;
+            let ty = *context
+                .membership_types
+                .get(*slot)
+                .ok_or_else(|| SqlError::new("0A000", "subquery outside its SELECT"))?;
+            let needle = super::engine::membership::bind(needle, ty, context, expr.position)?;
+            (
+                Kind::InSelect(Box::new(needle), *slot, *negate),
+                Type::Bool,
+                "?column?".into(),
+            )
+        }
         ExprKind::In(left, args, negate) => {
             let left_bound = child(left)?;
             let args = args
@@ -1472,6 +1489,13 @@ pub fn evaluate(
             ));
         }
         Kind::Literal(value) => value.clone(),
+        Kind::InSelect(needle, slot, negate) => {
+            let value = evaluate(needle, row, parameters, context)?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+                .test(*slot, value, *negate, parameters, context)?
+        }
         Kind::In(plan) => super::in_list::evaluate(plan, row, parameters, context)?,
         Kind::ScalarArray(plan) => super::scalar_array::evaluate(plan, row, parameters, context)?,
         Kind::ArrayConstructor(element, args, nested) => {

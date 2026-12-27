@@ -16,6 +16,10 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
             _ => {}
         }
     }
+    for inner in &mut plan.memberships {
+        inner.parameter_types.clone_from(&plan.parameter_types);
+        inherit_parameters(inner);
+    }
     for input in &mut plan.plans {
         source(input, &plan.parameter_types);
     }
@@ -78,6 +82,11 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
         visit: &mut Visitor<'_>,
     ) -> Result<()> {
+        let inputs = membership::Inputs::new(&self.memberships, context.memberships);
+        let context = EvaluationContext {
+            memberships: Some(&inputs),
+            ..context
+        };
         if self.distinct
             || !self.group_by.is_empty()
             || !self.sums.is_empty()

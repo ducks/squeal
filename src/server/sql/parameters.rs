@@ -45,6 +45,9 @@ fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     for expr in &mut select.group_by {
         resolve_expr(expr, types, 0)?;
     }
+    for query in &mut select.memberships {
+        resolve_select(query, types)?;
+    }
     for (_, arm) in &mut select.unions {
         resolve_select(arm, types)?;
     }
@@ -109,6 +112,7 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
             resolve_expr(left, types, depth + 1)?;
             resolve_expr(right, types, depth + 1)?;
         }
+        ExprKind::InSelect(left, ..) => resolve_expr(left, types, depth + 1)?,
         ExprKind::In(left, args, _) => {
             resolve_expr(left, types, depth + 1)?;
             for arg in args {

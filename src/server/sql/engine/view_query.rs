@@ -114,6 +114,12 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        if !query.memberships.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "IN subqueries in stored views are not supported",
+            ));
+        }
         if !query.group_by.is_empty() || !query.unions.is_empty() {
             return Err(SqlError::new(
                 "0A000",

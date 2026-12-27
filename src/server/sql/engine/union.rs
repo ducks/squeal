@@ -159,6 +159,9 @@ pub(super) fn prepare<'a>(
             {
                 inference::finish(projection)?;
             }
+            for inner in &mut plan.memberships {
+                finish_nested_inference(inner)?;
+            }
             for source in &mut plan.plans {
                 finish_source_inference(source)?;
             }
@@ -176,6 +179,16 @@ pub(super) fn prepare<'a>(
 }
 
 impl Tail<'_> {
+    pub(super) fn finish_inference(&mut self) -> Result<()> {
+        for expr in self.offset.iter_mut().chain(self.count.iter_mut()) {
+            inference::finish(expr)?;
+        }
+        for (_, arm) in &mut self.arms {
+            finish_nested_inference(arm)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn visit(
         &self,
         first: &PreparedSelect<'_>,
