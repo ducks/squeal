@@ -298,6 +298,7 @@ fn prepare_bound(
                         && matches!(
                             target,
                             Type::Oid
+                                | Type::PgLsn
                                 | Type::Int2
                                 | Type::Int4
                                 | Type::Int8

@@ -46,6 +46,7 @@ pub(crate) mod json;
 pub(crate) mod jsonb;
 mod jsonb_cast;
 mod keywords;
+mod lsn;
 mod mac;
 mod minmax;
 mod notify;

@@ -457,6 +457,7 @@ pub fn coerce_mode_with_context(
     }
     super::discovery::validate_cast(expr.ty, target)?;
     super::bits::validate_cast(expr.ty, target)?;
+    super::lsn::validate_cast(expr.ty, target)?;
     super::uuid::validate_cast(expr.ty, target)?;
     super::halfvec_cast::validate_cast(expr.ty, target)?;
     super::vector_cast::validate_cast(expr.ty, target)?;
@@ -1163,6 +1164,32 @@ fn bind_scalar(
                         b = coerce_with_context(b, Type::Float8, context)?;
                         Type::Float8
                     }
+                    ("-", Type::PgLsn, Type::PgLsn | Type::Unknown)
+                    | ("-", Type::Unknown, Type::PgLsn) => {
+                        a = coerce_with_context(a, Type::PgLsn, context)?;
+                        b = coerce_with_context(b, Type::PgLsn, context)?;
+                        Type::Numeric
+                    }
+                    ("+" | "-", Type::PgLsn, ty)
+                        if ty.is_numeric()
+                            || matches!(
+                                ty,
+                                Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
+                            ) =>
+                    {
+                        b = coerce_with_context(b, Type::Numeric, context)?;
+                        Type::PgLsn
+                    }
+                    ("+", ty, Type::PgLsn)
+                        if ty.is_numeric()
+                            || matches!(
+                                ty,
+                                Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
+                            ) =>
+                    {
+                        a = coerce_with_context(a, Type::Numeric, context)?;
+                        Type::PgLsn
+                    }
                     ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
                     | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
                         a = coerce_with_context(a, ty, context)?;
@@ -1292,13 +1319,16 @@ fn bind_scalar(
                 b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
+                let text = |ty| {
+                    matches!(
+                        ty,
+                        Type::Unknown | Type::Text | Type::Name | Type::Varchar(_)
+                    )
+                };
+                let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
                 if op == "||"
-                    && [a.ty, b.ty].iter().all(|ty| {
-                        matches!(
-                            ty,
-                            Type::Unknown | Type::Text | Type::Name | Type::Varchar(_)
-                        )
-                    })
+                    && ((text(a.ty) && (text(b.ty) || integer(b.ty)))
+                        || (integer(a.ty) && text(b.ty)))
                 {
                     return Ok(Bound {
                         kind: Kind::Binary(
@@ -2497,6 +2527,9 @@ fn evaluate_scalar(
                     if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) =>
                 {
                     super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
+                }
+                "+" | "-" if types.0 == Type::PgLsn || types.1 == Type::PgLsn => {
+                    super::lsn::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,

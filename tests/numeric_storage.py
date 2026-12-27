@@ -43,7 +43,7 @@ class NumericStorageTest(unittest.TestCase):
             self.ok(server,'INSERT INTO decimals VALUES (2.500)')
             server.kill()
             filename='checkpoint' if checkpoint==1 else 'wal'
-            for index,value in enumerate(['bad','1e4096','NaN',{'digits':'1'}]):
+            for index,value in enumerate(['bad','1e4096','NaN!',{'digits':'1'}]):
                 corrupt=self.path/f'corrupt-{checkpoint}-{index}'
                 shutil.copytree(root,corrupt)
                 def mutate(catalog):
