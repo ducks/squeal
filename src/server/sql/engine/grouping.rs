@@ -112,10 +112,10 @@ fn dependent_columns(
     }
 }
 
-pub(super) fn validate(
+pub(super) fn validate<'a>(
     keys: &[Bound],
-    projections: &[Bound],
-    order: &[(Key, bool)],
+    projections: impl Iterator<Item = (&'a Bound, Option<usize>)>,
+    order: &'a [(Key, bool)],
     plans: &[SourcePlan<'_>],
     columns: &[Column],
 ) -> Result<()> {
@@ -126,26 +126,29 @@ pub(super) fn validate(
         start += plan.columns.len();
     }
     let mut used = BTreeSet::new();
-    for expr in projections {
+    let ordering = order.iter().filter_map(|(key, _)| match key {
+        Key::Expression(e) => Some((e, None)),
+        _ => None,
+    });
+    for (expr, position) in projections.chain(ordering) {
+        used.clear();
         view_projection::columns_outside(expr, keys, &mut used);
-    }
-    for (key, _) in order {
-        if let Key::Expression(expr) = key {
-            view_projection::columns_outside(expr, keys, &mut used);
-        }
-    }
-    for &index in used.difference(&allowed) {
-        if let Some(column) = columns.get(index) {
+        if let Some(column) = used
+            .difference(&allowed)
+            .find_map(|&index| columns.get(index))
+        {
             let name = match &column.qualifier {
                 Some(qualifier) => format!("{qualifier}.{}", column.name),
                 None => column.name.clone(),
             };
-            return Err(SqlError::new(
+            let mut error = SqlError::new(
                 "42803",
                 format!(
                     "column \"{name}\" must appear in the GROUP BY clause or be used in an aggregate function"
                 ),
-            ));
+            );
+            error.position = position;
+            return Err(error);
         }
     }
     Ok(())

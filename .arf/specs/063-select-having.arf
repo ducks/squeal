@@ -1,0 +1,16 @@
+what = "Filter explicit and implicit SQL groups with HAVING."
+why = "Aggregates can appear only in the filter and a constant HAVING predicate can produce a row on empty input."
+how = "Bind aggregate slots across projection, HAVING and ordering. Validate ungrouped references and evaluate HAVING once per completed group. Skip scanning when the implicit group has no aggregates."
+backup = "Preserve grouping limits and reject grouped stored views. Implement checked integer division for the upstream scan guard."
+
+[context]
+id = "063-select-having"
+status = "complete"
+branch = "feature/select-having"
+depends_on = ["041-aggregate-comparisons", "011b129-group-by"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_agg.c","src/backend/optimizer/plan/planner.c","src/backend/executor/nodeAgg.c","src/backend/utils/adt/int.c","src/test/regress/sql/select_having.sql","src/test/regress/expected/select_having.out"]
+acceptance = ["Match unchanged select_having.sql including error positions and unscanned WHERE clause.", "Compare NULL handling, prepared queries, implicit groups on empty input and checked integer division against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/group_by.py && python3 tests/sum.py", "pg_regress --use-existing select_having"]
+evidence = ["docs/SELECT-HAVING.md"]

@@ -23,8 +23,37 @@ pub(super) fn bind_aggregate(
     context: BindingContext,
     plans: &mut Vec<Plan>,
 ) -> Result<Option<Bound>> {
+    let boolean = |kind| {
+        Some(Bound {
+            kind,
+            ty: Type::Bool,
+            label: "?column?".into(),
+        })
+    };
+    if let ExprKind::Not(inner) | ExprKind::Is(inner, ..) = &expr.kind {
+        let Some(input) = bind_aggregate(inner, columns, aliases, context, plans)? else {
+            return Ok(None);
+        };
+        let kind = if let ExprKind::Is(_, value, negate, null_test) = &expr.kind {
+            Kind::Is(
+                Box::new(if *null_test {
+                    input
+                } else {
+                    bind::boolean_expr(input)?
+                }),
+                *value,
+                *negate,
+            )
+        } else {
+            Kind::Not(Box::new(bind::boolean_expr(input)?))
+        };
+        return Ok(boolean(kind));
+    }
     if let ExprKind::Binary(op, left, right) = &expr.kind {
-        if !matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=") {
+        if !matches!(
+            op.as_str(),
+            "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "and" | "or"
+        ) {
             return Ok(None);
         }
         let a = bind_aggregate(left, columns, aliases, context, plans)?;
@@ -36,14 +65,16 @@ pub(super) fn bind_aggregate(
             Some(total) => Ok(total),
             None => bind::bind_with_aliases(input, columns, aliases, context),
         };
-        return bind::comparison(
-            op,
-            operand(a, left)?,
-            operand(b, right)?,
-            expr.position,
-            context,
-        )
-        .map(Some);
+        let a = operand(a, left)?;
+        let b = operand(b, right)?;
+        if matches!(op.as_str(), "and" | "or") {
+            return Ok(boolean(Kind::Binary(
+                op.clone(),
+                Box::new(bind::boolean_expr(a)?),
+                Box::new(bind::boolean_expr(b)?),
+            )));
+        }
+        return bind::comparison(op, a, b, expr.position, context).map(Some);
     }
     if let ExprKind::MinMax(_, args) | ExprKind::Coalesce(args) = &expr.kind {
         if !args.iter().any(|e| matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"min"|"max"|"sum"|"count"|"bool_or"))) {
