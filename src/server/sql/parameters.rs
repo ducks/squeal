@@ -44,7 +44,7 @@ fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     if let Some(expr) = &mut select.filter {
         resolve_expr(expr, types, 0)?;
     }
-    for expr in &mut select.group_by {
+    for expr in select.group_by.iter_mut().chain(&mut select.having) {
         resolve_expr(expr, types, 0)?;
     }
     for query in &mut select.memberships {

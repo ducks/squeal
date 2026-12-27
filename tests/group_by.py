@@ -73,11 +73,40 @@ def observe(port, native=False):
             record('bind', client.named_bind('grouped', values=(value,)))
             record('execute', client.named_execute())
             client.sync()
+        check("SELECT n FROM stats GROUP BY n HAVING n IS NULL")
+        check("SELECT n FROM stats GROUP BY n HAVING count(*) > 2 OR min(tag_id)=max(tag_id) ORDER BY n")
+        check("SELECT n, sum(tag_id) FROM stats GROUP BY n HAVING count(*) > 1 AND n > 1 ORDER BY n")
+        check("SELECT n FROM stats GROUP BY n HAVING NOT (sum(tag_id) IS NULL) ORDER BY n")
+        check("SELECT n FROM stats GROUP BY n HAVING bool_or(active) ORDER BY n")
+        check("SELECT name FROM tags GROUP BY id HAVING slug='x'")
+        check("SELECT count(*) FROM stats WHERE false HAVING count(*) = 0")
+        check("SELECT 9 FROM stats WHERE false HAVING count(*) > 0")
+        check("SELECT 1 FROM stats WHERE false HAVING true")
+        check("SELECT 2 FROM stats HAVING false")
+        check("SELECT 3 FROM stats HAVING NULL")
+        check("SELECT 4 FROM stats WHERE 1/(n+(-1))>0 HAVING true")
+        check("SELECT 1 FROM stats WHERE 1/(n+(-1)) > 0", '22012')
+        check("SELECT -9/2, 1::int2/3::int2, 50::bigint/7, NULL::int/0")
+        check("SELECT '-2147483648'::int / (n+(-2)) FROM stats WHERE n=1", '22003')
+        check("SELECT 5 HAVING true")
+        check("SELECT 6 HAVING count(*)=1")
+        check("SELECT 7 FROM stats HAVING min(n)<max(n)")
+        check("SELECT n FROM stats HAVING min(n)<max(n)", '42803')
+        check("SELECT 1 FROM stats HAVING n>1", '42803')
+        check("SELECT n FROM stats GROUP BY n HAVING tag_id>1", '42803')
+        check("SELECT n AS k FROM stats GROUP BY n HAVING k>1", '42703')
+        check("SELECT 1 HAVING 1", '42804')
+        sql = 'SELECT n FROM stats GROUP BY n HAVING count(*) > $1::bigint ORDER BY n'
+        record('parse having', client.named_parse(sql, 'having'))
+        record('describe having', client.named_describe('having'))
+        for value in (b'2', b'3'):
+            record('bind having', client.named_bind('having', values=(value,)))
+            record('execute having', client.named_execute())
+            client.sync()
         if native:
             for sql, code in [
                 ('SELECT n FROM stats GROUP BY ' + ','.join(['n'] * 129), '54000'),
                 ('SELECT gen_random_uuid() GROUP BY 1', '0A000'),
-                ('SELECT n FROM stats GROUP BY n HAVING n IS NULL', '0A000'),
                 ('SELECT 1 FROM stats GROUP BY ()', '0A000'),
                 ('CREATE VIEW grouped AS SELECT n FROM stats GROUP BY n', '0A000'),
                 ("SELECT set_config('search_path','',false) GROUP BY 1", '0A000'),

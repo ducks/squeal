@@ -23,6 +23,7 @@ pub(super) fn decorrelate(query: &mut Select) -> Result<Expr> {
     if query.distinct
         || !query.unions.is_empty()
         || !query.memberships.is_empty()
+        || query.having.is_some()
         || !query.group_by.is_empty()
         || !query.order.is_empty()
         || query.offset.is_some()
@@ -100,6 +101,7 @@ pub(super) fn group_json(query: &mut Select) -> Result<Option<Expr>> {
     if !matches!(inner.kind, ExprKind::Column(..))
         || query.sources.is_empty()
         || query.distinct
+        || query.having.is_some()
         || !query.group_by.is_empty()
         || !query.order.is_empty()
         || query.limit.is_some()

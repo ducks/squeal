@@ -51,6 +51,7 @@ mod aggregate;
 mod join_tests;
 mod namespaces;
 mod not_null;
+mod privileges;
 #[cfg(test)]
 mod read_perf_tests;
 mod recursive;
@@ -453,6 +454,8 @@ impl Catalog {
         let mut columns = Vec::new();
         for relation in [
             "pg_attribute",
+            "pg_init_privs",
+            "pg_authid",
             "pg_attrdef",
             "pg_index",
             "pg_inherits",
@@ -667,6 +670,7 @@ impl Catalog {
 
     fn validate_local(&self) -> Result<()> {
         self.namespaces.validate()?;
+        self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
         self.validate_routines()?;
         self.validate_hash_classes()?;
@@ -908,6 +912,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
                 && super::timestamptz::round(*value, precision)
                     .is_ok_and(|rounded| rounded == *value)
         }
+        (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
         (Value::Text(text), Type::Text) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
@@ -1242,6 +1247,10 @@ pub(super) fn execute_with_notices(
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))
         }
+        Statement::GrantSelect(name, columns, grant, user) => {
+            catalog.grant_select(name, columns, grant, &user)?;
+            Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
+        }
         Statement::SchemaGrant(name, privileges, grant) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.grant(name, privileges, grant)?;
@@ -1568,7 +1577,14 @@ pub(super) fn execute_with_notices(
                         if values.len() == MAX_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
-                        for value in row {
+                        // Catch unsupported projected representations before the WAL commit.
+                        for (value, column) in row.iter().zip(&columns) {
+                            if !stored_value_valid(value, column.ty) {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    format!("cannot store projected column {}", column.name),
+                                ));
+                            }
                             bytes = bytes
                                 .checked_add(value.bytes())
                                 .filter(|n| *n <= MAX_BYTES)
@@ -1654,6 +1670,7 @@ pub(super) fn execute_with_notices(
                 }
             }
             if let Some(oid) = catalog.relation_oids.remove(&name.name) {
+                catalog.namespaces.acls.remove(oid);
                 catalog.relation_comments.remove(&oid);
                 catalog.description_catalog.take();
             }
@@ -2375,6 +2392,7 @@ pub(super) struct PreparedSelect<'a> {
     filter: Option<Bound>,
     aggregates: Vec<aggregate::Plan>,
     group_by: Vec<Bound>,
+    having: Option<Bound>,
     projections: Vec<Bound>,
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
@@ -2538,7 +2556,12 @@ fn prepare_select_arm<'a>(
     };
     let mut aggregates = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
+    let mut positions = Vec::new();
     for item in select.items {
+        let position = match &item {
+            Item::Expr(expr, _) => bind::variable_position(expr),
+            _ => None,
+        };
         match item {
             Item::RowNumber(alias, _) => projections.push(Bound {
                 kind: Kind::RowNumber,
@@ -2620,6 +2643,7 @@ fn prepare_select_arm<'a>(
                 projections.push(bound);
             }
         }
+        positions.resize(projections.len(), position);
     }
     if projections.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("projection column limit exceeded"));
@@ -2627,6 +2651,33 @@ fn prepare_select_arm<'a>(
     if inference.is_some() {
         filter = bind_filter()?;
     }
+    let mut having = select
+        .having
+        .as_ref()
+        .map(|expr| {
+            let predicate = match aggregate::bind_aggregate(
+                expr,
+                &columns,
+                &aliases,
+                binding,
+                &mut aggregates,
+            )? {
+                Some(bound) => bound,
+                None => bind::bind_with_aliases(expr, &columns, &aliases, binding)?,
+            };
+            if !matches!(predicate.ty, Type::Bool | Type::Unknown) {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "argument of HAVING must be type boolean, not type {}",
+                        predicate.ty.display_name()
+                    ),
+                )
+                .at(expr.position));
+            }
+            bind::boolean_expr(predicate)
+        })
+        .transpose()?;
     let order: Vec<_> = select
         .order
         .iter()
@@ -2710,7 +2761,11 @@ fn prepare_select_arm<'a>(
         {
             super::inference::finish(argument)?;
         }
-        for projection in projections.iter_mut().chain(group_by.iter_mut()) {
+        for projection in projections
+            .iter_mut()
+            .chain(group_by.iter_mut())
+            .chain(&mut having)
+        {
             super::inference::finish(projection)?;
         }
         for plan in &mut plans {
@@ -2734,8 +2789,13 @@ fn prepare_select_arm<'a>(
     } else {
         parameter_types.to_vec()
     };
-    if !group_by.is_empty() || !aggregates.is_empty() {
-        grouping::validate(&group_by, &projections, &order, &plans, &columns)?;
+    if having.is_some() || !group_by.is_empty() || !aggregates.is_empty() {
+        let checks = projections.iter().zip(positions).chain(
+            having
+                .iter()
+                .map(|e| (e, select.having.as_ref().and_then(bind::variable_position))),
+        );
+        grouping::validate(&group_by, checks, &order, &plans, &columns)?;
     }
     let mut plan = view_projection::inline(PreparedSelect {
         union: None,
@@ -2746,6 +2806,7 @@ fn prepare_select_arm<'a>(
         filter,
         aggregates,
         group_by,
+        having,
         projections,
         order,
         offset,
@@ -2771,6 +2832,7 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
         .iter_mut()
         .chain(&mut plan.filter)
         .chain(&mut plan.group_by)
+        .chain(&mut plan.having)
         .chain(
             plan.aggregates
                 .iter_mut()
@@ -2954,6 +3016,7 @@ impl PreparedSelect<'_> {
             filter,
             aggregates,
             group_by,
+            having,
             projections,
             order,
             offset,
@@ -2985,9 +3048,9 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        let grouped = !group_by.is_empty() || !aggregates.is_empty();
+        let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = filter.as_ref().filter(|_| !grouped) {
+            if let Some(filter) = if grouped { having } else { filter } {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -3036,7 +3099,10 @@ impl PreparedSelect<'_> {
             Ok(true)
         };
         if count != Some(0) {
-            if !grouped {
+            if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
+                // A single implicit group without aggregates needs no input rows.
+                visit(&[])?;
+            } else if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;

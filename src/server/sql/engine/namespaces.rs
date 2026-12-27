@@ -12,6 +12,8 @@ pub(super) struct Namespaces {
     entries: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     public_privileges: BTreeMap<String, u8>,
+    #[serde(default, skip_serializing_if = "super::privileges::Privileges::empty")]
+    pub(super) acls: super::privileges::Privileges,
 }
 
 impl Default for Namespaces {
@@ -21,6 +23,7 @@ impl Default for Namespaces {
             next_oid: FIRST_USER_OID,
             entries: BTreeMap::new(),
             public_privileges: BTreeMap::new(),
+            acls: Default::default(),
         }
     }
 }
@@ -122,6 +125,7 @@ impl Namespaces {
                 .keys()
                 .map(|s| s.len() + 64)
                 .sum::<usize>()
+            + self.acls.bytes()
             + 1024
     }
 

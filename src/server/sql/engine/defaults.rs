@@ -423,6 +423,7 @@ impl StoredDefault {
                     sources: vec![],
                     filter: None,
                     group_by: vec![],
+                    having: None,
                     order: vec![],
                     limit: None,
                     offset: None,
