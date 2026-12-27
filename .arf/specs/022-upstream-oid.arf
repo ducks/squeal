@@ -1,0 +1,16 @@
+what = "Report the offending INSERT literal in OID and integer input errors"
+why = "The upstream oid regression expects the input cursor on invalid and out-of-range OID literals. Integer and catalog vector inputs have the same conversion boundary."
+how = "Preserve the source expression location when assignment coerces unknown VALUES literals to OID, integer or catalog vector types."
+backup = "Keep typed expressions, parameters and execution-phase errors separate."
+
+[context]
+id = "022-upstream-oid"
+status = "complete"
+branch = "feature/upstream-oid"
+depends_on = ["007i2c-oid-type", "011b116-catalog-vectors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_coerce.c","src/backend/utils/adt/oid.c","src/backend/utils/adt/numutils.c","src/test/regress/sql/oid.sql","src/test/regress/expected/oid.out"]
+acceptance = ["Compare error fields for invalid and overflowing literals, check vector input diagnostics and match the unchanged oid regression output."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/oid_input.py && python3 tests/catalog_vectors.py"]
+evidence = ["docs/OID.md"]
