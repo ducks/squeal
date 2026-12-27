@@ -187,6 +187,8 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "macaddr" => "standalone: creates and drops macaddr_data and its own indexes",
         "macaddr8" => "standalone: creates and drops macaddr8_data and its own indexes",
         "unicode" => "standalone: UTF8 database and built-in functions over literal VALUES",
+        "delete" => "standalone: creates and drops delete_test with its own serial key and data",
+        "infinite_recurse" => "standalone: creates its own recursive function and checks version()",
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"
