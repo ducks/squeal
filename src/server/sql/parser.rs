@@ -1338,11 +1338,34 @@ impl Parser<'_> {
                 ExprKind::Call(s, vec![haystack, needle])
             }
             "extract" => {
-                self.expect("epoch")?;
+                let Some(token) = self.tokens.get(self.cursor) else {
+                    return Err(self.fail("expected extract field"));
+                };
+                let position = token.position;
+                let field = match &token.kind {
+                    TokenKind::String(v) => {
+                        self.cursor += 1;
+                        v.clone()
+                    }
+                    _ => self.identifier()?,
+                };
                 self.expect("from")?;
                 let input = self.expr(0)?;
                 self.expect(")")?;
-                ExprKind::ExtractEpoch(Box::new(input))
+                if field.eq_ignore_ascii_case("epoch") {
+                    ExprKind::ExtractEpoch(Box::new(input))
+                } else {
+                    ExprKind::Call(
+                        s,
+                        vec![
+                            Expr {
+                                position,
+                                kind: ExprKind::Literal(Value::Text(field), Type::Text),
+                            },
+                            input,
+                        ],
+                    )
+                }
             }
             _ => return self.function_call(s),
         })
