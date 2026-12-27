@@ -214,6 +214,7 @@ fn scalar(expr: &Bound) -> bool {
         && match &expr.kind {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Cast(a, _)
+            | Kind::Size(_, a)
             | Kind::Abs(a)
             | Kind::UnaryPlus(a)
             | Kind::UnaryMinus(a)

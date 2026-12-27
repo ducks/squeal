@@ -36,6 +36,42 @@ impl Ord for Numeric {
     }
 }
 
+pub(super) fn prefix_len(text: &str) -> Option<usize> {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let bytes = unsigned.as_bytes();
+    let mut i = 0;
+    let mut digits = 0;
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+        digits += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        let exponent = i;
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            i = exponent;
+        }
+    }
+    Some(i + (text.len() - unsigned.len()))
+}
+
 pub fn input(original: &str) -> Result<Numeric> {
     if original.len() > MAX_DECIMAL {
         return Err(SqlError::new("54000", "numeric input limit exceeded"));
@@ -57,37 +93,8 @@ pub fn input(original: &str) -> Result<Numeric> {
             format!("invalid input syntax for type numeric: \"{original}\""),
         )
     };
-    let bytes = unsigned.as_bytes();
-    let mut i = 0;
-    let mut digits = 0;
-    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-        i += 1;
-        digits += 1;
-    }
-    if bytes.get(i) == Some(&b'.') {
-        i += 1;
-        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-            digits += 1;
-        }
-    }
-    if digits == 0 {
-        return Err(invalid());
-    }
-    if matches!(bytes.get(i), Some(b'e' | b'E')) {
-        i += 1;
-        if matches!(bytes.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        let start = i;
-        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-        }
-        if i == start {
-            return Err(invalid());
-        }
-    }
-    if i != bytes.len() {
+    let i = prefix_len(text).ok_or_else(invalid)?;
+    if i != text.len() {
         return Err(invalid());
     }
     let number = Number::input(text.strip_prefix('+').unwrap_or(text))?;
@@ -219,9 +226,6 @@ impl Numeric {
     }
 
     pub(super) fn divide_integer(&self, divisor: i64) -> Result<Self> {
-        if divisor == 0 {
-            return Err(SqlError::new("22012", "division by zero"));
-        }
         // Match numeric.c select_div_scale using the first base-10000 digit.
         fn leading(n: &Number) -> (i32, u16) {
             if n.digits.is_empty() {
@@ -242,6 +246,18 @@ impl Numeric {
         let (wb, b) = leading(&input(&divisor.to_string())?.0);
         let weight = wa - wb - i32::from(a <= b);
         let scale = (16 - 4 * weight).max(i32::from(n.scale)).min(1000);
+        self.divide_at_scale(divisor, scale)
+    }
+
+    pub(super) fn divide_rounded(&self, divisor: i64) -> Result<Self> {
+        self.divide_at_scale(divisor, 0)
+    }
+
+    fn divide_at_scale(&self, divisor: i64, scale: i32) -> Result<Self> {
+        if divisor == 0 {
+            return Err(SqlError::new("22012", "division by zero"));
+        }
+        let n = &self.0;
         let divisor_abs = u128::from(divisor.unsigned_abs());
         let mut remainder = 0u128;
         let mut digits = String::new();
@@ -322,7 +338,7 @@ impl Numeric {
         }
         self
     }
-    fn integer(&self, target: Type) -> Result<i64> {
+    pub(super) fn integer(&self, target: Type) -> Result<i64> {
         let n = &self.0;
         let range = || SqlError::new("22003", format!("{} out of range", target.display_name()));
         if n.point > 19 {
