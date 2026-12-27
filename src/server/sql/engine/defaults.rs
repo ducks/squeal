@@ -6,6 +6,8 @@ const MAX_STEPS: usize = 64;
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StoredDefault {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) oid: Option<u32>,
     value: Value,
     ty: Type,
     steps: Vec<Step>,
@@ -50,6 +52,7 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            oid: Option<u32>,
             value: Value,
             ty: Type,
             steps: Vec<Step>,
@@ -61,6 +64,7 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
             return Err(serde::de::Error::custom("invalid stored sequence default"));
         }
         Ok(Self {
+            oid: stored.oid,
             value: stored.value,
             ty: stored.ty,
             steps: stored.steps,
@@ -72,7 +76,8 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
 
 impl PartialEq for StoredDefault {
     fn eq(&self, other: &Self) -> bool {
-        self.ty == other.ty
+        self.oid == other.oid
+            && self.ty == other.ty
             && self.source == other.source
             && self.sequence_id == other.sequence_id
             && self.steps == other.steps
@@ -278,6 +283,41 @@ fn literal_sql(value: &Value, ty: Type, catalog: &Catalog, label: bool) -> Resul
         Ok(format!("{literal}::{}", type_sql(ty, catalog)?))
     } else {
         Ok(literal)
+    }
+}
+
+impl Catalog {
+    // Defaults have their own identity space, independent of relation OIDs.
+    pub(super) fn default_ids(&self) -> Result<impl Iterator<Item = u32> + use<>> {
+        let mut seen = BTreeSet::new();
+        for oid in self
+            .tables
+            .values()
+            .flat_map(|t| t.defaults.values())
+            .filter_map(|d| d.oid)
+        {
+            if oid < 16384 || !seen.insert(oid) {
+                return Err(limit("invalid or duplicate column default OID"));
+            }
+        }
+        Ok((16384..=u32::MAX).filter(move |id| !seen.contains(id)))
+    }
+
+    pub(in super::super) fn migrate_default_oids(&mut self) -> Result<bool> {
+        let mut ids = self.default_ids()?;
+        let mut changed = false;
+        for table in self.tables.values_mut() {
+            for default in table.defaults.values_mut() {
+                if default.oid.is_none() && !default.is_null_constant() {
+                    default.oid = Some(
+                        ids.next()
+                            .ok_or_else(|| limit("default OID space exhausted"))?,
+                    );
+                    changed = true;
+                }
+            }
+        }
+        Ok(changed)
     }
 }
 
@@ -487,6 +527,7 @@ impl StoredDefault {
                 Kind::Literal(value) => {
                     steps.reverse();
                     return Ok(Self {
+                        oid: None,
                         value,
                         ty: bound.ty,
                         steps,
@@ -497,6 +538,7 @@ impl StoredDefault {
                 Kind::Nextval(id) => {
                     steps.reverse();
                     return Ok(Self {
+                        oid: None,
                         value: Value::Null,
                         ty: Type::Int8,
                         steps,
@@ -507,6 +549,7 @@ impl StoredDefault {
                 Kind::RandomUuid(function) => {
                     steps.reverse();
                     return Ok(Self {
+                        oid: None,
                         value: Value::Null,
                         ty: Type::Uuid,
                         steps,
@@ -521,6 +564,7 @@ impl StoredDefault {
                 Kind::TransactionTimestamp(precision) => {
                     steps.reverse();
                     return Ok(Self {
+                        oid: None,
                         value: Value::Null,
                         ty: Type::Timestamptz(precision),
                         steps,

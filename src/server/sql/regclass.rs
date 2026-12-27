@@ -27,16 +27,49 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_range", 3541),
 ];
 
+// Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
+pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
+    ("pg_tablespace", "pg_tablespace_oid_index", 2697),
+    ("pg_type", "pg_type_oid_index", 2703),
+    ("pg_proc", "pg_proc_oid_index", 2690),
+    ("pg_class", "pg_class_oid_index", 2662),
+    ("pg_authid", "pg_authid_oid_index", 2677),
+    ("pg_amop", "pg_amop_oid_index", 2756),
+    ("pg_amproc", "pg_amproc_oid_index", 2757),
+    ("pg_attrdef", "pg_attrdef_oid_index", 2657),
+    ("pg_namespace", "pg_namespace_oid_index", 2685),
+    ("pg_opclass", "pg_opclass_oid_index", 2687),
+    ("pg_opfamily", "pg_opfamily_oid_index", 2755),
+    ("pg_extension", "pg_extension_oid_index", 3080),
+    ("pg_collation", "pg_collation_oid_index", 3085),
+];
+
+pub(super) fn oid_index(name: &str) -> Option<(&'static str, u32)> {
+    OID_INDEXES
+        .iter()
+        .find_map(|&(table, index, id)| (table == name).then_some((index, id)))
+}
+
 pub(super) fn catalog_oid(name: &str) -> Option<u32> {
     CATALOGS
         .iter()
         .find_map(|&(n, oid)| (name == n).then_some(oid))
+        .or_else(|| {
+            OID_INDEXES
+                .iter()
+                .find_map(|&(_, index, oid)| (index == name).then_some(oid))
+        })
 }
 
 pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
     CATALOGS
         .iter()
         .find_map(|&(name, id)| (oid == id).then_some(name))
+        .or_else(|| {
+            OID_INDEXES
+                .iter()
+                .find_map(|&(_, index, id)| (oid == id).then_some(index))
+        })
 }
 
 #[derive(Clone, Debug, Default)]
@@ -64,6 +97,20 @@ pub(crate) struct IndexDefinition {
 pub(crate) struct IndexKey {
     pub sql: String,
     pub pretty: Option<String>,
+}
+
+impl IndexDefinitions {
+    pub(super) fn get(&self, oid: u32) -> Option<&IndexDefinition> {
+        // Bootstrap definitions never change and are shared by all portal snapshots.
+        static BUILTINS: std::sync::OnceLock<BTreeMap<u32, IndexDefinition>> =
+            std::sync::OnceLock::new();
+        self.entries.get(&oid).or_else(|| BUILTINS.get_or_init(|| {
+            OID_INDEXES.iter().map(|&(table, index, id)| {
+                let sql = format!("CREATE UNIQUE INDEX {index} ON pg_catalog.{table} USING btree (oid)");
+                (id, IndexDefinition { sql, columns: vec!["oid".to_owned().into()] })
+            }).collect()
+        }).get(&oid))
+    }
 }
 
 impl From<String> for IndexKey {
