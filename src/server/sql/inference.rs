@@ -305,6 +305,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::IndexDefinition(args)
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
+        | Kind::Unicode(_, args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)

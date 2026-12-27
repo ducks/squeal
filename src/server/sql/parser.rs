@@ -364,6 +364,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             continue;
         }
         let position = i + 1;
+        let unicode = matches!(chars[i], 'u' | 'U') && chars[i + 1..].starts_with(&['&', '\'']);
+        if unicode {
+            i += 2;
+        }
         let kind = if matches!(chars[i], 'e' | 'E') && chars.get(i + 1) == Some(&'\'') {
             i += 2;
             TokenKind::String(escaped_string(&chars, &mut i)?)
@@ -388,7 +392,9 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
             }
-            if quote == '\'' {
+            if unicode {
+                TokenKind::String(super::unicode::unescape(&value, position)?)
+            } else if quote == '\'' {
                 TokenKind::String(value)
             } else {
                 TokenKind::Quoted(value)
@@ -1194,24 +1200,9 @@ impl Parser<'_> {
                 let value = self.expr(11)?;
                 ExprKind::Cast(Box::new(value), ty, None, Some(label))
             }
-            TokenKind::Word(s) if s == "position" && self.eat("(") => {
-                // Stop above IN precedence. The underlying function takes the haystack first.
-                let needle = self.expr(6)?;
-                self.expect("in")?;
-                let haystack = self.expr(6)?;
-                self.expect(")")?;
-                ExprKind::Call(s, vec![haystack, needle])
-            }
-            TokenKind::Word(s) if s == "extract" && self.eat("(") => {
-                self.expect("epoch")?;
-                self.expect("from")?;
-                let input = self.expr(0)?;
-                self.expect(")")?;
-                ExprKind::ExtractEpoch(Box::new(input))
-            }
             TokenKind::Word(s) => {
                 if self.eat("(") {
-                    self.function_call(s)?
+                    self.unquoted_call(s)?
                 } else if matches!(
                     self.tokens.get(self.cursor).map(|t| &t.kind),
                     Some(TokenKind::String(_))
@@ -1238,6 +1229,50 @@ impl Parser<'_> {
             _ => return Err(self.fail("unsupported expression")),
         };
         Ok(Expr { kind, position })
+    }
+
+    fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
+        Ok(match s.as_str() {
+            "normalize" => {
+                let value = self.expr(0)?;
+                let explicit = self.eat(",");
+                let form = self.normal_form(explicit)?;
+                self.expect(")")?;
+                ExprKind::Call(s, vec![value, form])
+            }
+            "position" => {
+                // Stop above IN precedence. The underlying function takes the haystack first.
+                let needle = self.expr(6)?;
+                self.expect("in")?;
+                let haystack = self.expr(6)?;
+                self.expect(")")?;
+                ExprKind::Call(s, vec![haystack, needle])
+            }
+            "extract" => {
+                self.expect("epoch")?;
+                self.expect("from")?;
+                let input = self.expr(0)?;
+                self.expect(")")?;
+                ExprKind::ExtractEpoch(Box::new(input))
+            }
+            _ => return self.function_call(s),
+        })
+    }
+
+    fn normal_form(&mut self, explicit: bool) -> Result<Expr> {
+        let position = self.tokens.get(self.cursor).map_or(1, |t| t.position);
+        let name = if explicit {
+            ["nfc", "nfd", "nfkc", "nfkd"]
+                .into_iter()
+                .find(|s| self.eat(s))
+                .ok_or_else(|| self.fail("expected normalization form"))?
+        } else {
+            "nfc"
+        };
+        Ok(Expr {
+            position,
+            kind: ExprKind::Literal(Value::Text(name.into()), Type::Text),
+        })
     }
 
     fn expression_tail(&mut self, mut left: Expr, minimum: u8) -> Result<Expr> {
@@ -1324,9 +1359,40 @@ impl Parser<'_> {
                 };
                 continue;
             }
+            if minimum <= 9 && self.eat("collate") {
+                // Text comparisons already use C ordering.
+                let unsupported =
+                    || SqlError::new("0A000", "only C collation on text literals is supported");
+                if self.identifier()? != "C" {
+                    return Err(unsupported());
+                }
+                let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
+                    return Err(unsupported());
+                };
+                *ty = Type::Text;
+                continue;
+            }
             if self.is("is") && minimum <= 3 {
                 self.cursor += 1;
                 let negate = self.eat("not");
+                if ["normalized", "nfc", "nfd", "nfkc", "nfkd"]
+                    .iter()
+                    .any(|s| self.is(s))
+                {
+                    let form = self.normal_form(!self.is("normalized"))?;
+                    self.expect("normalized")?;
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Call("is_normalized".into(), vec![left, form]),
+                    };
+                    if negate {
+                        left = Expr {
+                            position,
+                            kind: ExprKind::Not(Box::new(left)),
+                        };
+                    }
+                    continue;
+                }
                 if self.eat("distinct") {
                     self.expect("from")?;
                     let right = self.expr(4)?;
@@ -1624,8 +1690,76 @@ impl Parser<'_> {
         }
     }
 
+    // Reuse the bounded UNION ALL executor for literal VALUES tables.
+    fn values_source(&mut self) -> Result<Source> {
+        let mut rows = Vec::new();
+        let mut types = Vec::new();
+        loop {
+            if rows.len() == 16 {
+                return Err(SqlError::new("54000", "VALUES row limit exceeded"));
+            }
+            self.expect("(")?;
+            let args = self.arguments()?;
+            if args.is_empty() || !rows.is_empty() && args.len() != types.len() {
+                return Err(self.fail("VALUES lists must all be the same length"));
+            }
+            let mut items = Vec::new();
+            for (i, arg) in args.into_iter().enumerate() {
+                let ExprKind::Literal(_, ty) = &arg.kind else {
+                    return Err(SqlError::new("0A000", "VALUES requires literals"));
+                };
+                if rows.is_empty() {
+                    types.push(*ty);
+                } else if types[i] != *ty {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "mixed VALUES types are not supported",
+                    ));
+                }
+                items.push(Item::Expr(arg, Some(format!("column{}", i + 1))));
+            }
+            rows.push(Select {
+                distinct: false,
+                unions: vec![],
+                memberships: vec![],
+                items,
+                sources: vec![],
+                filter: None,
+                group_by: vec![],
+                order: vec![],
+                limit: None,
+                offset: None,
+            });
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        let alias = self.optional_relation_alias()?;
+        let mut rows = rows.into_iter();
+        let mut query = rows.next().unwrap();
+        if alias.is_some() && self.eat("(") {
+            let mut fields = query.items.iter_mut();
+            loop {
+                let Some(Item::Expr(_, label)) = fields.next() else {
+                    return Err(SqlError::new("42P10", "too many VALUES column aliases"));
+                };
+                *label = Some(self.identifier()?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+        }
+        query.unions = rows.map(|row| (true, row)).collect();
+        Ok(Source::Derived(Box::new(query), alias, false))
+    }
+
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
+            if self.eat("values") {
+                return self.values_source();
+            }
             if self.eat("select") {
                 let query = self.nested_select()?;
                 self.expect(")")?;

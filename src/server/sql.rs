@@ -124,6 +124,7 @@ pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
 
 mod unaccent;
 mod unaccent_functions;
+mod unicode;
 
 pub(crate) mod vector;
 mod vector_cast;

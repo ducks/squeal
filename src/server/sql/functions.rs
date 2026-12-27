@@ -11,6 +11,10 @@ pub enum Function {
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
     ShmemAllocationsNuma = 4100,
+    UnicodeVersion = 4549,
+    UnicodeAssigned = 6105,
+    Normalize = 4350,
+    IsNormalized = 4351,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -129,6 +133,10 @@ const FUNCTIONS: &[(&str, Function)] = &[
         "pg_get_shmem_allocations_numa",
         Function::ShmemAllocationsNuma,
     ),
+    ("unicode_version", Function::UnicodeVersion),
+    ("unicode_assigned", Function::UnicodeAssigned),
+    ("normalize", Function::Normalize),
+    ("is_normalized", Function::IsNormalized),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -439,9 +447,12 @@ mod tests {
             let sql = match function {
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
-                Function::NumaAvailable | Function::DatabaseEncoding => format!("SELECT {name}()"),
+                Function::UnicodeVersion | Function::NumaAvailable | Function::DatabaseEncoding => {
+                    format!("SELECT {name}()")
+                }
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
-                Function::ConvertFrom
+                Function::IsNormalized
+                | Function::ConvertFrom
                 | Function::Point
                 | Function::CircleDistance
                 | Function::CircleEq
@@ -496,6 +507,7 @@ mod tests {
             };
             let expected = match function {
                 Function::NumaAvailable => vec![Value::Bool(false)],
+                Function::UnicodeVersion => vec![Value::Text("16.0".into())],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
