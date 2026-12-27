@@ -17,6 +17,45 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn binary(op: &str, left: Value, right: Value, ty: Type) -> Result<Value> {
+    let (x, y) = match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Integer(x), Value::Integer(y)) => (x, y),
+        _ => return Err(SqlError::new("XX000", "invalid integer operands")),
+    };
+    let value = match op {
+        "-" => x.checked_sub(y),
+        "*" => x.checked_mul(y),
+        // PostgreSQL promotes int2 to int32 for the shift, then truncates.
+        "<<" | ">>" => {
+            let count = y as u32;
+            let result = if ty == Type::Int8 {
+                if op == "<<" {
+                    x.wrapping_shl(count)
+                } else {
+                    x.wrapping_shr(count)
+                }
+            } else {
+                let n = x as i32;
+                let shifted = if op == "<<" {
+                    n.wrapping_shl(count)
+                } else {
+                    n.wrapping_shr(count)
+                };
+                if ty == Type::Int2 {
+                    i64::from(shifted as i16)
+                } else {
+                    i64::from(shifted)
+                }
+            };
+            Some(result)
+        }
+        _ => return Err(SqlError::new("XX000", "invalid integer operator")),
+    }
+    .ok_or_else(|| SqlError::new("22003", "bigint out of range"))?;
+    cast(Value::Integer(value), Type::Int8, ty)
+}
+
 pub fn input(value: &str, ty: Type) -> Result<i64> {
     let (name, magnitude_limit) = match ty {
         Type::Int2 => ("smallint", 1_u64 << 15),
@@ -119,6 +158,40 @@ fn digit(byte: u8, radix: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integer_products_and_shifts_preserve_width() {
+        use crate::sql::{Catalog, run};
+        let mut catalog = Catalog::default();
+        let result = run(
+            "SELECT 32767::int2 * 2, (-1::int2 << 15), abs((-123)::int2)",
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(
+            result.columns.iter().map(|c| c.ty).collect::<Vec<_>>(),
+            [Type::Int4, Type::Int2, Type::Int2]
+        );
+        assert_eq!(
+            result.rows[0],
+            [
+                Value::Integer(65534),
+                Value::Integer(-32768),
+                Value::Integer(123)
+            ]
+        );
+        for sql in [
+            "SELECT 32767::int2 * 2::int2",
+            "SELECT (-32768)::int2 - 1::int2",
+            "SELECT abs((-32768)::int2)",
+        ] {
+            let err = run(sql, &mut catalog).err().unwrap();
+            assert_eq!(
+                (err.code, err.message.as_str()),
+                ("22003", "smallint out of range")
+            );
+        }
+    }
 
     #[test]
     fn smallint_stores_bounded_values_and_rejects_corrupt_catalogs() {
