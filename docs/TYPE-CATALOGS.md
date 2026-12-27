@@ -24,6 +24,8 @@ PostgreSQL built-in inventory excludes this native row.
 | pg_collation | oid: oid, collname: name, collnamespace: oid, collowner: oid, collprovider: internal char, collisdeterministic: bool, collencoding: int4, collcollate: text, collctype: text, colllocale: text, collicurules: text, collversion: text |
 | pg_range | rngtypid: oid, rngsubtype: oid |
 
+See [column discovery](COLUMN-CATALOGS.md) for pg_attribute and pg_attrdef.
+
 Typinput identifies a real implemented input routine. Cstring is marked as a
 pseudo type, as are any, anyarray, anyrange and anyenum. PostgreSQL's
 name.typelem = 18 is preserved because name contains char bytes. The supported

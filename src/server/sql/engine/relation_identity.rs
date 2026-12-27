@@ -245,6 +245,7 @@ impl Catalog {
             return Err(limit("invalid relation identity remap"));
         }
         self.class_catalog.take();
+        self.column_catalogs = Default::default();
         self.relation_oids.insert(name.into(), oid);
         self.next_relation_oid = Some(
             self.next_relation_oid
@@ -284,7 +285,14 @@ mod tests {
         assert_eq!(sequence.kind, RelationKind::Sequence);
         assert_ne!(table.oid, sequence.oid);
         assert_ne!(u64::from(sequence.oid), catalog.sequence_ids["ids"]);
-        for (name, oid) in [("pg_type", 1247), ("pg_range", 3541), ("pg_class", 1259)] {
+        for (name, oid) in [
+            ("pg_type", 1247),
+            ("pg_range", 3541),
+            ("pg_class", 1259),
+            ("pg_attribute", 1249),
+            ("pg_attrdef", 2604),
+            ("pg_collation", 3456),
+        ] {
             assert_eq!(
                 catalog
                     .relation_identity(&RelationName::new(Some("pg_catalog".into()), name.into()))
@@ -300,7 +308,7 @@ mod tests {
         }
         assert!(
             catalog
-                .relation_identity(&RelationName::new(None, "pg_attribute".into()))
+                .relation_identity(&RelationName::new(None, "missing_relation".into()))
                 .is_err()
         );
         run("DROP TABLE entries", &mut catalog).unwrap();

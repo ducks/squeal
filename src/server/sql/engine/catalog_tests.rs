@@ -240,7 +240,7 @@ fn stored_catalog_collisions_fail_closed_even_for_empty_tables() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE ordinary (n int)", &mut catalog).unwrap();
     let ordinary = serde_json::to_value(&catalog).unwrap();
-    for reserved in ["pg_type", "pg_range", "pg_collation"] {
+    for &(reserved, _) in super::super::regclass::CATALOGS {
         let mut table = ordinary["tables"]["ordinary"].clone();
         table["columns"][0]["qualifier"] = reserved.into();
         let mut data = serde_json::json!({"tables": {}});
@@ -290,4 +290,33 @@ fn dynamic_types_do_not_override_builtin_collations() {
         result.rows,
         [0, 0, 0, 950, 100, 0].map(|v| vec![Value::Integer(v)])
     );
+}
+
+#[test]
+fn column_snapshot_charges_and_keeps_defaults_across_ddl() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE items (id int DEFAULT 1)", &mut catalog).unwrap();
+    let sql = "SELECT a.attname, d.adbin FROM pg_attribute a JOIN pg_attrdef d ON a.attrelid = d.adrelid AND a.attnum = d.adnum";
+    let syntax = select(sql);
+    let snapshot = catalog.snapshot_for_select(&syntax, 1 << 20).unwrap();
+    assert!(
+        catalog
+            .snapshot_for_select(&syntax, snapshot.payload_bytes() - 1)
+            .is_err()
+    );
+    run(
+        "ALTER TABLE items ALTER COLUMN id DROP DEFAULT",
+        &mut catalog,
+    )
+    .unwrap();
+    assert!(run(sql, &mut catalog).unwrap().rows.is_empty());
+    let original = prepare_select(syntax, snapshot.catalog())
+        .unwrap()
+        .execute()
+        .unwrap();
+    assert_eq!(
+        original.rows,
+        vec![vec![Value::Text("id".into()), Value::Text("1".into())]]
+    );
+    assert!(snapshot.catalog().tables.is_empty());
 }

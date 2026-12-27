@@ -345,3 +345,10 @@ test-search-path-reference:
 test-schemas:
 	cargo build --bin squeal
 	python3 tests/schemas.py
+
+.PHONY: test-column-catalogs
+test-column-catalogs:
+	cargo build --bin squeal
+	python3 tests/collation_catalog.py
+	python3 tests/column_functions.py
+	python3 tests/column_catalogs.py

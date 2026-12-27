@@ -193,7 +193,8 @@ def main():
             adapter = None
             if args.active_record:
                 adapter = json.loads(subprocess.check_output(
-                    ['ruby', ROOT / 'tests/discourse_reads.rb', str(server.port)], text=True, timeout=30,
+                    ['ruby', ROOT / 'tests/discourse_reads.rb', str(server.port)], text=True, timeout=90,
+                    input=json.dumps({t['table']: t['columns'] for t in data['tables']}),
                     env={k: v for k, v in os.environ.items() if not k.startswith('PG')}))
         finally:
             server.kill()
