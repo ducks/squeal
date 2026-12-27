@@ -11,6 +11,7 @@ fn local(source: &Source, name: &str) -> bool {
         Source::Derived(_, Some(alias), ..)
         | Source::Recursive(_, _, alias)
         | Source::Working(alias)
+        | Source::Series(alias, _)
         | Source::Subscripts(alias, _)
         | Source::Function(alias, _) => alias == name,
         _ => false,

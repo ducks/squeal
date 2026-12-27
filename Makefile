@@ -364,6 +364,7 @@ test-upstream-sql:
 	python3 tests/tid.py
 	python3 tests/integer_arithmetic.py
 	python3 tests/integer_format.py
+	python3 tests/integer_series.py
 	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py
 	python3 tests/derived_tables.py
