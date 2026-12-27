@@ -229,10 +229,11 @@ fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
     Ok(match ty {
         Type::Array(element) => format!("{}[]", type_sql(element.ty(), catalog)?),
         Type::Domain(domain) => format!("information_schema.{}", domain.name()),
-        Type::Enum(oid) => quote(
+        Type::Enum(oid) | Type::Range(super::super::ranges::Kind::User(oid, _)) => quote(
             &catalog
                 .enum_types()
-                .definition(oid)
+                .definitions
+                .get(&oid)
                 .ok_or_else(|| limit("missing default enum type"))?
                 .name,
         ),
@@ -628,6 +629,7 @@ impl StoredDefault {
     pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {
         let valid_type = |ty| match ty {
             Type::Enum(oid) => registry.definition(oid).is_some(),
+            Type::Range(kind) => kind.registered(registry),
             Type::Hstore(oid) => registry.hstore_oid() == Some(oid),
             Type::Halfvec(identity) => identity.registered(registry),
             Type::Vector(identity) => identity.registered(registry),

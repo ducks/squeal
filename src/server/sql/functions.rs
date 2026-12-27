@@ -326,6 +326,16 @@ pub fn named(name: &str) -> Option<Function> {
 }
 
 pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    match oid {
+        219 => return Some("float8mi"),
+        3922 => return Some("int4range_subdiff"),
+        3923 => return Some("int8range_subdiff"),
+        3924 => return Some("numrange_subdiff"),
+        3925 => return Some("daterange_subdiff"),
+        3929 => return Some("tsrange_subdiff"),
+        3930 => return Some("tstzrange_subdiff"),
+        _ => {}
+    }
     if oid == 4112 {
         return Some("trunc");
     }

@@ -121,7 +121,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         3906 | 3908 | 3910 | 3912 | 3926 => Ok(Type::Range(
             sql::ranges::KINDS
                 .into_iter()
-                .find(|kind| *kind as i32 == oid)
+                .find(|kind| kind.oid() == oid)
                 .expect("range OID"),
         )),
         3831 => Ok(Type::AnyRange),
@@ -697,6 +697,8 @@ impl State {
                             oid: oid as u32,
                             dimensions: None,
                         })
+                    } else if let Some(kind) = registry.range(oid as u32) {
+                        Type::Range(kind)
                     } else if registry.definition(oid as u32).is_some() {
                         Type::Enum(oid as u32)
                     } else {

@@ -986,6 +986,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)
         | Statement::CreateEnum(..)
+        | Statement::CreateRange(..)
         | Statement::AlterDefault(..)
         | Statement::AddForeignKey(..)
         | Statement::AddPrimaryKey(..)

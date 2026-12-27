@@ -26,6 +26,8 @@ pub struct Registry {
 pub struct Definition {
     pub name: String,
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<super::ranges::Definition>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -66,7 +68,13 @@ impl Registry {
     }
 
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
-        self.definitions.get(&oid)
+        self.definitions.get(&oid).filter(|d| d.range.is_none())
+    }
+    pub fn range(&self, oid: u32) -> Option<super::ranges::Kind> {
+        self.definitions
+            .get(&oid)?
+            .range
+            .map(|d| super::ranges::Kind::User(oid, d))
     }
 
     pub fn bytes(&self) -> usize {
@@ -165,6 +173,7 @@ impl Registry {
                 || definition.name.len() > MAX_NAME
                 || definition.name.contains('\0')
                 || !names.insert(&definition.name)
+                || (definition.range.is_some() && !definition.labels.is_empty())
                 || definition.labels.len() > MAX_LABELS
             {
                 return Err(invalid());
@@ -179,7 +188,18 @@ impl Registry {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn insert(&mut self, oid: u32, name: String, labels: Vec<String>) -> Result<()> {
+        self.insert_type(oid, name, labels, None)
+    }
+
+    pub fn insert_type(
+        &mut self,
+        oid: u32,
+        name: String,
+        labels: Vec<String>,
+        range: Option<super::ranges::Definition>,
+    ) -> Result<()> {
         if self.vector.installation().is_some_and(|v| {
             v.ids().contains(&oid) || matches!(name.as_str(), "vector" | "halfvec")
         }) {
@@ -251,7 +271,14 @@ impl Registry {
                 )));
             }
         }
-        self.definitions.insert(oid, Definition { name, labels });
+        self.definitions.insert(
+            oid,
+            Definition {
+                name,
+                labels,
+                range,
+            },
+        );
         Ok(())
     }
 }
@@ -452,6 +479,7 @@ mod tests {
             Definition {
                 name: "mood".into(),
                 labels: vec![],
+                range: None,
             },
         );
         assert!(collision.validate().is_err());
@@ -461,6 +489,7 @@ mod tests {
             Definition {
                 name: "vector".into(),
                 labels: vec![],
+                range: None,
             },
         );
         assert!(collision.validate().is_err());
