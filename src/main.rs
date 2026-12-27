@@ -92,7 +92,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile standalone|NAME|core|core-diagnostic|transactions-probe] [--reference-build PATH] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile standalone|NAME|test_setup|core|core-diagnostic|transactions-probe] [--reference-build PATH] [--timeout-secs N] [--negative-control] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -129,6 +129,7 @@ fn options() -> Result<Options> {
         standalone_audit(&opt.profile).is_some()
             || [
                 "standalone",
+                "test_setup",
                 "core",
                 "core-diagnostic",
                 "transactions-probe"
@@ -498,7 +499,10 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             "--database".into(),
             "regression".into(),
         ];
-        if matches!(opt.profile.as_str(), "core" | "core-diagnostic") {
+        if matches!(
+            opt.profile.as_str(),
+            "core" | "core-diagnostic" | "test_setup"
+        ) {
             args.push("--copy-from-dir".into());
             args.push(source.join("src/test/regress/data").display().to_string());
         }
@@ -704,7 +708,7 @@ fn main() -> Result<()> {
             "negative_control"
         } else if opt.profile == "transactions-probe" {
             "upstream_diagnostic_missing_prerequisites"
-        } else if opt.engine == "squeal" && ["core", "core-diagnostic"].contains(&opt.profile.as_str()) {
+        } else if opt.engine == "squeal" && ["core", "core-diagnostic", "test_setup"].contains(&opt.profile.as_str()) {
             "unchanged_upstream_diagnostic"
         } else {
             "unchanged_upstream"
@@ -734,7 +738,7 @@ fn main() -> Result<()> {
         raw_output_matches: 0,
         regression_completed: false,
         regression_working_directory: None,
-        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" && ["core", "core-diagnostic"].contains(&opt.profile.as_str()) { "Server CLI creates empty postgres and regression catalogs; original schedule attempts fixture setup; per-test eligibility requires successful conservative prerequisite closure" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; selected profile has audited standalone prerequisites" } else { "pg_regress creates and configures regression database" }.into(),
+        database_provisioning: if opt.profile == "transactions-probe" { "Diagnostic only: empty database, upstream prerequisites including tenk1 not provisioned; never an exact compatibility score" } else if opt.engine == "squeal" && ["core", "core-diagnostic", "test_setup"].contains(&opt.profile.as_str()) { "Server CLI creates empty postgres and regression catalogs; pg_regress attempts unchanged fixture setup; per-test eligibility requires successful conservative prerequisite closure" } else if opt.engine == "squeal" { "Server CLI creates empty postgres and regression catalogs; pg_regress --use-existing; no external fixture tables; selected profile has audited standalone prerequisites" } else { "pg_regress creates and configures regression database" }.into(),
         storage_mode: if opt.engine == "squeal" { "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions" } else { "reference PostgreSQL disposable data directory" }.into(),
         server_sha256: None,
     };
@@ -882,6 +886,7 @@ mod tests {
         );
         assert_eq!(selection("core-diagnostic", &report.tests).len(), 4);
         assert_eq!(selection("oid", &report.tests), ["oid"]);
+        assert_eq!(selection("test_setup", &report.tests), ["test_setup"]);
     }
 
     #[test]

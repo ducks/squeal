@@ -254,6 +254,14 @@ async fn description(
     send(stream, b'T', &data).await
 }
 
+async fn send_notices(stream: &mut TcpStream, notices: Vec<String>) -> Result<()> {
+    for message in notices {
+        let fields = format!("SNOTICE\0VNOTICE\0C00000\0M{message}\0\0");
+        send(stream, b'N', fields.as_bytes()).await?;
+    }
+    Ok(())
+}
+
 async fn send_reply(
     stream: &mut TcpStream,
     reply: extended::Reply,
@@ -363,10 +371,7 @@ async fn query(
         Ok(None) => session.query_partial(text).await,
         Err(failure) => Err(failure),
     };
-    for message in session.take_notices() {
-        let fields = format!("SNOTICE\0VNOTICE\0C00000\0M{message}\0\0");
-        send(stream, b'N', fields.as_bytes()).await?;
-    }
+    send_notices(stream, session.take_notices()).await?;
     match result {
         Ok((output, notice, failure)) => {
             let context = if failure.is_some() {
@@ -549,6 +554,7 @@ pub async fn session(
                 let prior_context = session.evaluation_context();
                 match extended.handle(tag, &data, &mut session).await {
                     Ok(reply) => {
+                        send_notices(&mut stream, session.take_notices()).await?;
                         let context = if matches!(
                             &reply,
                             extended::Reply::Executed {

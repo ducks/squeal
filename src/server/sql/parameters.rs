@@ -70,7 +70,7 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
         return Err(SqlError::new("54000", "join nesting limit exceeded"));
     }
     match source {
-        Source::Table(..) | Source::Working(_) => {}
+        Source::Table(..) | Source::Only(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => resolve_select(query, types)?,
         Source::Function(_, args) | Source::Subscripts(_, args) => {
             for expr in args {

@@ -149,3 +149,19 @@ revision 626e7a992d480a3411d6ae22b14ac44680d94192. It retained two raw matches
 (boolean and comments), one qualified pass (boolean), and a normal mismatch exit.
 See STATUS.md and evidence/milestones/009-core-diagnostic.json for the exact
 invocation, hashes, resource limits and prerequisite-qualified interpretation.
+
+## Shared fixtures
+
+Use the optimized build for schedules that import shared tables. The focused
+target executes just the unchanged initial test_setup stage.
+
+```sh
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-setup'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
+```
+
+At 5d85240 both commands completed with pg_regress exit 1. All setup table
+definitions, imports and maintenance commands completed. The fixture file
+still had 15 errors across schema grants, tablespaces, range types, functions
+and operator classes. The [full schedule](../evidence/milestones/047-shared-fixtures.json)
+retained 14 qualified passes among 17 raw matches.

@@ -26,7 +26,7 @@ impl Sources {
 
     fn source(&mut self, session: &Session, source: &mut Source) {
         match source {
-            Source::Table(name, _) => self.table(session, name),
+            Source::Table(name, _) | Source::Only(name, _) => self.table(session, name),
             Source::Join(left, right, ..) => {
                 self.source(session, left);
                 self.source(session, right);
@@ -81,14 +81,19 @@ impl Session {
         use Statement::*;
         let mut sources = Sources::default();
         match statement {
-            Create(name, ..) => {
+            Create(name, _, _, parents) => {
+                if parents.iter().any(|parent| self.is_temporary(parent)) {
+                    return Err(unsupported());
+                }
                 if name.schema.as_deref() != Some("pg_temp") {
                     return Ok(false);
                 }
                 name.schema = None;
                 return Ok(true);
             }
-            Vacuum(Some(name)) | Insert(name, ..) | Drop(name) => sources.table(self, name),
+            Vacuum(Some(name), _) | Analyze(Some(name)) | Insert(name, ..) | Drop(name) => {
+                sources.table(self, name)
+            }
             Select(query) => sources.select(self, query),
             InsertSelect(name, _, query, ..) => {
                 sources.table(self, name);

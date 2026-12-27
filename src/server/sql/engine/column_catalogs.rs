@@ -3,7 +3,9 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
+    stats: OnceLock<Result<Box<Table>>>,
     attributes: OnceLock<Result<Box<Table>>>,
+    inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: OnceLock<Result<Box<Table>>>,
@@ -12,9 +14,13 @@ pub(super) struct ColumnCatalogs {
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
         let entry = match name {
+            "pg_stats" => self.stats.get_or_init(|| stats(catalog).map(Box::new)),
             "pg_attribute" => self
                 .attributes
                 .get_or_init(|| attributes(catalog).map(Box::new)),
+            "pg_inherits" => self
+                .inherits
+                .get_or_init(|| inherits(catalog).map(Box::new)),
             "pg_index" => self.indexes.get_or_init(|| indexes(catalog).map(Box::new)),
             "pg_attrdef" => self
                 .defaults
@@ -26,9 +32,11 @@ impl ColumnCatalogs {
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
+            "pg_stats" => &mut self.stats,
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
+            "pg_inherits" => &mut self.inherits,
             _ => unreachable!(),
         };
         *slot = OnceLock::from(Ok(Box::new(table.clone())));
@@ -37,7 +45,10 @@ impl ColumnCatalogs {
 
 fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
     Table {
+        estimated_rows: None,
+        null_counts: None,
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
@@ -68,6 +79,42 @@ fn append(rows: &mut Vec<Vec<Value>>, bytes: &mut usize, row: Vec<Value>) -> Res
     }
     rows.push(row);
     Ok(())
+}
+
+fn stats(catalog: &Catalog) -> Result<Table> {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (name, table) in &catalog.tables {
+        let Some((sample, counts)) = &table.null_counts else {
+            continue;
+        };
+        for (column, count) in table.columns.iter().zip(counts) {
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    Value::Text("public".into()),
+                    Value::Text(name.clone()),
+                    Value::Text(column.name.clone()),
+                    Value::Bool(false),
+                    Value::Float4(super::super::float4::Float4::new(
+                        *count as f32 / *sample as f32,
+                    )),
+                ],
+            )?;
+        }
+    }
+    Ok(relation(
+        "pg_stats",
+        &[
+            ("schemaname", Type::Name),
+            ("tablename", Type::Name),
+            ("attname", Type::Name),
+            ("inherited", Type::Bool),
+            ("null_frac", Type::Float4),
+        ],
+        rows,
+    ))
 }
 
 fn attributes(catalog: &Catalog) -> Result<Table> {
@@ -248,6 +295,42 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indisready", Type::Bool),
             ("indislive", Type::Bool),
             ("indkey", Type::Scalar(Int2Vector)),
+        ],
+        rows,
+    ))
+}
+
+fn inherits(catalog: &Catalog) -> Result<Table> {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (child, table) in &catalog.tables {
+        for (i, parent) in table.parents.iter().enumerate() {
+            let oid = |name: &str| {
+                catalog
+                    .relation_oids
+                    .get(name)
+                    .map(|&n| Value::Integer(n.into()))
+                    .ok_or_else(|| limit("missing inheritance relation"))
+            };
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    oid(child)?,
+                    oid(parent)?,
+                    Value::Integer((i + 1) as i64),
+                    Value::Bool(false),
+                ],
+            )?;
+        }
+    }
+    Ok(relation(
+        "pg_inherits",
+        &[
+            ("inhrelid", Type::Oid),
+            ("inhparent", Type::Oid),
+            ("inhseqno", Type::Int4),
+            ("inhdetachpending", Type::Bool),
         ],
         rows,
     ))

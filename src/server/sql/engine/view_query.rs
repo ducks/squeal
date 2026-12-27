@@ -61,7 +61,7 @@ fn sources(
     visit: &mut impl FnMut(&mut RelationName, &mut Option<String>) -> Result<()>,
 ) -> Result<()> {
     match source {
-        Source::Table(name, alias) => visit(name, alias),
+        Source::Table(name, alias) | Source::Only(name, alias) => visit(name, alias),
         Source::Join(a, b, _, _) => {
             sources(a, visit)?;
             sources(b, visit)

@@ -64,6 +64,11 @@ pub(super) fn choose(
 impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
+            + inheritance::bytes(&self.parents)
+            + self
+                .null_counts
+                .as_ref()
+                .map_or(0, |(_, counts)| std::mem::size_of_val(counts.as_slice()))
             + self
                 .foreign_keys
                 .iter()

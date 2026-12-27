@@ -328,6 +328,15 @@ test-core:
 	cargo build
 	$(UPSTREAM_RUN) --engine squeal --server target/debug/squeal --profile core-diagnostic
 
+.PHONY: test-setup test-core-release
+test-setup:
+	cargo build --release
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile test_setup
+
+test-core-release:
+	cargo build --release
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600 --engine squeal --server target/release/squeal --profile core-diagnostic
+
 test-upstream-sql:
 	cargo build --bin squeal
 	python3 tests/md5_function.py
@@ -344,6 +353,8 @@ test-upstream-sql:
 	python3 tests/sql_character.py
 	python3 tests/temp_tables.py
 	python3 tests/vacuum.py
+	python3 tests/inheritance.py
+	python3 tests/analyze.py
 	python3 tests/create_table_as.py
 	python3 tests/copy_directory.py
 	python3 tests/sum.py

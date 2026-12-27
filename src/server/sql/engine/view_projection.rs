@@ -138,7 +138,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
-            SourceKind::Table(..) => false,
+            SourceKind::Inherited(..) | SourceKind::Table(..) => false,
         }
     }
     fn volatile_plan(plan: &PreparedSelect<'_>) -> bool {

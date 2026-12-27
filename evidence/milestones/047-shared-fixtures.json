@@ -1,0 +1,131 @@
+{
+  "note": "All setup fixture tables loaded. The setup file still fails on privileges, tablespaces, ranges, functions and operator classes. Character tests and the ICU skip remain blocked.",
+  "runs": {
+    "test-setup": {
+      "engine_revision": "5d85240d0a349f2d29c7c39d99ad57c976c2f737",
+      "engine": "squeal",
+      "profile": "test_setup",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": false,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "a0bb934ab406a4c765dcd2bb737a3563d0e7c2034e61dc7827955b9c675e6c73",
+      "raw_output_matches": 0,
+      "squeal_upstream_passes": 0,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-setup\"",
+      "artifacts": "evidence/runs/1798408658928371527-3416379-squeal",
+      "raw_matches": [],
+      "qualified": [],
+      "selected_count": 1,
+      "statuses": {
+        "failed": 1,
+        "not_run": 234
+      },
+      "raw_statuses": {
+        "failed": 1,
+        "not_run": 234
+      },
+      "sha256": {
+        "report.json": "8fb895d3d1ef4cc78b57feff2bb6049bbc5e1f8594675f74aaf90708fa971692",
+        "regress/regression.diffs": "de29923cbe8c980d494e43449722022718e7a480ce7f1ed29aa3102dd4938a15",
+        "pg_regress.log": "fe9dfb03b8d4c51824cfec89b1609a5fbe3e4afcc130c05a14e55adba96e95fd",
+        "regress/results/test_setup.out": "07b27faa7e6c2fbb7f60a991bd12e351d79fa776bf52acca483cdabbf688e326"
+      },
+      "setup_errors": {
+        "statement is not supported": 1,
+        "unrecognized configuration parameter \"allow_in_place_tablespaces\"": 1,
+        "expected table": 3,
+        "only CREATE TYPE AS ENUM is supported": 2,
+        "function arguments are not supported": 8
+      }
+    },
+    "test-core-release": {
+      "engine_revision": "5d85240d0a349f2d29c7c39d99ad57c976c2f737",
+      "engine": "squeal",
+      "profile": "core-diagnostic",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": false,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "a0bb934ab406a4c765dcd2bb737a3563d0e7c2034e61dc7827955b9c675e6c73",
+      "raw_output_matches": 17,
+      "squeal_upstream_passes": 14,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-core-release\"",
+      "artifacts": "evidence/runs/1798408662198624887-3416639-squeal",
+      "raw_matches": [
+        "boolean",
+        "char",
+        "name",
+        "varchar",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "collate.icu.utf8",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "numa"
+      ],
+      "selected_count": 235,
+      "statuses": {
+        "failed": 1,
+        "passed": 14,
+        "blocked": 220
+      },
+      "raw_statuses": {
+        "failed": 218,
+        "passed": 17
+      },
+      "sha256": {
+        "report.json": "b437db273d026e08f4f75aefbe74a0a4684fd49ee3e822734726fb1a7210d201",
+        "regress/regression.diffs": "cf759d7e40b4dc0f20a3c5df857714320e0105c8d1a866b5e394965e82a065c2",
+        "pg_regress.log": "447c5912024d00fd91d16ac1b9f4f4569a3bbb2e81331ba44bd4b4db1ffb35f3",
+        "regress/results/test_setup.out": "07b27faa7e6c2fbb7f60a991bd12e351d79fa776bf52acca483cdabbf688e326"
+      },
+      "setup_errors": {
+        "statement is not supported": 1,
+        "unrecognized configuration parameter \"allow_in_place_tablespaces\"": 1,
+        "expected table": 3,
+        "only CREATE TYPE AS ENUM is supported": 2,
+        "function arguments are not supported": 8
+      }
+    }
+  }
+}

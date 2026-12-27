@@ -12,6 +12,13 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Text(name.into()),
             Value::Integer(namespace),
             Value::Byte(kind),
+            Value::Float4(super::super::float4::Float4::new(
+                catalog
+                    .tables
+                    .get(name)
+                    .and_then(|t| t.estimated_rows)
+                    .map_or(-1.0, |n| n as f32),
+            )),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -19,7 +26,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             name,
             oid,
             11,
-            if name == super::super::regclass::NUMA_VIEW {
+            if name == super::super::regclass::NUMA_VIEW || name == "pg_stats" {
                 b'v'
             } else {
                 b'r'
@@ -39,7 +46,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         row(name, oid, 2200, kind)
     });
     Table {
+        estimated_rows: None,
+        null_counts: None,
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
@@ -58,6 +68,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relname", Type::Name),
                 ("relnamespace", Type::Oid),
                 ("relkind", Type::Char),
+                ("reltuples", Type::Float4),
             ],
         ),
         rows: builtins.chain(public).collect::<Vec<_>>().into(),
@@ -81,7 +92,10 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         }
         "pg_range" => Some(RANGES.get_or_init(|| {
             Table {
+                estimated_rows: None,
+                null_counts: None,
                 primary_key: None,
+                parents: Vec::new(),
                 foreign_keys: Vec::new(),
                 triggers: Vec::new(),
                 unique_indexes: Vec::new(),
@@ -173,7 +187,10 @@ fn collations() -> Table {
         ]
     };
     Table {
+        estimated_rows: None,
+        null_counts: None,
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
@@ -215,7 +232,10 @@ fn type_catalog() -> Table {
     let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
+        estimated_rows: None,
+        null_counts: None,
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
@@ -361,7 +381,10 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
 
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
+        estimated_rows: None,
+        null_counts: None,
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
@@ -424,7 +447,10 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
+        estimated_rows: None,
+        null_counts: None,
         primary_key: None,
+        parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
