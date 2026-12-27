@@ -1,0 +1,16 @@
+what = "Convert PostgreSQL LATIN1 and EUC_JP bytes to UTF-8 through a shared decoder."
+why = "The copyencoding regression reads the same input bytes under two different encodings with different results."
+how = "Expose the converter behind SQL convert_from. Map ISO-8859-1 directly, verify EUC_JP byte widths and ranges, then decode with encoding_rs and PostgreSQL extension mappings."
+backup = "Reject NUL, truncation, invalid byte sequences and valid but unmapped characters with distinct diagnostics."
+
+[context]
+id = "064-copy-encoding-conversion"
+status = "complete"
+branch = "feature/copy-encoding-conversion"
+depends_on = ["024-euc-kr"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/wchar.c", "src/common/encnames.c", "src/backend/utils/mb/mbutils.c", "src/backend/utils/mb/Unicode/euc_jp_to_utf8.map", "src/backend/utils/mb/conversion_procs/utf8_and_euc_jp/utf8_and_euc_jp.c", "src/test/regress/sql/copyencoding.sql", "src/test/regress/expected/copyencoding.out"]
+acceptance = ["Compare all 256 LATIN1 bytes and all structurally valid EUC_JP characters against the reference server, including SQLSTATE and message. Check invalid EUC_JP 0xe3 0x81 and verify existing EUC_KR conversions."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/copy_encoding_conversion.py", "python3 tests/euc_kr.py"]
+evidence = ["docs/COPY-ENCODING-CONVERSION.md"]
