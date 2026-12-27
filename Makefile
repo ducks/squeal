@@ -363,6 +363,9 @@ test-upstream-sql:
 	python3 tests/init_privs.py
 	python3 tests/copy_encoding_conversion.py
 	python3 tests/serial_delete.py
+	python3 tests/deferred_primary.py
+	python3 tests/psql_pipeline.py
+	python3 tests/disabled_timeout.py
 	python3 tests/optional_regex.py
 	python3 tests/row_values.py
 	python3 tests/row_fields.py
