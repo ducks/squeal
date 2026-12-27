@@ -1,0 +1,16 @@
+what = "Match field names and extract integer IDs for user search indexing."
+why = "Search indexing joins custom fields to their definitions after filtering names by a regular expression."
+how = "Bind replace(text,text,text) and a bounded case-sensitive regular expression operator. Push field predicates ahead of inner join casts."
+backup = "Reject unsupported regular expression syntax and oversized matches or replacements explicitly."
+
+[context]
+id = "011b160-search-fields"
+status = "complete"
+branch = "feature/search-fields"
+depends_on = ["011b157-index-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c","src/backend/utils/adt/varlena.c","doc/src/sgml/func.sgml"]
+acceptance = ["Compare the adapter join with mixed names, malformed and missing IDs, regex anchors, NULL inputs and replace through both wire protocols."]
+validation = ["make lint test", "python3 tests/search_fields.py"]
+evidence = ["docs/SEARCH-FIELDS.md"]

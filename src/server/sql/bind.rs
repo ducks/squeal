@@ -43,6 +43,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
     NumericInput(Vec<Bound>),
@@ -151,6 +152,7 @@ pub(super) fn validate_enum_references(
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -219,6 +221,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -972,7 +975,7 @@ fn bind_depth(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if op == "~~" {
+            } else if matches!(op.as_str(), "~~" | "~") {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
@@ -1370,6 +1373,31 @@ fn bind_depth(
             if named(name) == Some(Function::PgGetIndexdef) {
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
+            }
+            if named(name) == Some(Function::Replace) {
+                let invalid = || {
+                    SqlError::new("42883", "replace requires three text arguments")
+                        .at(expr.position)
+                };
+                if args.len() != 3 {
+                    return Err(invalid());
+                }
+                let mut values = Vec::with_capacity(3);
+                for arg in args {
+                    let value = child(arg)?;
+                    if !matches!(
+                        value.ty.string_cast_type(),
+                        Type::Unknown | Type::Text | Type::Name | Type::Char
+                    ) {
+                        return Err(invalid());
+                    }
+                    values.push(coerce(value, Type::Text)?);
+                }
+                return Ok(Bound {
+                    kind: Kind::Replace(values),
+                    ty: Type::Text,
+                    label: name.clone(),
+                });
             }
             if named(name) == Some(Function::Masklen) {
                 let invalid = || {
@@ -1779,6 +1807,18 @@ pub fn evaluate(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid inet operands")),
                 },
+                "~" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Text(text), Value::Text(pattern)) => {
+                        Value::Bool(super::text_search_fields::matches(&text, &pattern)?)
+                    }
+                    _ => {
+                        return Err(SqlError::new(
+                            "XX000",
+                            "invalid regular expression operands",
+                        ));
+                    }
+                },
                 "~~" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Text(text), Value::Text(pattern)) => {
@@ -1945,6 +1985,21 @@ pub fn evaluate(
                 )?))
             } else {
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
+            }
+        }
+        Kind::Replace(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                Value::Null
+            } else if let [Value::Text(text), Value::Text(from), Value::Text(to)] =
+                values.as_slice()
+            {
+                Value::Text(super::text_search_fields::replace(text.clone(), from, to)?)
+            } else {
+                return Err(SqlError::new("XX000", "invalid replace arguments"));
             }
         }
         Kind::StringInput(args) => {
