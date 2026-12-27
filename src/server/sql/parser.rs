@@ -278,7 +278,7 @@ pub enum Statement {
     ),
     Drop(RelationName),
     DropSequence(RelationName),
-    CopyFrom(RelationName, Option<Vec<String>>, Option<String>),
+    CopyFrom(RelationName, Option<Vec<String>>, Option<String>, bool),
 }
 
 // The outer option marks NOT NULL; its inner option holds an explicit name.
@@ -3548,7 +3548,23 @@ impl Parser<'_> {
             } else {
                 return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
             };
-            return Ok(Statement::CopyFrom(name, columns, path));
+            let with = self.eat("with");
+            let csv = if self.eat("(") {
+                self.expect("format")?;
+                let csv = self.eat("csv");
+                if !csv && !self.eat("text") {
+                    return Err(SqlError::new("0A000", "unsupported COPY format"));
+                }
+                self.expect(")")?;
+                csv
+            } else if self.eat("csv") {
+                true
+            } else if with {
+                return Err(SqlError::new("0A000", "unsupported COPY options"));
+            } else {
+                false
+            };
+            return Ok(Statement::CopyFrom(name, columns, path, csv));
         }
         if self.eat("update") {
             let name = self.relation_name()?;
