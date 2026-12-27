@@ -24,3 +24,23 @@ excludes procedural control flow and embedded table queries.
 PostgreSQL 18.7 observations. The comparison covers prepared arguments,
 array casts, quoting, errors, notices and message filtering.
 `make lint test` passed.
+
+The unchanged `name.sql` creates its own table. For the standalone check,
+start Squeal with a fresh store and `--database regression`. Set `PORT`
+to its loopback listener port and `REF` to the absolute reference root.
+
+```sh
+TESTS="$REF/postgresql-18.7/src/test/regress"
+REGRESS="$REF/build/src/test/regress"
+OUT="$(mktemp -d)"
+LC_ALL=C TZ=UTC "$REGRESS/pg_regress" --bindir="$REF/install/bin" \
+  --inputdir="$TESTS" --expecteddir="$TESTS" --outputdir="$OUT" \
+  --dlpath="$REGRESS" --host=127.0.0.1 --port="$PORT" \
+  --user=squeal_regress --dbname=regression --encoding=UTF8 --use-existing name
+cmp "$OUT/results/name.out" "$TESTS/expected/name.out"
+```
+
+The standalone test passed with byte-identical output after integrating
+name regex comparisons. Both outputs had SHA-256
+`9d043bb10d2e0625b5dfcd7bf455c6bf4a15c6e6f076b414a69b5fb5d4c11967`.
+This check covers only the standalone file.
