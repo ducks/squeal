@@ -368,6 +368,7 @@ test-upstream-sql:
 	python3 tests/async_notify.py
 	python3 tests/create_table_as.py
 	python3 tests/copy_directory.py
+	python3 tests/copy_csv.py
 	python3 tests/sum.py
 
 test-upstream:
