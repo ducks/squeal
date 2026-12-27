@@ -128,6 +128,7 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

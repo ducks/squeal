@@ -33,6 +33,7 @@ pub enum ExprKind {
     Is(Box<Expr>, Option<bool>, bool, bool),
     Call(String, Vec<Expr>),
     RoutineCall(RelationName, Vec<Expr>),
+    Row(Vec<Expr>),
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
@@ -1300,6 +1301,9 @@ impl Parser<'_> {
     }
 
     fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
+        if s == "row" {
+            return Ok(ExprKind::Row(self.arguments()?));
+        }
         Ok(match s.as_str() {
             "normalize" => {
                 let value = self.expr(0)?;
@@ -4348,6 +4352,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

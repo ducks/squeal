@@ -173,6 +173,7 @@ impl SqlError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Type {
+    Record,
     Array(super::array::Element),
     AnyArray,
     AnyRange,
@@ -323,6 +324,7 @@ impl Type {
             Self::Char => "char",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Record => "record",
             Self::Void => "void",
             Self::Character(_) => "bpchar",
             Self::Varchar(_) => "varchar",
@@ -376,6 +378,7 @@ impl Type {
             Self::Unknown => "unknown",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Record => "record",
             Self::Void => "void",
         }
     }
@@ -418,6 +421,7 @@ impl Type {
             Self::Char => 18,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
+            Self::Record => 2249,
             Self::Void => 2278,
             Self::Character(_) => 1042,
             Self::Varchar(_) => 1043,
@@ -532,6 +536,8 @@ impl Type {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Value {
+    #[serde(skip)]
+    Record(Box<super::record::Record>),
     Array(Box<super::array::Array>),
     Null,
     Bool(bool),
@@ -569,6 +575,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Record(value) => Some(value.output().to_owned()),
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
             Self::Jsonb(v) => Some(super::jsonb::output(v)),
@@ -610,6 +617,7 @@ impl Value {
     }
     pub fn bytes(&self) -> usize {
         match self {
+            Self::Record(value) => value.bytes(),
             Self::Array(value) => super::array::bytes(value),
             Self::Range(v) => v.bytes(),
             Self::Jsonb(value) => super::jsonb::bytes(value),
@@ -924,6 +932,7 @@ pub fn cast_context(
                 Value::Timestamptz(value) => {
                     super::timestamptz::output(value, context.timezone, context.postgres_date_style)
                 }
+                Value::Record(record) => record.output().to_owned(),
                 Value::Null => unreachable!(),
             };
             let mut end = text.len().min(63);
@@ -933,6 +942,7 @@ pub fn cast_context(
             text.truncate(end);
             Value::Text(text)
         }
+        (Value::Record(v), Type::Text) => Value::Text(v.output().to_owned()),
         (Value::Text(text), Type::Text) if source == Type::Name => Value::Text(text),
         (Value::Text(s), Type::Oid) => Value::Integer(super::oid::parse(&s)? as i64),
         (Value::Integer(i), Type::Oid) => {

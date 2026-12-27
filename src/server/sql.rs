@@ -66,6 +66,7 @@ mod prepared;
 mod prepared_statement_tests;
 mod product;
 pub(crate) mod ranges;
+pub(crate) mod record;
 pub mod regclass;
 mod regproc;
 mod relation;

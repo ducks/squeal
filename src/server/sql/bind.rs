@@ -74,6 +74,7 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>, Option<Box<Bound>>),
     In(Box<super::in_list::Plan>),
+    Row(Vec<Bound>),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
@@ -174,6 +175,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
@@ -262,6 +264,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
@@ -658,6 +661,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
@@ -815,6 +819,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Column(..)
         | ExprKind::Call(..)
         | ExprKind::RoutineCall(..)
+        | ExprKind::Row(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
@@ -1336,6 +1341,14 @@ fn bind_depth(
                 expr.position,
                 context,
             );
+        }
+        ExprKind::Row(args) => {
+            super::record::check_width(args.len())?;
+            (
+                Kind::Row(args.iter().map(child).collect::<Result<_>>()?),
+                Type::Record,
+                "row".into(),
+            )
         }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
@@ -2104,6 +2117,7 @@ pub fn evaluate(
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
             .scalar(*slot, parameters, context)?,
+        Kind::Row(fields) => super::record::evaluate(fields, row, parameters, context)?,
         Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
         Kind::GroupedSelect(key, slot) => {
             let key = evaluate(key, row, parameters, context)?;
@@ -2186,6 +2200,9 @@ pub fn evaluate(
         },
         Kind::Is(inner, target, negate) => {
             let value = evaluate(inner, row, parameters, context)?;
+            if let (None, Value::Record(record)) = (target, &value) {
+                return Ok(Value::Bool(record.null_test(*negate)));
+            }
             Value::Bool(
                 (match target {
                     Some(v) => value == Value::Bool(*v),
