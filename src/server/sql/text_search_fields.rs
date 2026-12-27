@@ -89,21 +89,63 @@ fn bracket(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Ato
     }
 }
 
+// Group boundaries consume no input. Each stores the state on the
+// opposite side so either scan direction can skip the whole group.
+enum Term {
+    Consume(Atom, Option<char>),
+    Open(usize),
+    Close(usize),
+}
+
+impl Term {
+    fn empty_prefix(&self, state: &[bool], i: usize) -> bool {
+        match self {
+            Self::Consume(_, repeat) => matches!(repeat, Some('*' | '?')) && state[i],
+            Self::Open(_) => state[i],
+            Self::Close(before) => state[i] || state[*before],
+        }
+    }
+}
+
 struct Branch {
     start: bool,
     end: bool,
-    terms: Vec<(Atom, Option<char>)>,
+    terms: Vec<Term>,
 }
 
 fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Branch> {
     let start = pattern.next_if_eq(&'^').is_some();
     let mut end = false;
     let mut terms = Vec::new();
+    let mut groups = Vec::new();
+    let unbalanced = || {
+        SqlError::new(
+            "2201B",
+            "invalid regular expression: parentheses () not balanced",
+        )
+    };
     let unsupported = || SqlError::new("0A000", "unsupported regular expression syntax");
     while let Some(c) = pattern.next_if(|c| *c != '|') {
         let atom = match c {
             '$' if matches!(pattern.peek(), None | Some('|')) => {
                 end = true;
+                continue;
+            }
+            '(' => {
+                if pattern.peek() == Some(&'?') {
+                    return Err(unsupported());
+                }
+                groups.push(terms.len());
+                terms.push(Term::Open(0));
+                continue;
+            }
+            ')' => {
+                let before = groups.pop().ok_or_else(unbalanced)?;
+                if pattern.next_if_eq(&'?').is_none() || pattern.peek() == Some(&'?') {
+                    return Err(unsupported());
+                }
+                terms[before] = Term::Open(terms.len() + 1);
+                terms.push(Term::Close(before));
                 continue;
             }
             '.' => Atom::Dot,
@@ -119,7 +161,7 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
                     ));
                 }
             },
-            '^' | '$' | '(' | ')' | ']' | '{' | '}' => return Err(unsupported()),
+            '^' | '$' | ']' | '{' | '}' => return Err(unsupported()),
             '*' | '+' | '?' => {
                 return Err(SqlError::new(
                     "2201B",
@@ -132,7 +174,13 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
         if repeat.is_some() && pattern.peek() == Some(&'?') {
             return Err(unsupported());
         }
-        terms.push((atom, repeat));
+        terms.push(Term::Consume(atom, repeat));
+    }
+    if !groups.is_empty() {
+        if pattern.peek() == Some(&'|') {
+            return Err(unsupported());
+        }
+        return Err(unbalanced());
     }
     Ok(Branch { start, end, terms })
 }
@@ -159,8 +207,8 @@ pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
     // State i means the first i terms match a suffix ending at the current
     // character. Keep the previous diagonal to advance without backtracking.
     let mut state = vec![true];
-    for (_, repeat) in &terms {
-        state.push(state[state.len() - 1] && matches!(repeat, Some('*' | '?')));
+    for (i, term) in terms.iter().enumerate() {
+        state.push(term.empty_prefix(&state, i));
     }
     for c in text.chars() {
         if !end && state[terms.len()] {
@@ -168,11 +216,14 @@ pub(super) fn matches(text: &str, pattern: &str) -> Result<bool> {
         }
         let mut prev = state[0];
         state[0] = !start;
-        for (i, (atom, repeat)) in terms.iter().enumerate() {
+        for (i, term) in terms.iter().enumerate() {
             let same = state[i + 1];
-            let skip = matches!(repeat, Some('*' | '?')) && state[i];
-            let more = matches!(repeat, Some('*' | '+')) && same;
-            state[i + 1] = skip || (prev || more) && atom.accepts(c);
+            let mut next = term.empty_prefix(&state, i);
+            if let Term::Consume(atom, repeat) = term {
+                let more = matches!(repeat, Some('*' | '+')) && same;
+                next |= (prev || more) && atom.accepts(c);
+            }
+            state[i + 1] = next;
             prev = same;
         }
     }
@@ -193,19 +244,26 @@ fn endpoints(text: &str, branch: Branch, longest: &mut [usize]) {
     {
         let mut diagonal = state[terms.len()];
         state[terms.len()] = if !end || ch.is_none() { offset + 1 } else { 0 };
-        for (i, (atom, repeat)) in terms.iter().enumerate().rev() {
+        for (i, term) in terms.iter().enumerate().rev() {
             let same = state[i];
-            state[i] = if matches!(repeat, Some('*' | '?')) {
-                state[i + 1]
-            } else {
-                0
-            };
-            if ch.is_some_and(|c| atom.accepts(c)) {
-                state[i] = state[i].max(diagonal);
-                if matches!(repeat, Some('*' | '+')) {
-                    state[i] = state[i].max(same);
+            state[i] = match term {
+                Term::Open(after) => state[i + 1].max(state[*after]),
+                Term::Close(_) => state[i + 1],
+                Term::Consume(atom, repeat) => {
+                    let mut next = if matches!(repeat, Some('*' | '?')) {
+                        state[i + 1]
+                    } else {
+                        0
+                    };
+                    if ch.is_some_and(|c| atom.accepts(c)) {
+                        next = next.max(diagonal);
+                        if matches!(repeat, Some('*' | '+')) {
+                            next = next.max(same);
+                        }
+                    }
+                    next
                 }
-            }
+            };
             diagonal = same;
         }
         if !start || offset == 0 {
@@ -315,4 +373,18 @@ fn regexp_replace_limits() {
             "54000"
         );
     }
+}
+
+#[test]
+fn optional_groups_are_iterative_and_bounded() {
+    let nested = format!("{}a{}", "(".repeat(1300), ")?".repeat(1300));
+    assert!(matches("a", &nested).unwrap());
+    assert!(matches("", &nested).unwrap());
+    let ambiguous = format!("^{}b$", "(aa)?".repeat(500));
+    assert!(matches(&format!("{}b", "a".repeat(800)), &ambiguous).unwrap());
+    assert!(!matches(&format!("{}b", "a".repeat(801)), &ambiguous).unwrap());
+    assert_eq!(
+        matches(&"a".repeat(4096), &ambiguous).unwrap_err().code,
+        "54000"
+    );
 }
