@@ -301,7 +301,10 @@ fn resolve_expr_collect(
                 resolve_expr_collect(arg, relations, targets, path)?;
             }
         }
-        ExprKind::Case(branches, other) => {
+        ExprKind::Case(branches, other, test) => {
+            if let Some(test) = test {
+                resolve_expr_collect(test, relations, targets, path)?;
+            }
             for (condition, value) in branches {
                 resolve_expr_collect(condition, relations, targets, path)?;
                 resolve_expr_collect(value, relations, targets, path)?;

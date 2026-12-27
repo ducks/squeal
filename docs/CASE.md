@@ -1,4 +1,4 @@
-# Searched CASE expressions
+# CASE expressions
 
 Squeal supports `CASE WHEN condition THEN result ... ELSE fallback END`.
 ELSE is optional and defaults to NULL. Conditions are tested in order; only the
@@ -15,13 +15,42 @@ label from the ELSE expression, such as a column or function name.
 
 CASE works within projections, filters, joins, inserts, DISTINCT, ordering and
 row-independent pagination expressions. Existing expression-depth, row and payload
-limits apply. Simple CASE (`CASE operand WHEN value ...`) remains explicitly
-unsupported, as do subqueries and arbitrary functions. PostgreSQL planner-time
+limits apply. Arbitrary subqueries and functions remain outside this slice. PostgreSQL planner-time
 constant folding and its error timing are not generally implemented; runtime
 laziness is tested using row-dependent expressions rather than claiming planner
 equivalence. No complete upstream case.sql pass is claimed. Coverage remains 2/235.
 
-## Source and evidence
+## Simple CASE
+
+The simple form evaluates one operand per row and compares it to each
+WHEN value in order. A NULL comparison never matches, even when both
+inputs are NULL. Each comparison resolves equality separately. An untyped
+operand starts as text, while a typed operand guides the coercion of
+untyped WHEN values. The chosen result follows the same rules as searched
+CASE. Discourse uses this form to order results by category priority.
+
+```sql
+SELECT id FROM categories
+ORDER BY CASE search_priority WHEN 5 THEN 3 WHEN 2 THEN 1 ELSE 2 END DESC, id;
+```
+
+The parser retains the operand in stored views. Existing searched CASE
+expressions decode with no operand. The supported comparisons follow the
+same type limits as scalar IN comparisons.
+
+```sh
+make lint test
+cargo build --bin squeal
+python3 tests/simple_case.py
+```
+
+The focused suite matched 32 PostgreSQL 18.7 observations, including
+category ordering, mixed numeric widths, NULLs, lazy WHEN and THEN
+expressions, errors, prepared parameters and a stored view after restart.
+A volatile boolean operand always selected one of the two matching arms
+across 125 rows. A unit test decodes the older stored expression shape.
+
+## Searched CASE source and evidence
 
 The pinned PostgreSQL 18.7 parser's transformCaseExpr in parse_expr.c transforms
 WHEN branches before ELSE, then places ELSE first for common-type selection.

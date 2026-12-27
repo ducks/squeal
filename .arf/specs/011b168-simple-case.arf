@@ -1,0 +1,16 @@
+what = "Support simple CASE expressions with a shared test operand"
+why = "Discourse orders search results using a category priority mapped through CASE."
+how = "Resolve the test once, bind each WHEN comparison independently, and reuse the existing CASE result coercion and lazy evaluation."
+backup = "Keep existing type and expression limits and retain decoding of searched CASE in older stores."
+
+[context]
+id = "011b168-simple-case"
+status = "complete"
+branch = "feature/simple-case"
+depends_on = ["005g-searched-case"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/executor/execExpr.c", "src/test/regress/sql/case.sql"]
+acceptance = ["Compare ordering, operand reuse, NULL, mixed widths, branch laziness, errors, parameter inference and view restart against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/simple_case.py"]
+evidence = ["docs/CASE.md"]
