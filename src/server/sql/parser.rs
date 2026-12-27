@@ -250,7 +250,7 @@ pub enum Statement {
     ),
     Drop(RelationName),
     DropSequence(RelationName),
-    CopyFrom(RelationName, Option<Vec<String>>),
+    CopyFrom(RelationName, Option<Vec<String>>, Option<String>),
 }
 
 // The outer option marks NOT NULL; its inner option holds an explicit name.
@@ -3374,10 +3374,17 @@ impl Parser<'_> {
                 None
             };
             self.expect("from")?;
-            if !self.eat("stdin") {
-                return Err(SqlError::new("0A000", "only COPY FROM STDIN is supported"));
-            }
-            return Ok(Statement::CopyFrom(name, columns));
+            let path = if self.eat("stdin") {
+                None
+            } else if let Some(TokenKind::String(path)) =
+                self.tokens.get(self.cursor).map(|t| &t.kind)
+            {
+                self.cursor += 1;
+                Some(path.clone())
+            } else {
+                return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
+            };
+            return Ok(Statement::CopyFrom(name, columns, path));
         }
         if self.eat("update") {
             let name = self.relation_name()?;
@@ -3935,7 +3942,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropSequence(_)
         | Statement::Vacuum(_)
         | Statement::Do(_)
-        | Statement::CopyFrom(_, _) => Ok(()),
+        | Statement::CopyFrom(..) => Ok(()),
     }
 }
 
