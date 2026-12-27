@@ -11,6 +11,7 @@ pub enum Function {
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
     ShmemAllocationsNuma = 4100,
+    Version = 89,
     UnicodeVersion = 4549,
     UnicodeAssigned = 6105,
     Normalize = 4350,
@@ -139,6 +140,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
         "pg_get_shmem_allocations_numa",
         Function::ShmemAllocationsNuma,
     ),
+    ("version", Function::Version),
     ("unicode_version", Function::UnicodeVersion),
     ("unicode_assigned", Function::UnicodeAssigned),
     ("normalize", Function::Normalize),
@@ -331,6 +333,16 @@ pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)>
         )
 }
 
+pub(super) fn version() -> String {
+    format!(
+        "Squeal {} on {}-{}, {}-bit",
+        include_str!("../../../VERSION").trim(),
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+        usize::BITS
+    )
+}
+
 pub fn named(name: &str) -> Option<Function> {
     FUNCTIONS
         .iter()
@@ -486,7 +498,10 @@ mod tests {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
-                Function::UnicodeVersion | Function::NumaAvailable | Function::DatabaseEncoding => {
+                Function::Version
+                | Function::UnicodeVersion
+                | Function::NumaAvailable
+                | Function::DatabaseEncoding => {
                     format!("SELECT {name}()")
                 }
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
@@ -548,6 +563,7 @@ mod tests {
             };
             let expected = match function {
                 Function::NumaAvailable => vec![Value::Bool(false)],
+                Function::Version => vec![Value::Text(version())],
                 Function::UnicodeVersion => vec![Value::Text("16.0".into())],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
@@ -642,7 +658,7 @@ mod tests {
     fn unsupported_functions_and_wrong_call_contexts_fail() {
         let mut catalog = Catalog::default();
         for sql in [
-            "SELECT version()",
+            "SELECT version(1)",
             "SELECT boolout(true)",
             "SELECT booleq(true)",
             "SELECT pg_input_error_info('true', 'bool')",

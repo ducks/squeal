@@ -1,0 +1,277 @@
+{
+  "note": "Original PostgreSQL 18.7 files. The two additional independent passes exercise serial deletes and recursive functions. The setup stage still fails on four C function declarations.",
+  "runs": {
+    "test-standalone-reference": {
+      "engine_revision": "7a6c01ddbc44f2d0eaa7c2f415fdf08ae393c69c",
+      "engine": "reference",
+      "profile": "standalone",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": true,
+      "regression_completed": true,
+      "storage_mode": "reference PostgreSQL disposable data directory",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+      "raw_output_matches": 17,
+      "squeal_upstream_passes": 0,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-standalone-reference\"",
+      "artifacts": "evidence/runs/1798409555515105983-3494523-reference",
+      "raw_matches": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "infinite_recurse",
+        "delete",
+        "async",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "infinite_recurse",
+        "delete",
+        "async",
+        "numa"
+      ],
+      "selected_count": 17,
+      "statuses": {
+        "not_run": 218,
+        "passed": 17
+      },
+      "raw_statuses": {
+        "not_run": 218,
+        "passed": 17
+      },
+      "sha256": {
+        "report.json": "1c0e4158c7200cba534412bc072697b38d8804cc7e251f51b51657b175a281a7",
+        "pg_regress.log": "ed3efd0a4db3a18874d066a8e19550e6acc1959adb23c7f18d14b5ae85bf51a3"
+      }
+    },
+    "test-standalone": {
+      "engine_revision": "7a6c01ddbc44f2d0eaa7c2f415fdf08ae393c69c",
+      "engine": "squeal",
+      "profile": "standalone",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": true,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "f2a758d32abe99f7bb5b49479bdc7e5683e4ab69c2e31c6718c81e911c1426ed",
+      "raw_output_matches": 17,
+      "squeal_upstream_passes": 17,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-standalone\"",
+      "artifacts": "evidence/runs/1798409608725621596-3501323-squeal",
+      "raw_matches": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "infinite_recurse",
+        "delete",
+        "async",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "infinite_recurse",
+        "delete",
+        "async",
+        "numa"
+      ],
+      "selected_count": 17,
+      "statuses": {
+        "not_run": 218,
+        "passed": 17
+      },
+      "raw_statuses": {
+        "not_run": 218,
+        "passed": 17
+      },
+      "sha256": {
+        "report.json": "b803118e41c22f9a53190898fb94ec34083e9b6e856cd1b743b858fbf92a2788",
+        "pg_regress.log": "12ffad87401593f2526e4aa4a0479a206dcdfaee6be86d3f428b033de59d3a1c"
+      }
+    },
+    "test-setup": {
+      "engine_revision": "7a6c01ddbc44f2d0eaa7c2f415fdf08ae393c69c",
+      "engine": "squeal",
+      "profile": "test_setup",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": false,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "fd76e8e45c890606598ff09ec802817532e07e4906dc4cc86f0a8c16988066c0",
+      "raw_output_matches": 0,
+      "squeal_upstream_passes": 0,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-setup\"",
+      "artifacts": "evidence/runs/1798409568665186651-3496469-squeal",
+      "raw_matches": [],
+      "qualified": [],
+      "selected_count": 1,
+      "statuses": {
+        "failed": 1,
+        "not_run": 234
+      },
+      "raw_statuses": {
+        "failed": 1,
+        "not_run": 234
+      },
+      "sha256": {
+        "report.json": "d11c19379564130ce9ce914a0f7208f1be55aa7084c6c71218d2024ee7426a83",
+        "regress/regression.diffs": "ee1a5cebfcf30e25c362124a3aca18a0e3818f289157c2dbb309b5975b78ffc5",
+        "pg_regress.log": "6539a619bfc6639f51bc335fa7a4ad230b5da06649265c7d1614fd15ebd993c9",
+        "regress/results/test_setup.out": "d10cdd5945d7c5ee61bf08974e4611e353620237b01b3f0a75ed018fa3b4cce0"
+      },
+      "setup_errors": {
+        "function option is not supported": 1,
+        "type \"anyelement\" does not exist": 3
+      }
+    },
+    "test-core-release": {
+      "engine_revision": "7a6c01ddbc44f2d0eaa7c2f415fdf08ae393c69c",
+      "engine": "squeal",
+      "profile": "core-diagnostic",
+      "source_verified": true,
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "dirty": false,
+      "success": false,
+      "regression_completed": true,
+      "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "fd76e8e45c890606598ff09ec802817532e07e4906dc4cc86f0a8c16988066c0",
+      "raw_output_matches": 20,
+      "squeal_upstream_passes": 17,
+      "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-core-release\"",
+      "artifacts": "evidence/runs/1798409568658958986-3496467-squeal",
+      "raw_matches": [
+        "boolean",
+        "char",
+        "name",
+        "varchar",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "infinite_recurse",
+        "delete",
+        "async",
+        "collate.icu.utf8",
+        "numa"
+      ],
+      "qualified": [
+        "boolean",
+        "name",
+        "oid",
+        "md5",
+        "lseg",
+        "line",
+        "path",
+        "circle",
+        "macaddr",
+        "macaddr8",
+        "comments",
+        "unicode",
+        "euc_kr",
+        "infinite_recurse",
+        "delete",
+        "async",
+        "numa"
+      ],
+      "selected_count": 235,
+      "statuses": {
+        "failed": 1,
+        "passed": 17,
+        "blocked": 217
+      },
+      "raw_statuses": {
+        "failed": 215,
+        "passed": 20
+      },
+      "sha256": {
+        "report.json": "63ca44b02f9f2eccd7181c593d8020b4d2e6afb6e701cb173454e605c561cb73",
+        "regress/regression.diffs": "fd2a3a8f6ea96f293152c7f1d40db40b4517c9cfc270832b34e94074367accad",
+        "pg_regress.log": "3e2d43a9f95bbbc3301dedd6d43f9d86c0a68d7232bad78123e1ea1a3bcf0364",
+        "regress/results/test_setup.out": "d10cdd5945d7c5ee61bf08974e4611e353620237b01b3f0a75ed018fa3b4cce0"
+      },
+      "setup_errors": {
+        "function option is not supported": 1,
+        "type \"anyelement\" does not exist": 3
+      }
+    }
+  }
+}

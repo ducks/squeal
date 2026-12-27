@@ -10,7 +10,7 @@ SELECT regexp_replace('''red'' <-> ''pepper'' <12> ''oil''',
 
 The four-text-argument function (OID 2285) uses the bounded
 [regular expression parser](SEARCH-FIELDS.md) with ASCII bracket
-expressions and flat alternatives.
+expressions, [optional groups](OPTIONAL-REGEX.md) and flat alternatives.
 It selects the longest match at the earliest possible character and
 substitutes literal replacement text. The g flag repeats this process
 over non-overlapping matches. After an empty match the scan advances
@@ -18,7 +18,7 @@ one Unicode character. Without g it stops after the first match.
 A NULL argument returns NULL.
 
 The c, s and t flags request the supported defaults of case-sensitive
-matching, ordinary newlines and tight syntax. Other valid flags, grouped
+matching, ordinary newlines and tight syntax. Other valid flags, general grouped
 expressions, named classes, replacement escapes and backreferences
 remain unsupported. Only the four-text-argument overload is available.
 The input is limited to 256 KiB, the pattern to 4096 bytes and the result

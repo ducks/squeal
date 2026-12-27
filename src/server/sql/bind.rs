@@ -74,6 +74,7 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>, Option<Box<Bound>>),
     In(Box<super::in_list::Plan>),
+    Row(Vec<Bound>),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
@@ -174,6 +175,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
@@ -262,6 +264,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
@@ -658,6 +661,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
@@ -815,6 +819,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Column(..)
         | ExprKind::Call(..)
         | ExprKind::RoutineCall(..)
+        | ExprKind::Row(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
@@ -1337,6 +1342,14 @@ fn bind_depth(
                 context,
             );
         }
+        ExprKind::Row(args) => {
+            super::record::check_width(args.len())?;
+            (
+                Kind::Row(args.iter().map(child).collect::<Result<_>>()?),
+                Type::Record,
+                "row".into(),
+            )
+        }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
@@ -1565,8 +1578,11 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::DatabaseEncoding | Function::NumaAvailable)) =
-                named(name)
+            if let Some(
+                function @ (Function::Version
+                | Function::DatabaseEncoding
+                | Function::NumaAvailable),
+            ) = named(name)
             {
                 if !args.is_empty() {
                     return Err(
@@ -1575,6 +1591,7 @@ fn bind_depth(
                     );
                 }
                 let (value, ty) = match function {
+                    Function::Version => (Value::Text(super::functions::version()), Type::Text),
                     // Squeal has no libnuma backend or mapped shared buffer pool.
                     Function::NumaAvailable => (Value::Bool(false), Type::Bool),
                     _ => (Value::Text("UTF8".into()), Type::Name),
@@ -2070,6 +2087,14 @@ pub fn evaluate(
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Value> {
+    // Nested expressions also consume stack between SQL calls.
+    let mut context = context;
+    if context.sql_calls.is_some() {
+        if context.sql_depth >= 9 {
+            return Err(SqlError::new("54001", "stack depth limit exceeded"));
+        }
+        context.sql_depth += 1;
+    }
     let result = match &expr.kind {
         Kind::Random => super::functions::random()?,
         Kind::RandomUuid(_) => Value::Uuid(super::uuid::random()?),
@@ -2104,6 +2129,7 @@ pub fn evaluate(
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
             .scalar(*slot, parameters, context)?,
+        Kind::Row(fields) => super::record::evaluate(fields, row, parameters, context)?,
         Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
         Kind::GroupedSelect(key, slot) => {
             let key = evaluate(key, row, parameters, context)?;
@@ -2186,6 +2212,9 @@ pub fn evaluate(
         },
         Kind::Is(inner, target, negate) => {
             let value = evaluate(inner, row, parameters, context)?;
+            if let (None, Value::Record(record)) = (target, &value) {
+                return Ok(Value::Bool(record.null_test(*negate)));
+            }
             Value::Bool(
                 (match target {
                     Some(v) => value == Value::Bool(*v),

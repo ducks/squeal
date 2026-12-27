@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::functions::Function;
 
 pub(super) type Allocator<'a> = dyn FnMut(&mut Catalog, u64) -> Result<Value> + 'a;
 
@@ -23,6 +24,9 @@ fn supported(expr: &Bound) -> bool {
         Kind::Cast(inner, _) | Kind::UnaryPlus(inner) | Kind::UnaryMinus(inner) => {
             !parameter(inner) && supported(inner)
         }
+        Kind::Identifier(Function::Repeat, args) => {
+            args.iter().all(|arg| !has_effect(arg) && supported(arg))
+        }
         _ => false,
     }
 }
@@ -46,7 +50,7 @@ pub(super) fn preflight(
     if !rows.iter().flatten().all(supported) {
         return Err(SqlError::new(
             "0A000",
-            "INSERT using sequence defaults supports literal cast/unary expressions and direct typed parameters only",
+            "INSERT using sequence defaults supports literal cast/unary expressions, repeat and direct typed parameters only",
         ));
     }
     for expr in rows.iter().flatten() {
@@ -62,6 +66,13 @@ fn immutable_prefix(
 ) -> Result<bool> {
     let immutable = match &expr.kind {
         Kind::Nextval(_) => false,
+        Kind::Identifier(Function::Repeat, args) => {
+            let mut immutable = true;
+            for arg in args {
+                immutable &= immutable_prefix(arg, parameters, context)?;
+            }
+            immutable
+        }
         Kind::Literal(_) | Kind::Parameter(_) => true,
         Kind::Cast(inner, _) => {
             immutable_prefix(inner, parameters, context)?

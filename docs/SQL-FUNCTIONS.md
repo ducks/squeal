@@ -24,8 +24,9 @@ integer and boolean expressions, comparisons, coalesce, nullif,
 greatest, least, length and lower. SQL functions validate at creation
 and recovery even with check_function_bodies disabled. The registry
 allows 128 functions and 64 KiB per body. It rejects table queries,
-multiple statements, recursive or nested user calls in bodies, stored
-view dependencies, security definer and dynamic libraries.
+multiple statements, stored view dependencies, security definer and
+dynamic libraries. [Nested and recursive calls](SQL-RECURSION.md)
+use bounded evaluation.
 
 ## Verification
 

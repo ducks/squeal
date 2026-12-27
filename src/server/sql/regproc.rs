@@ -376,7 +376,9 @@ mod tests {
         ] {
             assert_eq!(input(spelling).unwrap(), 60);
         }
-        for spelling in ["version", "boolout", "public.booleq", "\"BOOLEQ\"", "\"\""] {
+        assert_eq!(input("version").unwrap(), 89);
+        assert_eq!(output(89), "version");
+        for spelling in ["boolout", "public.booleq", "\"BOOLEQ\"", "\"\""] {
             assert_eq!(input(spelling).unwrap_err().code, "42883", "{spelling}");
         }
         assert_eq!(output(0), "-");

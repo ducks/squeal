@@ -11,6 +11,8 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) sql_depth: u8,
+    pub(crate) sql_calls: Option<&'a std::sync::atomic::AtomicUsize>,
     pub(crate) row_number: Option<i64>,
     pub(crate) working_rows: Option<&'a [Vec<Value>]>,
     pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
@@ -32,6 +34,8 @@ impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
             working_rows: None,
+            sql_depth: 0,
+            sql_calls: None,
             row_number: None,
             memberships: None,
             search_path: super::SearchPath::default(),
@@ -68,6 +72,8 @@ impl<'a> EvaluationContext<'a> {
     {
         EvaluationContext {
             working_rows: self.working_rows,
+            sql_depth: self.sql_depth,
+            sql_calls: self.sql_calls,
             row_number: self.row_number,
             memberships: self.memberships,
             search_path: self.search_path,
@@ -173,6 +179,7 @@ impl SqlError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Type {
+    Record,
     Array(super::array::Element),
     AnyArray,
     AnyRange,
@@ -323,6 +330,7 @@ impl Type {
             Self::Char => "char",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Record => "record",
             Self::Void => "void",
             Self::Character(_) => "bpchar",
             Self::Varchar(_) => "varchar",
@@ -376,6 +384,7 @@ impl Type {
             Self::Unknown => "unknown",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Record => "record",
             Self::Void => "void",
         }
     }
@@ -418,6 +427,7 @@ impl Type {
             Self::Char => 18,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
+            Self::Record => 2249,
             Self::Void => 2278,
             Self::Character(_) => 1042,
             Self::Varchar(_) => 1043,
@@ -532,6 +542,8 @@ impl Type {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Value {
+    #[serde(skip)]
+    Record(Box<super::record::Record>),
     Array(Box<super::array::Array>),
     Null,
     Bool(bool),
@@ -569,6 +581,7 @@ impl Value {
     }
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
+            Self::Record(value) => Some(value.output().to_owned()),
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
             Self::Jsonb(v) => Some(super::jsonb::output(v)),
@@ -610,6 +623,7 @@ impl Value {
     }
     pub fn bytes(&self) -> usize {
         match self {
+            Self::Record(value) => value.bytes(),
             Self::Array(value) => super::array::bytes(value),
             Self::Range(v) => v.bytes(),
             Self::Jsonb(value) => super::jsonb::bytes(value),
@@ -924,6 +938,7 @@ pub fn cast_context(
                 Value::Timestamptz(value) => {
                     super::timestamptz::output(value, context.timezone, context.postgres_date_style)
                 }
+                Value::Record(record) => record.output().to_owned(),
                 Value::Null => unreachable!(),
             };
             let mut end = text.len().min(63);
@@ -933,6 +948,7 @@ pub fn cast_context(
             text.truncate(end);
             Value::Text(text)
         }
+        (Value::Record(v), Type::Text) => Value::Text(v.output().to_owned()),
         (Value::Text(text), Type::Text) if source == Type::Name => Value::Text(text),
         (Value::Text(s), Type::Oid) => Value::Integer(super::oid::parse(&s)? as i64),
         (Value::Integer(i), Type::Oid) => {
