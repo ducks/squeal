@@ -1,16 +1,6 @@
 use super::*;
 
-fn conflicts_with_public_function(name: &str) -> bool {
-    super::super::functions::named(name).is_some()
-        || super::super::extensions::HSTORE_FUNCTIONS.contains(&name)
-        || super::super::extensions::TRIGRAM_FUNCTIONS.contains(&name)
-        || super::super::keywords::QUOTED.contains(&name)
-        || matches!(
-            name,
-            "unaccent" | "nextval" | "currval" | "lastval" | "setval" | "set_config"
-        )
-        || super::super::vector_functions::named(name).is_some()
-}
+use super::super::routines::conflicts_with_public_function;
 
 // domain_in also checks NULL inputs.
 // Their SQL return type can differ from the concrete type accepted by a cast.
@@ -177,12 +167,12 @@ impl Catalog {
     pub(super) fn create_function(
         &mut self,
         name: RelationName,
-        body: String,
+        body: super::super::routines::Body,
         replace: bool,
         context: EvaluationContext<'_>,
     ) -> Result<()> {
         let schema = self.function_schema(&name, context.search_path)?;
-        // Overloading existing built-ins/extensions is outside this zero-argument subset.
+        // This registry exposes a single signature per schema and name.
         if schema == "public" && conflicts_with_public_function(&name.name) {
             return Err(SqlError::new(
                 "0A000",
@@ -190,6 +180,36 @@ impl Catalog {
             ));
         }
         let old = self.routines.resolve(&schema, &name.name);
+        let super::super::routines::Body { source: body, sql } = body;
+        if let Some(oid) = old {
+            let previous = &self.routines.definitions[&oid];
+            if previous.types() != sql.as_ref().map_or_else(Vec::new, |s| s.types()) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "function overloads are not supported",
+                ));
+            }
+            if replace && previous.sql.as_ref().map(|s| s.result) != sql.as_ref().map(|s| s.result)
+            {
+                return Err(SqlError::new(
+                    "42P13",
+                    "cannot change return type of existing function",
+                ));
+            }
+            if let (Some(a), Some(b)) = (&previous.sql, &sql) {
+                if replace
+                    && a.args
+                        .iter()
+                        .zip(&b.args)
+                        .any(|((n, _), (m, _))| n.is_some() && n != m)
+                {
+                    return Err(SqlError::new(
+                        "42P13",
+                        "cannot change name of input parameter",
+                    ));
+                }
+            }
+        }
         if old.is_some() && !replace {
             return Err(SqlError::new(
                 "42723",
@@ -202,7 +222,7 @@ impl Catalog {
         if body.len() > super::super::plpgsql::MAX_BODY_BYTES || body.contains('\0') {
             return Err(limit("invalid or oversized function body"));
         }
-        if context.check_function_bodies {
+        if sql.is_none() && context.check_function_bodies {
             super::super::plpgsql::Program::compile(&body)?;
         }
         let mut candidate = self.clone();
@@ -217,6 +237,7 @@ impl Catalog {
                 schema,
                 name: name.name,
                 body,
+                sql,
             },
         );
         candidate.routine_catalog.take();
@@ -254,6 +275,7 @@ impl Catalog {
     pub(super) fn drop_function(
         &mut self,
         name: RelationName,
+        types: &[Type],
         path: super::super::SearchPath,
     ) -> Result<()> {
         if name.schema.is_none() && path == super::super::SearchPath::Empty {
@@ -266,6 +288,7 @@ impl Catalog {
         let oid = self
             .routines
             .resolve(&schema, &name.name)
+            .filter(|id| self.routines.definitions[id].types() == types)
             .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
         if self
             .tables
@@ -325,13 +348,13 @@ impl Catalog {
                         Value::Integer(i64::from(*oid)),
                         Value::Text(d.name.clone()),
                         Value::Integer(i64::from(d.namespace)),
-                        Value::Integer(2279),
-                        Value::Integer(0),
+                        Value::Integer(d.sql.as_ref().map_or(2279, |s| i64::from(s.result.oid()))),
+                        Value::Integer(d.sql.as_ref().map_or(0, |s| s.args.len() as i64)),
                         Value::Text(d.body.clone()),
-                        Value::Byte(b'v'),
+                        Value::Byte(d.sql.as_ref().map_or(b'v', |s| s.volatility)),
+                        Value::Bool(d.sql.as_ref().is_some_and(|s| s.strict)),
                         Value::Bool(false),
-                        Value::Bool(false),
-                        Value::Byte(b'u'),
+                        Value::Byte(d.sql.as_ref().map_or(b'u', |s| s.parallel)),
                         Value::Byte(b'f'),
                         Value::Bool(false),
                     ]

@@ -1,0 +1,16 @@
+what = "Verify notification behavior and setup declarations on the combined server"
+why = "Shared fixture declarations exercise SQL functions, public schema grants, range types and catalog consistency."
+how = "Run the unchanged initial stage, standalone regressions including async and optimized core schedule."
+backup = "Keep unmet prerequisites blocked, including file matches that depend on setup."
+
+[context]
+id = "051-setup-declarations"
+status = "complete"
+branch = "feature/setup-declarations"
+depends_on = ["043-sql-functions","044-user-ranges","046-async-notify","047-shared-fixtures","050-schema-grants"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/test_setup.sql","src/test/regress/sql/async.sql"]
+acceptance = ["Verify both engines on async and identify remaining setup failures."]
+validation = ["make lint test test-upstream-sql", "make test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/051-setup-declarations.json"]

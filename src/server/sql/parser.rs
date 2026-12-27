@@ -1,6 +1,7 @@
 use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
+mod function;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
 
@@ -188,14 +189,15 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    SchemaGrant(String, u8, bool),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
     CreateSchema(String),
-    CreateFunction(RelationName, String, bool),
-    DropFunction(RelationName),
+    CreateFunction(RelationName, super::routines::Body, bool),
+    DropFunction(RelationName, Vec<Type>),
     CreateView(RelationName, Select, Vec<String>, bool),
     DropView(RelationName),
     CommentView(RelationName, Option<String>),
@@ -203,6 +205,7 @@ pub enum Statement {
     CommentExtension(String, Option<String>),
     CommentRelation(RelationName, Option<String>, Option<String>),
     Setting(super::settings::SettingsCommand),
+    Notify(super::notify::Command),
     Begin,
     Savepoint(String),
     Release(String),
@@ -234,6 +237,7 @@ pub enum Statement {
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
+    CreateRange(RelationName, super::ranges::Definition),
     Mutation(
         RelationName,
         Option<Vec<(String, Expr)>>,
@@ -666,10 +670,12 @@ impl Parser<'_> {
         let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Enum(_) => match &self.tokens[self.cursor - 1].kind {
-                TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
-                _ => unreachable!("enum datatype ends with its identifier"),
-            },
+            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..)) => {
+                match &self.tokens[self.cursor - 1].kind {
+                    TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
+                    _ => unreachable!("user datatype ends with its identifier"),
+                }
+            }
             Type::Array(element) if !internal_name => element.ty().name().into(),
             _ => ty.name().into(),
         };
@@ -745,7 +751,10 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
-            return Ok(Type::Enum(oid));
+            return Ok(self
+                .enums
+                .and_then(|r| r.range(oid))
+                .map_or(Type::Enum(oid), Type::Range));
         }
         let name = schema.map_or_else(|| name.to_owned(), |schema| format!("{schema}.{name}"));
         Err(SqlError::new(
@@ -844,10 +853,14 @@ impl Parser<'_> {
                 _ => unreachable!("checked dimensioned type"),
             });
         }
-        if matches!(ty, Type::Enum(_)) && self.is("(") {
+        if matches!(
+            ty,
+            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..))
+        ) && self.is("(")
+        {
             return Err(SqlError::new(
                 "0A000",
-                "enum type modifiers are not supported",
+                "user type modifiers are not supported",
             ));
         }
         if ty == Type::Numeric && self.eat("(") {
@@ -1265,7 +1278,11 @@ impl Parser<'_> {
                 {
                     let ty = self.named_datatype(None, &s, false)?;
                     let value = self.expr(11)?;
-                    let label = matches!(ty, Type::Enum(_)).then_some(s);
+                    let label = matches!(
+                        ty,
+                        Type::Enum(_) | Type::Range(super::ranges::Kind::User(..))
+                    )
+                    .then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)
                 } else if self.eat(".") {
                     self.qualified_expression(s)?
@@ -1617,7 +1634,7 @@ impl Parser<'_> {
                     self.arguments()?,
                 ));
             }
-            if schema != "pg_catalog" {
+            if schema != "pg_catalog" || !super::routines::conflicts_with_public_function(&name) {
                 return Ok(ExprKind::RoutineCall(
                     RelationName::new(Some(schema), name),
                     self.arguments()?,
@@ -2464,7 +2481,87 @@ impl Parser<'_> {
         Ok(names)
     }
 
+    fn notify_statement(&mut self) -> Result<Statement> {
+        use super::notify::Command;
+        let kind = self.identifier()?;
+        if kind == "unlisten" && self.eat("*") {
+            return Ok(Statement::Notify(Command::Unlisten(None)));
+        }
+        let mut channel = self.identifier()?;
+        if channel.is_empty() {
+            return Err(self.fail("zero-length delimited identifier"));
+        }
+        if channel.len() > 63 {
+            let mut end = 63;
+            while !channel.is_char_boundary(end) {
+                end -= 1;
+            }
+            channel.truncate(end);
+            channel.shrink_to_fit();
+        }
+        let command = match kind.as_str() {
+            "listen" => Command::Listen(channel),
+            "unlisten" => Command::Unlisten(Some(channel)),
+            _ => {
+                let payload = if self.eat(",") {
+                    let Some(TokenKind::String(payload)) =
+                        self.tokens.get(self.cursor).map(|t| &t.kind)
+                    else {
+                        return Err(self.fail("expected notification payload"));
+                    };
+                    self.cursor += 1;
+                    payload.clone()
+                } else {
+                    String::new()
+                };
+                Command::Notify(channel, payload)
+            }
+        };
+        Ok(Statement::Notify(command))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
+        if self.is("listen") || self.is("unlisten") || self.is("notify") {
+            return self.notify_statement();
+        }
+        if self.is("grant") || self.is("revoke") {
+            let grant = self.eat("grant");
+            if !grant {
+                self.expect("revoke")?;
+            }
+            let mut privileges = 0;
+            if self.eat("all") {
+                self.eat("privileges");
+                privileges = 3;
+            } else {
+                loop {
+                    privileges |= if self.eat("usage") {
+                        1
+                    } else if self.eat("create") {
+                        2
+                    } else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only schema CREATE and USAGE grants are supported",
+                        ));
+                    };
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+            }
+            self.expect("on")?;
+            self.expect("schema")?;
+            let name = self.identifier()?;
+            self.expect(if grant { "to" } else { "from" })?;
+            if !self.eat("public") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only PUBLIC schema privileges are supported",
+                ));
+            }
+            return Ok(Statement::SchemaGrant(name, privileges, grant));
+        }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
             let analyze = self.eat("analyze") || self.eat("analyse");
@@ -2970,60 +3067,7 @@ impl Parser<'_> {
                 ));
             }
             if self.eat("function") {
-                let name = self.relation_name()?;
-                self.expect("(")?;
-                if !self.eat(")") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "function arguments are not supported",
-                    ));
-                }
-                self.expect("returns")?;
-                if !self.eat("trigger") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only trigger-returning functions are supported",
-                    ));
-                }
-                let mut body = None;
-                let mut language = false;
-                while self.cursor < self.tokens.len() && !self.is(";") {
-                    if self.eat("language") {
-                        if language {
-                            return Err(self.fail("conflicting or redundant function options"));
-                        }
-                        if self.identifier()? != "plpgsql" {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "only native plpgsql functions are supported",
-                            ));
-                        }
-                        language = true;
-                    } else if self.eat("as") {
-                        if body.is_some() {
-                            return Err(self.fail("conflicting or redundant function options"));
-                        }
-                        let Some(Token {
-                            kind: TokenKind::String(value),
-                            ..
-                        }) = self.tokens.get(self.cursor)
-                        else {
-                            return Err(self.fail("expected function body string"));
-                        };
-                        body = Some(value.clone());
-                        self.cursor += 1;
-                    } else {
-                        return Err(SqlError::new("0A000", "function option is not supported"));
-                    }
-                }
-                if !language {
-                    return Err(self.fail("no language specified"));
-                }
-                return Ok(Statement::CreateFunction(
-                    name,
-                    body.ok_or_else(|| self.fail("no function body specified"))?,
-                    replace,
-                ));
+                return self.create_function(replace);
             }
             if replace {
                 return Err(SqlError::new(
@@ -3089,10 +3133,13 @@ impl Parser<'_> {
             if self.eat("type") {
                 let name = self.relation_name()?;
                 self.expect("as")?;
+                if self.eat("range") {
+                    return Ok(Statement::CreateRange(name, self.range_definition()?));
+                }
                 if !self.eat("enum") {
                     return Err(SqlError::new(
                         "0A000",
-                        "only CREATE TYPE AS ENUM is supported",
+                        "expected CREATE TYPE AS ENUM or RANGE",
                     ));
                 }
                 self.expect("(")?;
@@ -3574,10 +3621,13 @@ impl Parser<'_> {
             }
             if self.eat("function") {
                 let name = self.relation_name()?;
-                self.expect("(")?;
-                self.expect(")")?;
+                let types = self
+                    .function_arguments(false)?
+                    .into_iter()
+                    .map(|(_, ty)| ty)
+                    .collect();
                 self.eat("restrict");
-                return Ok(Statement::DropFunction(name));
+                return Ok(Statement::DropFunction(name, types));
             }
             if self.is("type") {
                 return Err(SqlError::new("0A000", "DROP TYPE is not supported"));
@@ -3682,6 +3732,71 @@ impl Parser<'_> {
         Ok(options)
     }
 
+    fn range_definition(&mut self) -> Result<super::ranges::Definition> {
+        use super::ranges::Definition;
+        self.expect("(")?;
+        let mut subtype = None;
+        let mut diff = None;
+        let mut collation = None;
+        loop {
+            let key = self.identifier()?;
+            self.expect("=")?;
+            let duplicate = match key.as_str() {
+                "subtype" => subtype.replace(self.datatype()?).is_some(),
+                "subtype_diff" => diff.replace(self.relation_name()?).is_some(),
+                "collation" => collation.replace(self.relation_name()?).is_some(),
+                "canonical" | "subtype_opclass" | "multirange_type_name" => {
+                    return Err(SqlError::new("0A000", "unsupported range attribute"));
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "42601",
+                        format!("type attribute \"{key}\" not recognized"),
+                    ));
+                }
+            };
+            if duplicate {
+                return Err(SqlError::new("42601", "conflicting or redundant options"));
+            }
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        match subtype {
+            None => Err(SqlError::new(
+                "42601",
+                "type attribute \"subtype\" is required",
+            )),
+            Some(Type::Float8) if collation.is_some() => Err(SqlError::new(
+                "42809",
+                "range collation specified but subtype does not support collation",
+            )),
+            Some(Type::Float8) if diff.is_none() => Ok(Definition::Float8),
+            Some(Type::Float8)
+                if diff
+                    .as_ref()
+                    .is_some_and(|name| name.catalog_visible() && name.name == "float8mi") =>
+            {
+                Ok(Definition::Float8Diff)
+            }
+            Some(Type::Float8 | Type::Text) if diff.is_some() => Err(SqlError::new(
+                "42883",
+                "unsupported subtype difference function",
+            )),
+            Some(Type::Text)
+                if collation
+                    .as_ref()
+                    .is_some_and(|name| name.catalog_visible() && name.name == "C") =>
+            {
+                Ok(Definition::TextC)
+            }
+            _ => Err(SqlError::new(
+                "0A000",
+                "expected float8 or C-collated text range subtype",
+            )),
+        }
+    }
     fn relation_name(&mut self) -> Result<RelationName> {
         let first = self.identifier()?;
         let name = if self.eat(".") {
@@ -3953,6 +4068,7 @@ pub(super) fn validate_enum_references(
             validate_enum_expression(expression, enums)
         }
         Statement::Setting(_)
+        | Statement::Notify(_)
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
@@ -3978,9 +4094,11 @@ pub(super) fn validate_enum_references(
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
+        | Statement::CreateRange(..)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
+        | Statement::SchemaGrant(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
         | Statement::Do(_)
@@ -4043,6 +4161,9 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
                 format!("hstore type with OID {oid} does not exist"),
             ));
         }
+    }
+    if matches!(ty, Type::Range(kind) if !kind.registered(enums)) {
+        return Err(SqlError::new("42704", "range type does not exist"));
     }
     if let Type::Enum(oid) = ty {
         if enums.definition(oid).is_none() {

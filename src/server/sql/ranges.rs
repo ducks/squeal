@@ -4,13 +4,22 @@ use std::cmp::Reverse;
 #[derive(
     Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
-#[repr(i32)]
 pub enum Kind {
-    Numeric = 3906,
-    Timestamp = 3908,
-    Timestamptz = 3910,
-    Date = 3912,
-    Int8 = 3926,
+    Numeric,
+    Timestamp,
+    Timestamptz,
+    Date,
+    Int8,
+    User(u32, Definition),
+}
+
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+pub enum Definition {
+    Float8,
+    Float8Diff,
+    TextC,
 }
 
 pub const KINDS: [Kind; 5] = [
@@ -62,6 +71,23 @@ impl From<Range> for (Kind, String) {
 }
 
 impl Kind {
+    pub fn oid(self) -> i32 {
+        match self {
+            Self::Numeric => 3906,
+            Self::Timestamp => 3908,
+            Self::Timestamptz => 3910,
+            Self::Date => 3912,
+            Self::Int8 => 3926,
+            Self::User(oid, _) => oid as i32,
+        }
+    }
+    pub fn registered(self, registry: &super::enums::Registry) -> bool {
+        match self {
+            Self::User(oid, _) => registry.range(oid) == Some(self),
+            _ => true,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Numeric => "numrange",
@@ -69,6 +95,7 @@ impl Kind {
             Self::Timestamptz => "tstzrange",
             Self::Date => "daterange",
             Self::Int8 => "int8range",
+            Self::User(..) => "range",
         }
     }
     pub fn subtype(self) -> Type {
@@ -78,6 +105,8 @@ impl Kind {
             Self::Timestamptz => Type::Timestamptz(None),
             Self::Date => Type::Date,
             Self::Int8 => Type::Int8,
+            Self::User(_, Definition::TextC) => Type::Text,
+            Self::User(_, _) => Type::Float8,
         }
     }
     pub fn input(self, text: &str, context: EvaluationContext) -> Result<Value> {
@@ -156,13 +185,24 @@ impl Kind {
         if lower.is_some() && lower == upper && !(li && ui) {
             return Ok(empty);
         }
-        Ok(Range {
+        let range = Range {
             kind: self,
             bounds: Some(Bounds {
                 lower: lower.map(|v| (v, Reverse(li))),
                 upper: upper.map_or(Upper::Infinite, |v| Upper::Finite(v, ui)),
             }),
-        })
+        };
+        // Stored values are decoded by the same bounded text parser. Quoting
+        // a text endpoint can increase its size even for valid input.
+        if matches!(self, Self::User(_, Definition::TextC))
+            && range.output(Default::default()).len() > super::int4range::MAX_INPUT
+        {
+            return Err(SqlError::new(
+                "54000",
+                "canonical text range exceeds input limit",
+            ));
+        }
+        Ok(range)
     }
 
     pub fn decode(self, bytes: &[u8], decode: impl Fn(&[u8]) -> Result<Value>) -> Result<Value> {
@@ -223,11 +263,16 @@ impl Range {
         };
         let (lo, hi, flags) = bounds.endpoints();
         let render = |v: Option<&Value>| {
-            let s = v
-                .and_then(|v| v.wire_with_context(context))
-                .unwrap_or_default();
-            if s.contains(char::is_whitespace) {
-                format!("\"{s}\"")
+            let Some(s) = v.and_then(|v| v.wire_with_context(context)) else {
+                return String::new();
+            };
+            if s.is_empty()
+                || s.contains(|ch: char| {
+                    ch.is_ascii_whitespace()
+                        || matches!(ch, '(' | ')' | '[' | ']' | ',' | '"' | '\\')
+                })
+            {
+                format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\"\""))
             } else {
                 s
             }
@@ -253,4 +298,19 @@ impl Range {
         }
         Ok(bytes)
     }
+}
+
+#[test]
+fn canonical_text_range_is_always_readable_on_restart() {
+    let kind = Kind::User(16384, Definition::TextC);
+    let max = super::int4range::MAX_INPUT;
+    let input = format!("[{},)", " ".repeat(max - 3));
+    assert_eq!(
+        kind.input(&input, Default::default()).unwrap_err().code,
+        "54000"
+    );
+    let input = format!("[{},)", " ".repeat(max - 5));
+    let value = kind.input(&input, Default::default()).unwrap();
+    let encoded = serde_json::to_vec(&value).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&encoded).unwrap(), value);
 }

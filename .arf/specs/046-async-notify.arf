@@ -1,0 +1,16 @@
+what = "Stage LISTEN, UNLISTEN and NOTIFY transactionally and deliver committed events through the PostgreSQL protocol."
+why = "The upstream async test checks the notification functions and commands. Real clients also require asynchronous delivery across sessions."
+how = "Track subscription changes and ordered distinct messages under transaction ownership. Reserve bounded queue slots before commit and wake idle sessions after publication."
+backup = "Reject overfull queues before committing, clear staged changes on abort and restrict the session functions to standalone SELECT calls."
+
+[context]
+id = "046-async-notify"
+status = "complete"
+branch = "feature/async-notify"
+depends_on = ["011b46-set-config"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/async.c", "src/backend/parser/gram.y", "src/include/catalog/pg_proc.dat", "src/test/regress/sql/async.sql", "src/test/regress/expected/async.out", "src/test/isolation/specs/async-notify.spec"]
+acceptance = ["Match the original async regression and compare sender IDs, text and binary results, idle delivery, savepoints, commit, rollback and duplicate handling with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/async_notify.py", "python3 tests/set_config.py"]
+evidence = ["docs/ASYNC-NOTIFY.md"]

@@ -74,7 +74,7 @@ impl SettingsState {
 
     pub fn set_config(
         &mut self,
-        call: &super::set_config::Call,
+        call: &super::session_call::Call,
         values: &[Value],
     ) -> Result<Output, SqlError> {
         let (name, value, local) = call.arguments(values)?;

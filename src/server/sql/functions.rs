@@ -15,6 +15,9 @@ pub enum Function {
     UnicodeAssigned = 6105,
     Normalize = 4350,
     IsNormalized = 4351,
+    SchemaPrivilege = 2268,
+    Notify = 3036,
+    QueueUsage = 3296,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -137,6 +140,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("unicode_assigned", Function::UnicodeAssigned),
     ("normalize", Function::Normalize),
     ("is_normalized", Function::IsNormalized),
+    ("has_schema_privilege", Function::SchemaPrivilege),
+    ("pg_notify", Function::Notify),
+    ("pg_notification_queue_usage", Function::QueueUsage),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -326,6 +332,16 @@ pub fn named(name: &str) -> Option<Function> {
 }
 
 pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    match oid {
+        219 => return Some("float8mi"),
+        3922 => return Some("int4range_subdiff"),
+        3923 => return Some("int8range_subdiff"),
+        3924 => return Some("numrange_subdiff"),
+        3925 => return Some("daterange_subdiff"),
+        3929 => return Some("tsrange_subdiff"),
+        3930 => return Some("tstzrange_subdiff"),
+        _ => {}
+    }
     if oid == 4112 {
         return Some("trunc");
     }
@@ -406,8 +422,8 @@ mod tests {
     use super::*;
     use crate::sql::{Catalog, Value, run};
 
-    #[test]
-    fn inventory_functions_execute_and_keep_distinct_identities() {
+    #[tokio::test]
+    async fn inventory_functions_execute_and_keep_distinct_identities() {
         let mut catalog = Catalog::default();
         for (index, (name, function)) in FUNCTIONS.iter().enumerate() {
             assert!(FUNCTIONS[..index].iter().all(|(prior_name, prior)| {
@@ -418,6 +434,19 @@ mod tests {
                 assert!(
                     matches!(result.rows.as_slice(),[row] if matches!(row.as_slice(),[Value::Uuid(_)]))
                 );
+                continue;
+            }
+            if matches!(function, Function::Notify | Function::QueueUsage) {
+                let sql = if *function == Function::Notify {
+                    "SELECT pg_notify('c','p')"
+                } else {
+                    "SELECT pg_notification_queue_usage()"
+                };
+                let db =
+                    std::sync::Arc::new(tokio::sync::Mutex::new(crate::sql::Database::memory()));
+                let mut session = crate::sql::Session::new(db);
+                let (result, _) = session.query(sql).await.unwrap();
+                assert_eq!(result.columns[0].name, *name);
                 continue;
             }
             if *function == Function::Random {
@@ -445,6 +474,7 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::UnicodeVersion | Function::NumaAvailable | Function::DatabaseEncoding => {

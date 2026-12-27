@@ -119,6 +119,8 @@ pub struct Catalog {
     #[serde(skip_serializing_if = "Option::is_none")]
     enums: Option<super::enums::Registry>,
     #[serde(skip)]
+    range_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
     enum_type_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     namespace_catalog: std::sync::OnceLock<Box<Table>>,
@@ -150,6 +152,7 @@ impl Default for Catalog {
             next_relation_oid: Some(relation_identity::FIRST_USER_OID),
             relation_oids: BTreeMap::new(),
             enums: Some(super::enums::Registry::default()),
+            range_catalog: std::sync::OnceLock::new(),
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
@@ -237,6 +240,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
                 vector: super::vector_catalog::State::LegacyBootstrap,
                 ..Default::default()
             })),
+            range_catalog: std::sync::OnceLock::new(),
             enum_type_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
@@ -755,6 +759,7 @@ impl Catalog {
                         column.ty,
                         Type::Unknown
                             | Type::PgNodeTree
+                            | Type::Void
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange
@@ -964,6 +969,18 @@ fn table_with_path<'a>(
             .get_or_init(|| Box::new(catalog.namespaces.table())));
     }
     if name.catalog_visible()
+        && name.name == "pg_range"
+        && catalog
+            .enum_types()
+            .definitions
+            .values()
+            .any(|def| def.range.is_some())
+    {
+        return Ok(catalog
+            .range_catalog
+            .get_or_init(|| Box::new(system_catalogs::with_ranges(catalog.enum_types()))));
+    }
+    if name.catalog_visible()
         && name.name == "pg_type"
         && (catalog.enum_types().hstore.is_some()
             || !catalog.enum_types().definitions.is_empty()
@@ -1105,7 +1122,7 @@ pub(super) fn execute_with_notices(
         catalog.class_catalog.take();
         catalog.column_catalogs = Default::default();
     }
-    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateAs(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
+    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateAs(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..) | Statement::CreateRange(name,..)
         if name.schema.is_none() && context.search_path == super::SearchPath::Empty)
     {
         return Err(SqlError::new(
@@ -1157,8 +1174,8 @@ pub(super) fn execute_with_notices(
             catalog.create_function(name, body, replace, context)?;
             Ok(Output::command("CREATE FUNCTION"))
         }
-        Statement::DropFunction(name) => {
-            catalog.drop_function(name, context.search_path)?;
+        Statement::DropFunction(name, types) => {
+            catalog.drop_function(name, &types, context.search_path)?;
             Ok(Output::command("DROP FUNCTION"))
         }
         Statement::CommentExtension(name, comment) => {
@@ -1174,6 +1191,13 @@ pub(super) fn execute_with_notices(
             )?;
             Ok(Output::command("CREATE EXTENSION"))
         }
+        Statement::SchemaGrant(name, privileges, grant) => {
+            let mut candidate = catalog.clone();
+            candidate.namespaces.grant(name, privileges, grant)?;
+            candidate.validate()?;
+            catalog.namespaces = candidate.namespaces;
+            Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
+        }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;
@@ -1183,7 +1207,11 @@ pub(super) fn execute_with_notices(
             Ok(Output::command("CREATE SCHEMA"))
         }
         Statement::CreateEnum(name, labels) => {
-            catalog.create_enum(name, labels)?;
+            catalog.create_user_type(name, labels, None)?;
+            Ok(Output::command("CREATE TYPE"))
+        }
+        Statement::CreateRange(name, definition) => {
+            catalog.create_user_type(name, vec![], Some(definition))?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::Savepoint(_)
@@ -1192,6 +1220,7 @@ pub(super) fn execute_with_notices(
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
+        | Statement::Notify(_)
         | Statement::Setting(_) => Err(SqlError::new(
             "0A000",
             "transaction control requires a session",
@@ -1384,6 +1413,7 @@ pub(super) fn execute_with_notices(
                 if matches!(
                     ty,
                     Type::PgNodeTree
+                        | Type::Void
                         | Type::Cstring
                         | Type::AnyArray
                         | Type::AnyRange

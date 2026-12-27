@@ -230,6 +230,12 @@ impl StoredQuery {
                 ));
             }
             let bound = bind::bind_with_aliases(expr, &all_columns, &aliases, context)?;
+            if matches!(bound.kind, Kind::SqlCall(..)) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "stored view dependencies on SQL functions are not supported",
+                ));
+            }
             if let Kind::Column(index) = bound.kind {
                 *expr = attribute(index, expr.position)?;
             } else if let Kind::Literal(value) = bound.kind {

@@ -8,6 +8,10 @@ impl Catalog {
     }
     pub(in super::super) fn enum_type_valid(&self, ty: Type) -> bool {
         match ty {
+            Type::Range(kind) => kind.registered(self.enum_types()),
+            Type::Array(super::super::array::Element::Range(super::super::ranges::Kind::User(
+                ..,
+            ))) => false,
             Type::Enum(oid) => self.enum_types().definition(oid).is_some(),
             Type::Hstore(oid) => self.enum_types().hstore_oid() == Some(oid),
             Type::Halfvec(identity) => identity.registered(self.enum_types()),
@@ -62,7 +66,12 @@ impl Catalog {
         }
         Ok(())
     }
-    pub(super) fn create_enum(&mut self, name: RelationName, labels: Vec<String>) -> Result<()> {
+    pub(super) fn create_user_type(
+        &mut self,
+        name: RelationName,
+        labels: Vec<String>,
+        range: Option<super::super::ranges::Definition>,
+    ) -> Result<()> {
         name.require_public_write()?;
         let name = name.name;
         if self.tables.contains_key(&name) {
@@ -74,7 +83,7 @@ impl Catalog {
         self.check_relation_oid_capacity()?;
         let oid = self.next_relation_oid.expect("checked allocator") as u32;
         let mut registry = self.enum_types().clone();
-        registry.insert(oid, name, labels)?;
+        registry.insert_type(oid, name, labels, range)?;
         let bytes = self.metadata_bytes().saturating_add(registry.bytes() * 2);
         if bytes > MAX_BYTES {
             return Err(limit("enum catalog exceeds memory budget"));
@@ -82,25 +91,27 @@ impl Catalog {
         self.reserve_relation_oid()?;
         self.enums = Some(registry);
         self.enum_type_catalog.take();
+        self.range_catalog.take();
         Ok(())
     }
-    pub(in super::super) fn remap_enum_oid(&mut self, name: &str, oid: u32) -> Result<()> {
+    pub(in super::super) fn remap_user_type_oid(&mut self, name: &str, oid: u32) -> Result<()> {
         let old = self
             .enum_types()
             .resolve(Some("public"), name)
-            .ok_or_else(|| limit("missing created enum"))?;
+            .ok_or_else(|| limit("missing created type"))?;
         if old != oid {
             if self.enum_types().definitions.contains_key(&oid)
                 || self.relation_oids.values().any(|value| *value == oid)
             {
-                return Err(limit("enum identity collision"));
+                return Err(limit("type identity collision"));
             }
-            let registry = self.enums.as_mut().expect("created enum registry");
-            let definition = registry.definitions.remove(&old).expect("resolved enum");
+            let registry = self.enums.as_mut().expect("created type registry");
+            let definition = registry.definitions.remove(&old).expect("resolved type");
             registry.definitions.insert(oid, definition);
         }
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
         self.enum_type_catalog.take();
+        self.range_catalog.take();
         Ok(())
     }
 }

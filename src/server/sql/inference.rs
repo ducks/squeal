@@ -306,6 +306,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
+        | Kind::SchemaPrivilege(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -315,6 +316,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::SqlCall(_, args)
         | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => {
             for e in args {

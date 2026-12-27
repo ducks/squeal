@@ -54,6 +54,7 @@ pub enum Kind {
     Identifier(super::functions::Function, Vec<Bound>),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
+    SchemaPrivilege(Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
@@ -66,6 +67,7 @@ pub enum Kind {
     HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
     TrigramCall(super::trigram_functions::Operation, u32, u32, Vec<Bound>),
     UnaccentCall(u32, u32, Vec<Bound>),
+    SqlCall(Box<super::routines::Call>, Vec<Bound>),
     Coalesce(Vec<Bound>),
     NullIf(Box<Bound>, Box<Bound>),
     MinMax(bool, Vec<Bound>),
@@ -128,6 +130,7 @@ pub(super) fn validate_enum_references(
     }
     if matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
+        || matches!(expr.ty,Type::Range(k) if !k.registered(registry))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
         || matches!(&expr.kind,Kind::Literal(Value::Enum(value)) if !super::enums::valid_value(value,registry))
     {
@@ -177,6 +180,7 @@ pub(super) fn validate_enum_references(
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
+        | Kind::SchemaPrivilege(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -186,6 +190,7 @@ pub(super) fn validate_enum_references(
         | Kind::RangeInput(args, _)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
+        | Kind::SqlCall(_, args)
         | Kind::UnaccentCall(_, _, args)
         | Kind::TrigramCall(_, _, _, args) => {
             for arg in args {
@@ -225,6 +230,7 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random | Kind::RandomUuid(_) => true,
+        Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
@@ -261,6 +267,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
+        | Kind::SchemaPrivilege(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -1394,15 +1401,13 @@ fn bind_depth(
         }
         ExprKind::RoutineCall(name, args) => {
             let schema = name.schema.as_deref().unwrap_or("public");
-            if args.is_empty()
-                && context
-                    .routines
-                    .is_some_and(|r| r.resolve(schema, &name.name).is_some())
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "trigger functions can only be called as triggers",
-                ));
+            if let Some((id, d)) = context.routines.and_then(|r| r.lookup(schema, &name.name)) {
+                return super::routines::bind_call(
+                    id,
+                    d,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    context,
+                );
             }
             return Err(SqlError::new(
                 "42883",
@@ -1422,16 +1427,15 @@ fn bind_depth(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
-            if args.is_empty()
-                && context.search_path == super::SearchPath::Public
-                && context
-                    .routines
-                    .is_some_and(|r| r.resolve("public", name).is_some())
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "trigger functions can only be called as triggers",
-                ));
+            if context.search_path == super::SearchPath::Public {
+                if let Some((id, d)) = context.routines.and_then(|r| r.lookup("public", name)) {
+                    return super::routines::bind_call(
+                        id,
+                        d,
+                        args.iter().map(child).collect::<Result<_>>()?,
+                        context,
+                    );
+                }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
             if super::vector_functions::named(local).is_some() {
@@ -1643,8 +1647,16 @@ fn bind_depth(
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
             }
-            if let Some(function @ (Function::Replace | Function::RegexpReplace)) = named(name) {
-                let arity = if function == Function::Replace { 3 } else { 4 };
+            if let Some(
+                function
+                @ (Function::Replace | Function::RegexpReplace | Function::SchemaPrivilege),
+            ) = named(name)
+            {
+                let arity = if function == Function::RegexpReplace {
+                    4
+                } else {
+                    3
+                };
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
@@ -1668,8 +1680,16 @@ fn bind_depth(
                     values.push(coerce(value, Type::Text)?);
                 }
                 return Ok(Bound {
-                    kind: Kind::Replace(values),
-                    ty: Type::Text,
+                    kind: if function == Function::SchemaPrivilege {
+                        Kind::SchemaPrivilege(values)
+                    } else {
+                        Kind::Replace(values)
+                    },
+                    ty: if function == Function::SchemaPrivilege {
+                        Type::Bool
+                    } else {
+                        Type::Text
+                    },
                     label: name.clone(),
                 });
             }
@@ -2307,6 +2327,13 @@ pub fn evaluate(
                 .collect::<Result<Vec<_>>>()?;
             super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
         }
+        Kind::SqlCall(call, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            call.invoke(&values, context)?
+        }
         Kind::UnaccentCall(extension, function, args) => {
             let values = args
                 .iter()
@@ -2358,7 +2385,8 @@ pub fn evaluate(
             {
                 if let Some(kind) = super::ranges::KINDS
                     .into_iter()
-                    .find(|kind| *kind as i64 == *oid)
+                    .find(|kind| i64::from(kind.oid()) == *oid)
+                    .or_else(|| context.enums?.range(u32::try_from(*oid).ok()?))
                 {
                     return kind.input(text, context);
                 }
@@ -2434,6 +2462,50 @@ pub fn evaluate(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::unicode::evaluate(*function, &values)?
+        }
+        Kind::SchemaPrivilege(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                return Ok(Value::Null);
+            }
+            let [
+                Value::Text(role),
+                Value::Text(name),
+                Value::Text(privileges),
+            ] = values.as_slice()
+            else {
+                unreachable!()
+            };
+            if role != "public" {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only PUBLIC privileges are supported",
+                ));
+            }
+            let grants = context
+                .relations
+                .ok_or_else(|| SqlError::new("0A000", "schema privileges require a catalog"))?;
+            let bits = grants.schema_grants.get(name).ok_or_else(|| {
+                SqlError::new("3F000", format!("schema \"{name}\" does not exist"))
+            })?;
+            let mut requested = 0;
+            for privilege in privileges.split(',') {
+                requested |= match privilege.trim().to_ascii_lowercase().as_str() {
+                    "usage" => 1,
+                    "create" => 2,
+                    "usage with grant option" | "create with grant option" => 0,
+                    _ => {
+                        return Err(SqlError::new(
+                            "22023",
+                            format!("unrecognized privilege type: \"{}\"", privilege.trim()),
+                        ));
+                    }
+                };
+            }
+            Value::Bool(bits & requested != 0)
         }
         Kind::Replace(args) => {
             let values = args

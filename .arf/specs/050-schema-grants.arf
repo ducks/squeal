@@ -1,0 +1,16 @@
+what = "Grant and revoke PUBLIC usage and creation privileges on schemas"
+why = "PostgreSQL setup restores PUBLIC access to the public schema."
+how = "Persist privileges with namespaces, resolve has_schema_privilege from the catalog snapshot and apply transactional updates."
+backup = "Reject grants for named roles and unsupported object types. Do not claim network authorization."
+
+[context]
+id = "050-schema-grants"
+status = "complete"
+branch = "feature/schema-grants"
+depends_on = ["047-shared-fixtures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/aclchk.c","src/backend/utils/adt/acl.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Check default USAGE, GRANT ALL, revocation, idempotence, rollback and restart against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/schema_grants.py"]
+evidence = ["docs/SCHEMA-GRANTS.md"]

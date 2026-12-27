@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod lock_timeout_tests;
 mod temporary;
+use super::notify;
 use super::parser::Statement;
 use super::sequence::call::{Call as SequenceCall, Operation as SequenceOperation};
 #[cfg(test)]
@@ -16,6 +17,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub struct Database {
+    notifications: notify::Hub,
     catalog: Catalog,
     store: Option<crate::storage::Store>,
     failed: Option<String>,
@@ -27,6 +29,7 @@ impl Database {
             catalog: Catalog::default(),
             store: None,
             failed: None,
+            notifications: Default::default(),
         }
     }
     pub fn durable(mut catalog: Catalog, store: crate::storage::Store) -> Result<Self, SqlError> {
@@ -38,6 +41,7 @@ impl Database {
             catalog: recovered,
             store: Some(store),
             failed: None,
+            notifications: Default::default(),
         };
         if sequences_migrated || relations_migrated || not_null_migrated {
             database.publish(catalog)?;
@@ -121,11 +125,12 @@ impl Database {
             && working.enum_types().unaccent.is_none();
         let new_trigram = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="pg_trgm")
             && working.enum_types().pg_trgm.is_none();
-        let new_enum = if let Statement::CreateEnum(name, _) = &statement {
-            Some(name.name.clone())
-        } else {
-            None
-        };
+        let new_user_type =
+            if let Statement::CreateEnum(name, _) | Statement::CreateRange(name, _) = &statement {
+                Some(name.name.clone())
+            } else {
+                None
+            };
         let new_function = if let Statement::CreateFunction(name, _, _) = &statement {
             let schema = working.function_schema(name, context.search_path)?;
             working
@@ -174,11 +179,11 @@ impl Database {
             self.publish(reserved)?;
             working.remap_hstore(&ids)?;
         }
-        if let Some(name) = new_enum {
+        if let Some(name) = new_user_type {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
             self.publish(reserved)?;
-            working.remap_enum_oid(&name, oid)?;
+            working.remap_user_type_oid(&name, oid)?;
         }
         if let Some((name, sequence)) = new_relation {
             let mut reserved = self.catalog.clone();
@@ -197,6 +202,7 @@ impl Database {
 }
 
 struct Savepoint {
+    notification_count: usize,
     temporary: Option<Box<Catalog>>,
     name: String,
     working: Catalog,
@@ -205,6 +211,7 @@ struct Savepoint {
 }
 
 struct Transaction {
+    notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
     points: Vec<Savepoint>,
     failed: bool,
@@ -213,6 +220,25 @@ struct Transaction {
     working: Catalog,
     dirty: bool,
     executed: bool,
+}
+
+impl Transaction {
+    fn commit(self, endpoint: &notify::Endpoint) -> Result<Option<Box<Catalog>>, SqlError> {
+        let mut db = self.committed;
+        db.available()?;
+        let pending = if self.notifications.is_empty() {
+            None
+        } else {
+            Some(db.notifications.prepare(endpoint, self.notifications)?)
+        };
+        if self.dirty {
+            db.publish_transaction(self.working)?;
+        }
+        if let Some(delivery) = pending {
+            db.notifications.publish(endpoint, delivery);
+        }
+        Ok(self.temporary)
+    }
 }
 
 fn mutate_sequence(
@@ -273,6 +299,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    pub(crate) endpoint: notify::Endpoint,
     temporary: Option<Box<Catalog>>,
     message_time: Option<super::clock::MessageTime>,
     failed_transaction_time: Option<super::clock::MessageTime>,
@@ -492,16 +519,33 @@ impl Session {
         self.execute_bound(statement, values, None).await
     }
 
-    fn execute_set_config(
+    fn execute_session_call(
         &mut self,
-        call: &super::set_config::Call,
+        call: &super::session_call::Call,
         values: &[super::Value],
     ) -> Result<Output, SqlError> {
-        let output = self.settings.set_config(call, values)?;
-        if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
-            tx.executed = true;
-        }
-        Ok(output)
+        use super::Value;
+        use super::session_call::Kind;
+        let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
+            return Err(SqlError::new("XX000", "session call has no transaction"));
+        };
+        tx.executed = true;
+        let value = match call.kind {
+            Kind::SetConfig => return self.settings.set_config(call, values),
+            Kind::Notify => {
+                call.notify(values)?.stage(&mut tx.notifications)?;
+                Value::Text(String::new())
+            }
+            Kind::Usage => Value::Float8(super::float8::Float8::new(
+                tx.committed.notifications.usage(),
+            )),
+        };
+        Ok(Output {
+            relations: Default::default(),
+            columns: call.columns(),
+            rows: vec![vec![value]],
+            tag: "SELECT 1".into(),
+        })
     }
 
     #[cfg(test)]
@@ -555,9 +599,9 @@ impl Session {
                     .execute_prepared_insert(plan.clone(), values)
                     .await
                     .map(|output| (output, None)),
-                super::prepared::Plan::SetConfig(call) => {
+                super::prepared::Plan::SessionCall(call) => {
                     self.start_extended_command().await?;
-                    self.execute_set_config(call, values)
+                    self.execute_session_call(call, values)
                         .map(|output| (output, None))
                 }
                 super::prepared::Plan::SequenceCall(call) => {
@@ -616,6 +660,7 @@ impl Session {
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
             notices: Vec::new(),
+            endpoint: Default::default(),
         }
     }
 
@@ -704,6 +749,7 @@ impl Session {
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    notifications: Vec::new(),
                     temporary: self.temporary.clone(),
                     started_at,
                     committed,
@@ -782,23 +828,15 @@ impl Session {
 
     pub async fn sync(&mut self) -> Result<SyncOutcome, SqlError> {
         if matches!(self.ownership, Ownership::Implicit(_)) {
-            let Ownership::Implicit(mut tx) =
-                std::mem::replace(&mut self.ownership, Ownership::Idle)
+            let Ownership::Implicit(tx) = std::mem::replace(&mut self.ownership, Ownership::Idle)
             else {
                 unreachable!()
             };
             self.transaction_ended = true;
             self.snapshot_leases.clear();
-            let result = tx.committed.available().and_then(|()| {
-                if tx.dirty {
-                    tx.committed.publish_transaction(tx.working)
-                } else {
-                    Ok(())
-                }
-            });
+            let result = tx.commit(&self.endpoint);
             self.settings.finish(result.is_ok());
-            result?;
-            self.temporary = tx.temporary;
+            self.temporary = result?;
         }
         Ok(SyncOutcome {
             status: self.status(),
@@ -987,22 +1025,13 @@ impl Session {
             self.transaction_ended = true;
             self.snapshot_leases.clear();
             return match previous {
-                Ownership::Implicit(mut tx) | Ownership::Explicit(mut tx) => {
-                    let result = if commit {
-                        tx.committed.available().and_then(|()| {
-                            if tx.dirty {
-                                tx.committed.publish_transaction(tx.working)
-                            } else {
-                                Ok(())
-                            }
-                        })
-                    } else {
-                        Ok(())
-                    };
-                    self.settings.finish(commit && result.is_ok());
-                    result?;
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                     if commit {
-                        self.temporary = tx.temporary;
+                        let result = tx.commit(&self.endpoint);
+                        self.settings.finish(result.is_ok());
+                        self.temporary = result?;
+                    } else {
+                        self.settings.finish(false);
                     }
                     Ok((
                         Output::command(tag),
@@ -1051,6 +1080,7 @@ impl Session {
                     return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
                 }
                 tx.points.push(Savepoint {
+                    notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
                     name: name.clone(),
                     working: tx.working.clone(),
@@ -1072,6 +1102,7 @@ impl Session {
             }
             tx.points.truncate(index + 1);
             let point = &tx.points[index];
+            tx.notifications.truncate(point.notification_count);
             tx.temporary = point.temporary.clone();
             tx.working = point.working.clone();
             tx.working.merge_sequence_state(&tx.committed.catalog);
@@ -1080,6 +1111,19 @@ impl Session {
             tx.failed = false;
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
+        }
+        if let Statement::Notify(command) = statement {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
+                unreachable!()
+            };
+            let tag = command.stage(&mut tx.notifications)?;
+            tx.executed = true;
+            if idle {
+                self.sync().await?;
+            }
+            return Ok((Output::command(tag), None));
         }
         if self.uses_temporary(&mut statement)? {
             return self
@@ -1126,10 +1170,10 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
-            if let Some(call) = super::set_config::Call::prepare(select, None)? {
+            if let Some(call) = super::session_call::Call::prepare(select, None)? {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;
-                let output = self.execute_set_config(&call, &[])?;
+                let output = self.execute_session_call(&call, &[])?;
                 if idle {
                     self.sync().await?;
                 }
@@ -1210,7 +1254,8 @@ impl Session {
         }
         let write = matches!(
             statement,
-            Statement::Vacuum(..)
+            Statement::SchemaGrant(..)
+                | Statement::Vacuum(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
                 | Statement::CreateAs(..)
@@ -1226,6 +1271,7 @@ impl Session {
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
                 | Statement::CreateEnum(..)
+                | Statement::CreateRange(..)
                 | Statement::AlterDefault(..)
                 | Statement::AddForeignKey(..)
                 | Statement::AddPrimaryKey(..)
