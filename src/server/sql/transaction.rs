@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod lock_timeout_tests;
+mod temporary;
 use super::parser::Statement;
 use super::sequence::call::{Call as SequenceCall, Operation as SequenceOperation};
 #[cfg(test)]
@@ -193,6 +194,7 @@ impl Database {
 }
 
 struct Savepoint {
+    temporary: Option<Box<Catalog>>,
     name: String,
     working: Catalog,
     dirty: bool,
@@ -200,6 +202,7 @@ struct Savepoint {
 }
 
 struct Transaction {
+    temporary: Option<Box<Catalog>>,
     points: Vec<Savepoint>,
     failed: bool,
     started_at: super::clock::MessageTime,
@@ -267,6 +270,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    temporary: Option<Box<Catalog>>,
     message_time: Option<super::clock::MessageTime>,
     failed_transaction_time: Option<super::clock::MessageTime>,
     catalog: Arc<Mutex<Database>>,
@@ -446,7 +450,7 @@ impl Session {
         initial_types: &[super::Type],
     ) -> Result<super::PreparedStatement, SqlError> {
         let result = async {
-            let statement = self.parse_statement(sql).await?;
+            let mut statement = self.parse_statement(sql).await?;
             if matches!(
                 statement,
                 Statement::Commit | Statement::Rollback | Statement::RollbackTo(_)
@@ -454,6 +458,9 @@ impl Session {
                 && matches!(self.ownership, Ownership::FailedExplicit))
             {
                 return super::PreparedStatement::utility(statement, initial_types);
+            }
+            if self.uses_temporary(&mut statement)? {
+                return Err(temporary::unsupported());
             }
             let binding = self.evaluation_context().into();
             self.prepare_extended(|catalog| {
@@ -595,6 +602,7 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            temporary: None,
             message_time: None,
             failed_transaction_time: None,
             catalog,
@@ -693,6 +701,7 @@ impl Session {
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    temporary: self.temporary.clone(),
                     started_at,
                     committed,
                     working,
@@ -786,6 +795,7 @@ impl Session {
             });
             self.settings.finish(result.is_ok());
             result?;
+            self.temporary = tx.temporary;
         }
         Ok(SyncOutcome {
             status: self.status(),
@@ -889,6 +899,10 @@ impl Session {
                 "simple Query during an unsynchronized extended cycle is not supported",
             ));
         }
+        if self.is_temporary(&name) {
+            self.fail();
+            return Err(temporary::unsupported());
+        }
         let context = self.command_context();
         self.prepare_extended(|catalog| {
             let plan = engine::prepare_insert_with_context(
@@ -948,7 +962,7 @@ impl Session {
 
     async fn execute_statement_partial(
         &mut self,
-        statement: Statement,
+        mut statement: Statement,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         if matches!(statement, Statement::Empty) {
@@ -984,6 +998,9 @@ impl Session {
                     };
                     self.settings.finish(commit && result.is_ok());
                     result?;
+                    if commit {
+                        self.temporary = tx.temporary;
+                    }
                     Ok((
                         Output::command(tag),
                         if prepare_only {
@@ -1024,6 +1041,7 @@ impl Session {
                     return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
                 }
                 tx.points.push(Savepoint {
+                    temporary: tx.temporary.clone(),
                     name: name.clone(),
                     working: tx.working.clone(),
                     dirty: tx.dirty,
@@ -1044,6 +1062,7 @@ impl Session {
             }
             tx.points.truncate(index + 1);
             let point = &tx.points[index];
+            tx.temporary = point.temporary.clone();
             tx.working = point.working.clone();
             tx.working.merge_sequence_state(&tx.committed.catalog);
             tx.working.merge_relation_allocator(&tx.committed.catalog);
@@ -1051,6 +1070,12 @@ impl Session {
             tx.failed = false;
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
+        }
+        if self.uses_temporary(&mut statement)? {
+            return self
+                .execute_temporary(statement)
+                .await
+                .map(|out| (out, None));
         }
         if matches!(
             statement,

@@ -599,7 +599,8 @@ impl State {
             )
         })?;
         let search_path = session.evaluation_context().search_path;
-        if old.search_path == search_path {
+        // An unqualified prepared target may now be shadowed by a session table.
+        if old.search_path == search_path && !session.has_temporary_tables() {
             return Ok(old);
         }
         let plan = session
