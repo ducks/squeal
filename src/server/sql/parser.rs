@@ -2774,17 +2774,28 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 return Ok(Statement::CreateSequence(name, self.sequence_options()?));
             }
-            if ["temp", "temporary", "unlogged"]
-                .iter()
-                .any(|word| self.is(word))
-            {
+            if self.is("unlogged") {
                 return Err(SqlError::new(
                     "0A000",
-                    "temporary and unlogged relations are not supported",
+                    "unlogged relations are not supported",
                 ));
             }
+            let temporary = self.eat("temp") || self.eat("temporary");
             self.expect("table")?;
-            let name = self.relation_name()?;
+            let mut name = self.relation_name()?;
+            if temporary {
+                if name
+                    .schema
+                    .as_deref()
+                    .is_some_and(|schema| schema != "pg_temp")
+                {
+                    return Err(SqlError::new(
+                        "42P16",
+                        "cannot create temporary relation in non-temporary schema",
+                    ));
+                }
+                name.schema = Some("pg_temp".into());
+            }
             self.expect("(")?;
             let mut columns = Vec::new();
             let mut checks = Vec::new();

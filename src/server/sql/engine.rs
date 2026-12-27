@@ -345,6 +345,13 @@ pub(super) fn collect_query_sources<'a>(
 }
 
 impl Catalog {
+    pub(super) fn tables_empty(&self) -> bool {
+        self.tables.is_empty()
+    }
+    pub(super) fn contains_table(&self, name: &str) -> bool {
+        self.tables.contains_key(name)
+    }
+
     #[cfg(test)]
     pub(super) fn snapshot_for_select(
         &self,
