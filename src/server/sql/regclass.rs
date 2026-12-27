@@ -11,6 +11,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_attrdef", 2604),
     ("pg_class", 1259),
     ("pg_index", 2610),
+    ("pg_inherits", 2611),
     ("pg_description", 2609),
     ("pg_namespace", 2615),
     ("pg_extension", 3079),
@@ -333,7 +334,7 @@ pub(super) fn source(
     path: super::SearchPath,
 ) -> Result<()> {
     match source {
-        Source::Table(..) | Source::Working(_) => {}
+        Source::Table(..) | Source::Only(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }

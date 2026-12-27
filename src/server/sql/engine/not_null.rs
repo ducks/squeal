@@ -64,6 +64,7 @@ pub(super) fn choose(
 impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
+            + inheritance::bytes(&self.parents)
             + self
                 .foreign_keys
                 .iter()

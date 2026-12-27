@@ -66,7 +66,9 @@ pub(super) fn decorrelate(query: &mut Select) -> Result<Expr> {
 pub(super) fn group_json(query: &mut Select) -> Result<Option<Expr>> {
     fn local(source: &Source, qualifier: &str) -> bool {
         match source {
-            Source::Table(name, alias) => alias.as_ref().unwrap_or(&name.name) == qualifier,
+            Source::Table(name, alias) | Source::Only(name, alias) => {
+                alias.as_ref().unwrap_or(&name.name) == qualifier
+            }
             Source::Join(left, right, ..) => local(left, qualifier) || local(right, qualifier),
             Source::Derived(_, Some(name), _) => name == qualifier,
             _ => false,

@@ -942,7 +942,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Create(name, _, _)
+    if let Statement::Create(name, ..)
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
