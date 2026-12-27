@@ -1,0 +1,16 @@
+what = "Order grouped matches by weighted floating point relevance"
+why = "Discourse multiplies cover density by category and topic weights, takes the maximum per topic and orders groups by it."
+how = "Resolve the scalar product type, evaluate with range checks and retain floating extrema with PostgreSQL NaN ordering."
+backup = "Reject unsupported arithmetic combinations and window shapes explicitly."
+
+[context]
+id = "011b171-topic-ranking"
+status = "complete"
+branch = "feature/topic-ranking"
+depends_on = ["011b166-query-match","011b168-simple-case","011b169-row-number","011b170-numeric-product"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c","src/backend/parser/parse_oper.c","src/include/catalog/pg_aggregate.dat"]
+acceptance = ["Compare weights, result types, exceptional values, floating extrema and grouped search ordering against PostgreSQL. Replay the captured topic query."]
+validation = ["make lint test test-topic-ranking test-query-match test-grouped-joins test-sql", "python3 tests/discourse_reply.py STORE"]
+evidence = ["docs/TOPIC-RANKING.md"]

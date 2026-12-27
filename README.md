@@ -187,7 +187,8 @@ The probe checks signed-in topic tags, private message tracking and
 reading times. It verifies the updated member and new reply search
 indexes after restart. The signed-in [user search](docs/QUERY-MATCH.md)
 finds the member by prefix. The probe also ranks the recovered reply
-through SQL. Grouped topic search remains open.
+through SQL. [Grouped topic search](docs/TOPIC-RANKING.md) finds the
+reply by body text.
 
 ## Evidence, not just command tags
 

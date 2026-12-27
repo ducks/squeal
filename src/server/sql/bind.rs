@@ -934,6 +934,15 @@ fn bind_depth(
                         interval @ Type::Scalar(super::discovery::Kind::Interval),
                         Type::Int2 | Type::Int4,
                     ) => interval,
+                    ("*", left, right) => {
+                        let ty = super::product::result_type(left, right).ok_or_else(|| {
+                            SqlError::new("0A000", "unsupported multiplication operands")
+                                .at(expr.position)
+                        })?;
+                        a = coerce_with_context(a, ty, context)?;
+                        b = coerce_with_context(b, ty, context)?;
+                        ty
+                    }
                     ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
                         Type::Timestamp(None)
                     }
@@ -1878,7 +1887,7 @@ pub fn evaluate(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
-                "*" => super::clock_types::scale(a, evaluate(b, row, parameters, context)?)?,
+                "*" => super::product::evaluate(a, evaluate(b, row, parameters, context)?)?,
                 "^" | "-" if expr.ty == Type::Float8 => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,

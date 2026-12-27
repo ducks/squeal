@@ -37,18 +37,10 @@ and 46 LIKE comparisons each. The replacement suite matched 17 checks.
 
 The [browser probe](DISCOURSE-REPLY.md) runs against a copy of the
 synthetic restore. After restart it runs the search expression against
-the actual reply index. The full topic search page remains open.
-
-On a fresh copy of the stopped restore, the signed-in topic query for
-garden returned topic IDs 9 and 10 when run through its GROUP BY without
-the ordering or outer wrapper. The complete query stops at
-`row_number() over()`. Running the inner query separately also exposed
-simple CASE in the category priority ordering. Local evidence includes
-the captured query and probe in `evidence/runs/20261227-query-match/`.
-
-~~~sh
-PYTHONPATH=tests python3 evidence/runs/20261227-query-match/topic_probe.py
-~~~
+the actual reply index. The subsequent
+[grouped search work](TOPIC-RANKING.md) adds the outer window and
+category priority ordering. The captured query and replay probe are
+local in `evidence/runs/20261227-query-match/`.
 
 Quoted multiword normalization, OR, NOT, grouping, phrase searches,
 multi-term ranking, custom weights and general text search dictionaries

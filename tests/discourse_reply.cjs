@@ -57,14 +57,30 @@ module.exports = async function postReply(page, base, capture) {
   await reply.waitFor();
   await reply.scrollIntoViewIfNeeded();
   await capture("reply");
-  const search = await page.evaluate(async () => {
-    const response = await fetch("/search/query.json?term=squea&type_filter=user", {
+  console.log("Verified reply", result.id, "on topic 10 after reload");
+  const search = (term, type) => page.evaluate(async ([term, type]) => {
+    const query = new URLSearchParams({ term, type_filter: type });
+    const response = await fetch(`/search/query.json?${query}`, {
       headers: { "X-Requested-With": "XMLHttpRequest" },
     });
-    if (!response.ok) throw new Error(`User search returned ${response.status}`);
+    if (!response.ok) throw new Error(`${type} search returned ${response.status}`);
     return response.json();
-  });
-  assert.ok(search.users.some(user => user.id === 2 && user.username === "squeal_member"));
+  }, [term, type]);
+  const members = await search("squea", "user");
+  assert.ok(members.users.some(user => user.id === 2 && user.username === "squeal_member"));
   console.log("Verified signed-in prefix search for squeal_member");
-  console.log("Verified reply", result.id, "on topic 10 after reload");
+  const garden = await search("garden", "topic");
+  assert.deepEqual(garden.posts.map(post => post.topic_id), [10, 9]);
+  const shade = await search("shade", "topic");
+  assert.ok(shade.posts.some(post => post.id === result.id && post.topic_id === 10));
+  console.log("Verified grouped garden results and found the new reply by body text");
+  const results = await page.goto(new URL("/search?q=shade", base).href);
+  assert.equal(results.status(), 200);
+  const hit = page.locator(".fps-topic[data-topic-id='10']");
+  await hit.locator(".blurb").filter({ hasText: body }).waitFor();
+  assert.match(await hit.locator(".search-link").getAttribute("href"), /\/10\/3$/);
+  await capture("search");
+  await hit.locator(".search-link").click();
+  await reply.waitFor();
+  console.log("Opened reply", result.id, "from signed-in search results");
 };

@@ -2,10 +2,13 @@
 
 Updated 2026-12-27 UTC.
 
+011b168 through 011b171 add [grouped topic search](TOPIC-RANKING.md).
+The signed-in topic endpoint ranks two garden topics and returns the
+new reply when searching its body for shade.
+
 011b163 through 011b167 add [text search predicates and ranking](QUERY-MATCH.md).
 Prefix and weight filters work for flat conjunctions. Cover density
-ranking supports a single operand. The grouped topic search still needs
-row_number and simple CASE.
+ranking supports a single operand.
 
 011b158 through 011b162 verify [signed-in tags and indexing](DISCOURSE-REPLY.md#signed-in-tags-and-indexing).
 The browser sees the basil tag. The member and reply search rows survive
