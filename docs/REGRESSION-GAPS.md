@@ -1,0 +1,26 @@
+# Investigating the upstream score
+
+Run this against a retained Squeal artifact directory.
+
+~~~sh
+python3 scripts/regression-gaps.py evidence/runs/1798410139533313776-3590160-squeal
+~~~
+
+The script reads report.json and regress/regression.diffs without changing
+either. It verifies that the diff contains every failed file exactly once.
+The files section lists the first added ERROR line and the number of
+added ERROR lines for each failure. The summary groups quoted identifiers
+and unsupported function signatures. The original first message remains
+available for investigation.
+
+First error counts attribute a file to one category. Affected files counts
+each category once per file, so those totals overlap. A file can fail
+entirely on results, formatting or missing errors. Even the first added
+error may follow an earlier output difference. These diagnostics suggest
+where to investigate. They cannot predict how many files a fix will pass.
+
+The [671ee7f run](../evidence/milestones/067-upstream-having.json) had
+213 mismatches. The first added error reported an unknown type in 28
+files, unsupported trailing clauses in 25, expected table in 25 and an
+unknown setting in 13. In 72 files at least one later error reported
+an already aborted transaction. Three raw matches were unqualified.
