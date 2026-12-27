@@ -56,6 +56,7 @@ impl Parser<'_> {
             (None, None, None, None, None);
         let mut leakproof = None;
         let mut return_body = false;
+        let mut has_symbol = false;
         while self.cursor < self.tokens.len() && !self.is(";") {
             if self.eat("language") {
                 unique(&mut language, self.identifier()?)?;
@@ -66,6 +67,16 @@ impl Parser<'_> {
                 };
                 unique(&mut body, s.clone())?;
                 self.cursor += 1;
+                if self.eat(",") {
+                    if !matches!(
+                        self.tokens.get(self.cursor).map(|t| &t.kind),
+                        Some(TokenKind::String(_))
+                    ) {
+                        return Err(self.fail("expected link symbol string"));
+                    }
+                    has_symbol = true;
+                    self.cursor += 1;
+                }
             } else if self.eat("leakproof") {
                 unique(&mut leakproof, true)?;
             } else if self.eat("return") {
@@ -107,6 +118,20 @@ impl Parser<'_> {
                 )?;
             } else {
                 return Err(SqlError::new("0A000", "function option is not supported"));
+            }
+        }
+        if let Some(language) = language.as_deref() {
+            if language == "c" && body.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "LANGUAGE C requires PostgreSQL binary module support",
+                ));
+            }
+            if has_symbol {
+                return Err(SqlError::new(
+                    "42P13",
+                    format!("only one AS item needed for language \"{language}\""),
+                ));
             }
         }
         let sql = match (language.as_deref(), result) {

@@ -1,0 +1,16 @@
+what = "Distinguish native function declarations from unsupported function options."
+why = "All four remaining setup errors occur at a link symbol before the parser reads LANGUAGE C."
+how = "Recognize an optional second AS string, validate the language after collecting options and reject extra SQL body items with the PostgreSQL SQLSTATE."
+backup = "Reject native module use with 0A000 before catalog mutation or filesystem access."
+
+[context]
+id = "100-function-diagnostics"
+status = "complete"
+branch = "feature/function-diagnostics"
+depends_on = ["043-sql-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/functioncmds.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Check both option orders, reject native declarations and preserve function lookup after failure."]
+validation = ["make lint test", "python3 tests/sql_functions.py"]
+evidence = ["docs/FUNCTION-DIAGNOSTICS.md"]
