@@ -1,5 +1,10 @@
 # Next whole-test compatibility candidates
 
+Slices 021 through 026 now cover all three candidates. See the
+[recorded runs](../evidence/milestones/026-upstream-profiles.json).
+
+## Historical audit
+
 Static audit on 2026-11-28 against the pinned PostgreSQL 18.7 source under
 `.cache/postgresql-18.7/`. No candidate was executed, no external service was
 changed, and no new pass is claimed. These are bounded candidates based on the

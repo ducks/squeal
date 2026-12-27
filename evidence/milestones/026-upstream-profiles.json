@@ -1,0 +1,170 @@
+{
+  "test-standalone-reference": {
+    "engine_revision": "dfa27b5e68dd16aede4c2a714d43dddc5a702831",
+    "engine": "reference",
+    "profile": "standalone",
+    "source_verified": true,
+    "upstream": {
+      "version": "18.7",
+      "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+      "source_directory": "postgresql-18.7",
+      "schedule": "src/test/regress/parallel_schedule"
+    },
+    "dirty": false,
+    "success": true,
+    "regression_completed": true,
+    "storage_mode": "reference PostgreSQL disposable data directory",
+    "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+    "server_sha256": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+    "raw_output_matches": 8,
+    "squeal_upstream_passes": 0,
+    "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-standalone-reference\"",
+    "artifacts": "evidence/runs/1798407522864873121-3287860-reference",
+    "qualified": [
+      "boolean",
+      "oid",
+      "md5",
+      "lseg",
+      "line",
+      "path",
+      "comments",
+      "euc_kr"
+    ],
+    "raw_matches": [
+      "boolean",
+      "oid",
+      "md5",
+      "lseg",
+      "line",
+      "path",
+      "comments",
+      "euc_kr"
+    ],
+    "selected_count": 8,
+    "statuses": {
+      "not_run": 227,
+      "passed": 8
+    },
+    "raw_statuses": {
+      "not_run": 227,
+      "passed": 8
+    },
+    "sha256": {
+      "report.json": "e6020933e920ed3d65fe1274a44261c9d075bbace025d122882ae2ca4b70cbb6",
+      "pg_regress.log": "1ef15940649872dc74ef010db1666548a005a4af77ac08649695253df4d7dd2b"
+    }
+  },
+  "test-standalone": {
+    "engine_revision": "dfa27b5e68dd16aede4c2a714d43dddc5a702831",
+    "engine": "squeal",
+    "profile": "standalone",
+    "source_verified": true,
+    "upstream": {
+      "version": "18.7",
+      "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+      "source_directory": "postgresql-18.7",
+      "schedule": "src/test/regress/parallel_schedule"
+    },
+    "dirty": false,
+    "success": true,
+    "regression_completed": true,
+    "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+    "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+    "server_sha256": "55235fd2bd54f1275d37f2b2982260f3bbf22f78ff7829ad939a9097cadecf2f",
+    "raw_output_matches": 8,
+    "squeal_upstream_passes": 8,
+    "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-standalone\"",
+    "artifacts": "evidence/runs/1798407533753540253-3295356-squeal",
+    "qualified": [
+      "boolean",
+      "oid",
+      "md5",
+      "lseg",
+      "line",
+      "path",
+      "comments",
+      "euc_kr"
+    ],
+    "raw_matches": [
+      "boolean",
+      "oid",
+      "md5",
+      "lseg",
+      "line",
+      "path",
+      "comments",
+      "euc_kr"
+    ],
+    "selected_count": 8,
+    "statuses": {
+      "not_run": 227,
+      "passed": 8
+    },
+    "raw_statuses": {
+      "not_run": 227,
+      "passed": 8
+    },
+    "sha256": {
+      "report.json": "0616e09ad05966faf341b1289d2fa4d7d7e0e991b774e1b6f97de547c37a1777",
+      "pg_regress.log": "b793871cbbe0c6b95436726886db7ca99fc96e38725a8db9354a8d3c6c80fab7"
+    }
+  },
+  "test-core": {
+    "engine_revision": "dfa27b5e68dd16aede4c2a714d43dddc5a702831",
+    "engine": "squeal",
+    "profile": "core-diagnostic",
+    "source_verified": true,
+    "upstream": {
+      "version": "18.7",
+      "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+      "source_directory": "postgresql-18.7",
+      "schedule": "src/test/regress/parallel_schedule"
+    },
+    "dirty": false,
+    "success": false,
+    "regression_completed": true,
+    "storage_mode": "Squeal storage v1; synced snapshot WAL and checkpoints; filesystem-sync assumptions",
+    "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+    "server_sha256": "55235fd2bd54f1275d37f2b2982260f3bbf22f78ff7829ad939a9097cadecf2f",
+    "raw_output_matches": 9,
+    "squeal_upstream_passes": 8,
+    "command": "nix-shell --run \"make CORE_REFERENCE=.cache/core-reference test-core\"",
+    "artifacts": "evidence/runs/1798407522924478871-3294190-squeal",
+    "qualified": [
+      "boolean",
+      "oid",
+      "md5",
+      "lseg",
+      "line",
+      "path",
+      "comments",
+      "euc_kr"
+    ],
+    "raw_matches": [
+      "boolean",
+      "oid",
+      "md5",
+      "lseg",
+      "line",
+      "path",
+      "comments",
+      "euc_kr",
+      "collate.icu.utf8"
+    ],
+    "selected_count": 235,
+    "statuses": {
+      "failed": 1,
+      "passed": 8,
+      "blocked": 226
+    },
+    "raw_statuses": {
+      "failed": 226,
+      "passed": 9
+    },
+    "sha256": {
+      "report.json": "32005d1f95ae99b183cca90fdd3a6a2c3b0b2f00b9654fd20a4ab02ad7de1206",
+      "regress/regression.diffs": "0034f31f8275679038f54938984e79cdfd3feb25c8f84669b1b2c8474e30de25",
+      "pg_regress.log": "fada8421201ee2cd495e94eea3ab312d9a6a915d210235cdbde65eacc4c05d65"
+    }
+  }
+}
