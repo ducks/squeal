@@ -1753,8 +1753,12 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::ParseIdent | Function::Repeat | Function::Format)) =
-                named(name)
+            if let Some(
+                function @ (Function::ParseIdent
+                | Function::Repeat
+                | Function::Format
+                | Function::ToChar),
+            ) = named(name)
             {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::identifiers::bind(function, name, args, expr.position);

@@ -28,6 +28,7 @@ pub enum Function {
     ParseIdent = 1268,
     Repeat = 1622,
     Format = 3539,
+    ToChar = 1773,
     Masklen = 697,
     Abs = 1397,
     Lower = 870,
@@ -173,6 +174,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("parse_ident", Function::ParseIdent),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
+    ("to_char", Function::ToChar),
     ("masklen", Function::Masklen),
     ("abs", Function::Abs),
     ("lower", Function::Lower),
@@ -572,6 +574,7 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
+                Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
                 Function::Encode | Function::Substr | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }

@@ -363,6 +363,7 @@ test-upstream-sql:
 	python3 tests/init_privs.py
 	python3 tests/tid.py
 	python3 tests/integer_arithmetic.py
+	python3 tests/integer_format.py
 	python3 tests/group_by.py
 	python3 tests/derived_tables.py
 	python3 tests/json_encoding.py
