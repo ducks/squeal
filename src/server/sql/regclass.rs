@@ -9,6 +9,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_description", 2609),
     ("pg_namespace", 2615),
     ("pg_extension", 3079),
+    ("pg_collation", 3456),
     ("pg_range", 3541),
 ];
 

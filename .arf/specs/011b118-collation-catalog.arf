@@ -1,0 +1,16 @@
+what = "Expose supported collation metadata and type collation identities"
+why = "Column discovery joins pg_collation and compares attribute and type collation OIDs."
+how = "Use static pg_catalog rows for default, C and POSIX, and derive typcollation from the native type including domain and array rules."
+backup = "Keep collation selection, locale providers and collation DDL outside the catalog slice."
+
+[context]
+id = "011b118-collation-catalog"
+status = "complete"
+branch = "feature/collation-catalog"
+depends_on = ["011b117-information-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_collation.h", "src/include/catalog/pg_collation.dat", "src/include/catalog/pg_type.dat", "src/backend/catalog/information_schema.sql"]
+acceptance = ["Compare collation metadata and type joins with the pinned server.", "Check immutable catalog resolution, regclass identity and dynamic type rows."]
+validation = ["cargo test --bin squeal catalog", "cargo build --bin squeal && python3 tests/collation_catalog.py"]
+evidence = ["docs/TYPE-CATALOGS.md"]
