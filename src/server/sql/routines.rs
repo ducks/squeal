@@ -280,6 +280,7 @@ impl Signature {
             || !select.memberships.is_empty()
             || !select.sources.is_empty()
             || select.filter.is_some()
+            || select.having.is_some()
             || !select.group_by.is_empty()
             || !select.order.is_empty()
             || select.limit.is_some()

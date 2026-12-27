@@ -53,7 +53,11 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
         }
         return Ok(plan);
     }
-    if !plan.memberships.is_empty() || !plan.group_by.is_empty() || !plan.aggregates.is_empty() {
+    if !plan.memberships.is_empty()
+        || plan.having.is_some()
+        || !plan.group_by.is_empty()
+        || !plan.aggregates.is_empty()
+    {
         check_expansion(&mut plan, &mut 0)?;
         return Ok(plan);
     }
@@ -202,6 +206,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                             offset: None,
                             count: None,
                             group_by: Vec::new(),
+                            having: None,
                             distinct: false,
                         })),
                     };
@@ -397,6 +402,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                         offset: None,
                         count: None,
                         group_by: Vec::new(),
+                        having: None,
                         distinct: false,
                     })),
                 };
@@ -442,6 +448,7 @@ fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result
         .iter_mut()
         .chain(plan.filter.iter_mut())
         .chain(plan.group_by.iter_mut())
+        .chain(plan.having.iter_mut())
         .chain(
             plan.aggregates
                 .iter_mut()

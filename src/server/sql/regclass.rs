@@ -382,7 +382,7 @@ pub(crate) fn resolve_select(
     {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
-    for expr in &mut select.group_by {
+    for expr in select.group_by.iter_mut().chain(&mut select.having) {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
     for query in &mut select.memberships {

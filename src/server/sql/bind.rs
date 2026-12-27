@@ -641,7 +641,7 @@ pub fn pagination_with_aliases(
     coerce(bound, Type::Int8).map_err(|error| error.at(expr.position))
 }
 
-fn variable_position(expr: &Expr) -> Option<usize> {
+pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
         ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
         ExprKind::InSelect(inner, ..)
@@ -1066,7 +1066,7 @@ fn bind_depth(
                         Type::Float8
                     }
                     (
-                        "+",
+                        "+" | "/",
                         left @ (Type::Int2 | Type::Int4 | Type::Int8),
                         right @ (Type::Int2 | Type::Int4 | Type::Int8),
                     ) => {
@@ -2281,6 +2281,15 @@ pub fn evaluate(
                 )?,
                 "/" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Integer(_), Value::Integer(0)) => {
+                        return Err(SqlError::new("22012", "division by zero"));
+                    }
+                    (Value::Integer(n), Value::Integer(divisor)) => {
+                        let quotient = n
+                            .checked_div(divisor)
+                            .ok_or_else(|| SqlError::new("22003", "bigint out of range"))?;
+                        cast_context(Value::Integer(quotient), Type::Int8, expr.ty, true, context)?
+                    }
                     (Value::Numeric(n), Value::Integer(divisor)) => {
                         Value::Numeric(n.divide_integer(divisor)?)
                     }

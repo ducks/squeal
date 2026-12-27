@@ -2373,6 +2373,7 @@ pub(super) struct PreparedSelect<'a> {
     filter: Option<Bound>,
     aggregates: Vec<aggregate::Plan>,
     group_by: Vec<Bound>,
+    having: Option<Bound>,
     projections: Vec<Bound>,
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
@@ -2536,7 +2537,12 @@ fn prepare_select_arm<'a>(
     };
     let mut aggregates = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
+    let mut positions = Vec::new();
     for item in select.items {
+        let position = match &item {
+            Item::Expr(expr, _) => bind::variable_position(expr),
+            _ => None,
+        };
         match item {
             Item::RowNumber(alias, _) => projections.push(Bound {
                 kind: Kind::RowNumber,
@@ -2618,6 +2624,7 @@ fn prepare_select_arm<'a>(
                 projections.push(bound);
             }
         }
+        positions.resize(projections.len(), position);
     }
     if projections.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("projection column limit exceeded"));
@@ -2625,6 +2632,33 @@ fn prepare_select_arm<'a>(
     if inference.is_some() {
         filter = bind_filter()?;
     }
+    let mut having = select
+        .having
+        .as_ref()
+        .map(|expr| {
+            let predicate = match aggregate::bind_aggregate(
+                expr,
+                &columns,
+                &aliases,
+                binding,
+                &mut aggregates,
+            )? {
+                Some(bound) => bound,
+                None => bind::bind_with_aliases(expr, &columns, &aliases, binding)?,
+            };
+            if !matches!(predicate.ty, Type::Bool | Type::Unknown) {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "argument of HAVING must be type boolean, not type {}",
+                        predicate.ty.display_name()
+                    ),
+                )
+                .at(expr.position));
+            }
+            bind::boolean_expr(predicate)
+        })
+        .transpose()?;
     let order: Vec<_> = select
         .order
         .iter()
@@ -2708,7 +2742,11 @@ fn prepare_select_arm<'a>(
         {
             super::inference::finish(argument)?;
         }
-        for projection in projections.iter_mut().chain(group_by.iter_mut()) {
+        for projection in projections
+            .iter_mut()
+            .chain(group_by.iter_mut())
+            .chain(&mut having)
+        {
             super::inference::finish(projection)?;
         }
         for plan in &mut plans {
@@ -2732,8 +2770,13 @@ fn prepare_select_arm<'a>(
     } else {
         parameter_types.to_vec()
     };
-    if !group_by.is_empty() || !aggregates.is_empty() {
-        grouping::validate(&group_by, &projections, &order, &plans, &columns)?;
+    if having.is_some() || !group_by.is_empty() || !aggregates.is_empty() {
+        let checks = projections.iter().zip(positions).chain(
+            having
+                .iter()
+                .map(|e| (e, select.having.as_ref().and_then(bind::variable_position))),
+        );
+        grouping::validate(&group_by, checks, &order, &plans, &columns)?;
     }
     let mut plan = view_projection::inline(PreparedSelect {
         union: None,
@@ -2744,6 +2787,7 @@ fn prepare_select_arm<'a>(
         filter,
         aggregates,
         group_by,
+        having,
         projections,
         order,
         offset,
@@ -2769,6 +2813,7 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
         .iter_mut()
         .chain(&mut plan.filter)
         .chain(&mut plan.group_by)
+        .chain(&mut plan.having)
         .chain(
             plan.aggregates
                 .iter_mut()
@@ -2952,6 +2997,7 @@ impl PreparedSelect<'_> {
             filter,
             aggregates,
             group_by,
+            having,
             projections,
             order,
             offset,
@@ -2983,9 +3029,9 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        let grouped = !group_by.is_empty() || !aggregates.is_empty();
+        let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = filter.as_ref().filter(|_| !grouped) {
+            if let Some(filter) = if grouped { having } else { filter } {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -3034,7 +3080,10 @@ impl PreparedSelect<'_> {
             Ok(true)
         };
         if count != Some(0) {
-            if !grouped {
+            if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
+                // A single implicit group without aggregates needs no input rows.
+                visit(&[])?;
+            } else if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;

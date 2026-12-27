@@ -130,7 +130,7 @@ impl StoredQuery {
                 "IN subqueries in stored views are not supported",
             ));
         }
-        if !query.group_by.is_empty() || !query.unions.is_empty() {
+        if query.having.is_some() || !query.group_by.is_empty() || !query.unions.is_empty() {
             return Err(SqlError::new(
                 "0A000",
                 "grouped or compound view definitions are not supported",
@@ -312,7 +312,7 @@ impl StoredQuery {
         }
         let stored: Self = serde_json::from_slice(bytes)
             .map_err(|_| limit("invalid stored view query encoding"))?;
-        if !stored.query.group_by.is_empty() {
+        if stored.query.having.is_some() || !stored.query.group_by.is_empty() {
             return Err(limit("unsupported grouped view definition"));
         }
         if stored.version != 1 || !stored.query.unions.is_empty() {

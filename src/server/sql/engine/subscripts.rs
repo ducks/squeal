@@ -27,6 +27,7 @@ pub(super) fn bind(
         || query.filter.is_some()
         || !query.unions.is_empty()
         || !query.memberships.is_empty()
+        || query.having.is_some()
         || !query.group_by.is_empty()
         || query.limit.is_some()
         || query.offset.is_some()
