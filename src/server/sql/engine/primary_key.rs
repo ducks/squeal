@@ -4,6 +4,15 @@ use super::*;
 const MAX_KEY_COLUMNS: usize = 32;
 
 impl Catalog {
+    pub(in super::super) fn validate_deferred_keys(&self) -> Result<()> {
+        for table in self.tables.values() {
+            if let Some(pk) = table.primary_key.as_ref().filter(|key| key.deferred) {
+                pk.validate(table)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn primary_key_name(
         &self,
         table: &RelationName,
@@ -195,6 +204,7 @@ pub(super) fn add(
     target.not_null_format = Some(1);
     target.not_null_names = Some(names);
     let key = Definition {
+        deferred: false,
         name: constraint.clone(),
         columns: indexes,
     };
@@ -214,6 +224,8 @@ pub(super) fn add(
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) columns: Vec<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) deferred: bool,
 }
 
 impl Definition {
@@ -233,7 +245,7 @@ impl Definition {
         {
             return Err(limit("invalid stored primary key name"));
         }
-        let mut keys = Keys::new(self.columns.clone(), table.columns.len())?;
+        let mut keys = Keys::primary(self, table)?;
         for index in &self.columns {
             super::super::array_cast::require_concrete(table.columns[*index].ty)?;
             if table.columns[*index].ty == Type::Json {
@@ -262,6 +274,7 @@ pub(super) enum Expression {
 }
 
 pub(super) struct Keys {
+    constraint: Option<(String, String)>,
     columns: Vec<(usize, Expression)>,
     values: BTreeSet<Vec<Value>>,
     bytes: usize,
@@ -275,6 +288,18 @@ enum Nulls {
 }
 
 impl Keys {
+    pub(super) fn primary(definition: &Definition, table: &Table) -> Result<Self> {
+        let mut keys = Self::new(definition.columns.clone(), table.columns.len())?;
+        let columns = definition
+            .columns
+            .iter()
+            .map(|i| table.columns[*i].name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        keys.constraint = Some((definition.name.clone(), columns));
+        Ok(keys)
+    }
+
     pub(super) fn new(columns: Vec<usize>, width: usize) -> Result<Self> {
         Self::with_nulls(columns, width, Nulls::Reject)
     }
@@ -309,6 +334,7 @@ impl Keys {
             }
         }
         Ok(Self {
+            constraint: None,
             columns: columns
                 .into_iter()
                 .map(|i| (i, Expression::Column))
@@ -452,6 +478,21 @@ impl Keys {
             .filter(|bytes| *bytes <= MAX_BYTES)
             .ok_or_else(|| limit("primary key memory limit exceeded"))?;
         if self.values.contains(&key) {
+            if let Some((name, columns)) = &self.constraint {
+                let values = key
+                    .iter()
+                    .map(|v| {
+                        v.wire_with_context(EvaluationContext::default())
+                            .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(SqlError::new(
+                    "23505",
+                    format!("duplicate key value violates unique constraint \"{name}\""),
+                )
+                .detail(format!("Key ({columns})=({values}) already exists.")));
+            }
             return Err(SqlError::new("23505", "duplicate primary key"));
         }
         if self.values.len() >= MAX_ROWS {
@@ -585,6 +626,7 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
     run("CREATE TABLE keyed (id int NOT NULL)", &mut catalog).unwrap();
     run("INSERT INTO keyed VALUES (1)", &mut catalog).unwrap();
     let definition = Definition {
+        deferred: false,
         name: "keyed_pkey".into(),
         columns: vec![0],
     };
@@ -678,6 +720,7 @@ fn recovery_rejects_json_key_even_without_rows() {
     )
     .unwrap();
     catalog.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
+        deferred: false,
         name: "keyed_pkey".into(),
         columns: vec![0],
     });
@@ -703,6 +746,7 @@ fn delta_retains_keys_when_rows_are_shared() {
     .unwrap();
     let mut after = before.clone();
     after.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
+        deferred: false,
         name: "keyed_pkey".into(),
         columns: vec![0],
     });

@@ -564,8 +564,16 @@ impl PreparedInsert {
         &self.parameter_types
     }
 
-    pub(in super::super) fn with_returning(mut self, names: &[String]) -> Result<Self> {
+    pub(in super::super) fn with_returning(mut self, names: &[Option<String>]) -> Result<Self> {
         for name in names {
+            let width = if name.is_none() { self.schema.len() } else { 1 };
+            if self.returning.len() + width > 128 {
+                return Err(limit("RETURNING column limit exceeded"));
+            }
+            let Some(name) = name else {
+                self.returning.extend(0..self.schema.len());
+                continue;
+            };
             let index = self
                 .schema
                 .iter()
@@ -711,6 +719,12 @@ impl PreparedInsert {
         let has_triggers = !target.triggers.is_empty();
         let remaining = MAX_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
+        if self.conflict.is_some() && target.primary_key.as_ref().is_some_and(|key| key.deferred) {
+            return Err(SqlError::new(
+                "55000",
+                "ON CONFLICT does not support deferrable unique constraints/exclusion constraints as arbiters",
+            ));
+        }
         let conflict_update = match self.conflict.as_deref() {
             Some(Conflict::Update(names, assignments, filter)) => {
                 let mut key = Vec::new();
@@ -878,9 +892,9 @@ impl UniqueKeys {
         let keys = target
             .primary_key
             .as_ref()
+            .filter(|key| !key.deferred)
             .map(|definition| {
-                let mut keys =
-                    primary_key::Keys::new(definition.columns.clone(), target.columns.len())?;
+                let mut keys = primary_key::Keys::primary(definition, target)?;
                 for row in &target.rows {
                     keys.insert(row)?;
                 }

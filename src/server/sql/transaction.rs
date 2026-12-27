@@ -66,6 +66,7 @@ impl Database {
     fn publish(&mut self, working: Catalog) -> Result<(), SqlError> {
         let mut trace = crate::commit_profile::Trace::new();
         self.available()?;
+        working.validate_deferred_keys()?;
         trace.mark("availability");
         if let Some(store) = &mut self.store {
             if let Err(error) = store.commit(&self.catalog, &working, &mut trace) {

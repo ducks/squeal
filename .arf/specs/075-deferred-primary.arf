@@ -1,0 +1,16 @@
+what = "Defer initially deferred inline primary key conflicts to commit or Sync"
+why = "Pipelined callers must receive Execute rows before a deferred conflict at Sync."
+how = "Persist key timing, keep NOT NULL immediate and recheck uniqueness before durable catalog publication."
+backup = "Refuse deferred conflict arbiters and prevent invalid keys from reaching storage."
+
+[context]
+id = "075-deferred-primary"
+status = "complete"
+branch = "feature/deferred-primary"
+depends_on = ["054-upstream-delete"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/psql_pipeline.sql","src/backend/commands/trigger.c"]
+acceptance = ["Check immediate and deferred diagnostics, two extended Execute commands and a failing Sync, rollback, repair and restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/deferred_primary.py && python3 tests/serial_delete.py"]
+evidence = ["docs/DEFERRED-PRIMARY.md"]
