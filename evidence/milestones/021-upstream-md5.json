@@ -1,0 +1,162 @@
+{
+  "milestone": "021-upstream-md5",
+  "command": "python3 tests/reference_runner.py ReferenceRunnerTest.test_md5_standalone_reference_and_squeal",
+  "sql_sha256": "1ac70abdb09d828aa6d11120b1a14dd31a672d5c2b80545b5f1aeee245cba147",
+  "expected_sha256": "3d2b594f7b18203f6fad6356cffd3699ecbfd1497e184c0bea1f8eb6ccec12d7",
+  "runs": [
+    {
+      "engine": "reference",
+      "engine_revision": "066d59f89936a4164dacbc37f265b1565a778210",
+      "origin": "unchanged_upstream",
+      "dirty": false,
+      "profile": "md5",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+      "regression_completed": true,
+      "success": true,
+      "elapsed_ms": 10396,
+      "squeal_upstream_passes": 0,
+      "raw_output_matches": 1,
+      "report": "evidence/runs/1798407157246970305-3265727-reference/report.json",
+      "report_sha256": "ea7a59e675ac2e2512ff88771e5b9f686fd815cfd030693bd898176394eb0358",
+      "actual_sha256": "3d2b594f7b18203f6fad6356cffd3699ecbfd1497e184c0bea1f8eb6ccec12d7",
+      "md5": {
+        "name": "md5",
+        "status": "passed",
+        "raw_status": "passed",
+        "qualified_pass": true,
+        "unmet_prerequisites": [],
+        "score_exclusion_reason": null,
+        "dependency_audit": "standalone: fourteen literal SELECTs using built-in md5 on text and bytea with equality and aliases, no fixture tables or modules",
+        "possible_c_dependency": false,
+        "schedule_stage": 3,
+        "prerequisite_tests": [],
+        "squeal_blockers": [
+          "No Squeal compatibility pass recorded for this test"
+        ]
+      }
+    },
+    {
+      "engine": "reference",
+      "engine_revision": "066d59f89936a4164dacbc37f265b1565a778210",
+      "origin": "negative_control",
+      "dirty": false,
+      "profile": "md5",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "146e1d03106029e6988b777c994264b7ad0515d3c4dd1f2887c1e6b72720324d",
+      "regression_completed": true,
+      "success": false,
+      "elapsed_ms": 8949,
+      "squeal_upstream_passes": 0,
+      "raw_output_matches": 0,
+      "report": "evidence/runs/1798407167775451522-3267360-reference/report.json",
+      "report_sha256": "111e97b9d0265fc70ceb27fd7aadae462490ed9c74c6371fe8b73574ad4e7a6f",
+      "actual_sha256": "3d2b594f7b18203f6fad6356cffd3699ecbfd1497e184c0bea1f8eb6ccec12d7",
+      "md5": {
+        "name": "md5",
+        "status": "failed",
+        "raw_status": "failed",
+        "qualified_pass": false,
+        "unmet_prerequisites": [],
+        "score_exclusion_reason": "non_scoring_profile",
+        "dependency_audit": "standalone: fourteen literal SELECTs using built-in md5 on text and bytea with equality and aliases, no fixture tables or modules",
+        "possible_c_dependency": false,
+        "schedule_stage": 3,
+        "prerequisite_tests": [],
+        "squeal_blockers": [
+          "No Squeal compatibility pass recorded for this test"
+        ]
+      }
+    },
+    {
+      "engine": "squeal",
+      "engine_revision": "066d59f89936a4164dacbc37f265b1565a778210",
+      "origin": "unchanged_upstream",
+      "dirty": false,
+      "profile": "md5",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "f458b90bc7d2e720795b1e815f2642e1206cfcdb008aa4746348583a7329b2fd",
+      "regression_completed": true,
+      "success": true,
+      "elapsed_ms": 11285,
+      "squeal_upstream_passes": 1,
+      "raw_output_matches": 1,
+      "report": "evidence/runs/1798407176855486187-3268204-squeal/report.json",
+      "report_sha256": "dafdcecca9bf6abe372cead7587c2b10f7e446fd3781f4e034a2bc1cc03622c1",
+      "actual_sha256": "3d2b594f7b18203f6fad6356cffd3699ecbfd1497e184c0bea1f8eb6ccec12d7",
+      "md5": {
+        "name": "md5",
+        "status": "passed",
+        "raw_status": "passed",
+        "qualified_pass": true,
+        "unmet_prerequisites": [],
+        "score_exclusion_reason": null,
+        "dependency_audit": "standalone: fourteen literal SELECTs using built-in md5 on text and bytea with equality and aliases, no fixture tables or modules",
+        "possible_c_dependency": false,
+        "schedule_stage": 3,
+        "prerequisite_tests": [],
+        "squeal_blockers": []
+      }
+    },
+    {
+      "engine": "squeal",
+      "engine_revision": "066d59f89936a4164dacbc37f265b1565a778210",
+      "origin": "negative_control",
+      "dirty": false,
+      "profile": "md5",
+      "upstream": {
+        "version": "18.7",
+        "source_sha256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd",
+        "source_directory": "postgresql-18.7",
+        "schedule": "src/test/regress/parallel_schedule"
+      },
+      "source_verified": true,
+      "tool_manifest_sha256": "9517595c0c5945791f4d819528f2feb75dacadae8750499612f58636ceb50d95",
+      "server_sha256": "f458b90bc7d2e720795b1e815f2642e1206cfcdb008aa4746348583a7329b2fd",
+      "regression_completed": true,
+      "success": false,
+      "elapsed_ms": 11204,
+      "squeal_upstream_passes": 0,
+      "raw_output_matches": 0,
+      "report": "evidence/runs/1798407188282402148-3268827-squeal/report.json",
+      "report_sha256": "032996e9e2e5a920aa301d92caae27e6cbe1cd19736d0474557001fedb71f5a8",
+      "actual_sha256": "3d2b594f7b18203f6fad6356cffd3699ecbfd1497e184c0bea1f8eb6ccec12d7",
+      "md5": {
+        "name": "md5",
+        "status": "failed",
+        "raw_status": "failed",
+        "qualified_pass": false,
+        "unmet_prerequisites": [],
+        "score_exclusion_reason": "non_scoring_profile",
+        "dependency_audit": "standalone: fourteen literal SELECTs using built-in md5 on text and bytea with equality and aliases, no fixture tables or modules",
+        "possible_c_dependency": false,
+        "schedule_stage": 3,
+        "prerequisite_tests": [],
+        "squeal_blockers": [
+          "No Squeal compatibility pass recorded for this test"
+        ]
+      }
+    }
+  ]
+}

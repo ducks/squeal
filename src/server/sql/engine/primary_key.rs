@@ -1,5 +1,4 @@
 use super::*;
-use md5::{Digest, Md5};
 
 // PostgreSQL's default INDEX_MAX_KEYS bounds primary-key attributes too.
 const MAX_KEY_COLUMNS: usize = 32;
@@ -430,7 +429,7 @@ impl Keys {
                 }
                 (Expression::Lower, Value::Text(text)) => Value::Text(text.to_ascii_lowercase()),
                 (Expression::Md5, Value::Text(text)) => {
-                    Value::Text(format!("{:x}", Md5::digest(text.as_bytes())))
+                    Value::Text(super::super::functions::md5_hex(text.as_bytes()))
                 }
                 (_, value) => value.clone(),
             })

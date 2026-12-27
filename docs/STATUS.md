@@ -2,6 +2,12 @@
 
 Updated 2026-12-27 UTC.
 
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/026-upstream-profiles.json)
+at dfa27b5 qualified **8/235**. The same eight files matched on both engines
+in fresh standalone batches. Setup still fails. The ICU test took its skip
+path and receives no credit. [Reproduction](COMPATIBILITY-REPORTING.md).
+
+
 011b175 and 011b176 add [UTF-8 words, hyphenation and punctuation](SEARCH-VECTOR.md).
 Chromium finds a newly posted Café-style compound after indexing.
 
@@ -781,11 +787,11 @@ bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
 ownership remain covered by the existing driver and protocol checks.
 Portal suspension, broader catalog/schema support and constant-folding/error-phase
 differences remain separate work. See .arf/ROADMAP.md for the application gates.
-The verified whole-test score remains 2/235.
+The latest verified whole-test score is 8/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **2/235 unchanged upstream tests passed**, the complete boolean and comments files.
+- Squeal: **8/235 unchanged upstream tests passed** including `boolean`, `oid`, `md5`, `lseg`, `line`, `path`, `comments`, `euc_kr`.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL

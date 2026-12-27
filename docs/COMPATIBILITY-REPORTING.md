@@ -1,5 +1,27 @@
 # Prerequisite-aware regression reports
 
+## Reproducing the schedule
+
+Use a clean pinned reference build. The runner verifies the exact manifest.
+For a cache containing additional extension installs, use a separate clean
+build directory. The recorded run used a copy containing just the original
+manifest and the files it lists, preserving their contents and permissions.
+
+```sh
+nix-shell --run 'make lint test test-upstream-sql'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-reference test-standalone'
+nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core'
+```
+
+Omit the override when .cache/reference is clean. At dfa27b5 both standalone
+batches passed all eight. The full schedule completed with pg_regress exit 1,
+226 mismatches and nine raw matches. Eight qualified. The ICU collation test
+exited early because ICU collations were absent. Its raw match remains blocked.
+The [milestone](../evidence/milestones/026-upstream-profiles.json) records the
+revision, selections, checksums and status counts.
+
+## Report fields
+
 Report format 2 separates a test's raw TAP outcome from compatibility eligibility.
 The original SQL, expected output, schedule and pinned tool/source verification
 remain unchanged. Older format-1 milestone files retain their historical meaning.
@@ -17,7 +39,12 @@ Each test records:
 Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
-Boolean and comments have separately audited standalone exceptions. Other tests retain
+The standalone audit in `src/main.rs` covers boolean, comments, md5, oid,
+lseg, line, path and euc_kr. These use built-ins and literal expressions or
+tables they create themselves. The encoding test requires the runner's UTF8
+database. The standalone batch passes the selected names to pg_regress in
+schedule order in one fresh database. Use an individual name as the profile
+for a fresh database per file or a negative control. Other tests retain
 the conservative closure of all earlier schedule stages; no new minimal closures
 are inferred from an output match.
 

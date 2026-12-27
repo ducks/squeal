@@ -11,7 +11,7 @@ server lifecycle. It distinguishes `reference` and `squeal` modes in both paths
 and report data. It must never default to a production connection URL or inherit
 ambient PGHOST, PGPORT, PGDATABASE, PGSERVICE or PGOPTIONS without control.
 
-Squeal's boolean profile creates an empty regression catalog through the server
+Each Squeal run creates an empty regression catalog through the server
 CLI and passes --use-existing to pg_regress. Its report labels this provisioning
 and the storage mode explicitly. The original SQL and expected outputs are
 unchanged. Reports include the actual server executable SHA-256 and the upstream

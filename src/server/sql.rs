@@ -17,6 +17,7 @@ pub(crate) mod date;
 mod decimal;
 pub(crate) mod discovery;
 pub(crate) mod domains;
+mod encoding;
 mod engine;
 pub(crate) mod enums;
 #[cfg(test)]
@@ -52,6 +53,7 @@ mod order;
 mod parameter_tests;
 mod parameters;
 mod parser;
+mod path;
 mod plpgsql;
 #[cfg(test)]
 mod prepare_tests;

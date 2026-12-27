@@ -1,0 +1,16 @@
+what = "Qualify independent PostgreSQL scalar and geometry regressions"
+why = "Unrelated setup failures should not hide exact self-contained tests. Extension installs add files that the original reference manifest does not cover."
+how = "Audit every selected file, run them in pinned schedule order against both engines and preserve full schedule reporting with raw results and unmet dependencies."
+backup = "Keep every unaudited prerequisite conservative and verify the original source, expected files and build hashes."
+
+[context]
+id = "026-upstream-profiles"
+status = "complete"
+branch = "feature/upstream-profiles"
+depends_on = ["009-compatibility-reporting","021-upstream-md5","022-upstream-oid","023-upstream-lseg","024-euc-kr","025-upstream-path"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/oid.sql","src/test/regress/sql/lseg.sql","src/test/regress/sql/line.sql","src/test/regress/sql/path.sql","src/test/regress/sql/euc_kr.sql"]
+acceptance = ["Audit dependencies independently of execution. Run unchanged files with pg_regress and retain any failures."]
+validation = ["make lint test", "make test-core"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/026-upstream-profiles.json"]

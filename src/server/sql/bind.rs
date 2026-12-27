@@ -35,10 +35,14 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
+    PathFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
+    Md5(Box<Bound>),
     CurrentSchemas(Box<Bound>),
+    Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
+    Encoding(super::functions::Function, Box<Bound>, Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
@@ -137,7 +141,9 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
+        | Kind::Md5(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -147,6 +153,8 @@ pub(super) fn validate_enum_references(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::Geometry(_, a, b)
+        | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
@@ -216,7 +224,9 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
+        | Kind::Md5(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -226,6 +236,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::Geometry(_, a, b)
+        | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
@@ -1078,6 +1090,16 @@ fn bind_depth(
                     )
                     .at(expr.position));
                 }
+                let line = Type::Scalar(super::discovery::Kind::Line);
+                if op == "=" && (a.ty == line || b.ty == line) {
+                    return super::geometry::bind(
+                        super::functions::Function::LineEq,
+                        a,
+                        b,
+                        "?column?",
+                        expr.position,
+                    );
+                }
                 super::array_cast::require_concrete(a.ty)?;
                 super::array_cast::require_concrete(b.ty)?;
                 super::json::no_operator(a.ty, b.ty, op, expr.position)?;
@@ -1420,6 +1442,35 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if named(name) == Some(Function::DatabaseEncoding) {
+                if !args.is_empty() {
+                    return Err(SqlError::new(
+                        "42883",
+                        "getdatabaseencoding requires no arguments",
+                    )
+                    .at(expr.position));
+                }
+                return Ok(Bound {
+                    kind: Kind::Literal(Value::Text("UTF8".into())),
+                    ty: Type::Name,
+                    label: name.clone(),
+                });
+            }
+            if let Some(function @ (Function::Position | Function::ConvertFrom)) = named(name) {
+                let [a, b] = args.as_slice() else {
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires two arguments"))
+                            .at(expr.position),
+                    );
+                };
+                return super::encoding::bind(
+                    function,
+                    child(a)?,
+                    child(b)?,
+                    expr.position,
+                    context,
+                );
+            }
             if named(name) == Some(Function::CurrentSchemas) {
                 let invalid = || {
                     SqlError::new("42883", "current_schemas requires one boolean argument")
@@ -1478,6 +1529,61 @@ fn bind_depth(
                 return Ok(Bound {
                     kind: Kind::Replace(values),
                     ty: Type::Text,
+                    label: name.clone(),
+                });
+            }
+            if named(name) == Some(Function::Md5) {
+                let invalid = || {
+                    SqlError::new("42883", "md5 requires one text or bytea argument")
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                let target = match input.ty.domain_base().string_cast_type() {
+                    Type::Bytea => Type::Bytea,
+                    Type::Unknown
+                    | Type::Text
+                    | Type::Name
+                    | Type::Char
+                    | Type::Scalar(super::discovery::Kind::Bpchar) => Type::Text,
+                    _ => return Err(invalid()),
+                };
+                return Ok(Bound {
+                    kind: Kind::Md5(Box::new(coerce_with_context(input, target, context)?)),
+                    ty: Type::Text,
+                    label: name.clone(),
+                });
+            }
+            if let Some(
+                function @ (Function::IsOpen
+                | Function::IsClosed
+                | Function::POpen
+                | Function::PClose),
+            ) = named(name)
+            {
+                let invalid = || {
+                    SqlError::new("42883", format!("{name} requires one path argument"))
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                let path = Type::Scalar(super::discovery::Kind::Path);
+                if input.ty != Type::Unknown && input.ty != path {
+                    return Err(invalid());
+                }
+                let input =
+                    coerce_with_context(input, path, context).map_err(|e| e.at(arg.position))?;
+                return Ok(Bound {
+                    kind: Kind::PathFunction(function, Box::new(input)),
+                    ty: if matches!(function, Function::IsOpen | Function::IsClosed) {
+                        Type::Bool
+                    } else {
+                        path
+                    },
                     label: name.clone(),
                 });
             }
@@ -1662,6 +1768,14 @@ fn bind_depth(
             let a = child(&args[0])?;
             let b = child(&args[1])?;
             let kind = match named(name) {
+                Some(
+                    function @ (Function::Point
+                    | Function::Line
+                    | Function::Lseg
+                    | Function::LineEq),
+                ) => {
+                    return super::geometry::bind(function, a, b, name, expr.position);
+                }
                 Some(
                     function @ (Function::ToTsQuery | Function::ToTsVector | Function::SetWeight),
                 ) => {
@@ -2244,10 +2358,19 @@ pub fn evaluate(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
+        Kind::PathFunction(function, input) => {
+            super::path::evaluate(*function, evaluate(input, row, parameters, context)?)?
+        }
         Kind::Masklen(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Inet(ip) => Value::Integer(i64::from(ip.masklen())),
             _ => return Err(SqlError::new("XX000", "invalid masklen operand")),
+        },
+        Kind::Md5(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Text(text) => Value::Text(super::functions::md5_hex(text.as_bytes())),
+            Value::Bytes(bytes) => Value::Text(super::functions::md5_hex(&bytes)),
+            _ => return Err(SqlError::new("XX000", "invalid md5 argument")),
         },
         Kind::Lower(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
@@ -2276,6 +2399,16 @@ pub fn evaluate(
             row,
             parameters,
             context,
+        )?,
+        Kind::Geometry(function, a, b) => super::geometry::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
+        )?,
+        Kind::Encoding(function, a, b) => super::encoding::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
         )?,
         Kind::TextSearch(function, a, b) => super::tsvector::search::evaluate(
             *function,

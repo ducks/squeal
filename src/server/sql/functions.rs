@@ -9,10 +9,14 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     CurrentSchemas = 1403,
+    DatabaseEncoding = 1039,
+    ConvertFrom = 1714,
+    Position = 849,
     CharLength = 1381,
     Length = 1317,
     Masklen = 697,
     Lower = 870,
+    Md5 = 2311,
     TextLeft = 3060,
     Replace = 2087,
     RegexpReplace = 2285,
@@ -52,9 +56,17 @@ pub enum Function {
     Int2VectorIn = 40,
     OidVectorIn = 54,
     XmlIn = 2893,
+    Point = 1440,
+    Lseg = 993,
+    Line = 1493,
+    LineEq = 1492,
     PointIn = 117,
     LsegIn = 119,
     PathIn = 121,
+    IsClosed = 1430,
+    IsOpen = 1431,
+    PClose = 1433,
+    POpen = 1434,
     BoxIn = 123,
     PolygonIn = 347,
     LineIn = 1490,
@@ -91,10 +103,14 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
+    ("getdatabaseencoding", Function::DatabaseEncoding),
+    ("convert_from", Function::ConvertFrom),
+    ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("length", Function::Length),
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
+    ("md5", Function::Md5),
     ("left", Function::TextLeft),
     ("replace", Function::Replace),
     ("regexp_replace", Function::RegexpReplace),
@@ -134,9 +150,17 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("int2vectorin", Function::Int2VectorIn),
     ("oidvectorin", Function::OidVectorIn),
     ("xml_in", Function::XmlIn),
+    ("point", Function::Point),
+    ("lseg", Function::Lseg),
+    ("line", Function::Line),
+    ("line_eq", Function::LineEq),
     ("point_in", Function::PointIn),
     ("lseg_in", Function::LsegIn),
     ("path_in", Function::PathIn),
+    ("isclosed", Function::IsClosed),
+    ("isopen", Function::IsOpen),
+    ("pclose", Function::PClose),
+    ("popen", Function::POpen),
     ("box_in", Function::BoxIn),
     ("poly_in", Function::PolygonIn),
     ("line_in", Function::LineIn),
@@ -248,6 +272,10 @@ pub fn named(name: &str) -> Option<Function> {
 }
 
 pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    // The bytea overload shares the text function's binder and evaluator.
+    if oid == 2321 {
+        return Some("md5");
+    }
     FUNCTIONS
         .iter()
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
@@ -290,6 +318,11 @@ pub(super) fn random() -> super::types::Result<super::types::Value> {
     let mantissa = u64::from_ne_bytes(bytes) >> 12;
     let value = mantissa as f64 / (1_u64 << 52) as f64;
     Ok(Value::Float8(super::float8::Float8::new(value)))
+}
+
+pub(super) fn md5_hex(bytes: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    format!("{:x}", Md5::digest(bytes))
 }
 
 pub(super) fn text_left(mut text: String, count: i32) -> String {
@@ -345,7 +378,14 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::ToTsQuery
+                Function::DatabaseEncoding => format!("SELECT {name}()"),
+                Function::Position => format!("SELECT {name}(NULL IN NULL)"),
+                Function::ConvertFrom
+                | Function::Point
+                | Function::Line
+                | Function::Lseg
+                | Function::LineEq
+                | Function::ToTsQuery
                 | Function::ToTsVector
                 | Function::SetWeight
                 | Function::ArrayPosition
@@ -386,6 +426,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
                 Function::Length | Function::CharLength => vec![Value::Integer(3)],

@@ -92,7 +92,7 @@ fn options() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     ensure!(
         args.next().as_deref() == Some("run"),
-        "usage: squeal-regress run --engine reference|squeal [--profile boolean|comments|core|core-diagnostic|transactions-probe] [--timeout-secs N] [--negative-control] [--server PATH]"
+        "usage: squeal-regress run --engine reference|squeal [--profile standalone|NAME|core|core-diagnostic|transactions-probe] [--reference-build PATH] [--timeout-secs N] [--negative-control] [--server PATH]"
     );
     let mut opt = Options {
         reference: None,
@@ -126,14 +126,14 @@ fn options() -> Result<Options> {
         "choose --engine reference or --engine squeal explicitly"
     );
     ensure!(
-        [
-            "boolean",
-            "comments",
-            "core",
-            "core-diagnostic",
-            "transactions-probe"
-        ]
-        .contains(&opt.profile.as_str()),
+        standalone_audit(&opt.profile).is_some()
+            || [
+                "standalone",
+                "core",
+                "core-diagnostic",
+                "transactions-probe"
+            ]
+            .contains(&opt.profile.as_str()),
         "unknown profile"
     );
     ensure!(
@@ -142,8 +142,8 @@ fn options() -> Result<Options> {
     );
     ensure!(!opt.timeout.is_zero(), "timeout must be positive");
     ensure!(
-        !opt.negative || ["boolean", "comments"].contains(&opt.profile.as_str()),
-        "negative control supports only standalone boolean/comments profiles"
+        !opt.negative || standalone_audit(&opt.profile).is_some(),
+        "negative control supports only individual standalone profiles"
     );
     ensure!(
         opt.engine != "squeal" || opt.server.is_some(),
@@ -173,6 +173,24 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
         .output()?;
     ensure!(output.status.success(), "git failed");
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn standalone_audit(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "boolean" => "standalone: creates and drops BOOLTBL1-4, no external tables or C modules",
+        "comments" => "standalone: six literal SELECTs with aliases and SQL comments",
+        "md5" => "standalone: fourteen literal SELECTs over text and bytea",
+        "oid" => {
+            "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"
+        }
+        "lseg" => "standalone: creates LSEG_TBL and uses built-in point and segment constructors",
+        "line" => "standalone: creates LINE_TBL and uses built-in point and line operations",
+        "path" => "standalone: creates PATH_TBL and reads only its own rows and literal inputs",
+        "euc_kr" => {
+            "standalone: UTF8 database, built-in conversion and POSITION over literal bytes"
+        }
+        _ => return None,
+    })
 }
 
 fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
@@ -211,14 +229,12 @@ fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
                 tests.push(TestResult {
                     name: name.into(), status: "not_run".into(), raw_status: "not_run".into(),
                     qualified_pass: false, unmet_prerequisites: vec![], score_exclusion_reason: None,
-                    dependency_audit: match name {
-                        "boolean" => "standalone: creates and drops BOOLTBL1-4; no external fixture tables or C modules",
-                        "comments" => "standalone: six literal SELECTs with aliases and SQL comments; no fixture tables, functions, or modules",
-                        _ => "conservative: all prior schedule stages required; minimal standalone prerequisites not established",
-                    }.into(),
+                    dependency_audit: standalone_audit(name).unwrap_or(
+                        "conservative: all prior schedule stages required; minimal standalone prerequisites not established"
+                    ).into(),
                     possible_c_dependency: c_module,
                     schedule_stage: stage,
-                    prerequisite_tests: if ["boolean", "comments"].contains(&name) { vec![] } else { prior.clone() },
+                    prerequisite_tests: if standalone_audit(name).is_some() { vec![] } else { prior.clone() },
                     squeal_blockers: blockers,
                 });
             }
@@ -585,14 +601,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
             source.join(&report.upstream.schedule).display()
         ));
     } else {
-        args.push(
-            if opt.profile == "transactions-probe" {
-                "transactions"
-            } else {
-                &opt.profile
-            }
-            .into(),
-        );
+        args.extend(report.selected.iter().cloned());
     }
     let log = output.join("pg_regress.log");
     let mut regression_command = command(
@@ -637,6 +646,27 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
     Ok(())
 }
 
+fn selection(profile: &str, tests: &[TestResult]) -> Vec<String> {
+    if ["core", "core-diagnostic"].contains(&profile) {
+        tests.iter().map(|t| t.name.clone()).collect()
+    } else if profile == "standalone" {
+        tests
+            .iter()
+            .filter(|t| standalone_audit(&t.name).is_some())
+            .map(|t| t.name.clone())
+            .collect()
+    } else {
+        vec![
+            if profile == "transactions-probe" {
+                "transactions"
+            } else {
+                profile
+            }
+            .into(),
+        ]
+    }
+}
+
 fn main() -> Result<()> {
     let opt = options()?;
     ctrlc::set_handler(|| process::INTERRUPTED.store(true, Ordering::Relaxed))?;
@@ -646,18 +676,7 @@ fn main() -> Result<()> {
         &root.join(".cache").join(&pin.postgresql.source_directory),
         &pin.postgresql.schedule,
     )?;
-    let selected = if ["core", "core-diagnostic"].contains(&opt.profile.as_str()) {
-        tests.iter().map(|t| t.name.clone()).collect()
-    } else {
-        vec![
-            if opt.profile == "transactions-probe" {
-                "transactions"
-            } else {
-                &opt.profile
-            }
-            .into(),
-        ]
-    };
+    let selected = selection(&opt.profile, &tests);
     let name = format!(
         "{}-{}-{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
@@ -835,6 +854,23 @@ mod tests {
         qualify_results(&mut report);
         assert_eq!(report.tests[0].unmet_prerequisites, ["omitted"]);
         assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn standalone_preserves_schedule_order_and_excludes_dependent_files() {
+        let report = test_report(&[
+            ("test_setup", &[]),
+            ("oid", &[]),
+            ("transactions", &["test_setup"]),
+            ("comments", &[]),
+        ]);
+        assert_eq!(selection("standalone", &report.tests), ["oid", "comments"]);
+        assert_eq!(
+            selection("transactions-probe", &report.tests),
+            ["transactions"]
+        );
+        assert_eq!(selection("core-diagnostic", &report.tests).len(), 4);
+        assert_eq!(selection("oid", &report.tests), ["oid"]);
     }
 
     #[test]
