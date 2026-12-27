@@ -3,10 +3,10 @@ use super::*;
 use std::cmp::Ordering;
 
 pub(super) struct Tail<'a> {
-    arms: Vec<(bool, PreparedSelect<'a>)>,
+    pub(super) arms: Vec<(bool, PreparedSelect<'a>)>,
     order: Vec<(usize, bool)>,
-    offset: Option<Bound>,
-    count: Option<Bound>,
+    pub(super) offset: Option<Bound>,
+    pub(super) count: Option<Bound>,
 }
 
 pub(super) fn prepare<'a>(
@@ -150,21 +150,7 @@ pub(super) fn prepare<'a>(
         }
         let types = context.resolved_types()?;
         for plan in std::iter::once(&mut first).chain(arms.iter_mut().map(|(_, plan)| plan)) {
-            for projection in plan
-                .projections
-                .iter_mut()
-                .chain(plan.filter.iter_mut())
-                .chain(plan.group_by.iter_mut())
-                .chain(plan.sums.iter_mut().map(|total| &mut total.argument))
-            {
-                inference::finish(projection)?;
-            }
-            for inner in &mut plan.memberships {
-                finish_nested_inference(inner)?;
-            }
-            for source in &mut plan.plans {
-                finish_source_inference(source)?;
-            }
+            finish_nested_inference(plan)?;
             plan.parameter_types.clone_from(&types);
             view_execution::inherit_parameters(plan);
         }
@@ -179,16 +165,6 @@ pub(super) fn prepare<'a>(
 }
 
 impl Tail<'_> {
-    pub(super) fn finish_inference(&mut self) -> Result<()> {
-        for expr in self.offset.iter_mut().chain(self.count.iter_mut()) {
-            inference::finish(expr)?;
-        }
-        for (_, arm) in &mut self.arms {
-            finish_nested_inference(arm)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn visit(
         &self,
         first: &PreparedSelect<'_>,

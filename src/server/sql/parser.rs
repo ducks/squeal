@@ -51,6 +51,8 @@ pub enum JoinType {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Table(RelationName, Option<String>),
+    #[serde(skip)]
+    Derived(Box<Select>, Option<String>),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
@@ -1389,8 +1391,17 @@ impl Parser<'_> {
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
-            if self.is("select") {
-                return Err(SqlError::new("0A000", "derived tables are not supported"));
+            if self.eat("select") {
+                let query = self.nested_select()?;
+                self.expect(")")?;
+                let alias = self.optional_relation_alias()?;
+                if self.is("(") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "derived column aliases are not supported",
+                    ));
+                }
+                return Ok(Source::Derived(Box::new(query), alias));
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -2992,6 +3003,7 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
 fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Result<()> {
     match source {
         Source::Table(_, _) => Ok(()),
+        Source::Derived(query, _) => validate_select_enum_references(query, enums),
         Source::Function(_, args) => {
             for arg in args {
                 validate_enum_expression(arg, enums)?;

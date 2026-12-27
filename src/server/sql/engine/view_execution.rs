@@ -5,7 +5,7 @@ type Visitor<'a> = dyn FnMut(&[Value]) -> Result<bool> + 'a;
 pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
     fn source(plan: &mut SourcePlan<'_>, types: &[Type]) {
         match &mut plan.kind {
-            SourceKind::View(inner) => {
+            SourceKind::View(inner) | SourceKind::Derived(inner) => {
                 inner.parameter_types = types.to_vec();
                 inherit_parameters(inner);
             }
@@ -20,6 +20,12 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
         inner.parameter_types.clone_from(&plan.parameter_types);
         inherit_parameters(inner);
     }
+    if let Some(tail) = &mut plan.union {
+        for (_, arm) in &mut tail.arms {
+            arm.parameter_types.clone_from(&plan.parameter_types);
+            inherit_parameters(arm);
+        }
+    }
     for input in &mut plan.plans {
         source(input, &plan.parameter_types);
     }
@@ -33,7 +39,7 @@ pub(super) fn scan(
 ) -> Result<()> {
     if let [
         SourcePlan {
-            kind: SourceKind::View(inner),
+            kind: SourceKind::View(inner) | SourceKind::Derived(inner),
             ..
         },
     ] = plans

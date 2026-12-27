@@ -302,6 +302,7 @@ fn source(
 ) -> Result<()> {
     match source {
         Source::Table(..) => {}
+        Source::Derived(query, _) => targets.extend(resolve_select(query, relations, path)?),
         Source::Function(_, args) => {
             for arg in args {
                 resolve_expr_collect(arg, relations, targets, path)?;

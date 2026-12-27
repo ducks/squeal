@@ -155,6 +155,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     }
     match source {
         Source::Table(..) => {}
+        Source::Derived(query, _) => attach_select(query, context)?,
         Source::Function(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;
