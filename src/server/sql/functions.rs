@@ -102,6 +102,18 @@ pub enum Function {
     CircleGe = 1467,
     CircleIn = 1450,
     MoneyIn = 886,
+    TidIn = 48,
+    TidOut = 49,
+    TidSend = 2439,
+    TidEq = 1292,
+    TidNe = 1265,
+    TidGt = 2790,
+    TidLt = 2791,
+    TidGe = 2792,
+    TidLe = 2793,
+    BtTidCmp = 2794,
+    TidLarger = 2795,
+    TidSmaller = 2796,
     MacaddrIn = 436,
     Macaddr8In = 4110,
     MacTrunc = 753,
@@ -233,6 +245,18 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("circle_ge", Function::CircleGe),
     ("circle_in", Function::CircleIn),
     ("cash_in", Function::MoneyIn),
+    ("tidin", Function::TidIn),
+    ("tidout", Function::TidOut),
+    ("tidsend", Function::TidSend),
+    ("tideq", Function::TidEq),
+    ("tidne", Function::TidNe),
+    ("tidgt", Function::TidGt),
+    ("tidlt", Function::TidLt),
+    ("tidge", Function::TidGe),
+    ("tidle", Function::TidLe),
+    ("bttidcmp", Function::BtTidCmp),
+    ("tidlarger", Function::TidLarger),
+    ("tidsmaller", Function::TidSmaller),
     ("macaddr_in", Function::MacaddrIn),
     ("macaddr8_in", Function::Macaddr8In),
     ("macaddr8_set7bit", Function::MacSet7),
@@ -298,6 +322,7 @@ impl Function {
             Self::CircleIn => Type::Scalar(super::discovery::Kind::Circle),
             Self::MoneyIn => Type::Scalar(super::discovery::Kind::Money),
             Self::Macaddr8In => Type::Scalar(super::discovery::Kind::Macaddr8),
+            Self::TidIn => super::tid::TYPE,
             Self::MacaddrIn => Type::Scalar(super::discovery::Kind::Macaddr),
             Self::BpcharIn => Type::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeIn => Type::Scalar(super::discovery::Kind::Time),
@@ -511,6 +536,15 @@ mod tests {
                 }
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized
+                | Function::TidEq
+                | Function::TidNe
+                | Function::TidLt
+                | Function::TidGt
+                | Function::TidLe
+                | Function::TidGe
+                | Function::BtTidCmp
+                | Function::TidLarger
+                | Function::TidSmaller
                 | Function::ConvertFrom
                 | Function::Point
                 | Function::CircleDistance

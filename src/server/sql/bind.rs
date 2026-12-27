@@ -37,6 +37,7 @@ pub enum Kind {
     CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
     CircleFunction(super::functions::Function, Box<Bound>),
+    TidOutput(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
@@ -152,6 +153,7 @@ pub(super) fn validate_enum_references(
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
+        | Kind::TidOutput(_, e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -245,6 +247,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
+        | Kind::TidOutput(_, e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -1645,6 +1648,23 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if let Some(function @ (Function::TidOut | Function::TidSend)) = named(name) {
+                let [arg] = args.as_slice() else {
+                    return Err(
+                        SqlError::new("42883", "expected one tid argument").at(expr.position)
+                    );
+                };
+                let input = super::tid::argument(child(arg)?, expr.position)?;
+                return Ok(Bound {
+                    kind: Kind::TidOutput(function, Box::new(input)),
+                    ty: if function == Function::TidSend {
+                        Type::Bytea
+                    } else {
+                        Type::Cstring
+                    },
+                    label: name.clone(),
+                });
+            }
             if let Some(function @ (Function::Position | Function::ConvertFrom)) = named(name) {
                 let [a, b] = args.as_slice() else {
                     return Err(
@@ -2037,6 +2057,17 @@ fn bind_scalar(
             let b = child(&args[1])?;
             let kind = match named(name) {
                 Some(
+                    function @ (Function::TidEq
+                    | Function::TidNe
+                    | Function::TidGt
+                    | Function::TidLt
+                    | Function::TidGe
+                    | Function::TidLe
+                    | Function::BtTidCmp
+                    | Function::TidLarger
+                    | Function::TidSmaller),
+                ) => return super::tid::pair(function, a, b, expr.position),
+                Some(
                     function @ (Function::Point
                     | Function::Line
                     | Function::Lseg
@@ -2408,6 +2439,18 @@ fn evaluate_scalar(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid JSON field extraction")),
                 },
+                "bttidcmp" | "tidlarger" | "tidsmaller" => {
+                    let b = evaluate(b, row, parameters, context)?;
+                    if a == Value::Null || b == Value::Null {
+                        Value::Null
+                    } else if op == "bttidcmp" {
+                        Value::Integer(a.cmp(&b) as i64)
+                    } else if op == "tidlarger" {
+                        a.max(b)
+                    } else {
+                        a.min(b)
+                    }
+                }
                 "and" if a == Value::Bool(false) => Value::Bool(false),
                 "or" if a == Value::Bool(true) => Value::Bool(true),
                 "and" | "or" => {
@@ -2776,6 +2819,14 @@ fn evaluate_scalar(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
+        Kind::TidOutput(function, input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Tid(b, o) if *function == super::functions::Function::TidSend => {
+                Value::Bytes(super::tid::binary(b, o))
+            }
+            Value::Tid(b, o) => Value::Text(format!("({b},{o})")),
+            _ => return Err(SqlError::new("XX000", "invalid tid operand")),
+        },
         Kind::MacFunction(function, input) => {
             super::mac::unary(*function, evaluate(input, row, parameters, context)?)?
         }

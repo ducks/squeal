@@ -1,0 +1,16 @@
+what = "Implement PostgreSQL tid values, typed comparisons, I/O, indexed storage and extrema."
+why = "Tuple identifiers are SQL values independently of the storage engine's physical tuple addressing."
+how = "Register OID 27 and its array and input function. Store an unsigned block and offset, compare them in order and exchange six bytes in network order."
+backup = "Reject out-of-range coordinates and invalid binary lengths. Leave physical ctid and currtid2 unresolved until storage supports real tuple locations."
+
+[context]
+id = "072-upstream-tid"
+status = "complete"
+branch = "feature/upstream-tid"
+depends_on = ["011b115-scalar-discovery","041-aggregate-comparisons"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tid.c","src/include/storage/itemptr.h","src/include/catalog/pg_proc.dat","src/include/catalog/pg_type.dat","src/test/regress/sql/tid.sql","src/test/regress/expected/tid.out"]
+acceptance = ["Compare typed tuple identifiers, scalar input diagnostics, comparisons, aggregates and binary exchange against PostgreSQL.", "Recover stored values and a B-tree index in both layouts. Report the first difference from unchanged tid.sql without counting a partial pass."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/tid.py","python3 tests/type_discovery.py","python3 tests/discovery_scalar_arrays.py","python3 tests/sum.py"]
+evidence = ["docs/TID.md"]
