@@ -940,6 +940,7 @@ pub(crate) struct PreparedUtility {
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
     if let Statement::Create(name, _, _)
+    | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
@@ -969,6 +970,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         };
     match statement {
         Statement::Create(..)
+        | Statement::CreateAs(..)
         | Statement::CreateView(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)

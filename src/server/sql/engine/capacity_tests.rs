@@ -69,3 +69,18 @@ fn relation_count_headroom_does_not_relax_catalog_byte_budget() {
         assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     }
 }
+
+#[test]
+fn create_as_failure_keeps_relation_and_row_state() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE raw (n text)", &mut catalog).unwrap();
+    run("INSERT INTO raw VALUES ('1'), ('invalid')", &mut catalog).unwrap();
+    let before = serde_json::to_value(&catalog).unwrap();
+    let err = run("CREATE TABLE copy AS SELECT n::int FROM raw", &mut catalog)
+        .err()
+        .unwrap();
+    assert_eq!(err.code, "22P02");
+    assert_eq!(serde_json::to_value(&catalog).unwrap(), before);
+    run("CREATE TABLE copy AS SELECT * FROM raw", &mut catalog).unwrap();
+    catalog.validate().unwrap();
+}

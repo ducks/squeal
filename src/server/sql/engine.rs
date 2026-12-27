@@ -1022,8 +1022,7 @@ pub fn execute_with_context(
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
-        Statement::Create(..)
-            | Statement::Drop(..)
+        Statement::Drop(..)
             | Statement::CreateSequence(..)
             | Statement::DropSequence(..)
             | Statement::CreateIndex(..)
@@ -1037,7 +1036,7 @@ pub fn execute_with_context(
         catalog.class_catalog.take();
         catalog.column_catalogs = Default::default();
     }
-    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
+    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateAs(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
         if name.schema.is_none() && context.search_path == super::SearchPath::Empty)
     {
         return Err(SqlError::new(
@@ -1148,7 +1147,34 @@ pub fn execute_with_context(
         Statement::AlterSequenceOwner(name, owner) => {
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
-        Statement::Create(name, definitions, check_definitions) => {
+        statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let (name, definitions, check_definitions, source) = match statement {
+                Statement::Create(name, definitions, checks) => (name, definitions, checks, None),
+                Statement::CreateAs(name, aliases, select, data) => {
+                    let plan = prepare_select_with_parameters_with_context(
+                        *select,
+                        catalog,
+                        &[],
+                        context.into(),
+                    )?;
+                    if aliases.len() > plan.projections.len() {
+                        return Err(SqlError::new(
+                            "42601",
+                            "too many column names were specified",
+                        ));
+                    }
+                    let mut aliases = aliases.into_iter();
+                    let definitions = plan
+                        .describe()
+                        .into_iter()
+                        .map(|column| {
+                            (aliases.next().unwrap_or(column.name), column.ty, None, None)
+                        })
+                        .collect();
+                    (name, definitions, Vec::new(), Some((plan, data)))
+                }
+                _ => unreachable!(),
+            };
             require_writable(&name)?;
             let name = name.name;
             if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {
@@ -1321,6 +1347,38 @@ pub fn execute_with_context(
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
+            // Build the complete row set before reserving an OID or publishing a table.
+            let (rows, tag) = if let Some((plan, data)) = source {
+                let mut values = Vec::new();
+                if data {
+                    let context = context.with_relations(&plan.relations);
+                    plan.validate_execution(&[], context)?;
+                    plan.visit_rows(&[], context, &mut |row| {
+                        if values.len() == MAX_ROWS {
+                            return Err(limit("CREATE TABLE AS row limit exceeded"));
+                        }
+                        for value in row {
+                            bytes = bytes
+                                .checked_add(value.bytes())
+                                .filter(|n| *n <= MAX_BYTES)
+                                .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
+                        }
+                        values.push(row.to_vec());
+                        Ok(true)
+                    })?;
+                }
+                let tag = if data {
+                    format!("SELECT {}", values.len())
+                } else {
+                    "CREATE TABLE AS".into()
+                };
+                (rows::Rows::from(values), tag)
+            } else {
+                (rows::Rows::default(), "CREATE TABLE".into())
+            };
+            // Reading the source can repopulate the metadata caches.
+            catalog.class_catalog.take();
+            catalog.column_catalogs = Default::default();
             let oid = catalog.reserve_relation_oid()?;
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
@@ -1335,14 +1393,14 @@ pub fn execute_with_context(
                     gin_indexes: Vec::new(),
                     checks,
                     columns,
-                    rows: rows::Rows::default(),
+                    rows,
                     not_null,
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
                     defaults,
                 },
             );
-            Ok(Output::command("CREATE TABLE"))
+            Ok(Output::command(tag))
         }
         Statement::Drop(name) => {
             require_writable_with_path(&name, context.search_path, "table")?;
