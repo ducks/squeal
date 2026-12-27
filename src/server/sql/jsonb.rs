@@ -254,6 +254,10 @@ impl Parser<'_> {
         Ok(value)
     }
     fn string(&mut self) -> Result<String> {
+        self.read_string()
+            .map_err(|error| super::json::with_context(error, self.text, self.pos))
+    }
+    fn read_string(&mut self) -> Result<String> {
         self.pos += 1;
         let mut result = String::new();
         let mut high = None;
@@ -271,6 +275,7 @@ impl Parser<'_> {
             }
             if byte != b'\\' {
                 if high.is_some() {
+                    self.pos += 1;
                     return Err(low_surrogate());
                 }
                 let ch = self.text[self.pos..].chars().next().expect("byte exists");
@@ -506,17 +511,38 @@ fn write_node(node: &Node, out: &mut String) {
         }
     }
 }
-pub fn field_text(value: &Jsonb, key: &str) -> Option<String> {
-    let Node::Object(pairs) = &value.root else {
-        return None;
+pub(super) fn decode_string(text: &str, pos: usize) -> Result<(String, usize)> {
+    let mut parser = Parser {
+        text,
+        pos,
+        token: Token::End,
+        charged: 0,
     };
-    let position = pairs
-        .binary_search_by(|(name, _)| key_order(name, key))
-        .ok()?;
-    match &pairs[position].1 {
-        Node::Null => None,
-        Node::String(text) => Some(text.clone()),
-        node => Some(render(node)),
+    let decoded = parser.string()?;
+    Ok((decoded, parser.pos))
+}
+
+pub(super) fn extract(value: &Jsonb, key: &super::Value, as_text: bool) -> super::Value {
+    use super::Value;
+    let node = match (&value.root, key) {
+        (Node::Object(pairs), Value::Text(key)) => pairs
+            .binary_search_by(|(name, _)| key_order(name, key))
+            .ok()
+            .map(|i| &pairs[i].1),
+        (Node::Array(items), Value::Integer(i)) => {
+            let index = if *i < 0 { items.len() as i64 + i } else { *i };
+            items.get(index as usize)
+        }
+        // PostgreSQL stores a root scalar as a single-element raw array.
+        (scalar, Value::Integer(0 | -1)) if !matches!(scalar, Node::Object(_)) => Some(scalar),
+        _ => None,
+    };
+    match node {
+        None => Value::Null,
+        Some(node) if !as_text => Value::Jsonb(Box::new(Jsonb { root: node.clone() })),
+        Some(Node::Null) => Value::Null,
+        Some(Node::String(text)) => Value::Text(text.clone()),
+        Some(node) => Value::Text(render(node)),
     }
 }
 
@@ -672,8 +698,8 @@ mod tests {
     fn reject_unsupported_field_operator_overloads() {
         use crate::sql::{Catalog, run};
         let mut catalog = Catalog::default();
-        for sql in ["SELECT '[0]'::jsonb ->> 0", "SELECT '{}'::json ->> 'key'"] {
-            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "0A000");
+        for sql in ["SELECT '[0]'::jsonb ->> true", "SELECT '{}'::json -> false"] {
+            assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42883");
         }
     }
 
