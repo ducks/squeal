@@ -22,6 +22,7 @@ pub enum Function {
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
+    OctetLength = 1374,
     CharLength = 1381,
     Length = 1317,
     ParseIdent = 1268,
@@ -153,6 +154,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
     ("char_length", Function::CharLength),
+    ("octet_length", Function::OctetLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
     ("repeat", Function::Repeat),
@@ -538,7 +540,9 @@ mod tests {
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
-                Function::Length | Function::CharLength => format!("SELECT {name}('aé雪')"),
+                Function::Length | Function::CharLength | Function::OctetLength => {
+                    format!("SELECT {name}('aé雪')")
+                }
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::DomainIn => format!(
                     "SELECT {name}(NULL,{},-1)",
@@ -571,6 +575,7 @@ mod tests {
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
+                Function::OctetLength => vec![Value::Integer(6)],
                 Function::Length | Function::CharLength => vec![Value::Integer(3)],
                 Function::TextLeft => vec![Value::Text("aé".into())],
                 Function::BoolEq => vec![Value::Bool(false)],

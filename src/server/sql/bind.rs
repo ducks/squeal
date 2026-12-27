@@ -34,7 +34,7 @@ pub enum Kind {
     Is(Box<Bound>, Option<bool>, bool),
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
-    CharLength(Box<Bound>),
+    CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
     CircleFunction(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
@@ -150,7 +150,7 @@ pub(super) fn validate_enum_references(
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
-        | Kind::CharLength(e)
+        | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -243,7 +243,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
-        | Kind::CharLength(e)
+        | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -1167,22 +1167,13 @@ fn bind_scalar(
                 }
                 return super::tsvector::matching::binary(op, a, b, expr.position);
             }
-            if op == "->>" {
+            if op == "->>" || (op == "->" && matches!(a.ty, Type::Json | Type::Jsonb)) {
                 b = child(b_expr)?;
-                match (a.ty, b.ty) {
-                    (Type::Jsonb, Type::Text | Type::Varchar(_) | Type::Unknown) => {
-                        b = coerce_with_context(b, Type::Text, context)?;
-                        return Ok(Bound {
-                            kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
-                            ty: Type::Text,
-                            label: "?column?".into(),
-                        });
+                let key = match (a.ty, b.ty) {
+                    (Type::Json | Type::Jsonb, Type::Text | Type::Varchar(_) | Type::Unknown) => {
+                        Type::Text
                     }
-                    (Type::Json | Type::Jsonb, Type::Int2 | Type::Int4)
-                    | (Type::Json, Type::Unknown | Type::Text | Type::Varchar(_)) => {
-                        return Err(SqlError::new("0A000", "only jsonb ->> text is supported")
-                            .at(expr.position));
-                    }
+                    (Type::Json | Type::Jsonb, Type::Int2 | Type::Int4) => Type::Int4,
                     (Type::Unknown, Type::Unknown | Type::Text | Type::Varchar(_) | Type::Int4) => {
                         return Err(
                             SqlError::new("42725", "operator ->> is not unique").at(expr.position)
@@ -1195,7 +1186,17 @@ fn bind_scalar(
                         )
                         .at(expr.position));
                     }
-                }
+                };
+                let ty = if op == "->>" { Type::Text } else { a.ty };
+                return Ok(Bound {
+                    kind: Kind::Binary(
+                        op.clone(),
+                        Box::new(a),
+                        Box::new(coerce_with_context(b, key, context)?),
+                    ),
+                    ty,
+                    label: "?column?".into(),
+                });
             }
             if ["and", "or"].contains(&op.as_str()) {
                 a = boolean_expr(a)?;
@@ -1860,8 +1861,12 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::Length | Function::CharLength | Function::Lower)) =
-                named(name)
+            if let Some(
+                function @ (Function::Length
+                | Function::CharLength
+                | Function::OctetLength
+                | Function::Lower),
+            ) = named(name)
             {
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires a text argument"))
@@ -1885,7 +1890,10 @@ fn bind_scalar(
                 let (kind, ty) = if function == Function::Lower {
                     (Kind::Lower(input), Type::Text)
                 } else {
-                    (Kind::CharLength(input), Type::Int4)
+                    (
+                        Kind::CharLength(input, function == Function::OctetLength),
+                        Type::Int4,
+                    )
                 };
                 return Ok(Bound {
                     kind,
@@ -2390,12 +2398,15 @@ fn evaluate_scalar(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid LIKE operands")),
                 },
-                "->>" => match (a, evaluate(b, row, parameters, context)?) {
+                "->" | "->>" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
-                    (Value::Jsonb(document), Value::Text(key)) => {
-                        super::jsonb::field_text(&document, &key).map_or(Value::Null, Value::Text)
+                    (Value::Json(document), key) => {
+                        super::json::extract(&document, &key, op == "->>")?
                     }
-                    _ => return Err(SqlError::new("XX000", "invalid jsonb field extraction")),
+                    (Value::Jsonb(document), key) => {
+                        super::jsonb::extract(&document, &key, op == "->>")
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid JSON field extraction")),
                 },
                 "and" if a == Value::Bool(false) => Value::Bool(false),
                 "or" if a == Value::Bool(true) => Value::Bool(true),
@@ -2794,9 +2805,13 @@ fn evaluate_scalar(
             }
             _ => return Err(SqlError::new("XX000", "invalid lower argument")),
         },
-        Kind::CharLength(input) => match evaluate(input, row, parameters, context)? {
+        Kind::CharLength(input, bytes) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
-            Value::Text(text) => Value::Integer(text.chars().count() as i64),
+            Value::Text(text) => Value::Integer(if *bytes {
+                text.len()
+            } else {
+                text.chars().count()
+            } as i64),
             _ => return Err(SqlError::new("XX000", "invalid char_length argument")),
         },
         Kind::IndexDefinition(args) => {

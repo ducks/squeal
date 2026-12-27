@@ -275,7 +275,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
-        | Kind::CharLength(e)
+        | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)

@@ -118,14 +118,104 @@ pub fn no_operator(left: Type, right: Type, op: &str, position: usize) -> Result
         .at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."))
 }
 
-pub fn validate(text: &str) -> Result<()> {
-    let mut parser = Parser {
-        text,
-        pos: 0,
-        start: 0,
-        end: 0,
-        token: Token::End,
+pub(super) fn with_context(mut error: SqlError, text: &str, end: usize) -> SqlError {
+    if error.context.is_some() || !matches!(error.code, "22P02" | "22P05") {
+        return error;
+    }
+    let end = (end..=text.len())
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(text.len());
+    let prefix = &text[..end];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let start = prefix.rfind('\n').map_or(0, |p| p + 1);
+    let mut offset = start.max(end.saturating_sub(49));
+    while !text.is_char_boundary(offset) {
+        offset += 1;
+    }
+    if offset - start <= 3 {
+        offset = start;
+    }
+    let before = if offset == start { "" } else { "..." };
+    let after = if end == text.len() || text[end..].starts_with(['\n', '\r']) {
+        ""
+    } else {
+        "..."
     };
+    error.context = Some(
+        format!(
+            "JSON data, line {line}: {before}{}{after}",
+            &text[offset..end]
+        )
+        .into(),
+    );
+    error
+}
+
+// Extraction decodes all strings, including unselected fields. Keep the
+// original value span for -> so whitespace, numbers and escapes survive.
+pub(super) fn extract(text: &str, key: &Value, as_text: bool) -> Result<Value> {
+    let mut parser = Parser::new(text, true);
+    parser.next()?;
+    let object = parser.token == Token::Object;
+    if !object && parser.token != Token::Array {
+        return Ok(Value::Null);
+    }
+    let mut target = match key {
+        Value::Integer(index) if !object => Some(*index),
+        _ => None,
+    };
+    if target.is_some_and(|i| i < 0) {
+        let mut count = 0;
+        let mut scan = Parser::new(text, false);
+        scan.next()?;
+        scan.next()?;
+        while scan.token != Token::ArrayEnd {
+            scan.value(1)?;
+            count += 1;
+            if scan.token == Token::Comma {
+                scan.next()?;
+            }
+        }
+        target = target.map(|i| i + count);
+    }
+    parser.next()?;
+    let mut index = 0;
+    let mut result = Value::Null;
+    while !matches!(parser.token, Token::ObjectEnd | Token::ArrayEnd) {
+        let selected = if object {
+            let matched = matches!(key, Value::Text(name) if parser.decoded.as_ref() == Some(name));
+            parser.next()?;
+            parser.next()?;
+            matched
+        } else {
+            target == Some(index)
+        };
+        let start = parser.start;
+        let string = parser.token == Token::String;
+        if selected && string && as_text {
+            result = Value::Text(parser.decoded.replace(String::new()).unwrap());
+        }
+        parser.value(1)?;
+        if selected && !(string && as_text) {
+            let raw = text[start..parser.start].trim_end();
+            result = if !as_text {
+                Value::Json(raw.into())
+            } else if raw == "null" {
+                Value::Null
+            } else {
+                Value::Text(raw.into())
+            };
+        }
+        if parser.token == Token::Comma {
+            parser.next()?;
+        }
+        index += 1;
+    }
+    Ok(result)
+}
+
+pub fn validate(text: &str) -> Result<()> {
+    let mut parser = Parser::new(text, false);
     parser.next()?;
     parser.value(0)?;
     if parser.token != Token::End {
@@ -153,9 +243,21 @@ struct Parser<'a> {
     start: usize,
     end: usize,
     token: Token,
+    decoded: Option<String>,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    fn new(text: &'a str, decode: bool) -> Self {
+        Self {
+            text,
+            pos: 0,
+            start: 0,
+            end: 0,
+            token: Token::End,
+            decoded: decode.then(String::new),
+        }
+    }
+
     fn error(&self, detail: impl Into<String>) -> SqlError {
         SqlError::new("22P02", "invalid input syntax for type json").detail(detail)
     }
@@ -216,7 +318,11 @@ impl Parser<'_> {
                 }
             }
             Some(b'"') => {
-                self.string()?;
+                if let Some(decoded) = &mut self.decoded {
+                    (*decoded, self.pos) = super::jsonb::decode_string(self.text, self.pos)?;
+                } else {
+                    self.string()?;
+                }
                 Token::String
             }
             Some(b'-' | b'0'..=b'9') => {
@@ -282,9 +388,10 @@ impl Parser<'_> {
                                     None => return Err(self.invalid()),
                                     Some(b) if b.is_ascii_hexdigit() => self.pos += 1,
                                     Some(_) => {
-                                        return Err(self.error(
+                                        let error = self.error(
                                             "\"\\u\" must be followed by four hexadecimal digits.",
-                                        ));
+                                        );
+                                        return Err(with_context(error, self.text, self.pos + 1));
                                     }
                                 }
                             }
