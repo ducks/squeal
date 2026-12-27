@@ -1,0 +1,16 @@
+what = "Run the unchanged PostgreSQL fixture loader independently and verify full schedules with an optimized server"
+why = "Real fixture imports and scans make debug schedules slow. Isolating the initial setup stage gives faster feedback on shared prerequisites."
+how = "Use pg_regress with the same source pin, fixture directory, provisioning and diagnostic eligibility. Exercise inheritance and statistics together."
+backup = "Never substitute a focused setup result for a full schedule. Preserve nonzero exits and every mismatch."
+
+[context]
+id = "047-shared-fixtures"
+status = "in_progress"
+branch = "feature/shared-fixtures"
+depends_on = ["037-upstream-platform","042-setup-inheritance","045-analyze-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Exercise the unmodified fixture file and inspect every remaining error. Run the original schedule against the optimized server."]
+validation = ["make lint test", "make test-setup", "make test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]
