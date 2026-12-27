@@ -1121,6 +1121,22 @@ pub fn execute_with_context(
             "0A000",
             "transaction control requires a session",
         )),
+        Statement::Vacuum(target) => {
+            if let Some(name) = target {
+                require_writable(&name)?;
+                table_with_path(catalog, &name, context.search_path)?;
+                let target = catalog
+                    .tables
+                    .get_mut(&name.name)
+                    .ok_or_else(|| SqlError::new("0A000", "VACUUM requires a stored table"))?;
+                target.rows.compact();
+            } else {
+                for table in catalog.tables.values_mut() {
+                    table.rows.compact();
+                }
+            }
+            Ok(Output::command("VACUUM"))
+        }
         Statement::Do(_) => Err(SqlError::new("0A000", "anonymous blocks require a session")),
         Statement::Empty => Ok(Output::command("")),
         Statement::AddForeignKey(child, name, column, parent, target, action) => foreign_key::add(
