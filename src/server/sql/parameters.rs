@@ -231,6 +231,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Numeric | Type::NumericModified { .. }, Value::Numeric(_))
             | (Type::TsVector, Value::TsVector(_))
             | (Type::TsQuery, Value::TsQuery(_))
+            | (Type::PgLsn, Value::PgLsn(_))
             | (Type::Uuid, Value::Uuid(_))
             | (Type::Int4Range | Type::AnyRange, Value::Int4Range(_))
             | (Type::Float4, Value::Float4(_))

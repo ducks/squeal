@@ -1,0 +1,16 @@
+what = "Parse, round, store and compare time without time zone values"
+why = "PostgreSQL time.sql checks precision, accepted wall clocks, date-sensitive zone validation and nonthrowing diagnostics."
+how = "Keep canonical time scalars, represent precision in the column type, and classify named zones from the pinned TZif offset records."
+backup = "Reject time with time zone, unsupported date syntax, precision beyond six and oversized inputs."
+
+[context]
+id = "097-time-input"
+status = "complete"
+branch = "feature/time-input"
+depends_on = ["011b115-scalar-discovery", "011b27-timestamptz"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/time.sql", "src/backend/utils/adt/datetime.c", "src/timezone/localtime.c"]
+acceptance = ["Compare the time.sql inputs through pg_input_error_info, additional precision and zone boundaries, and readback after restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/time_input.py && python3 tests/discovery_clock.py"]
+evidence = ["docs/TIME-INPUT.md"]

@@ -158,6 +158,16 @@ fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    let source = if matches!(source, Type::TimeModified(_)) {
+        source.base_type()
+    } else {
+        source
+    };
+    let target = if matches!(target, Type::TimeModified(_)) {
+        target.base_type()
+    } else {
+        target
+    };
     if target.base_type() == Type::Scalar(Kind::Bpchar)
         && source.base_type() == Type::Scalar(Kind::Bpchar)
     {

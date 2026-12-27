@@ -97,8 +97,9 @@ def check_protocol(reference_port,squeal_port):
                 assert copy_cases.error_code(events)==code,(sql,events)
         query('SELECT COALESCE(id,NULL),COALESCE(n,NULL),COALESCE(f,NULL) FROM decimal_defaults ORDER BY id')
         query('DROP TABLE decimal_defaults')
+        query("SELECT 'NaN'::numeric, 'NaN'::numeric = 'nan'::numeric, 'NaN'::numeric > 1.0")
         # Explicit scope boundaries, not parity credit.
-        for sql in ["SELECT 'NaN'::numeric",'SELECT 1::float8::numeric']:
+        for sql in ['SELECT 1::float8::numeric']:
             events=copy_cases.query(clients[1],sql)
             assert copy_cases.error_code(events)=='0A000',(sql,events)
         events=clients[1].parse('SELECT $1::numeric',[1700]);success(events)

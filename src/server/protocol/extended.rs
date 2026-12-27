@@ -116,6 +116,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         3615 => Ok(Type::TsQuery),
         1560 => Ok(Type::Bit(None)),
         1562 => Ok(Type::Varbit(None)),
+        3220 => Ok(Type::PgLsn),
         2950 => Ok(Type::Uuid),
         3904 => Ok(Type::Int4Range),
         3906 | 3908 | 3910 | 3912 | 3926 => Ok(Type::Range(
@@ -330,6 +331,9 @@ fn decode_with_relations(
             bytes.try_into().expect("checked width"),
         ))),
         (Type::Bit(_) | Type::Varbit(_), _) => sql::bits::decode(bytes),
+        (Type::PgLsn, 8) => Ok(Value::PgLsn(u64::from_be_bytes(
+            bytes.try_into().expect("checked width"),
+        ))),
         (Type::Uuid, 16) => Ok(Value::Uuid(sql::uuid::Uuid::from_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -446,6 +450,7 @@ pub(super) fn encode(
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::TsQuery(value), Type::TsQuery) => Some(value.binary()),
         (Value::Bits(value), Type::Bit(_) | Type::Varbit(_)) => Some(sql::bits::encode(value)),
+        (Value::PgLsn(value), Type::PgLsn) => Some(value.to_be_bytes().to_vec()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
         (Value::Vector(value), Type::Vector(_)) => Some(value.encode()),
