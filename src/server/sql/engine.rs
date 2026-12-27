@@ -759,6 +759,7 @@ impl Catalog {
                         column.ty,
                         Type::Unknown
                             | Type::PgNodeTree
+                            | Type::Void
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange
@@ -1219,6 +1220,7 @@ pub(super) fn execute_with_notices(
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
+        | Statement::Notify(_)
         | Statement::Setting(_) => Err(SqlError::new(
             "0A000",
             "transaction control requires a session",
@@ -1411,6 +1413,7 @@ pub(super) fn execute_with_notices(
                 if matches!(
                     ty,
                     Type::PgNodeTree
+                        | Type::Void
                         | Type::Cstring
                         | Type::AnyArray
                         | Type::AnyRange

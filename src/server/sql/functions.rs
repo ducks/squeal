@@ -16,6 +16,8 @@ pub enum Function {
     Normalize = 4350,
     IsNormalized = 4351,
     SchemaPrivilege = 2268,
+    Notify = 3036,
+    QueueUsage = 3296,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -139,6 +141,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("normalize", Function::Normalize),
     ("is_normalized", Function::IsNormalized),
     ("has_schema_privilege", Function::SchemaPrivilege),
+    ("pg_notify", Function::Notify),
+    ("pg_notification_queue_usage", Function::QueueUsage),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -418,8 +422,8 @@ mod tests {
     use super::*;
     use crate::sql::{Catalog, Value, run};
 
-    #[test]
-    fn inventory_functions_execute_and_keep_distinct_identities() {
+    #[tokio::test]
+    async fn inventory_functions_execute_and_keep_distinct_identities() {
         let mut catalog = Catalog::default();
         for (index, (name, function)) in FUNCTIONS.iter().enumerate() {
             assert!(FUNCTIONS[..index].iter().all(|(prior_name, prior)| {
@@ -430,6 +434,19 @@ mod tests {
                 assert!(
                     matches!(result.rows.as_slice(),[row] if matches!(row.as_slice(),[Value::Uuid(_)]))
                 );
+                continue;
+            }
+            if matches!(function, Function::Notify | Function::QueueUsage) {
+                let sql = if *function == Function::Notify {
+                    "SELECT pg_notify('c','p')"
+                } else {
+                    "SELECT pg_notification_queue_usage()"
+                };
+                let db =
+                    std::sync::Arc::new(tokio::sync::Mutex::new(crate::sql::Database::memory()));
+                let mut session = crate::sql::Session::new(db);
+                let (result, _) = session.query(sql).await.unwrap();
+                assert_eq!(result.columns[0].name, *name);
                 continue;
             }
             if *function == Function::Random {

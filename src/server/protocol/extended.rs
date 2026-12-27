@@ -466,9 +466,10 @@ pub(super) fn encode(
                 .to_be_bytes()
                 .to_vec(),
         ),
-        (Value::Text(value), Type::Text | Type::Varchar(_) | Type::Name | Type::Cstring) => {
-            Some(value.as_bytes().to_vec())
-        }
+        (
+            Value::Text(value),
+            Type::Text | Type::Varchar(_) | Type::Name | Type::Cstring | Type::Void,
+        ) => Some(value.as_bytes().to_vec()),
         _ => return Err(SqlError::new("XX000", "result type does not match value")),
     })
 }

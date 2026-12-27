@@ -47,6 +47,7 @@ mod jsonb_cast;
 mod keywords;
 mod mac;
 mod minmax;
+mod notify;
 mod nullif;
 pub(crate) mod numeric;
 mod oid;
@@ -70,7 +71,7 @@ mod relation;
 pub(crate) mod routines;
 mod scalar_array;
 mod sequence;
-mod set_config;
+mod session_call;
 mod settings;
 mod settings_state;
 #[cfg(test)]

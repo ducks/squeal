@@ -283,9 +283,12 @@ fn type_catalog() -> Table {
             .map(|(ty, input)| {
                 let kind = match ty {
                     Type::Domain(_) => b'd',
-                    Type::Any | Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum => {
-                        b'p'
-                    }
+                    Type::Any
+                    | Type::Void
+                    | Type::Cstring
+                    | Type::AnyArray
+                    | Type::AnyRange
+                    | Type::AnyEnum => b'p',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool

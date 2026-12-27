@@ -7,17 +7,27 @@ enum Argument {
     Parameter(usize),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    SetConfig,
+    Notify,
+    Usage,
+}
+
 #[derive(Clone)]
 pub(super) struct Call {
+    pub kind: Kind,
     arguments: Vec<Argument>,
     parameter_types: Vec<Type>,
     label: String,
 }
 
-fn unsupported() -> SqlError {
+fn unsupported(name: &str) -> SqlError {
     SqlError::new(
         "0A000",
-        "set_config requires one standalone SELECT call with literal or parameter arguments and no clauses",
+        format!(
+            "{name} requires one standalone SELECT call with literal or parameter arguments and no clauses"
+        ),
     )
 }
 
@@ -38,9 +48,12 @@ impl Call {
         else {
             return Ok(None);
         };
-        if name != "set_config" {
-            return Ok(None);
-        }
+        let (kind, targets): (Kind, &[Type]) = match name.as_str() {
+            "set_config" => (Kind::SetConfig, &[Type::Text, Type::Text, Type::Bool]),
+            "pg_notify" => (Kind::Notify, &[Type::Text, Type::Text]),
+            "pg_notification_queue_usage" => (Kind::Usage, &[]),
+            _ => return Ok(None),
+        };
         if select.distinct
             || !select.unions.is_empty()
             || !select.memberships.is_empty()
@@ -51,12 +64,12 @@ impl Call {
             || select.limit.is_some()
             || select.offset.is_some()
         {
-            return Err(unsupported());
+            return Err(unsupported(name));
         }
-        if args.len() != 3 {
+        if args.len() != targets.len() {
             return Err(SqlError::new(
                 "42883",
-                "unsupported function signature: set_config",
+                format!("unsupported function signature: {name}"),
             ));
         }
         let initial = declarations.unwrap_or_default();
@@ -65,13 +78,13 @@ impl Call {
         }
         let mut parameter_types = initial.to_vec();
         let mut arguments = Vec::new();
-        for (expr, target) in args.iter().zip([Type::Text, Type::Text, Type::Bool]) {
+        for (expr, &target) in args.iter().zip(targets) {
             match &expr.kind {
                 ExprKind::Literal(value, source) => {
                     if *source != Type::Unknown && *source != target {
                         return Err(SqlError::new(
                             "42883",
-                            "unsupported function signature: set_config",
+                            format!("unsupported function signature: {name}"),
                         ));
                     }
                     arguments.push(Argument::Literal(super::types::cast(
@@ -94,12 +107,12 @@ impl Call {
                     parameter_types.resize(parameter_types.len().max(*index), Type::Unknown);
                     let ty = &mut parameter_types[index - 1];
                     if *ty != Type::Unknown && *ty != target {
-                        return Err(unsupported());
+                        return Err(unsupported(name));
                     }
                     *ty = target;
                     arguments.push(Argument::Parameter(index - 1));
                 }
-                _ => return Err(unsupported()),
+                _ => return Err(unsupported(name)),
             }
         }
         if let Some(index) = parameter_types.iter().position(|ty| *ty == Type::Unknown) {
@@ -109,9 +122,10 @@ impl Call {
             ));
         }
         Ok(Some(Self {
+            kind,
             arguments,
             parameter_types,
-            label: alias.clone().unwrap_or_else(|| "set_config".into()),
+            label: alias.clone().unwrap_or_else(|| name.clone()),
         }))
     }
 
@@ -123,11 +137,28 @@ impl Call {
         vec![Column {
             qualifier: None,
             name: self.label.clone(),
-            ty: Type::Text,
+            ty: match self.kind {
+                Kind::SetConfig => Type::Text,
+                Kind::Notify => Type::Void,
+                Kind::Usage => Type::Float8,
+            },
         }]
     }
 
-    pub fn arguments(&self, values: &[Value]) -> Result<(String, Option<String>, bool), SqlError> {
+    pub fn notify(&self, values: &[Value]) -> Result<super::notify::Command, SqlError> {
+        let args = self.resolve(values)?;
+        let text = |arg: &Value| match arg {
+            Value::Text(s) => Ok(s.clone()),
+            Value::Null => Ok(String::new()),
+            _ => Err(SqlError::new("XX000", "invalid pg_notify argument")),
+        };
+        Ok(super::notify::Command::Notify(
+            text(args[0])?,
+            text(args[1])?,
+        ))
+    }
+
+    fn resolve<'a>(&'a self, values: &'a [Value]) -> Result<Vec<&'a Value>, SqlError> {
         super::parameters::validate(&self.parameter_types, values)?;
         let args: Vec<_> = self
             .arguments
@@ -137,6 +168,11 @@ impl Call {
                 Argument::Parameter(index) => &values[*index],
             })
             .collect();
+        Ok(args)
+    }
+
+    pub fn arguments(&self, values: &[Value]) -> Result<(String, Option<String>, bool), SqlError> {
+        let args = self.resolve(values)?;
         let name = match args[0] {
             Value::Text(name) => name.clone(),
             Value::Null => return Err(SqlError::new("22004", "SET requires parameter name")),
