@@ -13,6 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b148 through 011b150 add [UPDATE and DELETE](../docs/ROW-MUTATIONS.md).
+Both WAL layouts matched 99 PostgreSQL observations each. A disposable
+copy of the Discourse restore passed direct SQL edits and deletion with
+rollback and restart. Authenticated Rails writes remain open.
+
 011b143 through 011b147 [browser navigation](../docs/BROWSER-TOPICS.md)
 verify the latest HTML page and all three listed topics through Chromium.
 This work follows release 20261227. It covers development asset writes,

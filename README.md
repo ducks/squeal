@@ -39,7 +39,10 @@ The dump also uses [JSONB expression keys](docs/EXPRESSION-BTREE-KEYS.md),
 [integer COALESCE keys](docs/COALESCE-UNIQUE-KEYS.md).
 All five [row triggers](docs/TRIGGER-ATTACHMENTS.md) and
 [32 foreign keys](docs/FOREIGN-KEYS.md) apply. INSERT and COPY enforce
-these constraints. UPDATE and DELETE remain unsupported.
+these constraints. Single-table [UPDATE](docs/UPDATE.md) and
+[DELETE](docs/DELETE.md) support WHERE, parameters and RETURNING.
+[Row changes](docs/ROW-MUTATIONS.md) rewrite the table. Deletes requiring
+CASCADE or SET NULL fail explicitly.
 
 [Durable primary keys](docs/PRIMARY-KEYS.md) enforce uniqueness and NOT NULL
 through INSERT, COPY, transactions and recovery.

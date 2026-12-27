@@ -5,7 +5,7 @@ backup = "Reject required CASCADE and SET NULL actions until related tables can 
 
 [context]
 id = "011b150-delete"
-status = "in_progress"
+status = "complete"
 branch = "feature/delete"
 depends_on = ["011b148-row-mutations"]
 spec = ".arf/SPEC.md"

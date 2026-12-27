@@ -28,8 +28,8 @@ parent updates.
 ## Validation
 
 Run `python3 tests/delete_rows.py` in the Nix shell after building the
-debug server and pinned PostgreSQL 18.7 reference tools. The reference
-probe recorded 47 observations including prepared execution, rollback,
+debug server and pinned PostgreSQL 18.7 reference tools. Squeal matched
+49 observations on each WAL layout including prepared execution, rollback,
 self-references, key reuse and parent-key error details. The native test
 restarts Squeal with both WAL layouts, compares these observations and
 checks unsupported actions separately.

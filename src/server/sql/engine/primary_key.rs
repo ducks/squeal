@@ -381,6 +381,14 @@ impl Keys {
     }
 
     pub(super) fn insert_budgeted(&mut self, row: &[Value], retained: &mut usize) -> Result<()> {
+        self.modify(row, retained, true)
+    }
+
+    pub(super) fn remove(&mut self, row: &[Value], retained: &mut usize) -> Result<()> {
+        self.modify(row, retained, false)
+    }
+
+    fn modify(&mut self, row: &[Value], retained: &mut usize, inserting: bool) -> Result<()> {
         let mut bytes = 64usize;
         let mut has_null = false;
         for (index, expression) in &self.columns {
@@ -410,15 +418,6 @@ impl Keys {
         if has_null && matches!(self.nulls, Nulls::Distinct) {
             return Ok(());
         }
-        let retained_total = retained
-            .checked_add(bytes)
-            .filter(|total| *total <= MAX_BYTES)
-            .ok_or_else(|| limit("combined index key memory limit exceeded"))?;
-        let total = self
-            .bytes
-            .checked_add(bytes)
-            .filter(|bytes| *bytes <= MAX_BYTES)
-            .ok_or_else(|| limit("primary key memory limit exceeded"))?;
         let key = self
             .columns
             .iter()
@@ -436,6 +435,23 @@ impl Keys {
                 (_, value) => value.clone(),
             })
             .collect::<Vec<_>>();
+        if !inserting {
+            if !self.values.remove(&key) {
+                return Err(limit("missing original index key"));
+            }
+            self.bytes -= bytes;
+            *retained -= bytes;
+            return Ok(());
+        }
+        let retained_total = retained
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_BYTES)
+            .ok_or_else(|| limit("combined index key memory limit exceeded"))?;
+        let total = self
+            .bytes
+            .checked_add(bytes)
+            .filter(|bytes| *bytes <= MAX_BYTES)
+            .ok_or_else(|| limit("primary key memory limit exceeded"))?;
         if self.values.contains(&key) {
             return Err(SqlError::new("23505", "duplicate primary key"));
         }

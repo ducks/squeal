@@ -389,3 +389,10 @@ test-browser-queries: test-wire
 	python3 tests/insert_returning.py
 	python3 tests/union.py
 	python3 tests/lower_text.py
+
+.PHONY: test-row-mutations
+test-row-mutations:
+	cargo build --bin squeal
+	python3 tests/update.py
+	python3 tests/delete_rows.py
+	python3 tests/row_mutations.py

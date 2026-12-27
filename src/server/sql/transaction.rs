@@ -517,7 +517,8 @@ impl Session {
                 super::prepared::Plan::Mutation(plan) => {
                     self.start_extended_command().await?;
                     let context = self.command_context();
-                    let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership else {
+                    let (Ownership::Implicit(tx) | Ownership::Explicit(tx)) = &mut self.ownership
+                    else {
                         unreachable!("successful extended start owns a catalog")
                     };
                     let output = plan.execute(&mut tx.working, values, context)?;

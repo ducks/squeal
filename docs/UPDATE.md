@@ -23,7 +23,7 @@ expressions are outside this slice.
 cargo build --bin squeal && python3 tests/update.py
 ```
 
-The PostgreSQL 18.7 reference run produced 35 observations. The test
+Squeal matched 50 PostgreSQL 18.7 observations on each WAL layout. The test
 compares result metadata, inferred parameter OIDs, command counts, rows
 and SQLSTATEs, including rollback, late arithmetic and constraint failures,
 then reopens Squeal under both append and preallocated WAL layouts.

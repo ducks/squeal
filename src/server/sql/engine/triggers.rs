@@ -161,7 +161,11 @@ pub(super) fn retain(
     updated: Option<&[(usize, Bound)]>,
 ) -> Result<bool> {
     for trigger in &table.triggers {
-        if updated.is_some_and(|assignments| !assignments.iter().any(|(i,_)| table.columns[*i].name == trigger.update_column)) {
+        if updated.is_some_and(|assignments| {
+            !assignments
+                .iter()
+                .any(|(i, _)| table.columns[*i].name == trigger.update_column)
+        }) {
             continue;
         }
         let value = &row[trigger.field(table)?];

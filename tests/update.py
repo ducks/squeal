@@ -31,6 +31,22 @@ def observe(port, restarted=False):
             check(snapshot)
             return results
 
+        check('CREATE TABLE moves(id int, label text, enabled bool, CONSTRAINT positive CHECK (id>0))')
+        check('ALTER TABLE moves ADD PRIMARY KEY (id)')
+        check('CREATE UNIQUE INDEX moves_label ON moves (lower(label)) WHERE enabled')
+        check("INSERT INTO moves VALUES (1,'x',true),(2,'y',true),(3,'X',false)")
+        check('UPDATE moves SET id=0 WHERE id=3', '23514')
+        check('UPDATE moves SET id=id+1', '23505')
+        check('UPDATE moves SET enabled=true WHERE id=3', '23505')
+        check('UPDATE moves SET enabled=false WHERE id=1')
+        check('UPDATE moves SET enabled=true WHERE id=3')
+        check('SELECT * FROM moves ORDER BY id')
+        check('CREATE FUNCTION skip_move() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$')
+        check('CREATE TRIGGER skip BEFORE INSERT OR UPDATE OF label ON moves '
+              'FOR EACH ROW WHEN (new.enabled IS NOT NULL) EXECUTE FUNCTION skip_move()')
+        check("UPDATE moves SET label='skipped' RETURNING id")
+        check('UPDATE moves SET id=7 WHERE id=1 RETURNING id')
+        check('SELECT * FROM moves ORDER BY id')
         check('CREATE TABLE widgets(id integer, a integer NOT NULL, b integer, label varchar(12))')
         check('ALTER TABLE widgets ADD CONSTRAINT widgets_pk PRIMARY KEY (id)')
         check("INSERT INTO widgets VALUES (1,10,20,'one'),(2,25,30,'two'),(3,40,NULL,NULL)")

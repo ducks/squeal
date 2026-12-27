@@ -30,9 +30,12 @@ impl Mutation {
         binding.routines = Some(catalog.routine_registry());
 
         // SET and WHERE must share a single parameter inference context.
-        let (names, expressions): (Vec<_>, Vec<_>) = assignments.unwrap_or_default().into_iter().unzip();
+        let deleting = assignments.is_none();
+        let (names, expressions): (Vec<_>, Vec<_>) =
+            assignments.unwrap_or_default().into_iter().unzip();
         let mut inputs = [expressions, filter.into_iter().collect()];
-        let regclass_targets = regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
+        let regclass_targets =
+            regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
         let inference = if let Some(initial) = initial {
             Some(inference::attach_rows(&mut inputs, initial)?)
         } else {
@@ -40,14 +43,21 @@ impl Mutation {
             None
         };
         let [values, predicates] = inputs;
-        let mut assignments = if names.is_empty() {
+        let mut assignments = if deleting {
             None
         } else {
-            Some(update::bind(names.into_iter().zip(values).collect(), &table.columns, binding)?)
+            Some(update::bind(
+                names.into_iter().zip(values).collect(),
+                &table.columns,
+                binding,
+            )?)
         };
-        let mut filter = predicates.first().map(|expr| {
-            bind::bind_with_context(expr, &table.columns, binding).and_then(bind::boolean_expr)
-        }).transpose()?;
+        let mut filter = predicates
+            .first()
+            .map(|expr| {
+                bind::bind_with_context(expr, &table.columns, binding).and_then(bind::boolean_expr)
+            })
+            .transpose()?;
         let parameter_types = if let Some(context) = inference {
             for (_, bound) in assignments.iter_mut().flatten() {
                 inference::finish(bound)?;
@@ -59,35 +69,71 @@ impl Mutation {
         } else {
             Vec::new()
         };
-        let returning = returning.iter().map(|name| {
-            table.columns.iter().position(|column| &column.name == name)
-                .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
-        }).collect::<Result<_>>()?;
+        let returning = returning
+            .iter()
+            .map(|name| {
+                table
+                    .columns
+                    .iter()
+                    .position(|column| &column.name == name)
+                    .ok_or_else(|| {
+                        SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                    })
+            })
+            .collect::<Result<_>>()?;
         Ok(Self {
             oid: catalog.relation_oids.get(&target.name).copied(),
-            target, schema: table.columns.clone(), assignments, filter, returning, parameter_types, regclass_targets,
+            target,
+            schema: table.columns.clone(),
+            assignments,
+            filter,
+            returning,
+            parameter_types,
+            regclass_targets,
         })
     }
 
     pub(in super::super) fn describe(&self) -> Vec<Column> {
-        self.returning.iter().map(|&i| Column { qualifier: None, ..self.schema[i].clone() }).collect()
+        self.returning
+            .iter()
+            .map(|&i| Column {
+                qualifier: None,
+                ..self.schema[i].clone()
+            })
+            .collect()
     }
 
     pub(in super::super) fn validate_schema(&self, catalog: &Catalog) -> Result<()> {
         let target = table(catalog, &self.target)?;
         if self.oid != catalog.relation_oids.get(&self.target.name).copied()
             || target.columns.len() != self.schema.len()
-            || target.columns.iter().zip(&self.schema).any(|(a,b)| a.name != b.name || a.ty != b.ty) {
+            || target
+                .columns
+                .iter()
+                .zip(&self.schema)
+                .any(|(a, b)| a.name != b.name || a.ty != b.ty)
+        {
             return Err(SqlError::new("0A000", "prepared write target changed"));
         }
         regclass::validate_targets(&self.regclass_targets, &catalog.relation_names())?;
-        for expr in self.assignments.iter().flatten().map(|(_, expr)| expr).chain(&self.filter) {
+        for expr in self
+            .assignments
+            .iter()
+            .flatten()
+            .map(|(_, expr)| expr)
+            .chain(&self.filter)
+        {
             bind::validate_enum_references(expr, catalog.enum_types())?;
         }
         Ok(())
     }
 
-    pub(in super::super) fn execute(&self, catalog: &mut Catalog, values: &[Value], context: EvaluationContext) -> Result<Output> {
+    pub(in super::super) fn execute(
+        &self,
+        catalog: &mut Catalog,
+        values: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Output> {
         self.validate_schema(catalog)?;
         parameters::validate(&self.parameter_types, values)?;
         let relations = catalog.relation_names();
@@ -101,6 +147,11 @@ impl Mutation {
         let mut count = 0;
         let mut retained = 0;
         let mut projected = 0;
+        let mut keys = self
+            .assignments
+            .as_ref()
+            .map(|_| write::UniqueKeys::new(target))
+            .transpose()?;
         for old in &target.rows {
             let matched = match &self.filter {
                 Some(expr) => bind::evaluate(expr, old, values, context)? == Value::Bool(true),
@@ -114,10 +165,19 @@ impl Mutation {
                 if changed {
                     for &i in &target.not_null {
                         if new[i] == Value::Null {
-                            return Err(SqlError::new("23502", format!("null value in column \"{}\" of relation \"{name}\" violates not-null constraint", target.columns[i].name)));
+                            return Err(SqlError::new(
+                                "23502",
+                                format!(
+                                    "null value in column \"{}\" of relation \"{name}\" violates not-null constraint",
+                                    target.columns[i].name
+                                ),
+                            ));
                         }
                     }
                     checks::enforce(&checks, &new, name)?;
+                    if let Some(keys) = &mut keys {
+                        keys.replace(old, &new)?;
+                    }
                     replacement = Some(new);
                 }
             }
@@ -127,7 +187,10 @@ impl Mutation {
                 if !self.returning.is_empty() {
                     let mut result = Vec::with_capacity(self.returning.len());
                     for &i in &self.returning {
-                        projected = write::budget(projected, row[i].bytes() + std::mem::size_of::<Value>())?;
+                        projected = write::budget(
+                            projected,
+                            row[i].bytes() + std::mem::size_of::<Value>(),
+                        )?;
                         result.push(row[i].clone());
                     }
                     output.rows.push(result);
@@ -141,6 +204,7 @@ impl Mutation {
             }
             rows.push(replacement.unwrap_or_else(|| old.clone()));
         }
+        drop(keys);
         output.relations = relations;
         let deleting = self.assignments.is_none();
         let command = if deleting { "DELETE" } else { "UPDATE" };
@@ -148,7 +212,10 @@ impl Mutation {
         if count > 0 {
             delete::check_references(catalog, name, &rows, deleting)?;
             let mut candidate = catalog.clone();
-            let table = candidate.tables.get_mut(name).expect("validated public table");
+            let table = candidate
+                .tables
+                .get_mut(name)
+                .expect("validated public table");
             table.rows = rows.into();
             table.rebuild_indexes()?;
             candidate.validate()?;
@@ -160,17 +227,22 @@ impl Mutation {
 
 impl Table {
     fn rebuild_indexes(&mut self) -> Result<()> {
-        let mut ordered = std::mem::take(&mut self.ordered_indexes);
-        for index in &mut ordered {
+        let mut retained = self.rows.bytes();
+        for mut index in std::mem::take(&mut self.ordered_indexes) {
             index.rebuild(self)?;
+            retained = write::budget(retained, index.bytes())?;
+            self.ordered_indexes.push(index);
         }
-        self.ordered_indexes = ordered;
-        self.gin_indexes = self.gin_indexes.iter().map(|index| {
-            gin_array::Definition::build(index.name.clone(), &[index.column], self)
-        }).collect::<Result<_>>()?;
-        self.brin_indexes = self.brin_indexes.iter().map(|index| {
-            brin::Definition::build(index.name.clone(), &[index.column], self)
-        }).collect::<Result<_>>()?;
+        for index in std::mem::take(&mut self.gin_indexes) {
+            let rebuilt = gin_array::Definition::build(index.name, &[index.column], self)?;
+            retained = write::budget(retained, rebuilt.bytes())?;
+            self.gin_indexes.push(rebuilt);
+        }
+        for index in std::mem::take(&mut self.brin_indexes) {
+            let rebuilt = brin::Definition::build(index.name, &[index.column], self)?;
+            retained = write::budget(retained, rebuilt.bytes())?;
+            self.brin_indexes.push(rebuilt);
+        }
         Ok(())
     }
 }

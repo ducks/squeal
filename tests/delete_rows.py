@@ -48,6 +48,8 @@ def observe(port, restarted=False):
         check('DELETE FROM child WHERE ref <> 2 RETURNING ref')
         check('DELETE FROM parent WHERE id < 3 RETURNING id', '23503')
         check('UPDATE parent SET id = 9 WHERE id = 2', '23503')
+        check('UPDATE child SET ref = 99 WHERE id = 10', '23503')
+        check(children)
         check(parents)
         check('BEGIN')
         check('DELETE FROM child WHERE ref IS NULL RETURNING ref, id')

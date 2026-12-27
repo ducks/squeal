@@ -5,7 +5,7 @@ backup = "Reject unsupported actions and discard staged rows on failure."
 
 [context]
 id = "011b148-row-mutations"
-status = "in_progress"
+status = "complete"
 branch = "feature/row-mutations"
 depends_on = ["011b147-browser-topics"]
 spec = ".arf/SPEC.md"

@@ -599,25 +599,7 @@ impl PreparedInsert {
         let has_triggers = !target.triggers.is_empty();
         let remaining = MAX_ROWS.saturating_sub(target.rows.len());
         let not_null = target.not_null.clone();
-        let mut keys = target
-            .primary_key
-            .as_ref()
-            .map(|definition| {
-                let mut keys =
-                    primary_key::Keys::new(definition.columns.clone(), self.schema.len())?;
-                for row in &target.rows {
-                    keys.insert(row)?;
-                }
-                Ok::<_, SqlError>(keys)
-            })
-            .transpose()?;
-        let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
-        let mut indexes = Vec::with_capacity(target.unique_indexes.len());
-        for index in &target.unique_indexes {
-            let (predicate, keys) = index.keys(target)?;
-            retained_keys = budget(retained_keys, keys.bytes())?;
-            indexes.push((predicate, keys));
-        }
+        let mut keys = UniqueKeys::new(target)?;
         let columns = self.describe();
         for input in self.rows {
             let before_row = bytes;
@@ -652,14 +634,7 @@ impl PreparedInsert {
                 }
             }
             checks::enforce(&self.check_plan, &row, &self.target.name)?;
-            if let Some(keys) = &mut keys {
-                keys.insert_budgeted(&row, &mut retained_keys)?;
-            }
-            for (predicate, keys) in &mut indexes {
-                if predicate.matches(&row)? {
-                    keys.insert_budgeted(&row, &mut retained_keys)?;
-                }
-            }
+            keys.insert(&row)?;
             staged.push(row);
         }
         foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
@@ -697,6 +672,67 @@ impl PreparedInsert {
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
         Ok(output)
+    }
+}
+
+pub(super) struct UniqueKeys {
+    primary: Option<primary_key::Keys>,
+    indexes: Vec<(index_predicate::Predicate, primary_key::Keys)>,
+    retained: usize,
+}
+
+impl UniqueKeys {
+    pub(super) fn new(target: &Table) -> Result<Self> {
+        let keys = target
+            .primary_key
+            .as_ref()
+            .map(|definition| {
+                let mut keys =
+                    primary_key::Keys::new(definition.columns.clone(), target.columns.len())?;
+                for row in &target.rows {
+                    keys.insert(row)?;
+                }
+                Ok::<_, SqlError>(keys)
+            })
+            .transpose()?;
+        let mut retained_keys = keys.as_ref().map_or(0, primary_key::Keys::bytes);
+        let mut indexes = Vec::with_capacity(target.unique_indexes.len());
+        for index in &target.unique_indexes {
+            let (predicate, keys) = index.keys(target)?;
+            retained_keys = budget(retained_keys, keys.bytes())?;
+            indexes.push((predicate, keys));
+        }
+        Ok(Self {
+            primary: keys,
+            indexes,
+            retained: retained_keys,
+        })
+    }
+
+    pub(super) fn insert(&mut self, row: &[Value]) -> Result<()> {
+        if let Some(keys) = &mut self.primary {
+            keys.insert_budgeted(row, &mut self.retained)?;
+        }
+        for (predicate, keys) in &mut self.indexes {
+            if predicate.matches(row)? {
+                keys.insert_budgeted(row, &mut self.retained)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Non-deferrable unique indexes check each replacement while later rows
+    // still occupy their original keys.
+    pub(super) fn replace(&mut self, old: &[Value], new: &[Value]) -> Result<()> {
+        if let Some(keys) = &mut self.primary {
+            keys.remove(old, &mut self.retained)?;
+        }
+        for (predicate, keys) in &mut self.indexes {
+            if predicate.matches(old)? {
+                keys.remove(old, &mut self.retained)?;
+            }
+        }
+        self.insert(new)
     }
 }
 

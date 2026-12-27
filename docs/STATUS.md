@@ -2,6 +2,11 @@
 
 Updated 2026-12-27 UTC.
 
+011b148 through 011b150 add [UPDATE and DELETE](ROW-MUTATIONS.md).
+Both WAL layouts matched 99 PostgreSQL observations each. A disposable
+copy of the Discourse restore passed direct SQL edits and deletion with
+rollback and restart. Authenticated Rails writes remain open.
+
 011b143 through 011b147 [browser navigation](BROWSER-TOPICS.md)
 verify the latest HTML page and all three listed topics through Chromium.
 This work follows release 20261227. It covers development asset writes,
@@ -54,8 +59,7 @@ still differ. Actual Discourse boot remains open.
 Discourse dump restore. All 401 COPY counts matched the input, totaling
 6,302 rows. The engine created 379 primary keys, [904 explicit indexes](INDEX-REPLAY.md),
 [five triggers](TRIGGER-ATTACHMENTS.md) and 32 foreign keys. A profile
-query returned identical results after a process restart. UPDATE and DELETE
-remain unsupported. Application boot has yet to be verified.
+query returned identical results after a process restart.
 
 011b111 added BEFORE row triggers on INSERT and COPY. That replay reached
 the first foreign key on line 38380.

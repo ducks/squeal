@@ -1475,7 +1475,11 @@ pub fn execute_with_context(
             Ok(Output::command("DROP SEQUENCE"))
         }
         statement @ Statement::Mutation(..) => {
-            Mutation::prepare(statement, catalog, None, context.into())?.execute(catalog, &[], context)
+            Mutation::prepare(statement, catalog, None, context.into())?.execute(
+                catalog,
+                &[],
+                context,
+            )
         }
         Statement::Insert(name, columns, inputs, returning) => {
             prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?

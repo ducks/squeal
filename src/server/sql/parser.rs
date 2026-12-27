@@ -189,7 +189,12 @@ pub enum Statement {
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
-    Mutation(RelationName, Option<Vec<(String, Expr)>>, Option<Expr>, Vec<String>),
+    Mutation(
+        RelationName,
+        Option<Vec<(String, Expr)>>,
+        Option<Expr>,
+        Vec<String>,
+    ),
     Insert(
         RelationName,
         Option<Vec<String>>,
