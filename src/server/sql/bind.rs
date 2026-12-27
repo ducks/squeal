@@ -27,6 +27,7 @@ pub enum Kind {
     Literal(Value),
     Column(usize),
     Cast(Box<Bound>, bool),
+    Abs(Box<Bound>),
     UnaryPlus(Box<Bound>),
     UnaryMinus(Box<Bound>),
     Not(Box<Bound>),
@@ -163,6 +164,7 @@ pub(super) fn validate_enum_references(
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
         | Kind::Not(e)
@@ -258,6 +260,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
         | Kind::Not(e)
@@ -1099,8 +1102,39 @@ fn bind_scalar(
             }
             let b_expr = b;
             let mut b;
+            if matches!(op.as_str(), "<<" | ">>") {
+                b = child(b_expr)?;
+                if !matches!(b.ty, Type::Int2 | Type::Int4 | Type::Unknown)
+                    || !matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8)
+                {
+                    return Err(
+                        SqlError::new("42883", "integer shift requires an integer count")
+                            .at(expr.position),
+                    );
+                }
+                return Ok(Bound {
+                    ty: a.ty,
+                    kind: Kind::Binary(
+                        op.clone(),
+                        Box::new(a),
+                        Box::new(coerce_with_context(b, Type::Int4, context)?),
+                    ),
+                    label: "?column?".into(),
+                });
+            }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
+                if matches!(op.as_str(), "-" | "*") {
+                    match (a.ty, b.ty) {
+                        (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
+                            a = coerce_with_context(a, ty, context)?
+                        }
+                        (ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
+                            b = coerce_with_context(b, ty, context)?
+                        }
+                        _ => {}
+                    }
+                }
                 let ty = match (op.as_str(), a.ty, b.ty) {
                     (
                         "^",
@@ -1124,7 +1158,7 @@ fn bind_scalar(
                         ty
                     }
                     (
-                        "+" | "/" | "%",
+                        "+" | "/" | "-" | "*" | "%",
                         left @ (Type::Int2 | Type::Int4 | Type::Int8),
                         right @ (Type::Int2 | Type::Int4 | Type::Int8),
                     ) => {
@@ -1873,6 +1907,34 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::Abs) {
+                let invalid =
+                    || SqlError::new("42883", "abs requires a numeric argument").at(expr.position);
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let mut input = child(arg)?;
+                if input.ty == Type::Unknown {
+                    input = coerce_with_context(input, Type::Float8, context)?;
+                }
+                let ty = input.ty.numeric_base();
+                if !matches!(
+                    ty,
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Float4
+                        | Type::Float8
+                        | Type::Numeric
+                ) {
+                    return Err(invalid());
+                }
+                return Ok(Bound {
+                    kind: Kind::Abs(Box::new(input)),
+                    ty,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::Masklen) {
                 let invalid = || {
                     SqlError::new("42883", "masklen requires an inet argument").at(expr.position)
@@ -2282,6 +2344,19 @@ fn evaluate_scalar(
             *explicit,
             context,
         )?,
+        Kind::Abs(inner) => match evaluate(inner, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(value) => {
+                let magnitude = value
+                    .checked_abs()
+                    .ok_or_else(|| SqlError::new("22003", "bigint out of range"))?;
+                cast(Value::Integer(magnitude), Type::Int8, expr.ty)?
+            }
+            Value::Float4(value) => Value::Float4(super::float4::Float4::new(value.get().abs())),
+            Value::Float8(value) => Value::Float8(super::float8::Float8::new(value.get().abs())),
+            Value::Numeric(value) => Value::Numeric(value.abs()),
+            _ => return Err(SqlError::new("XX000", "invalid abs argument")),
+        },
         Kind::UnaryPlus(inner) => evaluate(inner, row, parameters, context)?,
         Kind::UnaryMinus(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
@@ -2366,6 +2441,11 @@ fn evaluate_scalar(
                     super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
                 }
                 "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
+                "-" | "*" | "<<" | ">>"
+                    if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) =>
+                {
+                    super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
+                }
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Integer(a), Value::Integer(b)) => {

@@ -1,0 +1,16 @@
+what = "Implement checked integer subtraction, multiplication, shifts and absolute value for the upstream int2 regression."
+why = "The fixture contrasts overflow of two smallint operands with results widened by integer operands and tests signed shifts."
+how = "Resolve integer widths during binding. Check the arithmetic result against the selected signed type. Use signed shifts with promoted smallint operands, and provide abs overloads for integer, float and numeric types."
+backup = "Report 22003 on overflow before emitting the affected row. Preserve earlier rows and reject invalid shift counts by type."
+
+[context]
+id = "080-upstream-int2"
+status = "complete"
+branch = "feature/upstream-int2"
+depends_on = ["011b3-smallint", "011b170-numeric-product"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/int.c", "src/backend/utils/adt/int8.c", "src/include/catalog/pg_proc.dat", "src/test/regress/sql/test_setup.sql", "src/test/regress/sql/int2.sql", "src/test/regress/expected/int2.out"]
+acceptance = ["Match smallint arithmetic results and overflow messages in int2.sql with the original int2_tbl data. Compare widened operations, shifts, strict nulls, prepared statements and partial output against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/integer_arithmetic.py", "python3 tests/numeric_product.py"]
+evidence = ["docs/INTEGER-ARITHMETIC.md"]

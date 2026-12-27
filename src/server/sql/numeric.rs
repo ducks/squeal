@@ -312,6 +312,10 @@ impl Numeric {
     pub fn bytes(&self) -> usize {
         self.0.digits.len() + self.0.rendered_len() + 48
     }
+    pub fn abs(mut self) -> Self {
+        self.0.negative = false;
+        self
+    }
     pub fn negate(mut self) -> Self {
         if !self.0.digits.is_empty() {
             self.0.negative = !self.0.negative;

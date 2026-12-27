@@ -29,6 +29,7 @@ pub enum Function {
     Repeat = 1622,
     Format = 3539,
     Masklen = 697,
+    Abs = 1397,
     Lower = 870,
     Upper = 871,
     Md5 = 2311,
@@ -173,6 +174,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("repeat", Function::Repeat),
     ("format", Function::Format),
     ("masklen", Function::Masklen),
+    ("abs", Function::Abs),
     ("lower", Function::Lower),
     ("upper", Function::Upper),
     ("md5", Function::Md5),
@@ -387,6 +389,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
     }
     match oid {
         219 => return Some("float8mi"),
+        1394..=1398 | 1705 => return Some("abs"),
         3922 => return Some("int4range_subdiff"),
         3923 => return Some("int8range_subdiff"),
         3924 => return Some("numrange_subdiff"),
@@ -574,6 +577,7 @@ mod tests {
                 }
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
+                Function::Abs => format!("SELECT {name}(-2)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Upper => format!("SELECT {name}('azé雪')"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),
@@ -610,6 +614,7 @@ mod tests {
                 Function::Version => vec![Value::Text(version())],
                 Function::UnicodeVersion => vec![Value::Text("16.0".into())],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
+                Function::Abs => vec![Value::Integer(2)],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Upper => vec![Value::Text("AZé雪".into())],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],
