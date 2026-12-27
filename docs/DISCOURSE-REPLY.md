@@ -12,18 +12,25 @@ POST /session and POST /posts returned 200. Post 17 appeared as post
 number 3 in topic 10 and rendered again after reload. After killing and
 reopening Squeal, the test read back the unique raw body, member ID,
 nonempty cooked HTML, posts_count 3 and highest_post_number 3.
-The original 401-table store stays unchanged.
+The same restart recovered a new reading time of 1,003 ms on post
+number 1 and an increase from 5,000 to 6,003 ms on number 2. These
+are observed durations. The test checks for positive changes, since
+the exact increments depend on browser timing. The original 401-table
+store stays unchanged.
 
 Run from Squeal with the pinned PostgreSQL reference available.
 
 ```sh
 make lint test test-login-queries test-row-mutations test-browser-queries
+python3 tests/correlated_arrays.py
 make test-sql test-transactions test-extended-wire test-named-wire test-storage
 ```
 
-The run matched 64 login and write observations against PostgreSQL 18.7
-and 2,078 differential statements. Both WAL layouts passed 50 UPDATE and
-62 DELETE observations each. All 203 storage tests passed.
+The read state checks matched 86 login and write observations and 39
+correlated ARRAY observations against PostgreSQL 18.7. Both WAL layouts
+passed 80 UPDATE and 62 DELETE observations each. The timing arithmetic
+build passed 2,086 differential statements. The initial reply build
+passed all 203 storage tests.
 
 Use the same Discourse revisions and browser dependencies as the anonymous
 test. Provide the installed frontend dependencies for pretty-text,
@@ -52,7 +59,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-browser-reply/`.
+`evidence/runs/20261227-browser-read-state/`.
 
 ## SQL exercised by the member session
 
@@ -70,12 +77,25 @@ synthetic member. Screenshots and the successful run log are local in
   months or days. Timestamp subtraction rejects calendar months.
 - Draft lookup uses independent WITH queries followed by a list of scalar
   column reads. Each input yields one row, NULLs when empty and SQLSTATE
-  21000 for multiple rows. General CTEs and correlated subqueries remain open.
+  21000 for multiple rows. General CTEs remain open.
 - Draft counters use single-row INSERT with ON CONFLICT DO NOTHING or
   a matching primary or unique column key and DO UPDATE SET with optional
   WHERE and RETURNING. This slice covers simple queries without EXCLUDED.
 - Rails nested transactions use [savepoints](TRANSACTIONS.md). The
   composer also needs more than 256 projection columns, now capped at 512.
+
+## Reading state
+
+The private message request combines new and unread topics. Both arms
+project group IDs with [correlated arrays](CORRELATED-ARRAYS.md). The
+unread filter includes a [timestamp with a UTC suffix](TIMESTAMP.md).
+
+Reading times use [UPDATE FROM](UPDATE.md) with a derived batch of
+timings, a [millisecond cap](TIMING-POWER.md) and RETURNING to identify
+previously read posts. The same request updates the topic read position
+and [inserts group receipts from a join](INSERT-SELECT-SOURCE.md).
+The fixture exercises the empty group selection. The SQL comparisons
+also cover nonempty groups.
 
 ## Limitations
 
@@ -89,9 +109,7 @@ aggregation. The harness calls Discourse's SearchIndexer.disable because
 user custom field matching and full-text indexing remain unsupported.
 Search results will not reflect the new reply.
 
-Private message tracking (correlated ARRAY) and reading time updates
-(UPDATE FROM) returned HTTP 500. The test reports these and dismisses
-the tracking dialog. It also reports the missing fixture icon, blocked
-development font and unavailable letter avatars when encountered.
+The probe requires both tracking endpoints to return HTTP 200.
+It reports the missing fixture icon, blocked development font and unavailable letter avatars when encountered.
 Other browser errors fail the test. This is a development write probe
 with plugins off. Background jobs and production operation remain open.

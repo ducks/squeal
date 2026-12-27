@@ -2,10 +2,14 @@
 
 Updated 2026-12-27 UTC.
 
+011b152 through 011b156 add [reading state](DISCOURSE-REPLY.md#reading-state).
+The browser now requires successful private message tracking and reading
+time updates. [UPDATE FROM](UPDATE.md) and [INSERT SELECT](INSERT-SELECT-SOURCE.md)
+support the joined receipt queries.
+
 011b151 verifies [password login and a browser reply](DISCOURSE-REPLY.md).
 The third post on topic 10 survived reload and database restart. The probe
 uses a Rails schema cache with plugins, tagging and search indexing off.
-Private message tracking and reading time updates still fail.
 
 011b148 through 011b150 add [UPDATE and DELETE](ROW-MUTATIONS.md).
 Both WAL layouts matched 99 PostgreSQL observations each. A disposable

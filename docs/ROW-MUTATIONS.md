@@ -1,7 +1,9 @@
 # Single-table row changes
 
 [UPDATE](UPDATE.md) and [DELETE](DELETE.md) accept WHERE expressions and
-RETURNING lists of unqualified columns over both query protocols. Named
+RETURNING lists of unqualified columns over both query protocols.
+UPDATE also accepts a joined FROM source, aliases and qualified
+RETURNING columns. Named
 statements infer parameter types across SET and WHERE. The executor checks
 target identity and column types again at execution.
 
@@ -30,7 +32,7 @@ make test-row-mutations
 make test-wire test-extended-wire test-named-wire test-foreign-keys test-transactions test-storage
 ```
 
-The focused suites matched 50 UPDATE and 49 DELETE observations against
+The focused suites matched 80 UPDATE and 62 DELETE observations against
 PostgreSQL 18.7 on each WAL layout. The combined named statement test
 checked rollback, failed transactions, committed writes, key reuse and
 restart after each command on append and preallocated WAL, with checkpoint

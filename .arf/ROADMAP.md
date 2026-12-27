@@ -13,9 +13,9 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work
 
-011b151 verifies [browser login and posting](../docs/DISCOURSE-REPLY.md)
-through reload and Squeal restart. Live index discovery, search indexing,
-signed-in tag lists, private message tracking and reading time remain open.
+011b151 through 011b156 verify [browser login, reading state and posting](../docs/DISCOURSE-REPLY.md)
+through reload and Squeal restart. Live index discovery, search indexing
+and signed-in tag lists remain open.
 
 011b148 through 011b150 add [UPDATE and DELETE](../docs/ROW-MUTATIONS.md).
 Both WAL layouts matched 99 PostgreSQL observations each. A disposable

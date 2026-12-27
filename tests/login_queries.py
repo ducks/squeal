@@ -102,6 +102,14 @@ def observe(port):
         check('INSERT INTO receipts (topic,team) SELECT topic,team FROM allowed WHERE topic=2 RETURNING team')
         check('INSERT INTO receipts SELECT topic+2,team,seen,stamp FROM receipts ORDER BY topic RETURNING topic')
         check('SELECT * FROM receipts ORDER BY topic')
+        check("SELECT '2026-12-02 18:59:09 UTC'::timestamp, '2000-01-01 12:34:56.123456 utc'::timestamp")
+        check("SELECT id FROM grants WHERE stamp > '2025-02-01 00:00:00 UTC' ORDER BY id")
+        check('CREATE TABLE timers (id int, msecs int)')
+        check('INSERT INTO timers VALUES (1,2147483600),(2,50)')
+        check('UPDATE timers t SET msecs=LEAST(t.msecs::bigint+x.msecs,2^31-1) '
+              'FROM (SELECT 1 id, 500 msecs, 0 idx UNION ALL SELECT 2 id, 10 msecs, 1 idx) x '
+              'WHERE x.id=t.id RETURNING x.idx,t.msecs')
+        check('SELECT * FROM timers ORDER BY id')
         for name, sql, values in [
             ('subnet', 'SELECT $1 <<= addr FROM networks ORDER BY id', (b'127.0.0.1',)),
             ('null_value', 'SELECT masklen($1)', (None,)),
