@@ -149,3 +149,10 @@ revision 626e7a992d480a3411d6ae22b14ac44680d94192. It retained two raw matches
 (boolean and comments), one qualified pass (boolean), and a normal mismatch exit.
 See STATUS.md and evidence/milestones/009-core-diagnostic.json for the exact
 invocation, hashes, resource limits and prerequisite-qualified interpretation.
+
+At 6cc06ee the [focused setup check](../evidence/milestones/056-setup-hash.json)
+differed only on four C function declarations. The remaining functions are
+binary_coercible, expanded_record_identity, expanded_record_info and
+expanded_record_field_text. They depend on the PostgreSQL regression module.
+The isolated server does not load arbitrary PostgreSQL shared libraries.
+The setup file still fails and no dependent pass is awarded.
