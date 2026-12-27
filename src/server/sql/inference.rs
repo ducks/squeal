@@ -118,7 +118,9 @@ pub fn attach_rows(rows: &mut [Vec<Expr>], initial: &[Type]) -> Result<Arc<Conte
 
 pub(super) fn attach_select(select: &mut Select, context: &Arc<Context>) -> Result<()> {
     for item in &mut select.items {
-        if let Item::Expr(e, _) = item {
+        if let Item::Subscripts(query, ..) = item {
+            attach_select(query, context)?;
+        } else if let Item::Expr(e, _) = item {
             annotate(e, context, 0)?;
         }
     }
@@ -156,7 +158,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     match source {
         Source::Table(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => attach_select(query, context)?,
-        Source::Function(_, args) => {
+        Source::Function(_, args) | Source::Subscripts(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;
             }
@@ -275,6 +277,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Is(e, ..) => finish(e)?,
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
+        | Kind::Subscripts(a, b, _)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -285,6 +288,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::IndexDefinition(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)

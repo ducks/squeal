@@ -66,7 +66,7 @@ fn sources(
             "0A000",
             "stored views containing derived tables are not supported",
         )),
-        Source::Function(..) => Err(SqlError::new(
+        Source::Function(..) | Source::Subscripts(..) => Err(SqlError::new(
             "0A000",
             "stored view table functions are not supported",
         )),
@@ -198,6 +198,12 @@ impl StoredQuery {
                             items.push(Item::Expr(attribute(index, 0)?, Some(column.name.clone())));
                         }
                     }
+                }
+                Item::Subscripts(..) => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "subscript queries in views are not supported",
+                    ));
                 }
                 Item::Expr(..) | Item::ArraySelect(..) => items.push(item),
             }

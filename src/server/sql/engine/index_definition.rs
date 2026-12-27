@@ -1,0 +1,292 @@
+use super::super::parser::{ExprKind, stored_expression};
+use super::super::regclass::{IndexDefinition, IndexDefinitions, IndexKey, quote};
+use super::*;
+use std::sync::Arc;
+
+fn text_call(function: &str, column: &Column) -> IndexKey {
+    let name = quote(&column.name);
+    if matches!(column.ty, Type::Varchar(_)) {
+        IndexKey {
+            sql: format!("{function}(({name})::text)"),
+            pretty: Some(format!("{function}({name}::text)")),
+        }
+    } else {
+        format!("{function}({name})").into()
+    }
+}
+
+fn integer_literal(value: i64) -> String {
+    if value < 0 {
+        format!("'{value}'::integer")
+    } else {
+        value.to_string()
+    }
+}
+
+// PostgreSQL adds an outer pair of parentheses to non-function index keys.
+// Pretty output also omits redundant inner parentheses around casts and NOT.
+fn expression_key(sql: &str, columns: &[Column]) -> IndexKey {
+    let sql = sql.trim();
+    let Ok(mut expr) = stored_expression(sql) else {
+        return format!("({sql})").into();
+    };
+    if let ExprKind::Call(name, args) = &mut expr.kind {
+        if let Some(first) = args.first_mut() {
+            if let ExprKind::Column(_, key) = &first.kind {
+                if columns
+                    .iter()
+                    .any(|c| c.name == *key && matches!(c.ty, Type::Varchar(_)))
+                {
+                    first.kind = ExprKind::Cast(Box::new(first.clone()), Type::Text, None, None);
+                }
+            }
+        }
+        if let Some(full) = render_list(args, false) {
+            let function = quote(name);
+            return IndexKey {
+                sql: format!("{function}({full})"),
+                pretty: render_list(args, true).map(|args| format!("{function}({args})")),
+            };
+        }
+    }
+    IndexKey {
+        sql: format!(
+            "({})",
+            render(&expr, false).unwrap_or_else(|| sql.to_owned())
+        ),
+        pretty: render(&expr, true).map(|text| format!("({text})")),
+    }
+}
+
+fn render_list(args: &[Expr], pretty: bool) -> Option<String> {
+    Some(
+        args.iter()
+            .map(|arg| render(arg, pretty))
+            .collect::<Option<Vec<_>>>()?
+            .join(", "),
+    )
+}
+
+fn render(expr: &Expr, pretty: bool) -> Option<String> {
+    let child = |e: &Expr| render(e, pretty);
+    Some(match &expr.kind {
+        ExprKind::Column(None, name) => quote(name),
+        ExprKind::Literal(Value::Integer(n), Type::Int4) => integer_literal(*n),
+        ExprKind::Literal(Value::Text(text), Type::Unknown) => {
+            format!("'{}'::text", text.replace(char::from(39), "''"))
+        }
+        ExprKind::Cast(inner, Type::Text, ..)
+            if matches!(inner.kind, ExprKind::Literal(Value::Text(_), _)) =>
+        {
+            child(inner)?
+        }
+        ExprKind::Cast(inner, ty @ (Type::Jsonb | Type::Text), ..)
+            if matches!(inner.kind, ExprKind::Column(..)) =>
+        {
+            let name = child(inner)?;
+            if pretty {
+                format!("{name}::{}", ty.name())
+            } else {
+                format!("({name})::{}", ty.name())
+            }
+        }
+        ExprKind::Not(inner) if matches!(inner.kind, ExprKind::Column(..)) => {
+            let term = format!("NOT {}", child(inner)?);
+            if pretty { term } else { format!("({term})") }
+        }
+        ExprKind::Binary(op, left, right) if matches!(op.as_str(), "and" | "or" | "->>") => {
+            let mut a = child(left)?;
+            let mut b = child(right)?;
+            if pretty {
+                if matches!(&left.kind, ExprKind::Binary(..) | ExprKind::ScalarArray(..)) {
+                    a = format!("({a})");
+                }
+                if matches!(
+                    &right.kind,
+                    ExprKind::Binary(..) | ExprKind::ScalarArray(..)
+                ) {
+                    b = format!("({b})");
+                }
+            }
+            let text = format!("{a} {} {b}", op.to_ascii_uppercase());
+            if pretty { text } else { format!("({text})") }
+        }
+        ExprKind::Array(args, None) => format!("ARRAY[{}]", render_list(args, pretty)?),
+        ExprKind::ScalarArray(op, left, right, all) => {
+            let text = format!(
+                "{} {op} {} ({})",
+                child(left)?,
+                if *all { "ALL" } else { "ANY" },
+                child(right)?
+            );
+            if pretty { text } else { format!("({text})") }
+        }
+        _ => return None,
+    })
+}
+
+impl Catalog {
+    pub(super) fn index_definitions(&self) -> Arc<IndexDefinitions> {
+        self.column_catalogs
+            .definitions
+            .get_or_init(|| Arc::new(self.describe_indexes()))
+            .clone()
+    }
+
+    fn describe_indexes(&self) -> IndexDefinitions {
+        let mut result = IndexDefinitions::default();
+        for (name, table) in &self.tables {
+            let column = |i: usize| quote(&table.columns[i].name);
+            let mut add = |index: &str,
+                           method: &str,
+                           unique: bool,
+                           keys: Vec<String>,
+                           columns: Vec<IndexKey>,
+                           suffix: String| {
+                let Some(&oid) = self.relation_oids.get(index) else {
+                    return;
+                };
+                let sql = format!(
+                    "CREATE {}INDEX {} ON public.{} USING {method} ({}){suffix}",
+                    if unique { "UNIQUE " } else { "" },
+                    quote(index),
+                    quote(name),
+                    keys.join(", ")
+                );
+                result.bytes += 128
+                    + sql.len()
+                    + columns
+                        .iter()
+                        .map(|s| {
+                            s.sql.len()
+                                + s.pretty.as_ref().map_or(0, String::len)
+                                + std::mem::size_of::<IndexKey>()
+                        })
+                        .sum::<usize>();
+                result.entries.insert(oid, IndexDefinition { sql, columns });
+            };
+            if let Some(pk) = &table.primary_key {
+                let keys: Vec<_> = pk.columns.iter().copied().map(column).collect();
+                add(
+                    &pk.name,
+                    "btree",
+                    true,
+                    keys.clone(),
+                    keys.into_iter().map(Into::into).collect(),
+                    String::new(),
+                );
+            }
+            for idx in &table.unique_indexes {
+                let keys: Vec<IndexKey> = idx
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &c)| {
+                        let has = |keys: &Option<Box<[usize]>>| {
+                            keys.as_deref().is_some_and(|v| v.contains(&i))
+                        };
+                        if has(&idx.lower_keys) {
+                            text_call("lower", &table.columns[c])
+                        } else if has(&idx.md5_keys) {
+                            text_call("md5", &table.columns[c])
+                        } else if has(&idx.date_keys) {
+                            IndexKey {
+                                sql: format!("(({})::date)", column(c)),
+                                pretty: Some(format!("({}::date)", column(c))),
+                            }
+                        } else if let Some((_, n)) = idx
+                            .coalesce_keys
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find(|(pos, _)| *pos == i)
+                        {
+                            format!("COALESCE({}, {})", column(c), integer_literal(*n as i64))
+                                .into()
+                        } else {
+                            column(c).into()
+                        }
+                    })
+                    .collect();
+                let mut suffix = String::new();
+                if idx.nulls_not_distinct {
+                    suffix.push_str(" NULLS NOT DISTINCT");
+                }
+                if let Some(predicate) = &idx.predicate {
+                    suffix.push_str(" WHERE ");
+                    suffix.push_str(predicate.trim());
+                }
+                add(
+                    &idx.name,
+                    "btree",
+                    true,
+                    keys.iter().map(|k| k.sql.clone()).collect(),
+                    keys,
+                    suffix,
+                );
+            }
+            for idx in &table.ordered_indexes {
+                let mut keys = Vec::new();
+                let mut columns = Vec::new();
+                for (i, &c) in idx.columns.iter().enumerate() {
+                    let order = idx.order.as_ref().map(|o| o[i]).unwrap_or_default();
+                    let field = if c >= table.columns.len() {
+                        expression_key(
+                            &idx.expressions.as_ref().unwrap()[c - table.columns.len()],
+                            &table.columns,
+                        )
+                    } else if order.lower {
+                        text_call("lower", &table.columns[c])
+                    } else {
+                        column(c).into()
+                    };
+                    let mut key = field.sql.clone();
+                    columns.push(field);
+                    if order.descending {
+                        key.push_str(" DESC");
+                    }
+                    if order.nulls_first != order.descending {
+                        key.push_str(if order.nulls_first {
+                            " NULLS FIRST"
+                        } else {
+                            " NULLS LAST"
+                        });
+                    }
+                    keys.push(key);
+                }
+                let mut suffix = String::new();
+                if let Some(include) = &idx.include {
+                    let extra: Vec<_> = include.columns.iter().copied().map(column).collect();
+                    suffix = format!(" INCLUDE ({})", extra.join(", "));
+                    columns.extend(extra.into_iter().map(IndexKey::from));
+                }
+                if let Some(predicate) = &idx.predicate {
+                    suffix.push_str(" WHERE ");
+                    suffix.push_str(predicate.trim());
+                }
+                add(&idx.name, "btree", false, keys, columns, suffix);
+            }
+            for idx in &table.brin_indexes {
+                add(
+                    &idx.name,
+                    "brin",
+                    false,
+                    vec![column(idx.column)],
+                    vec![column(idx.column).into()],
+                    String::new(),
+                );
+            }
+            for idx in &table.gin_indexes {
+                add(
+                    &idx.name,
+                    "gin",
+                    false,
+                    vec![column(idx.column)],
+                    vec![column(idx.column).into()],
+                    String::new(),
+                );
+            }
+        }
+        result
+    }
+}

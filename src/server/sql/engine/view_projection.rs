@@ -606,6 +606,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Is(e, ..) => referenced_columns(e, used),
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
+        | Kind::Subscripts(a, b, _)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -616,6 +617,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::IndexDefinition(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)
@@ -703,6 +705,7 @@ fn rewrite(
         | Kind::Is(e, ..) => child(e)?,
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
+        | Kind::Subscripts(a, b, _)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
@@ -713,6 +716,7 @@ fn rewrite(
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::IndexDefinition(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
         | Kind::NumericInput(args)

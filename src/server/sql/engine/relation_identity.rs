@@ -24,6 +24,7 @@ pub(super) fn entry_bytes(name: &str) -> usize {
 impl Catalog {
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         super::super::regclass::RelationNames {
+            indexes: self.index_definitions(),
             names: self.relation_oids.clone(),
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),

@@ -17,8 +17,8 @@ live, ready and valid. Squeal has no concurrent build states.
 
 DDL and identity remapping invalidate the derived rows. Portals retain
 and charge the same snapshots as [column discovery](COLUMN-CATALOGS.md).
-System indexes, operator class vectors, index expression trees, partial
-predicate deparsing and index attribute rows remain outside this slice.
+System indexes, operator class vectors, index expression trees and
+index attribute rows remain outside this slice.
 
 [Scalar comparisons](SCALAR-ARRAY-COMPARISONS.md) and
 [array_position](ARRAY-POSITION.md) now accept catalog vectors. The
@@ -69,3 +69,39 @@ tags. That query includes nested IN and NOT IN, UNION, GROUP BY and SUM.
 The later [tag visibility tests](TAG-VISIBILITY.md) verify the full
 query and a successful response with the same development setup.
 The original dependency locks and plugins remain unverified.
+
+## Live index definitions
+
+The [ActiveRecord query](../tests/index_discovery.py) joins pg_class,
+pg_namespace and pg_index. It calls pg_get_indexdef(oid) for CREATE INDEX
+text, reads pg_class comments with obj_description and builds a text
+array of individual keys with pg_get_indexdef(oid, position, true).
+generate_subscripts starts at zero for indkey. Adding one gives the
+one-based key position, including expression and INCLUDE slots.
+
+The engine derives definitions from catalog metadata. DDL invalidates
+the shared definitions and portal snapshots retain their original
+definitions. The engine preserves stored predicate text. Equivalent
+predicates entered with different whitespace or parentheses can differ
+from PostgreSQL formatting. Complete definitions in pretty mode,
+general table functions and arbitrary subqueries remain unsupported.
+Subscript queries accept a single projection, dimension 1 of a native
+array or int2vector, and optional ordering by the subscript alias.
+The result is bounded by the query row and memory limits.
+
+Run `make test-index-catalog` with the pinned reference installed.
+The discovery suite matched 45 observations on each WAL layout,
+including a named statement, rollback and restart. The public index
+inventory matched all 1,283 rows in the synthetic fixture. This compares
+names, full definitions and ordered key arrays. The browser separately
+checks ActiveRecord interpretation of four user_emails indexes.
+
+To repeat the inventory check, point the reference psql client at a
+disposable PostgreSQL 18.7 restore of the same fixture in C locale.
+Use a stopped Squeal restore for STORE. The check copies it before use.
+
+```sh
+sql=$(python3 tests/discourse_indexes.py --print-query)
+.cache/reference/install/bin/psql -XAt -v ON_ERROR_STOP=1 -c "$sql" > "$EXPORT"
+python3 tests/discourse_indexes.py --store "$STORE" --reference "$EXPORT"
+```

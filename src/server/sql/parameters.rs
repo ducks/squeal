@@ -32,7 +32,9 @@ pub fn resolve_rows(rows: &mut [Vec<Expr>], types: &[Type]) -> Result<()> {
 
 fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     for item in &mut select.items {
-        if let Item::Expr(expr, _) = item {
+        if let Item::Subscripts(query, ..) = item {
+            resolve_select(query, types)?;
+        } else if let Item::Expr(expr, _) = item {
             resolve_expr(expr, types, 0)?;
         }
     }
@@ -70,7 +72,7 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
     match source {
         Source::Table(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => resolve_select(query, types)?,
-        Source::Function(_, args) => {
+        Source::Function(_, args) | Source::Subscripts(_, args) => {
             for expr in args {
                 resolve_expr(expr, types, 0)?;
             }

@@ -1,6 +1,9 @@
 # Run from a disposable development checkout with an isolated Redis and Squeal.
 port = Integer(ENV.fetch("UNICORN_PORT"))
 db_port = Integer(ENV.fetch("PGPORT"))
+if ENV.key?("SQUEAL_PROBE_NONCE") && Dir.glob("db/schema_cache.*").any?
+  abort "remove the schema cache dump from the disposable checkout before testing live discovery"
+end
 require File.expand_path("config/environment", Dir.pwd)
 require "puma"
 
