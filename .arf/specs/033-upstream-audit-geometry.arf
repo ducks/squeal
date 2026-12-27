@@ -1,0 +1,16 @@
+what = "Qualify independent circle and name regressions"
+why = "The two files create their own data and do not require test_setup."
+how = "Run both unchanged files in the standalone batch and in the full PostgreSQL schedule."
+backup = "Keep earlier-stage prerequisites on every unaudited file."
+
+[context]
+id = "033-upstream-audit-geometry"
+status = "in_progress"
+branch = "feature/upstream-audit-geometry"
+depends_on = ["026-upstream-profiles","027-upstream-circle","028-upstream-name","029-name-regex","030-synchronous-commit"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/circle.sql","src/test/regress/sql/name.sql"]
+acceptance = ["Observe the same ten audited matches on both engines and in the full schedule."]
+validation = ["make lint test test-upstream-sql", "make test-standalone-reference test-standalone test-core"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]
