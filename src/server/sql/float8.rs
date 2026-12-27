@@ -16,6 +16,41 @@ unsafe extern "C" {
 #[serde(transparent)]
 pub struct Float8(u64);
 impl Float8 {
+    pub(super) fn power(self, exponent: Self) -> Result<Self> {
+        let (x, y) = (self.get(), exponent.get());
+        if x == 0.0 && y < 0.0 {
+            return Err(SqlError::new(
+                "2201F",
+                "zero raised to a negative power is undefined",
+            ));
+        }
+        if x < 0.0 && y.is_finite() && y.floor() != y {
+            return Err(SqlError::new(
+                "2201F",
+                "a negative number raised to a non-integer power yields a complex result",
+            ));
+        }
+        let value = x.powf(y);
+        if x.is_finite() && y.is_finite() {
+            if value.is_infinite() {
+                return Err(SqlError::new("22003", "value out of range: overflow"));
+            }
+            if value == 0.0 && x != 0.0 {
+                return Err(SqlError::new("22003", "value out of range: underflow"));
+            }
+        }
+        Ok(Self::new(value))
+    }
+
+    pub(super) fn subtract(self, other: Self) -> Result<Self> {
+        let (x, y) = (self.get(), other.get());
+        let value = x - y;
+        if value.is_infinite() && x.is_finite() && y.is_finite() {
+            return Err(SqlError::new("22003", "value out of range: overflow"));
+        }
+        Ok(Self::new(value))
+    }
+
     pub fn from_bits(bits: u64) -> Self {
         Self(bits)
     }

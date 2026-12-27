@@ -1,0 +1,16 @@
+what = "Evaluate PostgreSQL float8 exponentiation and subtraction for bounded reading times"
+why = "Discourse caps elapsed milliseconds with LEAST and 2^31 - 1."
+how = "Parse left associative powers between unary and multiplication precedence, coerce operands and check domain and range."
+backup = "Reject unsupported numeric overloads."
+
+[context]
+id = "011b154-timing-power"
+status = "complete"
+branch = "feature/timing-power"
+depends_on = ["011b151-discourse-reply"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/float.c", "src/backend/parser/gram.y"]
+acceptance = ["Compare the timing cap, special values, precedence and errors against PostgreSQL."]
+validation = ["make lint test test-sql"]
+evidence = ["docs/TIMING-POWER.md"]
