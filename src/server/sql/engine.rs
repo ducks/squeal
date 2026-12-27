@@ -2963,6 +2963,7 @@ impl PreparedSelect<'_> {
         let context = context.with_relations(&relations);
         let result = self.validate_execution(parameters, context).and_then(|()| {
             self.visit_rows(parameters, context, &mut |row| {
+                context.check_timeout()?;
                 rows.push(row.to_vec());
                 Ok(true)
             })

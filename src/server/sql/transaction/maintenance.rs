@@ -31,6 +31,7 @@ impl Session {
         let output = if let Statement::Vacuum(target, _) = &statement {
             let target = target.clone();
             let output = engine::execute_with_context(statement, &mut working, context)?;
+            context.check_timeout()?;
             db.publish_transaction(working)?;
             // The staging clone no longer pins the committed row buffers.
             db.catalog.compact_rows(target.as_ref());

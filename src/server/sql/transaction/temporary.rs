@@ -174,6 +174,7 @@ impl Session {
         // Never pass this catalog to Database::execute_working or publish.
         let mut working = slot.clone().unwrap_or_default();
         let output = engine::execute_with_context(statement, &mut working, context)?;
+        context.check_timeout()?;
         *slot = (!working.tables_empty()).then_some(working);
         Ok(output)
     }

@@ -34,6 +34,7 @@ pub struct Settings {
     search_path: String,
     extra_float_digits: String,
     bytea_output: String,
+    statement_timeout: timeout::Timeout,
     lock_timeout: timeout::Timeout,
     idle_transaction_timeout: timeout::Timeout,
 }
@@ -51,6 +52,7 @@ impl Default for Settings {
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
             bytea_output: "hex".into(),
+            statement_timeout: Default::default(),
             lock_timeout: Default::default(),
             idle_transaction_timeout: Default::default(),
             standard_conforming_strings: "on".into(),
@@ -79,6 +81,9 @@ impl Settings {
     pub fn idle_transaction_timeout_millis(&self) -> u32 {
         self.idle_transaction_timeout.millis
     }
+    pub fn statement_timeout_millis(&self) -> u32 {
+        self.statement_timeout.millis
+    }
     pub fn lock_timeout_millis(&self) -> u32 {
         self.lock_timeout.millis
     }
@@ -99,6 +104,7 @@ impl Settings {
             routines: None,
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             check_function_bodies: self.check_function_bodies,
+            statement_deadline: None,
             statement_timestamp: None,
             transaction_timestamp: None,
             timezone: super::timezone::TimeZone::from_name(&self.timezone)
@@ -182,7 +188,8 @@ impl Settings {
             "search_path" => &self.search_path,
             "extra_float_digits" => &self.extra_float_digits,
             "bytea_output" => &self.bytea_output,
-            "statement_timeout" | "transaction_timeout" => "0",
+            "statement_timeout" => &self.statement_timeout.display,
+            "transaction_timeout" => "0",
             "lock_timeout" => &self.lock_timeout.display,
             "idle_in_transaction_session_timeout" => &self.idle_transaction_timeout.display,
             _ => unreachable!("canonical settings name"),
@@ -303,17 +310,7 @@ impl Settings {
             "idle_in_transaction_session_timeout" => {
                 self.idle_transaction_timeout = timeout::Timeout::parse(name, value)?
             }
-            "statement_timeout" => {
-                // There is no statement timer yet. Never acknowledge an enabled deadline.
-                let value = value.trim_matches(|c: char| c.is_ascii_whitespace());
-                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-                if digits.is_empty() || !digits.bytes().all(|byte| byte == b'0') {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "statement_timeout supports only decimal integer zero (disabled)",
-                    ));
-                }
-            }
+            "statement_timeout" => self.statement_timeout = timeout::Timeout::parse(name, value)?,
             "bytea_output" => {
                 if !["hex", "escape"].contains(&lower.as_str()) {
                     return Err(invalid().hint("Available values: escape, hex."));
@@ -637,31 +634,20 @@ mod tests {
     }
 
     #[test]
-    fn disabled_statement_timeout_never_acknowledges_an_enabled_timer() {
+    fn statement_timeout_tracks_valid_durations_and_resets() {
         let mut settings = Settings::default();
-        for value in ["0", "+0", "-0", "000", "  +000\t"] {
-            settings.assign("STATEMENT_TIMEOUT", value).unwrap();
-            assert_eq!(settings.get("statement_timeout").unwrap().1, "0");
+        for (input, millis) in [("0", 0), ("+0", 0), ("0ms", 0), ("1h", 3600000), ("25", 25)] {
+            settings.assign("STATEMENT_TIMEOUT", input).unwrap();
+            assert_eq!(settings.statement_timeout_millis(), millis);
         }
         let before = settings.clone();
-        for value in [
-            "1",
-            "-1",
-            "2147483647",
-            "0ms",
-            "0.0",
-            "",
-            "+",
-            "NaN",
-            "off",
-            "0; SELECT 1",
-        ] {
+        for value in ["-1", "", "+", "NaN", "off", "0; SELECT 1"] {
             assert_eq!(
                 settings
                     .assign("statement_timeout", value)
                     .unwrap_err()
                     .code,
-                "0A000"
+                "22023"
             );
             assert_eq!(settings, before);
         }
