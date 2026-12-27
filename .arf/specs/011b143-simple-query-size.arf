@@ -1,0 +1,16 @@
+what = "Accept bounded simple queries carrying development stylesheet source maps"
+why = "Rendering the latest HTML page issues a 3,740,856-byte simple INSERT frame."
+how = "Use a four MiB length limit for Q before allocating the body. Retain existing caps for startup, extended messages and COPY."
+backup = "Reject oversized lengths before reading payloads and preserve the existing timeout and catalog budgets."
+
+[context]
+id = "011b143-simple-query-size"
+status = "complete"
+branch = "feature/simple-query-size"
+depends_on = ["011b142-topic-links"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["doc/src/sgml/protocol.sgml"]
+acceptance = ["Insert and verify a payload at the frame limit and reject oversized Q, P, B and CopyData frames."]
+validation = ["make test-wire", "make lint test"]
+evidence = ["docs/WIRE-PROTOCOL.md"]

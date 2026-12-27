@@ -5,7 +5,8 @@ Primary references are the pinned PostgreSQL 18.7 sources:
 `src/interfaces/libpq/fe-protocol3.c`, and `src/include/libpq/pqcomm.h`.
 
 The server has a loopback-only Tokio listener with two runtime workers, 10,000-byte
-startup packets, 1 MiB query frames, 64 connections and 30-second frame deadlines.
+startup packets, 4 MiB simple query frames, 1 MiB extended and COPY frames,
+64 connections and 30-second frame deadlines.
 Trust authentication is for local
 development only. A disconnected or malformed client must not terminate the
 listener or affect another session.
@@ -39,3 +40,16 @@ early EOF, SSL/GSS rejection, unsupported startup parameters, version negotiatio
 error recovery and independent sessions. This is not a complete SQL engine or
 an upstream-regression milestone. The full unchanged boolean test belongs to
 slice 002.
+
+## Simple query frame boundary
+
+Slice 011b143 increased the Q message limit after a development stylesheet
+cache INSERT sent a 3,740,856-byte frame. The length includes the four-byte
+length word and trailing NUL, excluding the tag. A larger Q message increases
+peak parsing memory, especially for concurrent requests. The catalog budget,
+COPY and extended protocol limits are unchanged.
+
+Run `make test-wire` in the Nix shell. All 15 tests passed, including an
+exactly 4 MiB INSERT followed by a length check on the same connection.
+The invalid-frame test rejects a Q length one byte above 4 MiB and Parse,
+Bind and CopyData lengths one byte above 1 MiB.

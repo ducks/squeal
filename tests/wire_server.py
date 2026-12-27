@@ -231,13 +231,26 @@ class WireTest(unittest.TestCase):
         sock = self.connect()
         sock.sendall(b'\x00\x00')
         sock.close()
-        for size in [0, 3, 1048577, 0xffffffff]:
+        for tag, size in [(b'Q', 0), (b'Q', 3), (b'Q', 4194305), (b'Q', 0xffffffff),
+                          (b'P', 1048577), (b'B', 1048577), (b'd', 1048577)]:
             sock = self.connect()
             self.startup(sock)
-            sock.sendall(b'Q' + struct.pack('!I', size))
+            sock.sendall(tag + struct.pack('!I', size))
             self.assertEqual(sock.recv(1), b'')
             sock.close()
         self.assertEqual(self.psql().stdout, '1\n')
+
+    def test_simple_query_at_four_mib(self):
+        sock = self.connect()
+        self.startup(sock)
+        sock.sendall(packet(b'Q', b'CREATE TABLE payload (body text)\0'))
+        self.assertEqual(until_ready(sock)[0][0], b'C')
+        prefix, suffix = b"INSERT INTO payload VALUES ('", b"')\0"
+        size = 4 * 1024 * 1024 - 4 - len(prefix) - len(suffix)
+        sock.sendall(packet(b'Q', prefix + b'x' * size + suffix))
+        self.assertEqual(until_ready(sock)[0], (b'C', b'INSERT 0 1\0'))
+        sock.sendall(packet(b'Q', b'SELECT char_length(body) FROM payload\0'))
+        self.assertEqual(until_ready(sock)[1][1][6:], str(size).encode())
 
     def test_unsupported_protocol_major(self):
         sock = self.connect()
