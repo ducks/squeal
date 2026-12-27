@@ -1,0 +1,16 @@
+what = "Reclaim spare row storage with plain VACUUM"
+why = "PostgreSQL test_setup vacuums its shared scalar tables after insertion."
+how = "Compact unpinned live row buffers under the database lock. Reject option forms and transaction blocks."
+backup = "Preserve portal snapshots and never imply ANALYZE statistics or disk compaction."
+
+[context]
+id = "039-vacuum"
+status = "complete"
+branch = "feature/vacuum"
+depends_on = ["033-upstream-audit-geometry"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/vacuum.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Preserve live rows, constraints and shared snapshots, and reject vacuum in transactions."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/vacuum.py"]
+evidence = ["docs/VACUUM.md"]

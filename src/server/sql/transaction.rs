@@ -1026,6 +1026,12 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
+        if matches!(statement, Statement::Vacuum(_)) && !matches!(self.ownership, Ownership::Idle) {
+            return Err(SqlError::new(
+                "25001",
+                "VACUUM cannot run inside a transaction block",
+            ));
+        }
         if let Statement::Savepoint(name) | Statement::Release(name) | Statement::RollbackTo(name) =
             &statement
         {

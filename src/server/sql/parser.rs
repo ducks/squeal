@@ -187,6 +187,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    Vacuum(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
@@ -2440,6 +2441,20 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("vacuum") {
+            if ["full", "freeze", "analyze", "analyse", "verbose", "("]
+                .iter()
+                .any(|option| self.is(option))
+            {
+                return Err(SqlError::new("0A000", "VACUUM options are not supported"));
+            }
+            let table = if self.cursor == self.tokens.len() || self.is(";") {
+                None
+            } else {
+                Some(self.relation_name()?)
+            };
+            return Ok(Statement::Vacuum(table));
+        }
         if self.eat("do") {
             return anonymous::statement(self);
         }
@@ -3866,6 +3881,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
+        | Statement::Vacuum(_)
         | Statement::Do(_)
         | Statement::CopyFrom(_, _) => Ok(()),
     }
