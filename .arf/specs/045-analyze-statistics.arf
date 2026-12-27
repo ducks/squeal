@@ -5,7 +5,7 @@ backup = "Do not claim histograms, cost estimation or inheritance statistics."
 
 [context]
 id = "045-analyze-statistics"
-status = "in_progress"
+status = "complete"
 branch = "feature/analyze-statistics"
 depends_on = ["039-vacuum"]
 spec = ".arf/SPEC.md"
