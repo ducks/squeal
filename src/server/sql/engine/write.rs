@@ -296,7 +296,11 @@ fn prepare_bound(
                     if unknown
                         && matches!(
                             target,
-                            Type::Timestamp(_)
+                            Type::Scalar(
+                                crate::sql::discovery::Kind::Point
+                                    | crate::sql::discovery::Kind::Lseg
+                                    | crate::sql::discovery::Kind::Line
+                            ) | Type::Timestamp(_)
                                 | Type::Timestamptz(_)
                                 | Type::Float4
                                 | Type::Float8

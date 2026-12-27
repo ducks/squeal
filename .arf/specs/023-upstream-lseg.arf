@@ -1,0 +1,16 @@
+what = "Construct points, line segments and infinite lines and compare infinite lines"
+why = "The unchanged PostgreSQL lseg and line regression files construct values from points and require precise diagnostics for malformed input."
+how = "Bind the two-argument constructors, reuse geometric input and output routines, and apply proportional line equality with PostgreSQL tolerance and exact NaN handling."
+backup = "Keep geometric ordering, indexing and additional overloads unsupported."
+
+[context]
+id = "023-upstream-lseg"
+status = "complete"
+branch = "feature/upstream-lseg"
+depends_on = ["011b174-discourse-phrases"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/geo_ops.c","src/include/catalog/pg_proc.dat","src/include/utils/geo_decls.h","src/test/regress/sql/lseg.sql","src/test/regress/sql/line.sql"]
+acceptance = ["Run the unchanged lseg and line regression files through the pinned pg_regress. Check point coercion, line equality, duplicates and SQLSTATEs against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/geometry_lines.py"]
+evidence = ["docs/GEOMETRY-LINES.md"]
