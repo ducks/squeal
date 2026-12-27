@@ -83,7 +83,7 @@ impl<'a> Cursor<'a> {
                 rows: Cow::Borrowed(rows),
                 position: 0,
             },
-            SourceKind::InputErrorInfo(_) => Self::Function {
+            SourceKind::InputErrorInfo(_) | SourceKind::Derived(_) => Self::Function {
                 plan,
                 parameters,
                 context,

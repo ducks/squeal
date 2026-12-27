@@ -85,6 +85,7 @@ impl Settings {
             } else {
                 super::SearchPath::Public
             },
+            memberships: None,
             relations: None,
             enums: None,
             routines: None,

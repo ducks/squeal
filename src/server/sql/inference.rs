@@ -131,6 +131,9 @@ fn attach_select(select: &mut Select, context: &Arc<Context>) -> Result<()> {
     for e in &mut select.group_by {
         annotate(e, context, 0)?;
     }
+    for query in &mut select.memberships {
+        attach_select(query, context)?;
+    }
     for (_, arm) in &mut select.unions {
         attach_select(arm, context)?;
     }
@@ -152,6 +155,7 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     }
     match source {
         Source::Table(..) => {}
+        Source::Derived(query, _) => attach_select(query, context)?,
         Source::Function(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;
@@ -189,6 +193,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             annotate(a, context, depth + 1)?;
             annotate(b, context, depth + 1)?;
         }
+        ExprKind::InSelect(left, ..) => annotate(left, context, depth + 1)?,
         ExprKind::In(left, args, _) => {
             annotate(left, context, depth + 1)?;
             for arg in args {
@@ -251,7 +256,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
                 }
             }
         }
-        Kind::Cast(e, _)
+        Kind::InSelect(e, ..)
+        | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)

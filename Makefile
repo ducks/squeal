@@ -367,3 +367,10 @@ test-tag-counts:
 	python3 tests/group_by.py
 	python3 tests/sum.py
 	python3 tests/tag_counts.py
+
+.PHONY: test-tag-visibility
+test-tag-visibility:
+	cargo build --bin squeal
+	python3 tests/in_subqueries.py
+	python3 tests/derived_tables.py
+	python3 tests/tag_visibility.py

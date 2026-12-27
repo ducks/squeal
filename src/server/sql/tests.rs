@@ -35,7 +35,7 @@ fn membership_is_bounded_and_binds_all_elements() {
         ("SELECT 1 IN (1, missing) LIMIT 0".to_owned(), "42703"),
         ("SELECT 1 IN ()".to_owned(), "42601"),
         ("SELECT 1 IN (1) IN (true)".to_owned(), "42601"),
-        ("SELECT 1 IN (SELECT 1)".to_owned(), "0A000"),
+        ("SELECT 1 IN (SELECT 1,2)".to_owned(), "42601"),
         (
             format!("SELECT 1 IN ({})", vec!["1"; 129].join(",")),
             "54000",

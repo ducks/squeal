@@ -59,8 +59,8 @@ or nonboolean ON expression still fails. This is distinct from nonzero paginatio
 which operates on materialized and filtered join results.
 
 RIGHT/FULL joins, CROSS JOIN syntax, NATURAL, USING,
-LATERAL, subquery sources and join-tree aliases remain unsupported in this
-slice. There is no index/hash join, join reordering or cost-based optimizer.
+LATERAL and join-tree aliases remain unsupported in this
+slice. [Derived tables](DERIVED-TABLES.md) support uncorrelated SELECT inputs.
 Row order without ORDER BY is not a contract.
 For nonzero LIMIT, source subtrees are materialized even when another comma
 source is empty. A subtree can therefore raise a runtime error without producing

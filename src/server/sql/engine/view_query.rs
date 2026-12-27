@@ -61,6 +61,10 @@ fn sources(
             sources(a, visit)?;
             sources(b, visit)
         }
+        Source::Derived(..) => Err(SqlError::new(
+            "0A000",
+            "stored views containing derived tables are not supported",
+        )),
         Source::Function(..) => Err(SqlError::new(
             "0A000",
             "stored view table functions are not supported",
@@ -114,6 +118,12 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        if !query.memberships.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "IN subqueries in stored views are not supported",
+            ));
+        }
         if !query.group_by.is_empty() || !query.unions.is_empty() {
             return Err(SqlError::new(
                 "0A000",

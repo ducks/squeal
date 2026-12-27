@@ -11,6 +11,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) memberships: Option<&'a super::engine::membership::Inputs<'a>>,
     pub search_path: super::SearchPath,
     pub timezone: super::timezone::TimeZone,
     pub statement_timestamp: Option<i64>,
@@ -27,6 +28,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            memberships: None,
             search_path: super::SearchPath::default(),
             timezone: super::timezone::TimeZone::default(),
             relations: None,
@@ -42,12 +44,16 @@ impl Default for EvaluationContext<'_> {
         }
     }
 }
-impl EvaluationContext<'_> {
-    pub fn with_relations(
+impl<'a> EvaluationContext<'a> {
+    pub fn with_relations<'b>(
         self,
-        relations: &super::regclass::RelationNames,
-    ) -> EvaluationContext<'_> {
+        relations: &'b super::regclass::RelationNames,
+    ) -> EvaluationContext<'b>
+    where
+        'a: 'b,
+    {
         EvaluationContext {
+            memberships: self.memberships,
             search_path: self.search_path,
             timezone: self.timezone,
             relations: Some(relations),
@@ -66,6 +72,7 @@ impl EvaluationContext<'_> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub(super) membership_types: &'a [Type],
     pub search_path: super::SearchPath,
     pub enums: Option<&'a super::enums::Registry>,
     pub timezone: super::timezone::TimeZone,
@@ -78,6 +85,7 @@ impl<'a> BindingContext<'a> {
         'a: 'b,
     {
         BindingContext {
+            membership_types: self.membership_types,
             enums: Some(enums),
             search_path: self.search_path,
             timezone: self.timezone,
@@ -89,6 +97,7 @@ impl<'a> BindingContext<'a> {
             search_path: self.search_path,
             timezone: self.timezone,
             routines: None,
+            membership_types: &[],
             enums: None,
         }
     }
@@ -106,6 +115,7 @@ impl<'a> BindingContext<'a> {
 impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
+            membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,
             enums: context.enums,

@@ -30,7 +30,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
     if !plan.plans.iter().any(contains_view) {
         return Ok(plan);
     }
-    if !plan.group_by.is_empty() || !plan.sums.is_empty() {
+    if !plan.memberships.is_empty() || !plan.group_by.is_empty() || !plan.sums.is_empty() {
         check_expansion(&mut plan, &mut 0)?;
         return Ok(plan);
     }
@@ -107,6 +107,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
     fn volatile_source(source: &SourcePlan<'_>) -> bool {
         match &source.kind {
             SourceKind::View(inner) => volatile_plan(inner),
+            SourceKind::Derived(_) => true,
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
@@ -163,6 +164,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                     let right = SourcePlan {
                         columns: logical_right,
                         kind: SourceKind::View(Box::new(PreparedSelect {
+                            memberships: Vec::new(),
                             sums: Vec::new(),
                             union: None,
                             relations: Default::default(),
@@ -357,6 +359,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                 *input = SourcePlan {
                     columns,
                     kind: SourceKind::View(Box::new(PreparedSelect {
+                        memberships: Vec::new(),
                         sums: Vec::new(),
                         union: None,
                         relations: Default::default(),
@@ -582,7 +585,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
                 }
             }
         }
-        Kind::Cast(e, _)
+        Kind::InSelect(e, ..)
+        | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)
@@ -672,7 +676,8 @@ fn rewrite(
                 }
             }
         }
-        Kind::Cast(e, _)
+        Kind::InSelect(e, ..)
+        | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::CharLength(e)
         | Kind::Input(_, e)

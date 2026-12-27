@@ -5,7 +5,7 @@ type Visitor<'a> = dyn FnMut(&[Value]) -> Result<bool> + 'a;
 pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
     fn source(plan: &mut SourcePlan<'_>, types: &[Type]) {
         match &mut plan.kind {
-            SourceKind::View(inner) => {
+            SourceKind::View(inner) | SourceKind::Derived(inner) => {
                 inner.parameter_types = types.to_vec();
                 inherit_parameters(inner);
             }
@@ -14,6 +14,16 @@ pub(super) fn inherit_parameters(plan: &mut PreparedSelect<'_>) {
                 source(b, types);
             }
             _ => {}
+        }
+    }
+    for inner in &mut plan.memberships {
+        inner.parameter_types.clone_from(&plan.parameter_types);
+        inherit_parameters(inner);
+    }
+    if let Some(tail) = &mut plan.union {
+        for (_, arm) in &mut tail.arms {
+            arm.parameter_types.clone_from(&plan.parameter_types);
+            inherit_parameters(arm);
         }
     }
     for input in &mut plan.plans {
@@ -29,7 +39,7 @@ pub(super) fn scan(
 ) -> Result<()> {
     if let [
         SourcePlan {
-            kind: SourceKind::View(inner),
+            kind: SourceKind::View(inner) | SourceKind::Derived(inner),
             ..
         },
     ] = plans
@@ -78,6 +88,11 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
         visit: &mut Visitor<'_>,
     ) -> Result<()> {
+        let inputs = membership::Inputs::new(&self.memberships, context.memberships);
+        let context = EvaluationContext {
+            memberships: Some(&inputs),
+            ..context
+        };
         if self.distinct
             || !self.group_by.is_empty()
             || !self.sums.is_empty()

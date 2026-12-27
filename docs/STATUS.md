@@ -2,16 +2,20 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b133 through 011b135 [tag visibility](TAG-VISIBILITY.md) add
+uncorrelated IN and NOT IN subqueries and derived tables. The full query
+matched 41 observations per WAL layout. The development Rack request for
+GET /latest.json returned HTTP 200 with topic IDs 5, 10 and 8.
+The next failure is COUNT(*) on the topic detail request for /t/5.json.
+
 011b128 through 011b132 [tag counts](TAG-COUNTS.md) cover UNION,
 UNION ALL, GROUP BY and integer SUM. Populated tag queries matched
-PostgreSQL in 80 observations per WAL layout. The next application
-blockers are nested IN and NOT IN subqueries and a derived table.
+PostgreSQL in 80 observations per WAL layout.
 
 011b124 through 011b127 [primary key discovery](INDEX-CATALOG.md)
 verified 379 primary keys and 22 tables without one. A development
 Discourse instance initialized against Squeal with updated dependencies
-and plugins disabled. GET /latest.json returned HTTP 500 when the tag
-query reached an unsupported IN subquery.
+and plugins disabled.
 
 011b118 through 011b123 [column discovery](COLUMN-CATALOGS.md) let
 ActiveRecord read 3,716 columns across 401 restored tables. The adapter

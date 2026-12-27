@@ -1,0 +1,197 @@
+use super::*;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
+
+pub(in super::super) fn bind(
+    needle: Bound,
+    output: Type,
+    context: BindingContext,
+    position: usize,
+) -> Result<Bound> {
+    let target = output.domain_base().string_cast_type().base_type();
+    let input = needle.ty.domain_base().string_cast_type().base_type();
+    let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    if !matches!(
+        target,
+        Type::Int2
+            | Type::Int4
+            | Type::Int8
+            | Type::Bool
+            | Type::Text
+            | Type::Oid
+            | Type::Date
+            | Type::Uuid
+            | Type::Numeric
+            | Type::Timestamp(_)
+            | Type::Timestamptz(_)
+            | Type::Bytea
+    ) {
+        return Err(SqlError::new("0A000", "unsupported subquery membership type").at(position));
+    }
+    if input == Type::Unknown {
+        return bind::coerce_with_context(needle, target, context);
+    }
+    // Signed integer widths use the same Value and compare without narrowing.
+    if input == target || (integer(input) && integer(target)) {
+        return Ok(needle);
+    }
+    Err(SqlError::new(
+        "42883",
+        format!(
+            "operator does not exist: {} = {}",
+            needle.ty.display_name(),
+            output.display_name()
+        ),
+    )
+    .at(position))
+}
+
+// Bound plans can execute repeatedly with different parameter values. Only the
+// current execution owns these sets. Short-circuited predicates never scan them.
+pub(crate) struct Inputs<'a> {
+    plans: &'a [PreparedSelect<'a>],
+    sets: Vec<OnceLock<Result<BTreeSet<Value>>>>,
+    bytes: Option<Arc<AtomicUsize>>,
+}
+
+impl std::fmt::Debug for Inputs<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inputs")
+            .field("count", &self.plans.len())
+            .finish()
+    }
+}
+
+impl<'a> Inputs<'a> {
+    pub(super) fn new(plans: &'a [PreparedSelect<'a>], parent: Option<&Inputs<'_>>) -> Self {
+        let mut bytes = parent.and_then(|p| p.bytes.clone());
+        if !plans.is_empty() && bytes.is_none() {
+            bytes = Some(Arc::new(AtomicUsize::new(0)));
+        }
+        Self {
+            plans,
+            sets: (0..plans.len()).map(|_| OnceLock::new()).collect(),
+            bytes,
+        }
+    }
+
+    pub(in super::super) fn test(
+        &self,
+        slot: usize,
+        value: Value,
+        negate: bool,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let cell = self
+            .sets
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid subquery slot"))?;
+        let set = cell
+            .get_or_init(|| {
+                let mut values = BTreeSet::new();
+                let mut count = 0;
+                self.plans[slot].visit_rows(parameters, context, &mut |row| {
+                    count += 1;
+                    if count > MAX_ROWS {
+                        return Err(limit("membership input row limit exceeded"));
+                    }
+                    let [key] = row else {
+                        return Err(SqlError::new("XX000", "invalid membership row"));
+                    };
+                    if !values.contains(key) {
+                        let size = key.bytes() + std::mem::size_of::<Value>();
+                        if self
+                            .bytes
+                            .as_ref()
+                            .unwrap()
+                            .fetch_add(size, Ordering::Relaxed)
+                            + size
+                            > MAX_BYTES
+                        {
+                            return Err(limit("membership memory limit exceeded"));
+                        }
+                        values.insert(key.clone());
+                    }
+                    Ok(true)
+                })?;
+                Ok(values)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if set.is_empty() {
+            return Ok(Value::Bool(negate));
+        }
+        if value == Value::Null {
+            return Ok(Value::Null);
+        }
+        if set.contains(&value) {
+            return Ok(Value::Bool(!negate));
+        }
+        if set.contains(&Value::Null) {
+            return Ok(Value::Null);
+        }
+        Ok(Value::Bool(negate))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sql::{parser, run};
+
+    #[test]
+    fn membership_snapshot_keeps_nested_sources_across_drop() {
+        let mut catalog = Catalog::default();
+        run("CREATE TABLE choices (n int)", &mut catalog).unwrap();
+        run("INSERT INTO choices VALUES (7)", &mut catalog).unwrap();
+        let sql = "SELECT 7 IN (SELECT 7 WHERE 7 IN (SELECT n FROM choices UNION SELECT 3))";
+        let Statement::Select(query) = parser::parse(sql).unwrap() else {
+            unreachable!()
+        };
+        let snapshot = catalog.snapshot_for_select(&query, MAX_BYTES).unwrap();
+        assert!(
+            catalog
+                .snapshot_for_select(&query, snapshot.payload_bytes() - 1)
+                .is_err()
+        );
+        run("DROP TABLE choices", &mut catalog).unwrap();
+        let result = prepare_select(query, snapshot.catalog())
+            .unwrap()
+            .execute()
+            .unwrap();
+        assert_eq!(result.rows, vec![vec![Value::Bool(true)]]);
+        assert_eq!(run(sql, &mut catalog).err().unwrap().code, "42P01");
+    }
+
+    #[test]
+    fn nested_sets_respect_scope_and_execution_limits() {
+        let mut catalog = Catalog::default();
+        let mut sql = String::from("SELECT 7");
+        for _ in 0..6 {
+            sql = format!("SELECT 7 WHERE 7 IN ({sql})");
+        }
+        assert_eq!(
+            run(&sql, &mut catalog).unwrap().rows,
+            vec![vec![Value::Integer(7)]]
+        );
+        run("CREATE TABLE items (n int)", &mut catalog).unwrap();
+        let values = vec!["(1)"; 100].join(",");
+        run(&format!("INSERT INTO items VALUES {values}"), &mut catalog).unwrap();
+        let over = "1 IN (SELECT a.n FROM items a, items b UNION ALL SELECT 1)";
+        assert_eq!(
+            run(&format!("SELECT {over}"), &mut catalog)
+                .err()
+                .unwrap()
+                .code,
+            "54000"
+        );
+        let lazy = format!("SELECT CASE WHEN false THEN {over} ELSE true END");
+        assert_eq!(
+            run(&lazy, &mut catalog).unwrap().rows,
+            vec![vec![Value::Bool(true)]]
+        );
+    }
+}

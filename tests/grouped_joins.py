@@ -61,7 +61,8 @@ def qualify():
                 assert error_code(events) is None and rows(events) == [['1']], events
                 c.sync()
             report['prepared_engines'] = 2
-            for sql in ['SELECT * FROM (a JOIN b ON true) grouped', 'SELECT * FROM (SELECT 1) x']:
+            compare('SELECT * FROM (SELECT 1) x', [['1']])
+            for sql in ['SELECT * FROM (a JOIN b ON true) grouped', 'SELECT * FROM (SELECT 1) x(n)']:
                 assert error_code(query(clients[1], sql)) == '0A000'
             nested = '(' * 65 + 'a JOIN b ON true' + ')' * 65
             assert error_code(query(clients[1], 'SELECT * FROM ' + nested)) == '54000'

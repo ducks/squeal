@@ -1,0 +1,16 @@
+what = "Bind and execute bounded uncorrelated derived tables"
+why = "Discourse checks tag group permissions against a SELECT of group IDs supplied as a table."
+how = "Parse a nested SELECT as a source, bind it in its own scope, expose its projected names and execute it through the normal select visitor. Collect all underlying relations in portal snapshots."
+backup = "Reject lateral references, unsupported aliases and persisted derived definitions. Bound nesting and materialized input."
+
+[context]
+id = "011b133-derived-tables"
+status = "complete"
+branch = "feature/derived-tables"
+depends_on = ["011b132-tag-counts"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/parser/parse_relation.c", "src/backend/executor/nodeSubqueryscan.c"]
+acceptance = ["Compare projection aliases, joins, nesting, aggregation, set operations and parameterized table inputs to PostgreSQL.", "Verify snapshot data stability, source deduplication and depth limits."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/derived_tables.py && python3 tests/grouped_joins.py"]
+evidence = ["docs/DERIVED-TABLES.md"]
