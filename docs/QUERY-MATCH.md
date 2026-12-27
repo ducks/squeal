@@ -30,7 +30,7 @@ make lint test test-query-match test-search-tags
 make test-sql
 ~~~
 
-PostgreSQL 18.7 matched 40 query observations including repeated
+The original PostgreSQL 18.7 run matched 40 query observations including repeated
 prepared executions and an ordered result set. The ranking suite
 matched 97 observations. Both WAL layouts passed 110 query type checks
 and 46 LIKE comparisons each. The replacement suite matched 17 checks.
@@ -42,6 +42,6 @@ the actual reply index. The subsequent
 category priority ordering. The captured query and replay probe are
 local in `evidence/runs/20261227-query-match/`.
 
-Quoted multiword normalization, OR, NOT, grouping, phrase searches,
-multi-term ranking, custom weights and general text search dictionaries
-are outside this slice.
+Later slices add [phrase matching and multi-term ranking](DISCOURSE-PHRASES.md).
+OR, NOT, grouping, custom weights and general text search dictionaries
+remain unsupported.

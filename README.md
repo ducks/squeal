@@ -188,7 +188,8 @@ reading times. It verifies the updated member and new reply search
 indexes after restart. The signed-in [user search](docs/QUERY-MATCH.md)
 finds the member by prefix. The probe also ranks the recovered reply
 through SQL. [Grouped topic search](docs/TOPIC-RANKING.md) finds the
-reply by body text.
+reply by body text. Chromium verifies [quoted phrases](docs/DISCOURSE-PHRASES.md)
+and opens the matching reply.
 
 ## Evidence, not just command tags
 

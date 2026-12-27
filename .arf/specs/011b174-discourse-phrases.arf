@@ -1,0 +1,16 @@
+what = "Search for multiple words and exact phrases in signed-in Discourse"
+why = "Discourse normalizes a quoted group, rewrites distances as conjunctions, and filters exact matches in the post and title."
+how = "Share simple and English token normalization, retain gaps from stop words, check positional matches, and rank the rewritten conjunction."
+backup = "Reject mixed query trees and direct cover density ranking of phrases explicitly."
+
+[context]
+id = "011b174-discourse-phrases"
+status = "complete"
+branch = "feature/discourse-phrases"
+depends_on = ["011b171-topic-ranking","011b172-query-phrase","011b173-multi-rank"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tsearch/to_tsany.c","src/backend/utils/adt/tsvector_op.c"]
+acceptance = ["Compare phrase gaps, prefix masks, repeated terms and signed-in search results with positive and negative controls."]
+validation = ["make lint test test-query-match test-search-tags test-topic-ranking test-sql", "python3 tests/discourse_reply.py STORE"]
+evidence = ["docs/DISCOURSE-PHRASES.md"]

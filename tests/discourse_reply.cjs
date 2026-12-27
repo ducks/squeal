@@ -74,7 +74,14 @@ module.exports = async function postReply(page, base, capture) {
   const shade = await search("shade", "topic");
   assert.ok(shade.posts.some(post => post.id === result.id && post.topic_id === 10));
   console.log("Verified grouped garden results and found the new reply by body text");
-  const results = await page.goto(new URL("/search?q=shade", base).href);
+  const both = await search("row second", "topic");
+  assert.ok(both.posts.some(post => post.id === result.id));
+  const reversed = await search('"row second"', "topic");
+  assert.deepEqual(reversed.posts, []);
+  console.log("Verified unordered search and rejected a reversed quoted phrase");
+  const url = new URL("/search", base);
+  url.searchParams.set("q", '"second row"');
+  const results = await page.goto(url.href);
   assert.equal(results.status(), 200);
   const hit = page.locator(".fps-topic[data-topic-id='10']");
   await hit.locator(".blurb").filter({ hasText: body }).waitFor();

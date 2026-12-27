@@ -75,6 +75,12 @@ def run(store, work):
         results = query(db, f"SELECT post_id,ts_rank_cd(search_data,{term},0|32) AS score "
                         f"FROM post_search_data WHERE search_data @@ {term} ORDER BY score DESC, post_id")
         assert f"{post}|0.23076923" in results.splitlines(), results
+        positions = query(db, "SELECT search_data @@ 'second <-> row'::tsquery, "
+                          "search_data @@ 'row <-> second'::tsquery, "
+                          "search_data @@ to_tsquery('english', '''row of basil''') "
+                          f"FROM post_search_data WHERE post_id={int(post)}")
+        assert positions == 't|f|t', positions
+        print('Verified phrase order and stop-word gaps after restart')
         print('Matched the recovered reply by tag and body with normalized score 0.23076923')
         print('Recovered refreshed member and weighted reply search rows')
         print('Recovered new and incremented reading times', first, second)

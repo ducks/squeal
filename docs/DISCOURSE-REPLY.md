@@ -12,8 +12,8 @@ POST /session and POST /posts returned 200. Post 17 appeared as post
 number 3 in topic 10 and rendered again after reload. After killing and
 reopening Squeal, the test read back the unique raw body, member ID,
 nonempty cooked HTML, posts_count 3 and highest_post_number 3.
-The same restart recovered a new reading time of 1,001 ms on post
-number 1 and an increase from 5,000 to 6,001 ms on number 2. These
+The same restart recovered a new reading time of 1,000 ms on post
+number 1 and an increase from 5,000 to 6,000 ms on number 2. These
 are observed durations. The test checks for positive changes, since
 the exact increments depend on browser timing. The original 401-table
 store stays unchanged.
@@ -52,7 +52,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-topic-ranking/`.
+`evidence/runs/20261227-discourse-phrases/`.
 
 ## SQL exercised by the member session
 
@@ -115,9 +115,11 @@ weight expression. It finds post 17 with a normalized score of
 0.23076923 for basil.
 
 The [grouped topic search](TOPIC-RANKING.md) checks garden results in
-order, then looks for shade in the newly posted text. Chromium opens
-`/search?q=shade` and checks the displayed excerpt and the link to
-post number 3 on topic 10. It follows the link and verifies the reply body.
+order, then looks for shade in the newly posted text. Chromium checks
+[unordered and quoted searches](DISCOURSE-PHRASES.md) for the same
+words. It opens the results page for "second row", checks the excerpt,
+follows the link to post number 3 on topic 10 and verifies the reply body.
+After restart it also checks word order and the gap left by "of".
 
 ## Limitations
 
