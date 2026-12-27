@@ -12,6 +12,7 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
+const MAX_SIMPLE_QUERY: usize = 4 * 1024 * 1024;
 const MAX_FRAME: usize = 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(30);
 static SESSION_ID: AtomicI32 = AtomicI32::new(1);
@@ -438,7 +439,12 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
         let (deadline, idle_expiration) = idle.read_deadline(DEADLINE);
         let frame = match tokio::time::timeout_at(deadline, async {
             let tag = stream.read_u8().await?;
-            let data = body(&mut stream, MAX_FRAME).await?;
+            let limit = if tag == b'Q' {
+                MAX_SIMPLE_QUERY
+            } else {
+                MAX_FRAME
+            };
+            let data = body(&mut stream, limit).await?;
             Ok::<_, anyhow::Error>((tag, data))
         })
         .await
