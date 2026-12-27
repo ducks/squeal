@@ -362,6 +362,8 @@ test-upstream-sql:
 	python3 tests/serial_delete.py
 	python3 tests/optional_regex.py
 	python3 tests/row_values.py
+	python3 tests/row_fields.py
+	python3 tests/escape_strings.py
 	python3 tests/tablespaces.py
 	python3 tests/hash_opclasses.py
 	python3 tests/user_ranges.py

@@ -1,5 +1,5 @@
 use super::{
-    bind::{self, Bound},
+    bind::{self, Bound, Kind},
     types::*,
 };
 use std::cmp::Ordering;
@@ -30,6 +30,39 @@ pub(super) fn check_width(width: usize) -> Result<()> {
 
 fn size_error() -> SqlError {
     SqlError::new("54000", "record size limit exceeded")
+}
+
+pub(super) fn bind_field(input: Bound, name: &str, position: usize) -> Result<Bound> {
+    if input.ty != Type::Record {
+        return Err(SqlError::new(
+            "42809",
+            format!(
+                "column notation .{name} applied to type {}, which is not a composite type",
+                input.ty.display_name()
+            ),
+        )
+        .at(position));
+    }
+    let missing = || {
+        SqlError::new(
+            "42703",
+            format!("could not identify column \"{name}\" in record data type"),
+        )
+        .at(position)
+    };
+    let Kind::Row(fields) = &input.kind else {
+        return Err(missing());
+    };
+    let index = name
+        .strip_prefix('f')
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|i| (1..=fields.len()).contains(i) && format!("f{i}") == name)
+        .ok_or_else(missing)?;
+    Ok(Bound {
+        ty: fields[index - 1].ty,
+        label: name.into(),
+        kind: Kind::Field(Box::new(input), index),
+    })
 }
 
 pub(super) fn evaluate(

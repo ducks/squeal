@@ -31,8 +31,8 @@ Records are transient. Each record allows up to 128 fields, nesting
 through 16 levels and a 4 MiB retained size budget including rendered
 text. Binary output has a separate 4 MiB cap and requires a supported
 encoder for each field. Named composites, record input, anonymous
-record storage, SQL field selection and comparisons are outside this
-slice.
+record storage and comparisons are outside this
+slice. Direct constructors support [field selection](ROW-FIELDS.md).
 
 ## Verification
 

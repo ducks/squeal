@@ -1,6 +1,7 @@
 use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
+mod escape;
 mod function;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
@@ -34,6 +35,7 @@ pub enum ExprKind {
     Call(String, Vec<Expr>),
     RoutineCall(RelationName, Vec<Expr>),
     Row(Vec<Expr>),
+    Field(Box<Expr>, String),
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
@@ -295,58 +297,6 @@ struct Token {
     position: usize,
 }
 
-fn escaped_string(chars: &[char], i: &mut usize) -> Result<String> {
-    let mut bytes = Vec::new();
-    loop {
-        let Some(mut c) = chars.get(*i).copied() else {
-            return Err(SqlError::new("42601", "unterminated escape string"));
-        };
-        *i += 1;
-        if c == '\'' {
-            if chars.get(*i) != Some(&'\'') {
-                break;
-            }
-            *i += 1;
-        } else if c == '\\' {
-            let escape = *chars
-                .get(*i)
-                .ok_or_else(|| SqlError::new("42601", "unterminated escape string"))?;
-            *i += 1;
-            c = match escape {
-                'b' => '\x08',
-                'f' => '\x0c',
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                '0'..='7' => {
-                    let mut byte = escape as u8 - b'0';
-                    for _ in 0..2 {
-                        let Some(next) = chars.get(*i).and_then(|c| c.to_digit(8)) else {
-                            break;
-                        };
-                        byte = (byte << 3) | next as u8;
-                        *i += 1;
-                    }
-                    bytes.push(byte);
-                    continue;
-                }
-                'x' | 'u' | 'U' => {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "hexadecimal and Unicode escapes are unsupported",
-                    ));
-                }
-                other => other,
-            };
-        }
-        bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-    }
-    if bytes.contains(&0) {
-        return Err(SqlError::new("22021", "invalid zero byte in string"));
-    }
-    String::from_utf8(bytes).map_err(|_| SqlError::new("22021", "invalid UTF8 escape sequence"))
-}
-
 fn tokenize(sql: &str) -> Result<Vec<Token>> {
     let chars: Vec<char> = sql.chars().collect();
     let mut tokens = Vec::new();
@@ -395,7 +345,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         }
         let kind = if matches!(chars[i], 'e' | 'E') && chars.get(i + 1) == Some(&'\'') {
             i += 2;
-            TokenKind::String(escaped_string(&chars, &mut i)?)
+            TokenKind::String(escape::parse(&chars, &mut i)?)
         } else if chars[i] == '\'' || chars[i] == '"' {
             let quote = chars[i];
             i += 1;
@@ -1152,8 +1102,26 @@ impl Parser<'_> {
                 ExprKind::ScalarSelect(slot)
             }
             TokenKind::Symbol(s) if s == "(" => {
-                let e = self.expr(0)?;
+                let mut e = self.expr(0)?;
                 self.expect(")")?;
+                if self.is(".") {
+                    let position = e.position;
+                    let mut count = 0;
+                    while self.eat(".") {
+                        count += 1;
+                        if count > 64 {
+                            return Err(SqlError::new(
+                                "54000",
+                                "expression nesting limit exceeded",
+                            ));
+                        }
+                        e = Expr {
+                            kind: ExprKind::Field(Box::new(e), self.identifier()?),
+                            position,
+                        };
+                    }
+                    return Ok(e);
+                }
                 e.kind
             }
             TokenKind::Word(s)
@@ -1309,7 +1277,11 @@ impl Parser<'_> {
 
     fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
         if s == "row" {
-            return Ok(ExprKind::Row(self.arguments()?));
+            let fields = self.arguments()?;
+            if self.is(".") {
+                return Err(self.fail("syntax error at or near \".\""));
+            }
+            return Ok(ExprKind::Row(fields));
         }
         Ok(match s.as_str() {
             "normalize" => {
@@ -4383,6 +4355,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_expression(inner, enums)
         }
         ExprKind::ExtractEpoch(inner)
+        | ExprKind::Field(inner, _)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
