@@ -26,6 +26,19 @@ def qualify(reference_only=False):
                     report['comparisons'] += 1
                 report['reference'].append({'sql': sql, 'events': events[0]})
 
+            compare('SHOW MAX_IDENTIFIER_LENGTH')
+            compare('SET max_identifier_length = 63', '55P02')
+            compare('RESET max_identifier_length', '55P02')
+            # PostgreSQL sends RowDescription before this execution error.
+            sql = "SELECT set_config('max_identifier_length','32',false)"
+            failures = [query(c, sql) for c in clients]
+            assert all(error_code(e) == '55P02' for e in failures)
+            assert failures[0][0]['tag'] == 'T'
+            if sq is not None:
+                assert normalized(failures[0][1:]) == normalized(failures[1])
+            report['set_config_error'] = [normalized(e) for e in failures]
+            compare('RESET ALL')
+            compare('SHOW max_identifier_length')
             for name in ['default_tablespace', 'default_table_access_method']:
                 compare('SHOW ' + name)
             for sql in ["SET default_tablespace='pg_default'", 'SHOW default_tablespace',

@@ -5,6 +5,7 @@ mod capacity_tests;
 #[cfg(test)]
 mod catalog_tests;
 mod checks;
+mod column_catalogs;
 mod comments;
 #[cfg(test)]
 mod current_timestamp_tests;
@@ -80,6 +81,8 @@ pub struct Catalog {
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
+    column_catalogs: column_catalogs::ColumnCatalogs,
+    #[serde(skip)]
     class_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
@@ -118,6 +121,7 @@ impl Default for Catalog {
         Self {
             relation_comments: Default::default(),
             routines: Default::default(),
+            column_catalogs: Default::default(),
             class_catalog: Default::default(),
             routine_catalog: Default::default(),
             namespaces: Default::default(),
@@ -201,6 +205,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         Ok(Self {
             relation_comments: stored.relation_comments,
             routines: stored.routines,
+            column_catalogs: Default::default(),
             class_catalog: Default::default(),
             routine_catalog: Default::default(),
             namespaces: stored.namespaces,
@@ -349,6 +354,15 @@ impl Catalog {
             .find(|n| n.catalog_visible() && n.name == "pg_proc")
             .map(|name| table_with_path(self, name, path))
             .transpose()?;
+        let mut columns = Vec::new();
+        for relation in ["pg_attribute", "pg_attrdef"] {
+            if let Some(name) = names
+                .iter()
+                .find(|n| n.catalog_visible() && n.name == relation)
+            {
+                columns.push((relation, table_with_path(self, name, path)?));
+            }
+        }
         names.retain(|name| !(name.catalog_visible() && system_catalogs::is_reserved(&name.name)));
         // Resolve every spelling before deduplication: an invalid schema must
         // not disappear merely because another source has the same base name.
@@ -456,6 +470,14 @@ impl Catalog {
             next_relation_oid: self.next_relation_oid,
             ..Catalog::default()
         };
+        for (name, table) in columns {
+            charge(
+                &mut bytes,
+                std::mem::size_of::<Table>() + table.metadata_bytes() + table.rows.bytes(),
+                budget,
+            )?;
+            catalog.column_catalogs.retain(name, table);
+        }
         if let Some(classes) = classes {
             charge(
                 &mut bytes,
@@ -633,6 +655,7 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
+                            | Type::PgNodeTree
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange
@@ -792,6 +815,11 @@ fn table_with_path<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if name.catalog_visible() {
+        if let Some(result) = catalog.column_catalogs.get(&name.name, catalog) {
+            return result;
+        }
+    }
     if name.catalog_visible() && name.name == "pg_class" {
         return Ok(catalog
             .class_catalog
@@ -961,8 +989,10 @@ pub fn execute_with_context(
             | Statement::DropView(..)
             | Statement::AddPrimaryKey(..)
             | Statement::DropConstraint(..)
+            | Statement::AlterDefault(..)
     ) {
         catalog.class_catalog.take();
+        catalog.column_catalogs = Default::default();
     }
     if matches!(&statement, Statement::Create(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
         if name.schema.is_none() && context.search_path == super::SearchPath::Empty)
@@ -1151,7 +1181,12 @@ pub fn execute_with_context(
             for (column, ty, required, default) in definitions {
                 if matches!(
                     ty,
-                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::Any | Type::AnyEnum
+                    Type::PgNodeTree
+                        | Type::Cstring
+                        | Type::AnyArray
+                        | Type::AnyRange
+                        | Type::Any
+                        | Type::AnyEnum
                 ) {
                     return Err(SqlError::new(
                         "42P16",
@@ -2013,10 +2048,9 @@ fn prepare_select_bound<'a>(
             super::array_cast::require_concrete(expr.ty)?;
         }
     }
-    if let Some(expr) = projections
-        .iter()
-        .find(|expr| select.distinct && matches!(expr.ty, Type::Cstring | Type::Json))
-    {
+    if let Some(expr) = projections.iter().find(|expr| {
+        select.distinct && matches!(expr.ty, Type::PgNodeTree | Type::Cstring | Type::Json)
+    }) {
         return Err(SqlError::new(
             "42883",
             format!(

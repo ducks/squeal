@@ -1,0 +1,16 @@
+what = "Expose the fixed identifier limit through SHOW max_identifier_length"
+why = "ActiveRecord consults the server limit to recognize generated sequence defaults while constructing column objects."
+how = "Report the name type width minus its terminator and reject changes through the settings registry."
+backup = "Leave general identifier truncation and additional preset options outside this slice."
+
+[context]
+id = "011b123-identifier-length"
+status = "complete"
+branch = "feature/identifier-length"
+depends_on = ["011b117-information-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc_tables.c", "src/backend/utils/misc/guc.c"]
+acceptance = ["Compare SHOW, SET, RESET, set_config and RESET ALL to PostgreSQL."]
+validation = ["make test-default-storage-settings test-settings-wire"]
+evidence = ["docs/IDENTIFIER-LENGTH.md"]

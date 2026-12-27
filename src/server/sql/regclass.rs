@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_type", 1247),
     ("pg_proc", 1255),
+    ("pg_attribute", 1249),
+    ("pg_attrdef", 2604),
     ("pg_class", 1259),
     ("pg_description", 2609),
     ("pg_namespace", 2615),
     ("pg_extension", 3079),
+    ("pg_collation", 3456),
     ("pg_range", 3541),
 ];
 
@@ -26,6 +29,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
     pub(crate) names: BTreeMap<String, u32>,
     pub(crate) enums: super::enums::Registry,
     pub(crate) routines: super::routines::Registry,
@@ -37,6 +41,11 @@ impl RelationNames {
             .keys()
             .map(|name| name.len() + 160)
             .sum::<usize>()
+            + self
+                .comments
+                .values()
+                .map(|entries| 256 + entries.values().map(|text| 512 + text.len()).sum::<usize>())
+                .sum::<usize>()
             + self.enums.bytes()
             + self.routines.bytes()
     }

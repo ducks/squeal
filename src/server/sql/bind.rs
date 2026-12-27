@@ -33,6 +33,7 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     CharLength(Box<Bound>),
     CurrentSchemas(Box<Bound>),
+    ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
     StringInput(Vec<Bound>),
@@ -121,7 +122,11 @@ pub(super) fn validate_enum_references(
         | Kind::UnaryMinus(e)
         | Kind::Not(e)
         | Kind::Is(e, ..) => child(e)?,
-        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::TextLeft(a, b) | Kind::NullIf(a, b) => {
+        Kind::Binary(_, a, b)
+        | Kind::Valid(a, b)
+        | Kind::ColumnFunction(_, a, b)
+        | Kind::TextLeft(a, b)
+        | Kind::NullIf(a, b) => {
             child(a)?;
             child(b)?;
         }
@@ -180,9 +185,11 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::UnaryMinus(e)
         | Kind::Not(e)
         | Kind::Is(e, ..) => volatile(e),
-        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::TextLeft(a, b) | Kind::NullIf(a, b) => {
-            volatile(a) || volatile(b)
-        }
+        Kind::Binary(_, a, b)
+        | Kind::Valid(a, b)
+        | Kind::ColumnFunction(_, a, b)
+        | Kind::TextLeft(a, b)
+        | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
@@ -234,6 +241,7 @@ pub fn coerce_mode_with_context(
     explicit: bool,
     context: BindingContext,
 ) -> Result<Bound> {
+    super::column_functions::validate_cast(expr.ty, target)?;
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
     {
@@ -901,6 +909,12 @@ fn bind_depth(
                 super::array_cast::require_concrete(a.ty)?;
                 super::array_cast::require_concrete(b.ty)?;
                 super::json::no_operator(a.ty, b.ty, op, expr.position)?;
+                if a.ty == Type::PgNodeTree || b.ty == Type::PgNodeTree {
+                    return Err(SqlError::new(
+                        "42883",
+                        "operator does not exist for pg_node_tree",
+                    ));
+                }
                 if a.ty == Type::Cstring || b.ty == Type::Cstring {
                     return Err(SqlError::new(
                         "42883",
@@ -1359,6 +1373,13 @@ fn bind_depth(
                     Box::new(boolean_expr(a)?),
                     Box::new(boolean_expr(b)?),
                 ),
+                Some(
+                    function @ (Function::FormatType
+                    | Function::ColDescription
+                    | Function::PgGetExpr),
+                ) => {
+                    return super::column_functions::bind(function, a, b, name, expr.position);
+                }
                 Some(Function::TextLeft) => {
                     if !matches!(
                         a.ty.string_cast_type(),
@@ -1780,6 +1801,12 @@ pub fn evaluate(
             Value::Text(text) => Value::Integer(text.chars().count() as i64),
             _ => return Err(SqlError::new("XX000", "invalid char_length argument")),
         },
+        Kind::ColumnFunction(function, a, b) => super::column_functions::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
+            context,
+        )?,
         Kind::TextLeft(text, count) => match (
             evaluate(text, row, parameters, context)?,
             evaluate(count, row, parameters, context)?,

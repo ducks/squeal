@@ -12,6 +12,12 @@ pub fn bind(
     let [mut left, mut right]: [Bound; 2] = args
         .try_into()
         .map_err(|_| SqlError::new("42601", "NULLIF requires two arguments").at(position))?;
+    if left.ty == Type::PgNodeTree || right.ty == Type::PgNodeTree {
+        return Err(SqlError::new(
+            "42883",
+            "operator does not exist for pg_node_tree",
+        ));
+    }
     if left.ty == Type::Cstring || right.ty == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }

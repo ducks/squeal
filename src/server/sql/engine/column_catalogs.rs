@@ -1,0 +1,164 @@
+use super::*;
+use std::sync::OnceLock;
+
+#[derive(Clone, Default)]
+pub(super) struct ColumnCatalogs {
+    attributes: OnceLock<Result<Box<Table>>>,
+    defaults: OnceLock<Result<Box<Table>>>,
+}
+
+impl ColumnCatalogs {
+    pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
+        let entry = match name {
+            "pg_attribute" => self
+                .attributes
+                .get_or_init(|| attributes(catalog).map(Box::new)),
+            "pg_attrdef" => self
+                .defaults
+                .get_or_init(|| defaults(catalog).map(Box::new)),
+            _ => return None,
+        };
+        Some(entry.as_deref().map_err(Clone::clone))
+    }
+
+    pub(super) fn retain(&mut self, name: &str, table: &Table) {
+        let slot = match name {
+            "pg_attribute" => &mut self.attributes,
+            "pg_attrdef" => &mut self.defaults,
+            _ => unreachable!(),
+        };
+        *slot = OnceLock::from(Ok(Box::new(table.clone())));
+    }
+}
+
+fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
+    Table {
+        primary_key: None,
+        foreign_keys: Vec::new(),
+        triggers: Vec::new(),
+        unique_indexes: Vec::new(),
+        ordered_indexes: Vec::new(),
+        brin_indexes: Vec::new(),
+        gin_indexes: Vec::new(),
+        checks: Default::default(),
+        not_null: Default::default(),
+        not_null_format: Some(1),
+        not_null_names: Some(Default::default()),
+        defaults: Default::default(),
+        columns: fields
+            .iter()
+            .map(|(field, ty)| Column {
+                qualifier: Some(name.into()),
+                name: (*field).into(),
+                ty: *ty,
+            })
+            .collect(),
+        rows: rows.into(),
+    }
+}
+
+fn append(rows: &mut Vec<Vec<Value>>, bytes: &mut usize, row: Vec<Value>) -> Result<()> {
+    *bytes += row.iter().map(Value::bytes).sum::<usize>();
+    if rows.len() >= MAX_ROWS || *bytes > MAX_BYTES {
+        return Err(limit("column catalog exceeds scan budget"));
+    }
+    rows.push(row);
+    Ok(())
+}
+
+fn attributes(catalog: &Catalog) -> Result<Table> {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (name, &oid) in &catalog.relation_oids {
+        let table = catalog.tables.get(name);
+        let view;
+        let columns = if let Some(t) = table {
+            t.columns.as_slice()
+        } else if let Some(definition) = catalog.views.get(name) {
+            view = view_query::StoredQuery::decode(definition.as_bytes())?;
+            view.columns()
+        } else {
+            continue;
+        };
+        for (i, column) in columns.iter().enumerate() {
+            let ty = column.ty;
+            let required = table.is_some_and(|t| t.not_null.contains(&i));
+            let default = table
+                .and_then(|t| t.defaults.get(&i))
+                .is_some_and(|d| !d.is_null_constant());
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    Value::Integer(oid.into()),
+                    Value::Text(column.name.clone()),
+                    Value::Integer(ty.oid().into()),
+                    Value::Integer(ty.size().into()),
+                    Value::Integer((i + 1) as i64),
+                    Value::Integer(i64::from(matches!(ty, Type::Array(_)))),
+                    Value::Integer(ty.typmod().into()),
+                    Value::Bool(required),
+                    Value::Bool(default),
+                    Value::Byte(0),
+                    Value::Byte(0),
+                    Value::Bool(false),
+                    Value::Integer(system_catalogs::collation(ty).into()),
+                ],
+            )?;
+        }
+    }
+    Ok(relation(
+        "pg_attribute",
+        &[
+            ("attrelid", Type::Oid),
+            ("attname", Type::Name),
+            ("atttypid", Type::Oid),
+            ("attlen", Type::Int2),
+            ("attnum", Type::Int2),
+            ("attndims", Type::Int2),
+            ("atttypmod", Type::Int4),
+            ("attnotnull", Type::Bool),
+            ("atthasdef", Type::Bool),
+            ("attidentity", Type::Char),
+            ("attgenerated", Type::Char),
+            ("attisdropped", Type::Bool),
+            ("attcollation", Type::Oid),
+        ],
+        rows,
+    ))
+}
+
+fn defaults(catalog: &Catalog) -> Result<Table> {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (name, table) in &catalog.tables {
+        let oid = catalog
+            .relation_oids
+            .get(name)
+            .ok_or_else(|| limit("missing table identity"))?;
+        for (&i, default) in &table.defaults {
+            if default.is_null_constant() {
+                continue;
+            }
+            let sql = default.expression(catalog, table.columns[i].ty)?;
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    Value::Integer((*oid).into()),
+                    Value::Integer((i + 1) as i64),
+                    Value::Text(sql),
+                ],
+            )?;
+        }
+    }
+    Ok(relation(
+        "pg_attrdef",
+        &[
+            ("adrelid", Type::Oid),
+            ("adnum", Type::Int2),
+            ("adbin", Type::PgNodeTree),
+        ],
+        rows,
+    ))
+}

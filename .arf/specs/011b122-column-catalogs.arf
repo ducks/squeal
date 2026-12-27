@@ -1,0 +1,16 @@
+what = "Discover user columns and defaults through pg_attribute and pg_attrdef"
+why = "Discourse loads the themes and post_action_types schemas during initialization. The PostgreSQL adapter currently fails at pg_attribute."
+how = "Derive column rows from native descriptors, not-null metadata and stored defaults. Preserve bound snapshots, invalidate on schema changes, and compare the adapter's actual SQL across restart."
+backup = "Limit discovery to user table and view columns. Keep recovery bounds and report unsupported catalog columns explicitly."
+
+[context]
+id = "011b122-column-catalogs"
+status = "complete"
+branch = "feature/column-catalogs"
+depends_on = ["011b118-collation-catalog", "011b119-default-expressions", "011b120-column-functions", "011b121-composite-joins", "011b123-identifier-length"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_attribute.h", "src/include/catalog/pg_attrdef.h", "src/backend/utils/adt/ruleutils.c"]
+acceptance = ["Run the adapter's column query with defaults, typmods, comments, nullability and arrays.", "Exercise schema changes, rollback, extended protocol and restart.", "Report the next actual Discourse boot outcome."]
+validation = ["make lint test test-column-catalogs", "make test-sql test-storage", "discourse-env python3 tests/discourse_boot.py --active-record"]
+evidence = ["docs/COLUMN-CATALOGS.md", "evidence/milestones/011b122-column-catalogs.json"]

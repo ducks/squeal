@@ -19,6 +19,12 @@ fn comparison_type(left: Type, right: Type, negate: bool, position: usize) -> Re
     super::array_cast::require_concrete(left)?;
     super::array_cast::require_concrete(right)?;
     super::json::no_operator(left, right, if negate { "<>" } else { "=" }, position)?;
+    if left == Type::PgNodeTree || right == Type::PgNodeTree {
+        return Err(SqlError::new(
+            "42883",
+            "operator does not exist for pg_node_tree",
+        ));
+    }
     if left == Type::Cstring || right == Type::Cstring {
         return Err(SqlError::new("42883", "operator does not exist for cstring").at(position));
     }

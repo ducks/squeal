@@ -253,7 +253,11 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::UnaryMinus(e)
         | Kind::Not(e)
         | Kind::Is(e, ..) => finish(e)?,
-        Kind::Binary(_, a, b) | Kind::Valid(a, b) | Kind::TextLeft(a, b) | Kind::NullIf(a, b) => {
+        Kind::Binary(_, a, b)
+        | Kind::Valid(a, b)
+        | Kind::ColumnFunction(_, a, b)
+        | Kind::TextLeft(a, b)
+        | Kind::NullIf(a, b) => {
             finish(a)?;
             finish(b)?;
         }

@@ -56,6 +56,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    static COLLATIONS: OnceLock<Table> = OnceLock::new();
     static TYPES: OnceLock<Table> = OnceLock::new();
     static RANGES: OnceLock<Table> = OnceLock::new();
     static EXTENSIONS: OnceLock<Table> = OnceLock::new();
@@ -64,6 +65,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_description" => {
             Some(DESCRIPTIONS.get_or_init(|| descriptions(super::super::enums::empty_registry())))
         }
+        "pg_collation" => Some(COLLATIONS.get_or_init(collations)),
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
         "pg_extension" => {
             Some(EXTENSIONS.get_or_init(|| extensions(super::super::enums::empty_registry())))
@@ -114,6 +116,79 @@ fn columns(relation: &str, definitions: &[(&str, Type)]) -> Vec<Column> {
         .collect()
 }
 
+const DEFAULT_COLLATION: u32 = 100;
+const C_COLLATION: u32 = 950;
+
+pub(super) fn collation(ty: Type) -> u32 {
+    use super::super::{discovery::Kind, domains::Domain};
+    match ty {
+        Type::Array(element) => collation(element.ty()),
+        Type::Text | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => DEFAULT_COLLATION,
+        // information_schema explicitly uses C even for its varchar domains.
+        Type::Name
+        | Type::Domain(Domain::CharacterData | Domain::SqlIdentifier | Domain::YesOrNo) => {
+            C_COLLATION
+        }
+        _ => 0,
+    }
+}
+
+fn collations() -> Table {
+    let row = |oid: u32, name: &str, provider, locale: Value| {
+        vec![
+            Value::Integer(oid.into()),
+            Value::Text(name.into()),
+            Value::Integer(11),
+            Value::Integer(10),
+            Value::Byte(provider),
+            Value::Bool(true),
+            Value::Integer(-1),
+            locale.clone(),
+            locale,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+        ]
+    };
+    Table {
+        primary_key: None,
+        foreign_keys: Vec::new(),
+        triggers: Vec::new(),
+        unique_indexes: Vec::new(),
+        ordered_indexes: Vec::new(),
+        brin_indexes: Vec::new(),
+        gin_indexes: Vec::new(),
+        checks: Default::default(),
+        not_null: Default::default(),
+        not_null_format: Some(1),
+        not_null_names: Some(Default::default()),
+        defaults: Default::default(),
+        columns: columns(
+            "pg_collation",
+            &[
+                ("oid", Type::Oid),
+                ("collname", Type::Name),
+                ("collnamespace", Type::Oid),
+                ("collowner", Type::Oid),
+                ("collprovider", Type::Char),
+                ("collisdeterministic", Type::Bool),
+                ("collencoding", Type::Int4),
+                ("collcollate", Type::Text),
+                ("collctype", Type::Text),
+                ("colllocale", Type::Text),
+                ("collicurules", Type::Text),
+                ("collversion", Type::Text),
+            ],
+        ),
+        rows: vec![
+            row(DEFAULT_COLLATION, "default", b'd', Value::Null),
+            row(C_COLLATION, "C", b'c', Value::Text("C".into())),
+            row(951, "POSIX", b'c', Value::Text("POSIX".into())),
+        ]
+        .into(),
+    }
+}
+
 fn type_catalog() -> Table {
     let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
@@ -140,6 +215,7 @@ fn type_catalog() -> Table {
                 ("typinput", Type::Regproc),
                 ("typtype", Type::Char),
                 ("typbasetype", Type::Oid),
+                ("typcollation", Type::Oid),
             ],
         ),
         rows: inputs
@@ -153,6 +229,7 @@ fn type_catalog() -> Table {
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
+                    | Type::PgNodeTree
                     | Type::Json
                     | Type::Jsonb
                     | Type::Scalar(_)
@@ -208,6 +285,7 @@ fn type_catalog() -> Table {
                     } else {
                         0
                     }),
+                    Value::Integer(collation(ty).into()),
                 ]
             })
             .collect::<Vec<_>>()
@@ -218,6 +296,18 @@ fn type_catalog() -> Table {
 pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
+    let mut add = |oid: u32, name: &str, input, kind| {
+        rows.push(vec![
+            Value::Integer(oid.into()),
+            Value::Text(name.into()),
+            Value::Integer(0),
+            Value::Byte(b','),
+            Value::Procedure(input),
+            Value::Byte(kind),
+            Value::Integer(0),
+            Value::Integer(0),
+        ]);
+    };
     for (kind, name) in [
         (super::super::vector_catalog::Kind::Dense, "vector"),
         (super::super::vector_catalog::Kind::Half, "halfvec"),
@@ -226,38 +316,19 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             registry.vector.type_oid(kind),
             registry.vector.input_oid(kind),
         ) {
-            rows.push(vec![
-                Value::Integer(i64::from(oid)),
-                Value::Text(name.into()),
-                Value::Integer(0),
-                Value::Byte(b','),
-                Value::Procedure(input),
-                Value::Byte(b'b'),
-                Value::Integer(0),
-            ]);
+            add(oid, name, input, b'b');
         }
     }
-    for (oid, definition) in &registry.definitions {
-        rows.push(vec![
-            Value::Integer(i64::from(*oid)),
-            Value::Text(definition.name.clone()),
-            Value::Integer(0),
-            Value::Byte(b','),
-            Value::Procedure(3506),
-            Value::Byte(b'e'),
-            Value::Integer(0),
-        ]);
+    for (&oid, definition) in &registry.definitions {
+        add(oid, &definition.name, 3506, b'e');
     }
     if let Some(hstore) = &registry.hstore {
-        rows.push(vec![
-            Value::Integer(i64::from(hstore.type_oid)),
-            Value::Text("hstore".into()),
-            Value::Integer(0),
-            Value::Byte(b','),
-            Value::Procedure(hstore.functions["hstore_in"]),
-            Value::Byte(b'b'),
-            Value::Integer(0),
-        ]);
+        add(
+            hstore.type_oid,
+            "hstore",
+            hstore.functions["hstore_in"],
+            b'b',
+        );
     }
     rows.sort_by(|a, b| a[0].cmp(&b[0]));
     table.rows = rows.into();

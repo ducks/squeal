@@ -2,6 +2,13 @@
 
 Updated 2026-12-26. Read-only Discourse is the next application milestone.
 
+011b118 through 011b123 [column discovery](COLUMN-CATALOGS.md) let
+ActiveRecord read 3,716 columns across 401 restored tables. The adapter
+maps embeddings to String. Development initialization with updated gems
+reaches the primary key query for themes and post_action_types. The next
+missing relation is pg_index. The query uses ANY over indkey and orders
+the result with array_position.
+
 011b115 through 011b117 [type discovery](TYPE-DISCOVERY.md) cover
 all 38 named types, two catalog vectors and five information_schema domains.
 The pinned reference verifies 107 type records. Discovery with live type IDs

@@ -1,4 +1,4 @@
-use super::super::parser::ExprKind;
+use super::super::{functions::Function, parser::ExprKind, regclass::quote};
 use super::*;
 
 const MAX_STEPS: usize = 64;
@@ -21,6 +21,9 @@ enum Source {
     Nextval,
     TransactionTimestamp,
     RandomUuid,
+    UuidV4,
+    Now,
+    NextvalNull,
 }
 
 impl<'de> serde::Deserialize<'de> for Source {
@@ -32,6 +35,9 @@ impl<'de> serde::Deserialize<'de> for Source {
             "nextval" => Ok(Self::Nextval),
             "transaction_timestamp" => Ok(Self::TransactionTimestamp),
             "random_uuid" => Ok(Self::RandomUuid),
+            "uuid_v4" => Ok(Self::UuidV4),
+            "now" => Ok(Self::Now),
+            "nextval_null" => Ok(Self::NextvalNull),
             _ => Err(serde::de::Error::custom("invalid stored default source")),
         }
     }
@@ -99,6 +105,7 @@ fn supported_type(ty: Type) -> bool {
         && !matches!(
             ty,
             Type::Unknown
+                | Type::PgNodeTree
                 | Type::Cstring
                 | Type::AnyArray
                 | Type::AnyRange
@@ -218,7 +225,130 @@ fn normalize(expr: &Expr, depth: usize, context: BindingContext) -> Result<Bound
     }
 }
 
+fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
+    Ok(match ty {
+        Type::Array(element) => format!("{}[]", type_sql(element.ty(), catalog)?),
+        Type::Domain(domain) => format!("information_schema.{}", domain.name()),
+        Type::Enum(oid) => quote(
+            &catalog
+                .enum_types()
+                .definition(oid)
+                .ok_or_else(|| limit("missing default enum type"))?
+                .name,
+        ),
+        Type::Timestamp(Some(n)) => format!("timestamp({n}) without time zone"),
+        Type::Timestamptz(Some(n)) => format!("timestamp({n}) with time zone"),
+        Type::NumericModified { precision, scale } => format!("numeric({precision},{scale})"),
+        Type::Varchar(Some(n)) => format!("character varying({n})"),
+        Type::Bit(None) => "\"bit\"".into(),
+        Type::Scalar(super::super::discovery::Kind::Bpchar) => "bpchar".into(),
+        _ if ty.typmod() >= 0 => format!("{}({})", ty.display_name(), ty.typmod()),
+        _ => ty.display_name().into(),
+    })
+}
+
+fn quoted_literal(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+// PostgreSQL ruleutils.c get_const_expr leaves only self-typing constants bare.
+fn literal_sql(value: &Value, ty: Type, catalog: &Catalog, label: bool) -> Result<String> {
+    let literal = match (ty, value) {
+        (_, Value::Null) => "NULL".into(),
+        (Type::Bool, Value::Bool(v)) => return Ok(v.to_string()),
+        (Type::Int4, Value::Integer(n)) if *n >= 0 => return Ok(n.to_string()),
+        (Type::Numeric, Value::Numeric(n)) => {
+            let text = n.output();
+            if !text.starts_with('-') && text.contains('.') {
+                return Ok(text);
+            }
+            quoted_literal(&text)
+        }
+        _ => quoted_literal(
+            &value
+                .wire_with_context(EvaluationContext::default())
+                .ok_or_else(|| limit("invalid stored default literal"))?,
+        ),
+    };
+    if label {
+        Ok(format!("{literal}::{}", type_sql(ty, catalog)?))
+    } else {
+        Ok(literal)
+    }
+}
+
 impl StoredDefault {
+    pub(super) fn is_null_constant(&self) -> bool {
+        self.source.is_none() && self.value == Value::Null && self.steps.is_empty()
+    }
+
+    pub(super) fn expression(&self, catalog: &Catalog, target: Type) -> Result<String> {
+        self.bound(target)?;
+        let mut steps = self.steps.as_slice();
+        let mut sql = match self.source {
+            Some(Source::Nextval) => {
+                let name = catalog
+                    .sequence_ids
+                    .iter()
+                    .find_map(|(name, &id)| (Some(id) == self.sequence_id).then_some(name))
+                    .ok_or_else(|| limit("missing default sequence"))?;
+                format!("nextval({}::regclass)", quoted_literal(&quote(name)))
+            }
+            Some(Source::NextvalNull) => "nextval(NULL::regclass)".into(),
+            Some(Source::RandomUuid) => "gen_random_uuid()".into(),
+            Some(Source::UuidV4) => "uuidv4()".into(),
+            Some(Source::Now) => "now()".into(),
+            Some(Source::TransactionTimestamp) => match self.ty {
+                Type::Timestamptz(Some(n)) => format!("CURRENT_TIMESTAMP({n})"),
+                _ => "CURRENT_TIMESTAMP".into(),
+            },
+            None => {
+                // The PostgreSQL grammar folds a leading minus into a decimal literal.
+                let negative;
+                let value =
+                    if let (Value::Numeric(n), [Step::Minus, rest @ ..]) = (&self.value, steps) {
+                        steps = rest;
+                        negative = Value::Numeric(n.clone().negate());
+                        &negative
+                    } else {
+                        &self.value
+                    };
+                // Format an explicit length coercion directly on the constant.
+                match steps {
+                    [
+                        Step::Cast {
+                            target,
+                            explicit: true,
+                        },
+                        rest @ ..,
+                    ] if target.base_type() == self.ty => {
+                        steps = rest;
+                        format!(
+                            "{}::{}",
+                            literal_sql(value, self.ty, catalog, false)?,
+                            type_sql(*target, catalog)?
+                        )
+                    }
+                    _ => literal_sql(value, self.ty, catalog, true)?,
+                }
+            }
+        };
+        for step in steps {
+            sql = match step {
+                Step::Cast {
+                    explicit: false, ..
+                } => continue,
+                Step::Cast {
+                    target,
+                    explicit: true,
+                } => format!("({sql})::{}", type_sql(*target, catalog)?),
+                Step::Plus => format!("(+ {sql})"),
+                Step::Minus => format!("(- {sql})"),
+            };
+        }
+        Ok(sql)
+    }
+
     pub(super) fn validate_copy_planning(&self, context: EvaluationContext) -> Result<()> {
         if self.sequence_id.is_some() {
             return Err(SqlError::new(
@@ -228,7 +358,7 @@ impl StoredDefault {
         }
         if matches!(
             self.source,
-            Some(Source::TransactionTimestamp | Source::RandomUuid)
+            Some(Source::TransactionTimestamp | Source::Now | Source::RandomUuid | Source::UuidV4)
         ) {
             return Ok(());
         }
@@ -303,7 +433,7 @@ impl StoredDefault {
                         SqlError::new("XX000", "default sequence identity missing")
                     })?)
                 };
-                return Self::from_bound(
+                let mut default = Self::from_bound(
                     Bound {
                         kind,
                         ty: Type::Int8,
@@ -312,7 +442,11 @@ impl StoredDefault {
                     column,
                     expr.position,
                     context,
-                );
+                )?;
+                if call.null {
+                    default.source = Some(Source::NextvalNull);
+                }
+                return Ok(default);
             }
         }
         Self::from_bound(normalize(expr, 0, context)?, column, expr.position, context)
@@ -362,13 +496,17 @@ impl StoredDefault {
                         sequence_id: Some(id),
                     });
                 }
-                Kind::RandomUuid(_) => {
+                Kind::RandomUuid(function) => {
                     steps.reverse();
                     return Ok(Self {
                         value: Value::Null,
                         ty: Type::Uuid,
                         steps,
-                        source: Some(Source::RandomUuid),
+                        source: Some(if function == Function::UuidV4 {
+                            Source::UuidV4
+                        } else {
+                            Source::RandomUuid
+                        }),
                         sequence_id: None,
                     });
                 }
@@ -378,7 +516,11 @@ impl StoredDefault {
                         value: Value::Null,
                         ty: Type::Timestamptz(precision),
                         steps,
-                        source: Some(Source::TransactionTimestamp),
+                        source: Some(if bound.label == "now" {
+                            Source::Now
+                        } else {
+                            Source::TransactionTimestamp
+                        }),
                         sequence_id: None,
                     });
                 }
@@ -428,10 +570,23 @@ impl StoredDefault {
             {
                 Kind::Nextval(id)
             }
+            (Some(Source::NextvalNull), None)
+                if self.ty == Type::Int8 && self.value == Value::Null =>
+            {
+                Kind::Literal(Value::Null)
+            }
+            (Some(Source::Now), None)
+                if self.ty == Type::Timestamptz(None) && self.value == Value::Null =>
+            {
+                Kind::TransactionTimestamp(None)
+            }
+            (Some(Source::UuidV4), None) if self.ty == Type::Uuid && self.value == Value::Null => {
+                Kind::RandomUuid(Function::UuidV4)
+            }
             (Some(Source::RandomUuid), None)
                 if self.value == Value::Null && self.ty == Type::Uuid =>
             {
-                Kind::RandomUuid(super::super::functions::Function::GenRandomUuid)
+                Kind::RandomUuid(Function::GenRandomUuid)
             }
             (Some(Source::TransactionTimestamp), None) if self.value == Value::Null => {
                 let Type::Timestamptz(precision) = self.ty else {
@@ -501,6 +656,119 @@ impl StoredDefault {
 mod tests {
     use super::*;
     use crate::sql::{parser, run};
+
+    #[test]
+    fn default_expressions_preserve_source_types_and_deferred_steps() {
+        let mut catalog = Catalog::default();
+        run(r#"CREATE SEQUENCE "Odd's Seq""#, &mut catalog).unwrap();
+        let cases = [
+            ("int DEFAULT 0", "0"),
+            ("bigint DEFAULT '-31'::integer", "'-31'::integer"),
+            ("smallint DEFAULT 1", "1"),
+            ("bigint DEFAULT 0", "0"),
+            ("double precision DEFAULT 0", "0"),
+            ("varchar(50) DEFAULT 0", "0"),
+            ("double precision DEFAULT 0.0", "0.0"),
+            ("numeric(10,4) DEFAULT 1.0", "1.0"),
+            ("numeric DEFAULT -1.00", "'-1.00'::numeric"),
+            ("boolean DEFAULT false", "false"),
+            ("boolean DEFAULT true", "true"),
+            (
+                "varchar(20) DEFAULT 'all'::varchar",
+                "'all'::character varying",
+            ),
+            ("varchar DEFAULT ''::varchar", "''::character varying"),
+            ("text DEFAULT 'it''s a test'", "'it''s a test'::text"),
+            ("json DEFAULT '[]'::json", "'[]'::json"),
+            ("jsonb DEFAULT '{}'::jsonb", "'{}'::jsonb"),
+            ("int[] DEFAULT '{}'::integer[]", "'{}'::integer[]"),
+            ("bigint[] DEFAULT '{}'::bigint[]", "'{}'::bigint[]"),
+            (
+                "varchar[] DEFAULT '{}'::varchar[]",
+                "'{}'::character varying[]",
+            ),
+            ("text[] DEFAULT '{}'::text[]", "'{}'::text[]"),
+            (
+                "timestamp(6) DEFAULT CURRENT_TIMESTAMP",
+                "CURRENT_TIMESTAMP",
+            ),
+            (
+                "timestamp DEFAULT CURRENT_TIMESTAMP(3)",
+                "CURRENT_TIMESTAMP(3)",
+            ),
+            ("timestamp DEFAULT now()", "now()"),
+            ("uuid DEFAULT gen_random_uuid()", "gen_random_uuid()"),
+            ("uuid DEFAULT uuidv4()", "uuidv4()"),
+            (
+                r#"int DEFAULT nextval('public."Odd''s Seq"'::regclass)"#,
+                r#"nextval('"Odd''s Seq"'::regclass)"#,
+            ),
+            ("bigint DEFAULT nextval(NULL)", "nextval(NULL::regclass)"),
+            ("int DEFAULT 40000::int2", "(40000)::smallint"),
+            (
+                "varchar(3) DEFAULT 'long'::varchar(3)",
+                "'long'::character varying(3)",
+            ),
+            ("int DEFAULT '2'::text::int", "('2'::text)::integer"),
+            ("int DEFAULT +2", "(+ 2)"),
+            ("int DEFAULT -1::smallint", "(- (1)::smallint)"),
+            ("int DEFAULT NULL::smallint", "NULL::smallint"),
+            ("int DEFAULT NULL", "NULL::integer"),
+        ];
+        let columns = cases
+            .iter()
+            .enumerate()
+            .map(|(i, (definition, _))| format!("c{i} {definition}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        run(&format!("CREATE TABLE probe ({columns})"), &mut catalog).unwrap();
+        let saved = serde_json::to_vec(&catalog).unwrap();
+        let restored: Catalog = serde_json::from_slice(&saved).unwrap();
+        restored.validate().unwrap();
+        for catalog in [&catalog, &restored] {
+            let table = &catalog.tables["probe"];
+            for (i, (definition, expected)) in cases.iter().enumerate() {
+                let default = &table.defaults[&i];
+                assert_eq!(
+                    default.expression(catalog, table.columns[i].ty).unwrap(),
+                    *expected,
+                    "{definition}"
+                );
+                assert_eq!(
+                    default.is_null_constant(),
+                    *definition == "int DEFAULT NULL",
+                    "{definition}"
+                );
+            }
+            assert_eq!(serde_json::to_vec(catalog).unwrap(), saved);
+        }
+    }
+
+    #[test]
+    fn default_expressions_recover_legacy_sources_and_reject_missing_sequences() {
+        let mut catalog = Catalog::default();
+        run("CREATE SEQUENCE ids", &mut catalog).unwrap();
+        run("CREATE TABLE probe (id bigint DEFAULT nextval('ids'), t timestamp DEFAULT now(), u uuid DEFAULT uuidv4())", &mut catalog).unwrap();
+        let mut saved = serde_json::to_value(&catalog).unwrap();
+        let stored = &mut saved["tables"]["probe"]["defaults"];
+        stored["1"]["source"] = "transaction_timestamp".into();
+        stored["2"]["source"] = "random_uuid".into();
+        let mut restored: Catalog = serde_json::from_value(saved).unwrap();
+        restored.validate().unwrap();
+        let defaults = &restored.tables["probe"].defaults;
+        assert_eq!(
+            defaults[&1]
+                .expression(&restored, Type::Timestamp(None))
+                .unwrap(),
+            "CURRENT_TIMESTAMP"
+        );
+        assert_eq!(
+            defaults[&2].expression(&restored, Type::Uuid).unwrap(),
+            "gen_random_uuid()"
+        );
+        restored.sequence_ids.clear();
+        assert!(defaults[&0].expression(&restored, Type::Int8).is_err());
+    }
 
     #[test]
     fn sequence_default_metadata_keeps_dependencies_in_snapshots() {
