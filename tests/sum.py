@@ -25,6 +25,7 @@ def observe(port, native=False):
         check('SELECT SUM(NULL::integer), sum(NULL::bigint), 10')
         check('CREATE TABLE stats (id int, small_count smallint, topic_count int, big_count bigint)')
         check('SELECT sum(topic_count), sum(big_count) FROM stats')
+        check('SELECT count(*) = 0 AS empty, sum(id) >= 0 FROM stats')
         check('INSERT INTO stats VALUES (1,32767,2147483647,9223372036854775807),'
               '(2,1,1,1),(3,NULL,NULL,NULL),(4,-2,-7,-8)')
         check('SELECT sum(small_count), sum(topic_count), sum(big_count) FROM stats WHERE id < 3')
@@ -38,6 +39,10 @@ def observe(port, native=False):
         check('SELECT sum(small_count), sum(small_count) FROM stats ORDER BY sum(small_count)')
         check('SELECT 1 FROM stats ORDER BY sum(topic_count)')
         check('SELECT sum(coalesce(topic_count, 2)) FROM stats')
+        check('SELECT 2 < count(*), min(id) <> max(id), sum(id) <= 10 FROM stats')
+        check('SELECT id, count(id) = id FROM stats GROUP BY id ORDER BY id')
+        check('SELECT id = count(*) FROM stats', '42803')
+        check('SELECT count(*) > 1 FROM stats GROUP BY 1', '42803')
         check('CREATE TABLE tags (id int)')
         check('INSERT INTO tags VALUES (1),(1),(2),(8)')
         check('SELECT SUM(s.topic_count) AS sum_topic_count FROM tags t '
