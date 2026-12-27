@@ -10,6 +10,10 @@ mod comments;
 #[cfg(test)]
 mod current_timestamp_tests;
 mod defaults;
+mod delete;
+mod mutation;
+mod update;
+pub(super) use mutation::Mutation;
 mod delta;
 mod enum_catalog;
 mod extensions;
@@ -1469,6 +1473,9 @@ pub fn execute_with_context(
                 ));
             }
             Ok(Output::command("DROP SEQUENCE"))
+        }
+        statement @ Statement::Mutation(..) => {
+            Mutation::prepare(statement, catalog, None, context.into())?.execute(catalog, &[], context)
         }
         Statement::Insert(name, columns, inputs, returning) => {
             prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?

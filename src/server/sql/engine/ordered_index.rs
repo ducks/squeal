@@ -106,16 +106,21 @@ impl Definition {
             expressions: (!expressions.is_empty()).then(|| expressions.into_boxed_slice()),
             positions: Vec::new(),
         };
-        index.check_columns(table)?;
-        let mut positions = index.matching_rows(&table.columns, &table.rows, 0)?;
-        if let Some(include) = &index.include {
+        index.rebuild(table)?;
+        Ok(index)
+    }
+
+    pub(super) fn rebuild(&mut self, table: &Table) -> Result<()> {
+        self.check_columns(table)?;
+        let mut positions = self.matching_rows(&table.columns, &table.rows, 0)?;
+        if let Some(include) = &self.include {
             let mut available = MAX_BYTES;
             include.charge(&table.rows, &positions, 0, &mut available)?;
         }
-        index.sort(table, &[], &mut positions)?;
-        index.positions = positions;
-        index.refresh_payloads(&table.rows);
-        Ok(index)
+        self.sort(table, &[], &mut positions)?;
+        self.positions = positions;
+        self.refresh_payloads(&table.rows);
+        Ok(())
     }
 
     pub(super) fn bytes(&self) -> usize {

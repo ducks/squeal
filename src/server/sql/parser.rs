@@ -189,6 +189,7 @@ pub enum Statement {
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
+    Mutation(RelationName, Option<Vec<(String, Expr)>>, Option<Expr>, Vec<String>),
     Insert(
         RelationName,
         Option<Vec<String>>,
@@ -3102,6 +3103,15 @@ pub(super) fn validate_enum_references(
                 if let Some(default) = default {
                     validate_enum_expression(default, enums)?;
                 }
+            }
+            Ok(())
+        }
+        Statement::Mutation(_, assignments, filter, _) => {
+            for (_, expr) in assignments.iter().flatten() {
+                validate_enum_expression(expr, enums)?;
+            }
+            if let Some(expr) = filter {
+                validate_enum_expression(expr, enums)?;
             }
             Ok(())
         }

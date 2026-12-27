@@ -16,6 +16,7 @@ pub(super) enum Plan {
         regclass_targets: Vec<u32>,
         binding: super::BindingContext<'static>,
     },
+    Mutation(engine::Mutation),
     Insert(engine::PreparedInsert),
     SequenceCall(super::sequence::call::Call),
     SetConfig(super::set_config::Call),
@@ -130,6 +131,14 @@ impl PreparedStatement {
                     },
                 })
             }
+            statement @ Statement::Mutation(..) => {
+                let plan = engine::Mutation::prepare(statement, catalog, Some(initial), binding)?;
+                Ok(Self {
+                    parameter_types: plan.parameter_types.clone(),
+                    columns: plan.describe(),
+                    plan: Plan::Mutation(plan),
+                })
+            }
             Statement::Insert(name, columns, inputs, returning) => {
                 let plan = engine::prepare_insert_with_inferred_parameters_with_context(
                     name, columns, inputs, catalog, initial, binding,
@@ -206,6 +215,7 @@ impl PreparedStatement {
                 super::regclass::validate_targets(regclass_targets, &catalog.relation_names())?;
                 self.rebind_select(catalog).map(|_| ())
             }
+            Plan::Mutation(plan) => plan.validate_schema(catalog),
             Plan::Insert(plan) => plan.validate_schema(catalog),
             Plan::SequenceCall(call) => call.validate(catalog),
             Plan::Utility(_) | Plan::SetConfig(_) => Ok(()),

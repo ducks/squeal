@@ -1,0 +1,16 @@
+what = "Execute single-table row changes through simple and extended queries"
+why = "Application writes must preserve indexes, constraints and transaction boundaries across restart."
+how = "Bind parameters, stage complete replacement rows, rebuild position-dependent indexes and publish through existing transaction and WAL paths."
+backup = "Reject unsupported actions and discard staged rows on failure."
+
+[context]
+id = "011b148-row-mutations"
+status = "in_progress"
+branch = "feature/row-mutations"
+depends_on = ["011b147-browser-topics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["doc/src/sgml/ref/update.sgml", "doc/src/sgml/ref/delete.sgml"]
+acceptance = ["Check command tags, RETURNING, rollback, integrity and restart."]
+validation = ["make lint test", "make test-row-mutations"]
+evidence = ["docs/ROW-MUTATIONS.md"]

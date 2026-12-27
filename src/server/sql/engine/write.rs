@@ -632,7 +632,7 @@ impl PreparedInsert {
             }
             if has_triggers {
                 let target = table(catalog, &self.target)?;
-                if !triggers::retain(catalog, target, &row, context)? {
+                if !triggers::retain(catalog, target, &row, context, None)? {
                     bytes = before_row;
                     continue;
                 }
@@ -700,7 +700,7 @@ impl PreparedInsert {
     }
 }
 
-fn budget(bytes: usize, additional: usize) -> Result<usize> {
+pub(super) fn budget(bytes: usize, additional: usize) -> Result<usize> {
     bytes
         .checked_add(additional)
         .filter(|total| *total <= MAX_BYTES)
