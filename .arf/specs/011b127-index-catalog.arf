@@ -1,0 +1,16 @@
+what = "Expose native indexes through pg_index and discover primary keys through ActiveRecord"
+why = "Discourse initialization reads primary keys from themes and post_action_types."
+how = "Build index identities, flags and attribute vectors from stored index definitions. Retain generated rows in portal snapshots and invalidate them after DDL."
+backup = "Limit pg_index to native index metadata. Keep unsupported operator class, expression tree and predicate fields explicit."
+
+[context]
+id = "011b127-index-catalog"
+status = "complete"
+branch = "feature/index-catalog"
+depends_on = ["011b122-column-catalogs", "011b125-array-position", "011b126-vector-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_index.h", "src/backend/catalog/index.c"]
+acceptance = ["Compare indexes, expression and included attributes, ordered composite primary keys, rollback, restart and extended queries with PostgreSQL.", "Run ActiveRecord primary key discovery on the restored Discourse schema."]
+validation = ["make lint test test-index-catalog", "make test-sql test-storage", "discourse-env python3 tests/discourse_boot.py --active-record"]
+evidence = ["docs/INDEX-CATALOG.md", "evidence/milestones/011b127-index-catalog.json"]

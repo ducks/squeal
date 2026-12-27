@@ -1,0 +1,16 @@
+what = "Compare scalars to catalog vectors with ANY, SOME and ALL"
+why = "Primary key discovery tests pg_attribute.attnum against pg_index.indkey, whose type is int2vector."
+how = "Bind scalar comparisons with the vector element type, then evaluate over the validated vector values with the existing array comparison plan."
+backup = "Keep vector input and storage limits and reject unsupported scalar operators."
+
+[context]
+id = "011b124-vector-comparisons"
+status = "complete"
+branch = "feature/vector-comparisons"
+depends_on = ["011b80-scalar-array-comparisons", "011b122-column-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_oper.c", "src/backend/executor/execExprInterp.c", "src/backend/utils/adt/int.c", "src/backend/utils/adt/oid.c"]
+acceptance = ["Compare NULL, empty and populated int2vector and oidvector operands, real column joins and extended queries to PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/vector_comparisons.py && python3 tests/scalar_array.py"]
+evidence = ["docs/SCALAR-ARRAY-COMPARISONS.md"]

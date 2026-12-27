@@ -5,6 +5,7 @@ from contextlib import closing
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -16,7 +17,7 @@ from wire_server import packet, until_ready
 
 sys.path.insert(0, str(ROOT / 'scripts/discourse_capture'))
 from summarize import messages, row_fields
-from snapshot import inventory
+from snapshot import IDENT, identifier, inventory
 
 CAPTURE = ROOT / 'evidence/runs/20261202-discourse-capture/squeal_capture'
 TRACE = 'e693d62a52c41b474fc4e290733512c0a9a3e5f22e34142b30fc3174ffd156f2'
@@ -165,6 +166,22 @@ def verify_counts(server, tables):
                 raise AssertionError(f'row count mismatch in {name}')
 
 
+def adapter_schema(dump, tables):
+    schema = {t['table']: dict(columns=t['columns'], primary=[]) for t in tables}
+    # The digest pins the dump and its two-line ALTER TABLE syntax.
+    pattern = re.compile(
+        rf'^ALTER TABLE ONLY public\.({IDENT})\n    ADD CONSTRAINT {IDENT} PRIMARY KEY '
+        rf'\(({IDENT}(?:, {IDENT})*)\);$', re.MULTILINE)
+    for match in pattern.finditer(dump.read_text()):
+        table = schema[identifier(match[1])]
+        if table['primary']:
+            raise ValueError('duplicate primary key')
+        table['primary'] = [identifier(m[0]) for m in re.finditer(IDENT, match[2])]
+    if sum(bool(t['primary']) for t in schema.values()) != 379:
+        raise ValueError('primary key inventory mismatch')
+    return schema
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--binary', type=Path, default=ROOT / 'target/release/squeal')
@@ -193,8 +210,8 @@ def main():
             adapter = None
             if args.active_record:
                 adapter = json.loads(subprocess.check_output(
-                    ['ruby', ROOT / 'tests/discourse_reads.rb', str(server.port)], text=True, timeout=90,
-                    input=json.dumps({t['table']: t['columns'] for t in data['tables']}),
+                    ['ruby', ROOT / 'tests/discourse_reads.rb', str(server.port)], text=True, timeout=180,
+                    input=json.dumps(adapter_schema(dump, data['tables'])),
                     env={k: v for k, v in os.environ.items() if not k.startswith('PG')}))
         finally:
             server.kill()

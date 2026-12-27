@@ -1,0 +1,16 @@
+what = "Find the first matching subscript in one-dimensional arrays and catalog vectors"
+why = "Primary key discovery uses array_position(indkey, attnum) to recover declaration order."
+how = "Bind the two-argument function, preserve declared lower bounds and compare supported values with null-safe equality."
+backup = "Reject unsupported element types, multidimensional searches and the start-index overload explicitly."
+
+[context]
+id = "011b125-array-position"
+status = "complete"
+branch = "feature/array-position"
+depends_on = ["011b122-column-catalogs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/array_userfuncs.c", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare catalog vectors, ordering, lower bounds, NULLs, duplicate values, typed parameters and errors with PostgreSQL."]
+validation = ["cargo test --bin squeal inventory_functions_execute", "cargo build --bin squeal && python3 tests/array_position.py"]
+evidence = ["docs/ARRAY-POSITION.md"]

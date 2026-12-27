@@ -8,7 +8,7 @@ PostgreSQL is the behavioral reference and test source, not the execution backen
 
 The first application milestone is a small read-only Discourse forum backed by
 Squeal. That gives us a real workload to build toward. The engine is general-purpose;
-there is no Discourse-specific query handling. Discourse does not run on it yet.
+there is no Discourse-specific query handling. A read-only forum remains open.
 
 **Experimental, local development only.** Squeal currently accepts loopback
 connections with trust authentication, serializes transactions behind a database
@@ -160,8 +160,10 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 counts after restart. ActiveRecord discovers tables through pg_class and
 current_schemas. [Column discovery](docs/COLUMN-CATALOGS.md) returns all
 3,716 column names in dump order. The first captured connection executes all 25 queries,
-with four [type discovery](docs/TYPE-DISCOVERY.md) differences. A development boot
-with updated gems reaches primary key discovery and stops at pg_index.
+with four [type discovery](docs/TYPE-DISCOVERY.md) differences. ActiveRecord also verifies
+[all 379 primary keys](docs/INDEX-CATALOG.md). A development instance
+boots with updated dependencies and plugins disabled. GET /latest.json
+returns HTTP 500 on the tag query's IN subquery.
 
 ## Evidence, not just command tags
 

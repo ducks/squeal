@@ -256,6 +256,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::ColumnFunction(_, a, b)
+        | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
             finish(a)?;

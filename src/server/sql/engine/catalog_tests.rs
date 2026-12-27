@@ -320,3 +320,43 @@ fn column_snapshot_charges_and_keeps_defaults_across_ddl() {
     );
     assert!(snapshot.catalog().tables.is_empty());
 }
+
+#[test]
+fn index_snapshot_retains_key_order_after_drop_and_replacement() {
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE items (id int, tenant int)", &mut catalog).unwrap();
+    run(
+        "ALTER TABLE items ADD CONSTRAINT pk PRIMARY KEY (tenant, id)",
+        &mut catalog,
+    )
+    .unwrap();
+    let sql = "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey) WHERE i.indisprimary ORDER BY array_position(i.indkey,a.attnum)";
+    let syntax = select(sql);
+    let snapshot = catalog.snapshot_for_select(&syntax, 1 << 20).unwrap();
+    assert!(
+        catalog
+            .snapshot_for_select(&syntax, snapshot.payload_bytes() - 1)
+            .is_err()
+    );
+    run("ALTER TABLE items DROP CONSTRAINT pk", &mut catalog).unwrap();
+    run(
+        "ALTER TABLE items ADD CONSTRAINT pk PRIMARY KEY (id)",
+        &mut catalog,
+    )
+    .unwrap();
+    assert_eq!(
+        run(sql, &mut catalog).unwrap().rows,
+        vec![vec![Value::Text("id".into())]]
+    );
+    let original = prepare_select(syntax, snapshot.catalog())
+        .unwrap()
+        .execute()
+        .unwrap();
+    assert_eq!(
+        original.rows,
+        vec![
+            vec![Value::Text("tenant".into())],
+            vec![Value::Text("id".into())]
+        ]
+    );
+}

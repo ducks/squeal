@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
     attributes: OnceLock<Result<Box<Table>>>,
+    indexes: OnceLock<Result<Box<Table>>>,
     defaults: OnceLock<Result<Box<Table>>>,
 }
 
@@ -13,6 +14,7 @@ impl ColumnCatalogs {
             "pg_attribute" => self
                 .attributes
                 .get_or_init(|| attributes(catalog).map(Box::new)),
+            "pg_index" => self.indexes.get_or_init(|| indexes(catalog).map(Box::new)),
             "pg_attrdef" => self
                 .defaults
                 .get_or_init(|| defaults(catalog).map(Box::new)),
@@ -25,6 +27,7 @@ impl ColumnCatalogs {
         let slot = match name {
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
+            "pg_index" => &mut self.indexes,
             _ => unreachable!(),
         };
         *slot = OnceLock::from(Ok(Box::new(table.clone())));
@@ -158,6 +161,92 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
             ("adrelid", Type::Oid),
             ("adnum", Type::Int2),
             ("adbin", Type::PgNodeTree),
+        ],
+        rows,
+    ))
+}
+
+fn indexes(catalog: &Catalog) -> Result<Table> {
+    use super::super::discovery::Kind::Int2Vector;
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (name, table) in &catalog.tables {
+        let oid = catalog
+            .relation_oids
+            .get(name)
+            .ok_or_else(|| limit("missing table identity"))?;
+        let mut add = |index: &str,
+                       attributes: &[usize],
+                       keys: usize,
+                       unique: bool,
+                       primary: bool,
+                       nulls_not_distinct: bool| {
+            let index_oid = catalog
+                .relation_oids
+                .get(index)
+                .ok_or_else(|| limit("missing index identity"))?;
+            let vector = attributes
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    Value::Integer((*index_oid).into()),
+                    Value::Integer((*oid).into()),
+                    Value::Integer(attributes.len() as i64),
+                    Value::Integer(keys as i64),
+                    Value::Bool(unique),
+                    Value::Bool(nulls_not_distinct),
+                    Value::Bool(primary),
+                    Value::Bool(true),
+                    Value::Bool(true),
+                    Value::Bool(true),
+                    Value::Scalar(Int2Vector, vector),
+                ],
+            )
+        };
+        if let Some(key) = &table.primary_key {
+            let columns: Vec<_> = key.columns.iter().map(|column| column + 1).collect();
+            add(&key.name, &columns, columns.len(), true, true, false)?;
+        }
+        for index in &table.unique_indexes {
+            add(
+                &index.name,
+                &index.attributes(),
+                index.columns.len(),
+                true,
+                false,
+                index.nulls_not_distinct,
+            )?;
+        }
+        for index in &table.ordered_indexes {
+            let (keys, columns) = index.attributes(table.columns.len());
+            add(&index.name, &columns, keys, false, false, false)?;
+        }
+        for index in &table.brin_indexes {
+            add(&index.name, &[index.column + 1], 1, false, false, false)?;
+        }
+        for index in &table.gin_indexes {
+            add(&index.name, &[index.column + 1], 1, false, false, false)?;
+        }
+    }
+    Ok(relation(
+        "pg_index",
+        &[
+            ("indexrelid", Type::Oid),
+            ("indrelid", Type::Oid),
+            ("indnatts", Type::Int2),
+            ("indnkeyatts", Type::Int2),
+            ("indisunique", Type::Bool),
+            ("indnullsnotdistinct", Type::Bool),
+            ("indisprimary", Type::Bool),
+            ("indisvalid", Type::Bool),
+            ("indisready", Type::Bool),
+            ("indislive", Type::Bool),
+            ("indkey", Type::Scalar(Int2Vector)),
         ],
         rows,
     ))

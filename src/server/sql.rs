@@ -2,6 +2,7 @@ mod address_money;
 pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
+mod array_position;
 mod bind;
 pub(crate) mod bits;
 mod bytea;

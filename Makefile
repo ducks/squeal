@@ -352,3 +352,10 @@ test-column-catalogs:
 	python3 tests/collation_catalog.py
 	python3 tests/column_functions.py
 	python3 tests/column_catalogs.py
+
+.PHONY: test-index-catalog
+test-index-catalog:
+	cargo build --bin squeal
+	python3 tests/vector_comparisons.py
+	python3 tests/array_position.py
+	python3 tests/index_catalog.py

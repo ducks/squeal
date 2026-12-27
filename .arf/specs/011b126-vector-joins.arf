@@ -1,0 +1,16 @@
+what = "Probe composite integer equality and ANY membership joins"
+why = "Joining 1,283 index rows with more than 3,700 attributes by relation alone exceeds the candidate limit."
+how = "Probe each distinct smallint key against a composite right-hand lookup. Restore input order and enforce both candidate and probe limits."
+backup = "Keep arbitrary expressions on the bounded nested loop path."
+
+[context]
+id = "011b126-vector-joins"
+status = "complete"
+branch = "feature/vector-joins"
+depends_on = ["011b121-composite-joins", "011b124-vector-comparisons"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeHashjoin.c", "src/backend/executor/execExprInterp.c"]
+acceptance = ["Verify duplicate keys, NULL, order and limits on joins larger than the nested-loop bound."]
+validation = ["make lint test"]
+evidence = ["docs/JOINS.md"]

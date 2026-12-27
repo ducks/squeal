@@ -114,3 +114,19 @@ join bounded as the schema grows.
 Run `make lint test` in the project shell. The large join regression
 covers reversed operands, duplicate keys, NULL keys, left joins,
 residual filters and rejection above the 10,000 candidate limit.
+
+## Equality with array membership
+
+Slice 011b126 supports a two-term join between direct integer keys and
+a right-hand smallint column matched with `= ANY(left_column)`. The
+left column may be smallint[] or int2vector. Each distinct non-null
+element probes the composite right-hand key. Sorting the matching row
+positions preserves input order and duplicate rows. Repeated array
+elements cannot duplicate a match. The executor rechecks the entire ON
+predicate and preserves unmatched left rows.
+
+The membership path limits the total number of elements probed to 10,000
+including duplicates. Candidate and memory limits remain in force.
+Other operators and computed operands retain the bounded nested loop.
+`make lint test` exercises a product above 10,000, repeated elements,
+NULL and empty arrays, duplicate right rows and probe exhaustion under LIMIT.

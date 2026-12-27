@@ -70,3 +70,6 @@ discovery. The flags initializer stopped at primary key discovery with
 SQLSTATE 42P01 for pg_index. The query also needs ANY over indkey and
 array_position to preserve key order. This probe did not reach an HTTP
 request or verify a boot with the original locked gems.
+
+The later [index catalog probe](INDEX-CATALOG.md) passed initialization
+and reached the tag query in ListController.

@@ -81,6 +81,25 @@ impl Kind {
     }
 }
 
+pub(super) fn vector_element(ty: Type) -> Option<super::array::Element> {
+    match ty {
+        Type::Scalar(Kind::Int2Vector) => Some(super::array::Element::Int2),
+        Type::Scalar(Kind::OidVector) => Some(super::array::Element::Oid),
+        _ => None,
+    }
+}
+
+// Stored vector text is canonical decimal input with at most 10,000 elements.
+pub(super) fn vector_values(text: &str) -> Result<Vec<Value>> {
+    text.split_ascii_whitespace()
+        .map(|item| {
+            item.parse::<i64>()
+                .map(Value::Integer)
+                .map_err(|_| SqlError::new("XX000", "invalid catalog vector element"))
+        })
+        .collect()
+}
+
 fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {
     let mut values = Vec::new();
     loop {

@@ -61,6 +61,25 @@ impl Included {
 }
 
 impl Definition {
+    pub(super) fn attributes(&self, width: usize) -> (usize, Vec<usize>) {
+        let mut attributes: Vec<_> = self
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(i, &column)| {
+                if column >= width || self.order.as_ref().is_some_and(|order| order[i].lower) {
+                    0
+                } else {
+                    column + 1
+                }
+            })
+            .collect();
+        if let Some(include) = &self.include {
+            attributes.extend(include.columns.iter().map(|column| column + 1));
+        }
+        (self.columns.len(), attributes)
+    }
+
     pub(super) fn build(
         name: String,
         mut columns: Vec<usize>,
