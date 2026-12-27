@@ -64,7 +64,22 @@ fn large_integer_joins_keep_duplicates_and_nulls_bounded() {
     assert_eq!(rows[0], [Value::Integer(0), Value::Integer(1)]);
     assert_eq!(rows[1], [Value::Integer(0), Value::Integer(2)]);
     assert_eq!(rows[103], [Value::Null, Value::Null]);
-    for condition in ["a.tag=b.tag", "a.id=a.id", "a.id<b.id"] {
+    for (condition, expected) in [
+        ("a.tag=b.tag AND b.id=a.id", 102),
+        ("a.id<>a.tag AND b.id=a.id", 104),
+        ("b.id=a.id AND a.id<>b.id", 102),
+    ] {
+        let sql = format!("SELECT a.id,b.tag FROM keys a LEFT JOIN keys b ON {condition}");
+        let rows = run(&sql, &mut catalog).unwrap().rows;
+        assert_eq!(rows.len(), expected, "{condition}");
+        assert_eq!(rows.last().unwrap(), &[Value::Null, Value::Null]);
+    }
+    for condition in [
+        "a.tag=b.tag AND a.id<>b.id",
+        "a.tag=b.tag",
+        "a.id=a.id",
+        "a.id<b.id",
+    ] {
         assert_eq!(
             run(
                 &format!("SELECT 1 FROM keys a JOIN keys b ON {condition} LIMIT 1"),

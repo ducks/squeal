@@ -1571,7 +1571,7 @@ fn bind_source<'a>(
 
 // For large plain equality joins, probe only matching keys. Preserve input
 // order inside each bucket, including duplicate keys, and never match NULL.
-fn equality_keys(on: &Bound, width: usize) -> Option<(usize, usize)> {
+fn equality_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
     let Kind::Binary(op, a, b) = &on.kind else {
         return None;
     };
@@ -1591,6 +1591,57 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(usize, usize)> {
     Some((l, r - width))
 }
 
+#[derive(Clone, Copy)]
+struct JoinKey(usize, Option<usize>);
+
+impl JoinKey {
+    fn extract(self, row: &[Value]) -> Option<(i64, Option<i64>)> {
+        let integer = |i: usize| match row[i] {
+            Value::Integer(n) => Some(n),
+            _ => None,
+        };
+        Some((
+            integer(self.0)?,
+            match self.1 {
+                Some(i) => Some(integer(i)?),
+                None => None,
+            },
+        ))
+    }
+}
+
+fn equality_keys(on: &Bound, width: usize) -> Option<(JoinKey, JoinKey)> {
+    if let Some((l, r)) = equality_pair(on, width) {
+        return Some((JoinKey(l, None), JoinKey(r, None)));
+    }
+    let Kind::Binary(op, a, b) = &on.kind else {
+        return None;
+    };
+    if op != "and" {
+        return None;
+    }
+    // Restrict residuals to plain column comparisons. Skipping candidates
+    // must never suppress an error or change volatile expression evaluation.
+    for (first, other) in [(a, b), (b, a)] {
+        if let Some((l, r)) = equality_pair(first, width) {
+            if let Some((x, y)) = equality_pair(other, width) {
+                return Some((JoinKey(l, Some(x)), JoinKey(r, Some(y))));
+            }
+            if let Kind::Binary(op, x, y) = &other.kind {
+                if matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
+                    && matches!(x.kind, Kind::Column(_))
+                    && matches!(y.kind, Kind::Column(_))
+                    && x.ty == y.ty
+                    && matches!(x.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
+                {
+                    return Some((JoinKey(l, None), JoinKey(r, None)));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn join_rows(
     left: Vec<Vec<Value>>,
     right: &[Vec<Value>],
@@ -1604,7 +1655,7 @@ fn join_rows(
     } else {
         right.len()
     };
-    let mut buckets = BTreeMap::<i64, Vec<&Vec<Value>>>::new();
+    let mut buckets = BTreeMap::<_, Vec<&Vec<Value>>>::new();
     let mut scan = Vec::new();
     let mut key = None;
     if left.len().saturating_mul(right_count) > MAX_ROWS {
@@ -1617,7 +1668,7 @@ fn join_rows(
             .ok_or_else(exceeded)?;
         key = Some(l);
         for row in right {
-            if let Value::Integer(n) = row[r] {
+            if let Some(n) = r.extract(row) {
                 buckets.entry(n).or_default().push(row);
             }
         }
@@ -1625,17 +1676,19 @@ fn join_rows(
         scan.extend(right);
     }
     let mut joined = Vec::new();
+    let mut examined = 0;
     let mut bytes = 0;
     for left in left {
         let mut matched = false;
         let candidates = match key {
-            Some(i) => match left[i] {
-                Value::Integer(n) => buckets.get(&n).map_or(&[][..], Vec::as_slice),
+            Some(i) => match i.extract(&left) {
+                Some(n) => buckets.get(&n).map_or(&[][..], Vec::as_slice),
                 _ => &[],
             },
             None => scan.as_slice(),
         };
-        if joined.len() + candidates.len().max(usize::from(null_columns.is_some())) > MAX_ROWS {
+        examined += candidates.len().max(usize::from(null_columns.is_some()));
+        if examined > MAX_ROWS {
             return Err(limit("cross join row limit exceeded"));
         }
         for &right in candidates {

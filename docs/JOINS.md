@@ -100,3 +100,17 @@ ActiveRecord discovery; this slice does not establish adapter initialization.
 The unchanged boolean regression passed at
 `evidence/runs/1796087770588453892-4069137-squeal/`. Whole-file credit remains
 2/235; the full schedule was not rerun for this slice.
+
+## Two-term lookups
+
+011b121 extends the bounded integer lookup to two equality keys joined
+by AND, or one equality key with another direct integer column comparison.
+The executor probes a pair of keys for composite equality. It skips NULL
+keys, charges every candidate before rechecking ON, and still emits one
+NULL-extended row for each unmatched left row. More complex expressions
+keep the original nested-loop rules. This keeps the column-to-default
+join bounded as the schema grows.
+
+Run `make lint test` in the project shell. The large join regression
+covers reversed operands, duplicate keys, NULL keys, left joins,
+residual filters and rejection above the 10,000 candidate limit.
