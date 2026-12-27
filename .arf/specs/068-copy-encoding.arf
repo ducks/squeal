@@ -1,0 +1,16 @@
+what = "Decode explicit COPY FROM encodings before text or CSV field parsing."
+why = "The copyencoding regression reads the same file under different source encodings and checks the error and COPY record number."
+how = "Reuse the SQL converter after collecting bounded input. Report conversion failures using the PostgreSQL ErrorResponse context field."
+backup = "Reject unsupported encodings before CopyInResponse. Retain the server directory boundary and statement atomicity."
+
+[context]
+id = "068-copy-encoding"
+status = "complete"
+branch = "feature/copy-encoding"
+depends_on = ["064-copy-encoding-conversion", "065-copy-csv"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copy.c","src/backend/commands/copyfromparse.c","src/backend/commands/copyfrom.c","src/backend/utils/mb/mbutils.c","src/test/regress/sql/copyencoding.sql"]
+acceptance = ["Compare encoded text and CSV from files and fragmented STDIN against PostgreSQL. Check SQLSTATE, message, record context, duplicate options and failure atomicity."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/copy_encoding.py", "python3 tests/copy_csv.py", "python3 tests/copy_directory.py", "python3 tests/copy_encoding_conversion.py", "python3 tests/euc_kr.py"]
+evidence = ["docs/COPY-ENCODING.md"]

@@ -949,7 +949,7 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(name, columns, path)) = parser::parse(sql) else {
+        let Ok(Statement::CopyFrom(name, columns, path, csv, encoding)) = parser::parse(sql) else {
             return Ok(None);
         };
         if matches!(self.ownership, Ownership::Implicit(_)) {
@@ -963,8 +963,10 @@ impl Session {
             self.fail();
             return Err(temporary::unsupported());
         }
+        let encoding = encoding.unwrap_or_else(|| "UTF8".into());
         let context = self.command_context();
         self.prepare_extended(|catalog| {
+            super::encoding::convert(&[], &encoding)?;
             let plan = engine::prepare_insert_with_context(
                 name,
                 columns,
@@ -978,7 +980,7 @@ impl Session {
             Ok(plan)
         })
         .await
-        .map(|plan| Some(super::copy_input::CopyInput::new(plan, path)))
+        .map(|plan| Some(super::copy_input::CopyInput::new(plan, path, csv, encoding)))
     }
 
     pub async fn finish_copy(

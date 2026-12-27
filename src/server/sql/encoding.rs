@@ -77,13 +77,22 @@ pub(crate) fn convert(bytes: &[u8], name: &str) -> Result<String> {
         .collect();
     match normalized.as_str() {
         "utf8" | "unicode" => {
-            let invalid = || SqlError::new("22021", "invalid byte sequence for encoding \"UTF8\"");
-            if bytes.contains(&0) {
-                return Err(invalid());
+            let nul = bytes.iter().position(|&byte| byte == 0);
+            let text = std::str::from_utf8(bytes).map_err(|error| {
+                let bad = &bytes
+                    [nul.map_or(error.valid_up_to(), |index| index.min(error.valid_up_to()))..];
+                let width = match bad[0] {
+                    0xc0..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    0xf0..=0xf7 => 4,
+                    _ => 1,
+                };
+                invalid("UTF8", &bad[..width.min(bad.len())])
+            })?;
+            if nul.is_some() {
+                return Err(invalid("UTF8", &[0]));
             }
-            std::str::from_utf8(bytes)
-                .map(str::to_owned)
-                .map_err(|_| invalid())
+            Ok(text.to_owned())
         }
         "euckr" => euc_kr(bytes),
         "eucjp" => euc_jp(bytes),
@@ -110,10 +119,8 @@ fn euc_kr(bytes: &[u8]) -> Result<String> {
             (1..=127, _) => rest,
             (0xa1..=0xfe, [0xa1..=0xfe, tail @ ..]) => tail,
             _ => {
-                return Err(SqlError::new(
-                    "22021",
-                    "invalid byte sequence for encoding \"EUC_KR\"",
-                ));
+                let width = if lead.is_ascii() { 1 } else { 2 };
+                return Err(invalid("EUC_KR", &input[..width.min(input.len())]));
             }
         };
     }
