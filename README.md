@@ -49,6 +49,9 @@ The [view contract](docs/VIEW-CONTRACT.md) records the reference and
 
 ## What works
 
+- [Recursive queries](docs/RECURSIVE-CTE.md) traverse categories.
+  [IS DISTINCT FROM](docs/DISTINCT-FROM.md) compares nullable IDs.
+  [Integer MIN](docs/TOPIC-LINKS.md) aggregates grouped topic links.
 - [Interval epoch extraction](docs/INTERVAL-EPOCH.md) and decimal division
   compute post ages. [Random ordering](docs/RANDOM-ORDER.md) samples suggested topics.
 - [COUNT](docs/COUNT.md) counts rows and non-NULL expressions.
@@ -170,8 +173,8 @@ current_schemas. [Column discovery](docs/COLUMN-CATALOGS.md) returns all
 3,716 column names in dump order. The first captured connection executes all 25 queries,
 with four [type discovery](docs/TYPE-DISCOVERY.md) differences. ActiveRecord also verifies
 [all 379 primary keys](docs/INDEX-CATALOG.md). A development instance
-boots with updated dependencies and plugins disabled. A [Rack request for /latest.json](docs/TAG-VISIBILITY.md)
-returns HTTP 200 with three topics on the restored forum.
+boots with updated dependencies and plugins disabled. The [Rack smoke test](docs/TOPIC-LINKS.md)
+retrieves the latest list and all three listed topics, including five posts.
 
 ## Evidence, not just command tags
 

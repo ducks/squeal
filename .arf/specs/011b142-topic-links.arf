@@ -1,0 +1,16 @@
+what = "Compute integer MIN and verify topic details on the restored forum"
+why = "The link summary selects the smallest user ID for each grouped URL."
+how = "Keep a signed minimum in each aggregate group and check the full link query on populated joins. Request each latest topic and verify post IDs and rendered content."
+backup = "Use the same bounded integer types and direct aggregate contexts as MAX. Restrict the application claim to the tested development fixture."
+
+[context]
+id = "011b142-topic-links"
+status = "complete"
+branch = "feature/integer-min"
+depends_on = ["011b141-distinct-from", "011b137-integer-max"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_aggregate.dat", "src/backend/executor/nodeAgg.c"]
+acceptance = ["Compare grouped link totals, visibility, ordering, NULLs and MIN metadata with PostgreSQL.", "Verify the latest feed and each listed topic through Rails."]
+validation = ["make lint test test-topic-queries", "make test-tag-visibility test-wire test-extended-wire test-named-wire", "bundle exec ruby ~/dev/squeal/tests/discourse_latest.rb"]
+evidence = ["docs/TOPIC-LINKS.md"]

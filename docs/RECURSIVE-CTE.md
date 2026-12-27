@@ -27,3 +27,5 @@ cycles, empty inputs, NULLs, names, types and prepared parameters. Five
 native checks exercise termination limits and integer overflow. On the
 [development fixture](TAG-VISIBILITY.md), the category lookup succeeded.
 The next suggested topic query failed at IS DISTINCT FROM.
+
+The following slice added [NULL-safe comparisons](DISTINCT-FROM.md) for this query.
