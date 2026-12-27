@@ -1,3 +1,4 @@
+pub(super) mod search;
 use super::types::*;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

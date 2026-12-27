@@ -19,6 +19,8 @@ pub enum Function {
     GenRandomUuid = 3432,
     UuidV4 = 6428,
     NumericIn = 1701,
+    SetWeight = 3624,
+    ToTsVector = 3745,
     TsVectorIn = 3610,
     UuidIn = 2952,
     ArrayIn = 750,
@@ -95,6 +97,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
     ("numeric_in", Function::NumericIn),
+    ("setweight", Function::SetWeight),
+    ("to_tsvector", Function::ToTsVector),
     ("tsvectorin", Function::TsVectorIn),
     ("uuid_in", Function::UuidIn),
     ("array_in", Function::ArrayIn),
@@ -332,7 +336,9 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::ArrayPosition
+                Function::ToTsVector
+                | Function::SetWeight
+                | Function::ArrayPosition
                 | Function::FormatType
                 | Function::ObjDescription
                 | Function::ColDescription

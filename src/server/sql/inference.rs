@@ -278,6 +278,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
