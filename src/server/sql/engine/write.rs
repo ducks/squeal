@@ -298,6 +298,7 @@ fn prepare_bound(
                             target,
                             Type::Timestamp(_)
                                 | Type::Timestamptz(_)
+                                | Type::Scalar(crate::sql::discovery::Kind::Path)
                                 | Type::Float4
                                 | Type::Float8
                                 | Type::Bytea
