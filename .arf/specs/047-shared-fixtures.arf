@@ -5,7 +5,7 @@ backup = "Never substitute a focused setup result for a full schedule. Preserve 
 
 [context]
 id = "047-shared-fixtures"
-status = "in_progress"
+status = "complete"
 branch = "feature/shared-fixtures"
 depends_on = ["037-upstream-platform","042-setup-inheritance","045-analyze-statistics"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/test_setup.sql"]
 acceptance = ["Exercise the unmodified fixture file and inspect every remaining error. Run the original schedule against the optimized server."]
 validation = ["make lint test", "make test-setup", "make test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/047-shared-fixtures.json"]
