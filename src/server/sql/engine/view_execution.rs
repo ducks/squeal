@@ -66,6 +66,18 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
         visit: &mut Visitor<'_>,
     ) -> Result<()> {
+        if let Some(union) = &self.union {
+            return union.visit(self, parameters, context, visit);
+        }
+        self.visit_single(parameters, context, visit)
+    }
+
+    pub(super) fn visit_single(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+        visit: &mut Visitor<'_>,
+    ) -> Result<()> {
         if self.distinct
             || !self.group_by.is_empty()
             || !self.sums.is_empty()

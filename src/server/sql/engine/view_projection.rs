@@ -167,6 +167,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                         columns: logical_right,
                         kind: SourceKind::View(Box::new(PreparedSelect {
                             sums: Vec::new(),
+                            union: None,
                             relations: Default::default(),
                             parameter_types: Vec::new(),
                             plans: vec![physical_right],
@@ -360,6 +361,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                     columns,
                     kind: SourceKind::View(Box::new(PreparedSelect {
                         sums: Vec::new(),
+                        union: None,
                         relations: Default::default(),
                         parameter_types: Vec::new(),
                         plans: vec![original],

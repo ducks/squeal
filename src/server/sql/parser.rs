@@ -56,6 +56,8 @@ pub enum Source {
 #[serde(deny_unknown_fields)]
 pub struct Select {
     pub distinct: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unions: Vec<(bool, Select)>,
     pub items: Vec<Item>,
     pub sources: Vec<Source>,
     pub filter: Option<Expr>,
@@ -1422,7 +1424,7 @@ impl Parser<'_> {
         Ok(source)
     }
 
-    fn select(&mut self) -> Result<Select> {
+    fn select_arm(&mut self) -> Result<Select> {
         let distinct = self.eat("distinct");
         if distinct {
             if self.eat("on") {
@@ -1500,6 +1502,32 @@ impl Parser<'_> {
                 return Err(SqlError::new("0A000", "HAVING is not supported"));
             }
         }
+        Ok(Select {
+            distinct,
+            unions: Vec::new(),
+            items,
+            sources,
+            filter,
+            group_by,
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+        })
+    }
+
+    fn select(&mut self) -> Result<Select> {
+        let mut query = self.select_arm()?;
+        while self.eat("union") {
+            if query.unions.len() >= 15 {
+                return Err(SqlError::new("54000", "UNION arm limit exceeded"));
+            }
+            let all = self.eat("all");
+            if !all {
+                self.eat("distinct");
+            }
+            self.expect("select")?;
+            query.unions.push((all, self.select_arm()?));
+        }
         let mut order = Vec::new();
         if self.eat("order") {
             self.expect("by")?;
@@ -1532,16 +1560,10 @@ impl Parser<'_> {
                 break;
             }
         }
-        Ok(Select {
-            distinct,
-            items,
-            sources,
-            filter,
-            group_by,
-            order,
-            limit,
-            offset,
-        })
+        query.order = order;
+        query.limit = limit;
+        query.offset = offset;
+        Ok(query)
     }
     fn foreign_key(
         &mut self,
@@ -2852,6 +2874,9 @@ pub(super) fn validate_select_enum_references(
     select: &Select,
     enums: &super::enums::Registry,
 ) -> Result<()> {
+    for (_, arm) in &select.unions {
+        validate_select_enum_references(arm, enums)?;
+    }
     for item in &select.items {
         if let Item::Expr(expression, _) = item {
             validate_enum_expression(expression, enums)?;
