@@ -21,6 +21,7 @@ enum Atom {
     Literal(char),
     Dot,
     Digit,
+    Class { mask: u128, negated: bool },
 }
 
 impl Atom {
@@ -29,6 +30,61 @@ impl Atom {
             Self::Literal(literal) => *literal == c,
             Self::Dot => true,
             Self::Digit => c.is_ascii_digit(),
+            Self::Class { mask, negated } => {
+                (c.is_ascii() && mask & (1u128 << (c as u32)) != 0) != *negated
+            }
+        }
+    }
+}
+
+fn bracket(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Atom> {
+    let negated = pattern.next_if_eq(&'^').is_some();
+    let mut mask = 0u128;
+    let unbalanced = || {
+        SqlError::new(
+            "2201B",
+            "invalid regular expression: brackets [] not balanced",
+        )
+    };
+    let invalid = || {
+        SqlError::new(
+            "2201B",
+            "invalid regular expression: invalid character range",
+        )
+    };
+    let ascii = |c: char| {
+        if c.is_ascii() && !matches!(c, '[' | '\\') {
+            Ok(c as u8)
+        } else {
+            Err(SqlError::new(
+                "0A000",
+                "unsupported regular expression bracket syntax",
+            ))
+        }
+    };
+    loop {
+        let c = pattern.next().ok_or_else(unbalanced)?;
+        // An initial ] belongs to the class. A hyphen is literal at either edge.
+        if c == ']' && mask != 0 {
+            return Ok(Atom::Class { mask, negated });
+        }
+        if c == '-' && mask != 0 && pattern.peek() != Some(&']') {
+            return Err(invalid());
+        }
+        let lo = ascii(c)?;
+        let mut hi = lo;
+        if pattern.next_if_eq(&'-').is_some() {
+            if pattern.peek() == Some(&']') {
+                mask |= 1u128 << b'-';
+            } else {
+                hi = ascii(pattern.next().ok_or_else(unbalanced)?)?;
+                if hi < lo {
+                    return Err(invalid());
+                }
+            }
+        }
+        for byte in lo..=hi {
+            mask |= 1u128 << byte;
         }
     }
 }
@@ -51,6 +107,7 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
                 continue;
             }
             '.' => Atom::Dot,
+            '[' => bracket(pattern)?,
             '\\' => match pattern.next() {
                 Some('d') => Atom::Digit,
                 Some(escaped) if !escaped.is_alphanumeric() => Atom::Literal(escaped),
@@ -62,7 +119,7 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
                     ));
                 }
             },
-            '^' | '$' | '(' | ')' | '[' | ']' | '{' | '}' => return Err(unsupported()),
+            '^' | '$' | '(' | ')' | ']' | '{' | '}' => return Err(unsupported()),
             '*' | '+' | '?' => {
                 return Err(SqlError::new(
                     "2201B",
@@ -229,7 +286,7 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
 
 #[test]
 fn explicit_scope_and_work_limits() {
-    for pattern in ["[a-z]", "a|b", "(x)", r"\1", "a+?", "x{2}"] {
+    for pattern in ["[[:alpha:]]", "a|b", "(x)", r"\1", "a+?", "x{2}"] {
         assert_eq!(matches("x", pattern).unwrap_err().code, "0A000");
     }
     assert_eq!(

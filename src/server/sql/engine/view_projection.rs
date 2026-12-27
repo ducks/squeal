@@ -35,7 +35,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
                 Kind::Binary(op, left, right) if op == "and" => {
                     has_pattern(left) || has_pattern(right)
                 }
-                Kind::Binary(op, ..) => op == "~",
+                Kind::Binary(op, ..) => matches!(op.as_str(), "~" | "!~"),
                 _ => false,
             }
         }
