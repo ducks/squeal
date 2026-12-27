@@ -34,7 +34,12 @@ pub fn input(value: &str) -> Result<u32> {
     if name.is_some_and(|name| {
         matches!(
             name.as_str(),
-            "regexp_replace" | "char_length" | "setweight" | "to_tsvector"
+            "regexp_replace"
+                | "char_length"
+                | "setweight"
+                | "to_tsvector"
+                | "to_tsquery"
+                | "ts_rank_cd"
         )
     }) {
         return Err(SqlError::new(
@@ -50,8 +55,10 @@ pub fn input(value: &str) -> Result<u32> {
 pub fn output(value: u32) -> String {
     if value == 0 {
         "-".into()
-    } else if let Some(name @ ("regexp_replace" | "char_length" | "setweight" | "to_tsvector")) =
-        super::functions::name_for_oid(value)
+    } else if let Some(
+        name @ ("regexp_replace" | "char_length" | "setweight" | "to_tsvector" | "to_tsquery"
+        | "ts_rank_cd"),
+    ) = super::functions::name_for_oid(value)
     {
         format!("pg_catalog.{name}")
     } else {

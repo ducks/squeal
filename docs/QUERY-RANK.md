@@ -37,7 +37,7 @@ cargo build --bin squeal
 python3 tests/query_rank.py
 ```
 
-The reference run collected 97 observations including all 64 normalization
+Squeal matched 97 PostgreSQL observations including all 64 normalization
 masks, overlapping prefix positions, weight filters, stripped entries,
 NULLs, sorted post scores and repeated prepared statements with binary
 float4 results. The differential run also checks that Squeal rejects

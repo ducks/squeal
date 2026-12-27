@@ -1,3 +1,5 @@
+pub(super) mod matching;
+mod rank;
 pub(super) mod search;
 use super::types::*;
 use std::cmp::Ordering;

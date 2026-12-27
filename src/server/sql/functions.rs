@@ -21,6 +21,8 @@ pub enum Function {
     UuidV4 = 6428,
     NumericIn = 1701,
     SetWeight = 3624,
+    TsRankCd = 3709,
+    ToTsQuery = 3746,
     ToTsVector = 3745,
     TsVectorIn = 3610,
     TsQueryIn = 3612,
@@ -101,6 +103,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("uuidv4", Function::UuidV4),
     ("numeric_in", Function::NumericIn),
     ("setweight", Function::SetWeight),
+    ("to_tsquery", Function::ToTsQuery),
+    ("ts_rank_cd", Function::TsRankCd),
     ("to_tsvector", Function::ToTsVector),
     ("tsvectorin", Function::TsVectorIn),
     ("tsqueryin", Function::TsQueryIn),
@@ -341,7 +345,8 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::ToTsVector
+                Function::ToTsQuery
+                | Function::ToTsVector
                 | Function::SetWeight
                 | Function::ArrayPosition
                 | Function::FormatType
@@ -350,7 +355,7 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
-                Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Lower => format!("SELECT {name}('AZÉ雪')"),

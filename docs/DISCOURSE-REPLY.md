@@ -21,7 +21,7 @@ store stays unchanged.
 Run from Squeal with the pinned PostgreSQL reference available.
 
 ```sh
-make lint test test-index-catalog test-login-queries test-search-tags test-row-mutations test-browser-queries
+make lint test test-query-match test-index-catalog test-login-queries test-search-tags test-row-mutations test-browser-queries
 python3 tests/correlated_arrays.py
 make test-sql test-transactions test-extended-wire test-named-wire test-storage
 ```
@@ -52,7 +52,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-browser-search-tags/`.
+`evidence/runs/20261227-query-match/`.
 
 ## SQL exercised by the member session
 
@@ -107,12 +107,19 @@ after restart, including weights for the title, category, tag and body.
 The recovered reply has basil at positions 9C and 14, with the unique
 plot identifier at position 25.
 
+From the logged-in page, Chromium requests
+`/search/query.json?term=squea&type_filter=user` and verifies the
+response includes squeal_member with ID 2. After restart the probe
+searches the stored vectors directly with the Discourse prefix and
+weight expression. It finds post 17 with a normalized score of
+0.23076923 for basil.
+
 ## Limitations
 
 The harness verifies the Rails connection before reading the stylesheet
 because the browser can exceed Squeal’s 30-second idle socket deadline.
 The probe covers plain ASCII text with simple and English configurations.
-Search queries, ranking and the results page remain open.
+The grouped topic search page remains open. See [query limits](QUERY-MATCH.md).
 
 The probe requires both tracking endpoints to return HTTP 200.
 It reports the missing fixture icon, blocked development font and unavailable letter avatars when encountered.

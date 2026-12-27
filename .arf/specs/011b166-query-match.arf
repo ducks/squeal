@@ -1,0 +1,16 @@
+what = "Evaluate normalized weighted search terms and rank indexed posts"
+why = "The live Discourse search stops at the first user lookup with a prefix query."
+how = "Use vector normalization on individual query words, test lexemes and weights, and bind cover density ranking and integer bitwise OR."
+backup = "Fail explicitly on multiword phrase normalization and unsupported configurations."
+
+[context]
+id = "011b166-query-match"
+status = "complete"
+branch = "feature/query-match"
+depends_on = ["011b162-browser-search-tags","011b163-query-type","011b164-query-regex","011b165-query-rank","011b167-search-ilike"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tsearch/to_tsany.c","src/backend/utils/adt/tsvector_op.c","src/backend/utils/adt/tsrank.c"]
+acceptance = ["Compare prefix, weight, stopword, NULL, prepared and ranked searches against the pinned reference and exercise the restored site."]
+validation = ["make lint test test-query-match test-search-tags test-sql", "python3 tests/discourse_reply.py STORE"]
+evidence = ["docs/QUERY-MATCH.md"]

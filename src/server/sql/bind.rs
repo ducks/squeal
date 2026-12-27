@@ -44,6 +44,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    Rank(Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
@@ -158,6 +159,7 @@ pub(super) fn validate_enum_references(
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -230,6 +232,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -937,6 +940,9 @@ fn bind_depth(
                     label: "?column?".into(),
                 });
             }
+            if matches!(op.as_str(), "@@" | "|") {
+                return super::tsvector::matching::binary(op, a, child(b_expr)?, expr.position);
+            }
             if op == "->>" {
                 b = child(b_expr)?;
                 match (a.ty, b.ty) {
@@ -1399,6 +1405,10 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::TsRankCd) {
+                let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::tsvector::matching::bind_rank(args, expr.position);
+            }
             if name == "json_build_object" {
                 let fields = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 super::json::check_object(&fields)?;
@@ -1619,7 +1629,9 @@ fn bind_depth(
             let a = child(&args[0])?;
             let b = child(&args[1])?;
             let kind = match named(name) {
-                Some(function @ (Function::ToTsVector | Function::SetWeight)) => {
+                Some(
+                    function @ (Function::ToTsQuery | Function::ToTsVector | Function::SetWeight),
+                ) => {
                     return super::tsvector::search::bind(function, a, b, expr.position);
                 }
                 Some(function @ (Function::BoolEq | Function::BoolNe)) => Kind::Binary(
@@ -1816,6 +1828,11 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "@@" | "|" => super::tsvector::matching::evaluate(
+                    op,
+                    a,
+                    evaluate(b, row, parameters, context)?,
+                )?,
                 "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -2042,6 +2059,13 @@ pub fn evaluate(
             } else {
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
+        }
+        Kind::Rank(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::tsvector::matching::rank_value(&values)?
         }
         Kind::Replace(args) => {
             let values = args

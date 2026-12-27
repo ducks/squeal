@@ -5,9 +5,9 @@ backup = "Reject multi-operand ranking and custom weight arrays."
 
 [context]
 id = "011b165-query-rank"
-status = "in_progress"
+status = "complete"
 branch = "feature/query-rank"
-depends_on = ["011b159-search-vector"]
+depends_on = ["011b159-search-vector","011b163-query-type"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/utils/adt/tsrank.c"]

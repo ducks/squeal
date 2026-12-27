@@ -13,8 +13,10 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work
 
+011b163 through 011b167 add [search matching and ranking](../docs/QUERY-MATCH.md).
+Grouped topic results still need row_number and simple CASE in ordering.
+
 011b158 through 011b162 cover [signed-in tags and search indexing](../docs/DISCOURSE-REPLY.md#signed-in-tags-and-indexing).
-Search queries and ranking remain open.
 
 011b157 verifies [live index discovery](../docs/INDEX-CATALOG.md#live-index-definitions)
 and removes the schema cache dump requirement for authenticated requests.
