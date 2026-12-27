@@ -35,6 +35,7 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
+    PathFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     Md5(Box<Bound>),
@@ -139,6 +140,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
         | Kind::Lower(e)
@@ -220,6 +222,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
         | Kind::Lower(e)
@@ -1521,6 +1524,37 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if let Some(
+                function @ (Function::IsOpen
+                | Function::IsClosed
+                | Function::POpen
+                | Function::PClose),
+            ) = named(name)
+            {
+                let invalid = || {
+                    SqlError::new("42883", format!("{name} requires one path argument"))
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                let path = Type::Scalar(super::discovery::Kind::Path);
+                if input.ty != Type::Unknown && input.ty != path {
+                    return Err(invalid());
+                }
+                let input =
+                    coerce_with_context(input, path, context).map_err(|e| e.at(arg.position))?;
+                return Ok(Bound {
+                    kind: Kind::PathFunction(function, Box::new(input)),
+                    ty: if matches!(function, Function::IsOpen | Function::IsClosed) {
+                        Type::Bool
+                    } else {
+                        path
+                    },
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::Masklen) {
                 let invalid = || {
                     SqlError::new("42883", "masklen requires an inet argument").at(expr.position)
@@ -2291,6 +2325,9 @@ pub fn evaluate(
         },
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
+        }
+        Kind::PathFunction(function, input) => {
+            super::path::evaluate(*function, evaluate(input, row, parameters, context)?)?
         }
         Kind::Masklen(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,

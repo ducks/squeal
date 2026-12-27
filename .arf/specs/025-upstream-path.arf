@@ -1,0 +1,16 @@
+what = "Test and change path closure with isopen, isclosed, popen and pclose"
+why = "PostgreSQL's path regression distinguishes open and closed paths and checks malformed input positions."
+how = "Bind typed unary path functions, inspect the canonical path delimiters and change closure without modifying any coordinates."
+backup = "Keep other geometric functions and binary path I/O outside this slice."
+
+[context]
+id = "025-upstream-path"
+status = "complete"
+branch = "feature/upstream-path"
+depends_on = ["011b115-scalar-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/geo_ops.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/path.sql","src/test/regress/expected/path.out"]
+acceptance = ["Compare NULLs, inferred path parameters, closure changes and stored path filters with PostgreSQL.", "Match the unchanged upstream path regression output."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/path.py && python3 tests/discovery_geometry.py"]
+evidence = ["docs/PATH.md"]
