@@ -1,0 +1,16 @@
+what = "Bound two-term integer join predicates by candidate keys"
+why = "The column discovery join matches relation and attribute numbers. Its Cartesian product exceeds the nested-loop budget on an imported schema."
+how = "Use direct equalities as lookup keys and recheck the full predicate on candidates. Keep the work and output limits for each join."
+backup = "Fall back to bounded nested loops on other expressions and reject oversized products before scanning them."
+
+[context]
+id = "011b121-composite-joins"
+status = "complete"
+branch = "feature/composite-joins"
+depends_on = ["011b117-information-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeHashjoin.c", "src/backend/executor/nodeNestloop.c"]
+acceptance = ["Exercise duplicate and NULL keys, predicates on both inputs, unmatched left rows and candidate overflow."]
+validation = ["make lint test"]
+evidence = ["docs/JOINS.md"]
