@@ -54,6 +54,7 @@ pub enum Kind {
     Identifier(super::functions::Function, Vec<Bound>),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
+    SchemaPrivilege(Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
@@ -179,6 +180,7 @@ pub(super) fn validate_enum_references(
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
+        | Kind::SchemaPrivilege(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -265,6 +267,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
+        | Kind::SchemaPrivilege(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -1644,8 +1647,16 @@ fn bind_depth(
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
             }
-            if let Some(function @ (Function::Replace | Function::RegexpReplace)) = named(name) {
-                let arity = if function == Function::Replace { 3 } else { 4 };
+            if let Some(
+                function
+                @ (Function::Replace | Function::RegexpReplace | Function::SchemaPrivilege),
+            ) = named(name)
+            {
+                let arity = if function == Function::RegexpReplace {
+                    4
+                } else {
+                    3
+                };
                 let invalid = || {
                     SqlError::new("42883", format!("{name} requires {arity} text arguments"))
                         .at(expr.position)
@@ -1669,8 +1680,16 @@ fn bind_depth(
                     values.push(coerce(value, Type::Text)?);
                 }
                 return Ok(Bound {
-                    kind: Kind::Replace(values),
-                    ty: Type::Text,
+                    kind: if function == Function::SchemaPrivilege {
+                        Kind::SchemaPrivilege(values)
+                    } else {
+                        Kind::Replace(values)
+                    },
+                    ty: if function == Function::SchemaPrivilege {
+                        Type::Bool
+                    } else {
+                        Type::Text
+                    },
                     label: name.clone(),
                 });
             }
@@ -2443,6 +2462,50 @@ pub fn evaluate(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::unicode::evaluate(*function, &values)?
+        }
+        Kind::SchemaPrivilege(args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            if values.contains(&Value::Null) {
+                return Ok(Value::Null);
+            }
+            let [
+                Value::Text(role),
+                Value::Text(name),
+                Value::Text(privileges),
+            ] = values.as_slice()
+            else {
+                unreachable!()
+            };
+            if role != "public" {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only PUBLIC privileges are supported",
+                ));
+            }
+            let grants = context
+                .relations
+                .ok_or_else(|| SqlError::new("0A000", "schema privileges require a catalog"))?;
+            let bits = grants.schema_grants.get(name).ok_or_else(|| {
+                SqlError::new("3F000", format!("schema \"{name}\" does not exist"))
+            })?;
+            let mut requested = 0;
+            for privilege in privileges.split(',') {
+                requested |= match privilege.trim().to_ascii_lowercase().as_str() {
+                    "usage" => 1,
+                    "create" => 2,
+                    "usage with grant option" | "create with grant option" => 0,
+                    _ => {
+                        return Err(SqlError::new(
+                            "22023",
+                            format!("unrecognized privilege type: \"{}\"", privilege.trim()),
+                        ));
+                    }
+                };
+            }
+            Value::Bool(bits & requested != 0)
         }
         Kind::Replace(args) => {
             let values = args

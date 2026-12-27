@@ -10,6 +10,8 @@ pub(super) struct Namespaces {
     version: u8,
     next_oid: u64,
     entries: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    public_privileges: BTreeMap<String, u8>,
 }
 
 impl Default for Namespaces {
@@ -18,6 +20,7 @@ impl Default for Namespaces {
             version: 1,
             next_oid: FIRST_USER_OID,
             entries: BTreeMap::new(),
+            public_privileges: BTreeMap::new(),
         }
     }
 }
@@ -31,6 +34,35 @@ impl Namespaces {
             name => self.entries.get(name).copied(),
         }
     }
+    pub(super) fn grants(&self) -> BTreeMap<String, u8> {
+        let mut grants = BTreeMap::from([
+            ("public".into(), 1),
+            ("pg_catalog".into(), 1),
+            ("information_schema".into(), 1),
+        ]);
+        for name in self.entries.keys() {
+            grants.entry(name.clone()).or_insert(0);
+        }
+        grants.extend(self.public_privileges.clone());
+        grants
+    }
+
+    pub(super) fn grant(&mut self, name: String, privileges: u8, add: bool) -> Result<()> {
+        let current =
+            self.grants().get(&name).copied().ok_or_else(|| {
+                SqlError::new("3F000", format!("schema \"{name}\" does not exist"))
+            })?;
+        self.public_privileges.insert(
+            name,
+            if add {
+                current | privileges
+            } else {
+                current & !privileges
+            },
+        );
+        Ok(())
+    }
+
     pub(super) fn table(&self) -> Table {
         let mut rows = vec![
             vec![Value::Integer(11), Value::Text("pg_catalog".into())],
@@ -84,6 +116,11 @@ impl Namespaces {
             .keys()
             .map(|name| name.len() + 256)
             .sum::<usize>()
+            + self
+                .public_privileges
+                .keys()
+                .map(|s| s.len() + 64)
+                .sum::<usize>()
             + 1024
     }
 
@@ -91,6 +128,10 @@ impl Namespaces {
         let mut ids = BTreeSet::new();
         if self.version != 1
             || !(FIRST_USER_OID..=u32::MAX as u64 + 1).contains(&self.next_oid)
+            || self
+                .public_privileges
+                .iter()
+                .any(|(name, bits)| *bits > 3 || self.oid(name).is_none())
             || self.entries.len() > MAX_SCHEMAS
             || self.entries.iter().any(|(name, oid)| {
                 name.is_empty()

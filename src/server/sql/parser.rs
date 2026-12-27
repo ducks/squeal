@@ -189,6 +189,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    SchemaGrant(String, u8, bool),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
@@ -2480,6 +2481,44 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.is("grant") || self.is("revoke") {
+            let grant = self.eat("grant");
+            if !grant {
+                self.expect("revoke")?;
+            }
+            let mut privileges = 0;
+            if self.eat("all") {
+                self.eat("privileges");
+                privileges = 3;
+            } else {
+                loop {
+                    privileges |= if self.eat("usage") {
+                        1
+                    } else if self.eat("create") {
+                        2
+                    } else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only schema CREATE and USAGE grants are supported",
+                        ));
+                    };
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+            }
+            self.expect("on")?;
+            self.expect("schema")?;
+            let name = self.identifier()?;
+            self.expect(if grant { "to" } else { "from" })?;
+            if !self.eat("public") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only PUBLIC schema privileges are supported",
+                ));
+            }
+            return Ok(Statement::SchemaGrant(name, privileges, grant));
+        }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
             let analyze = self.eat("analyze") || self.eat("analyse");
@@ -4015,6 +4054,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
+        | Statement::SchemaGrant(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
         | Statement::Do(_)

@@ -15,6 +15,7 @@ pub enum Function {
     UnicodeAssigned = 6105,
     Normalize = 4350,
     IsNormalized = 4351,
+    SchemaPrivilege = 2268,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -137,6 +138,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("unicode_assigned", Function::UnicodeAssigned),
     ("normalize", Function::Normalize),
     ("is_normalized", Function::IsNormalized),
+    ("has_schema_privilege", Function::SchemaPrivilege),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -455,6 +457,7 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::UnicodeVersion | Function::NumaAvailable | Function::DatabaseEncoding => {

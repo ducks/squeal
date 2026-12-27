@@ -26,6 +26,7 @@ impl Catalog {
         super::super::regclass::RelationNames {
             indexes: self.index_definitions(),
             names: self.relation_oids.clone(),
+            schema_grants: self.namespaces.grants(),
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),
             routines: self.routines.clone(),

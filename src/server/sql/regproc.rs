@@ -39,6 +39,7 @@ pub fn input(value: &str) -> Result<u32> {
                 | "center"
                 | "point"
                 | "lseg"
+                | "has_schema_privilege"
                 | "format"
                 | "regexp_replace"
                 | "position"
@@ -64,8 +65,20 @@ pub fn output(value: u32) -> String {
     if value == 0 {
         "-".into()
     } else if let Some(
-        name @ ("trunc" | "area" | "center" | "point" | "lseg" | "format" | "regexp_replace"
-        | "position" | "md5" | "char_length" | "setweight" | "to_tsvector" | "to_tsquery"
+        name @ ("trunc"
+        | "area"
+        | "center"
+        | "point"
+        | "lseg"
+        | "has_schema_privilege"
+        | "format"
+        | "regexp_replace"
+        | "position"
+        | "md5"
+        | "char_length"
+        | "setweight"
+        | "to_tsvector"
+        | "to_tsquery"
         | "ts_rank_cd"),
     ) = super::functions::name_for_oid(value)
     {
