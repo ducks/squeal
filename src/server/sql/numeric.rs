@@ -131,11 +131,7 @@ pub fn packed_modifier(typmod: i32) -> Result<Type> {
 }
 
 impl Numeric {
-    pub fn apply(mut self, target: Type) -> Result<Self> {
-        let Type::NumericModified { precision, scale } = target else {
-            return Ok(self);
-        };
-        modifier(i32::from(precision), i32::from(scale))?;
+    fn round_scale(&mut self, scale: i16) {
         let number = &mut self.0;
         let keep = number.point + i32::from(scale);
         if keep < number.digits.len() as i32 {
@@ -175,6 +171,68 @@ impl Numeric {
             number.point = 0;
             number.negative = false;
         }
+    }
+
+    pub(super) fn divide_integer(&self, divisor: i64) -> Result<Self> {
+        if divisor == 0 {
+            return Err(SqlError::new("22012", "division by zero"));
+        }
+        // Match numeric.c select_div_scale using the first base-10000 digit.
+        fn leading(n: &Number) -> (i32, u16) {
+            if n.digits.is_empty() {
+                return (0, 0);
+            }
+            let weight = (n.point - 1).div_euclid(4);
+            let width = (n.point - weight * 4) as usize;
+            let first = n
+                .digits
+                .bytes()
+                .chain(std::iter::repeat(b'0'))
+                .take(width)
+                .fold(0u16, |v, d| v * 10 + u16::from(d - b'0'));
+            (weight, first)
+        }
+        let n = &self.0;
+        let (wa, a) = leading(n);
+        let (wb, b) = leading(&input(&divisor.to_string())?.0);
+        let weight = wa - wb - i32::from(a <= b);
+        let scale = (16 - 4 * weight).max(i32::from(n.scale)).min(1000);
+        let divisor_abs = u128::from(divisor.unsigned_abs());
+        let mut remainder = 0u128;
+        let mut digits = String::new();
+        // One guard digit suffices for numeric rounding away from zero at ties.
+        for d in n
+            .digits
+            .bytes()
+            .chain(std::iter::repeat(b'0'))
+            .take((n.point + scale + 1).max(0) as usize)
+        {
+            remainder = remainder * 10 + u128::from(d - b'0');
+            digits.push(char::from(b'0' + (remainder / divisor_abs) as u8));
+            remainder %= divisor_abs;
+        }
+        let significant = digits.trim_start_matches('0');
+        let point = n.point - (digits.len() - significant.len()) as i32;
+        let mut quotient = Numeric(Number {
+            digits: significant.trim_end_matches('0').to_owned(),
+            point,
+            negative: n.negative != (divisor < 0),
+            scale: 0,
+        });
+        quotient.round_scale(scale as i16);
+        if !quotient.valid() {
+            return Err(SqlError::new("54000", "numeric result limit exceeded"));
+        }
+        Ok(quotient)
+    }
+
+    pub fn apply(mut self, target: Type) -> Result<Self> {
+        let Type::NumericModified { precision, scale } = target else {
+            return Ok(self);
+        };
+        modifier(i32::from(precision), i32::from(scale))?;
+        self.round_scale(scale);
+        let number = &self.0;
         let maxdigits = i32::from(precision) - i32::from(scale);
         if !number.digits.is_empty() && number.point > maxdigits {
             let bound = if maxdigits == 0 {
