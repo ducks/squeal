@@ -219,6 +219,9 @@ async fn sql_error(stream: &mut TcpStream, failure: sql::SqlError) -> Result<()>
     if let Some(constraint) = failure.constraint {
         fields.push_str(&format!("n{constraint}\0"));
     }
+    if let Some(context) = failure.context {
+        fields.push_str(&format!("W{context}\0"));
+    }
     if let Some(detail) = failure.detail {
         fields.push_str(&format!("D{detail}\0"));
     }
