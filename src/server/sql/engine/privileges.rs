@@ -1,0 +1,296 @@
+use super::*;
+use crate::sql::{
+    array::{Array, Dimension, Element},
+    regclass,
+};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Grants {
+    select: Option<bool>,
+    columns: BTreeSet<i16>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Privileges {
+    owner: String,
+    objects: BTreeMap<u32, Grants>,
+}
+
+fn acl(items: Vec<String>) -> Value {
+    let array = Array {
+        element: Element::Text,
+        dimensions: vec![Dimension {
+            length: items.len(),
+            lower: 1,
+        }],
+        values: items.into_iter().map(Value::Text).collect(),
+    };
+    Value::Text(crate::sql::array::output(
+        &array,
+        EvaluationContext::default(),
+    ))
+}
+
+fn role(name: &str) -> String {
+    if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        name.into()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
+    let owner = role(owner);
+    let rights = if select { "arwdDxtm" } else { "awdDxtm" };
+    let mut items = vec![format!("{owner}={rights}/{owner}")];
+    if let Some(name) = name {
+        match name {
+            "pg_authid" => {}
+            regclass::NUMA_VIEW => items.push(format!("pg_read_all_stats=r/{owner}")),
+            _ => items.push(format!("=r/{owner}")),
+        }
+    }
+    acl(items)
+}
+
+impl Privileges {
+    pub(super) fn empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+    pub(super) fn bytes(&self) -> usize {
+        self.objects
+            .values()
+            .map(|entry| 256 + entry.columns.len() * 64)
+            .sum::<usize>()
+            + self.owner.len()
+    }
+    pub(super) fn remove(&mut self, oid: u32) {
+        self.objects.remove(&oid);
+    }
+
+    fn owner(&self) -> &str {
+        if self.owner.is_empty() {
+            "postgres"
+        } else {
+            &self.owner
+        }
+    }
+    pub(super) fn authid(&self) -> Table {
+        column_catalogs::relation(
+            "pg_authid",
+            &[
+                ("oid", Type::Oid),
+                ("rolname", Type::Name),
+                ("rolsuper", Type::Bool),
+            ],
+            vec![vec![
+                Value::Integer(10),
+                Value::Text(self.owner().into()),
+                Value::Bool(true),
+            ]],
+        )
+    }
+
+    pub(super) fn initial(&self) -> Table {
+        let row = |oid: u32, class: i64, items| {
+            vec![
+                Value::Integer(oid.into()),
+                Value::Integer(class),
+                Value::Integer(0),
+                Value::Byte(b'i'),
+                items,
+            ]
+        };
+        let mut rows = regclass::CATALOGS
+            .iter()
+            .map(|&(name, oid)| row(oid, 1259, relation_acl(self.owner(), Some(name), true)))
+            .collect::<Vec<_>>();
+        for (oid, owner) in [(11, role(self.owner())), (2200, "pg_database_owner".into())] {
+            rows.push(row(
+                oid,
+                2615,
+                acl(vec![format!("{owner}=UC/{owner}"), format!("=U/{owner}")]),
+            ));
+        }
+        column_catalogs::relation(
+            "pg_init_privs",
+            &[
+                ("objoid", Type::Oid),
+                ("classoid", Type::Oid),
+                ("objsubid", Type::Int4),
+                ("privtype", Type::Char),
+                ("initprivs", Type::AclArray),
+            ],
+            rows,
+        )
+    }
+    pub(super) fn relation(&self, oid: u32) -> Value {
+        let name = regclass::catalog_name(oid);
+        let select = self.objects.get(&oid).and_then(|g| g.select);
+        if select.is_none() && name.is_none() {
+            return Value::Null;
+        }
+        relation_acl(self.owner(), name, select.unwrap_or(true))
+    }
+    pub(super) fn column(&self, oid: u32, num: i16) -> Value {
+        if self
+            .objects
+            .get(&oid)
+            .is_some_and(|g| g.columns.contains(&num))
+        {
+            let owner = role(self.owner());
+            acl(vec![format!("{owner}=r/{owner}")])
+        } else {
+            Value::Null
+        }
+    }
+
+    pub(super) fn validate(&self, catalog: &Catalog) -> Result<()> {
+        if self.owner.len() > 63
+            || self.owner.contains('\0')
+            || (self.owner.is_empty() && !self.empty())
+        {
+            return Err(limit("invalid privilege owner"));
+        }
+        for (&oid, grants) in &self.objects {
+            let name = regclass::catalog_name(oid)
+                .or_else(|| {
+                    catalog
+                        .relation_oids
+                        .iter()
+                        .find(|(_, id)| **id == oid)
+                        .map(|(name, _)| name.as_str())
+                })
+                .ok_or_else(|| limit("invalid privilege relation identity"))?;
+            let columns = column_numbers(catalog, name)?;
+            if grants
+                .columns
+                .iter()
+                .any(|num| !columns.values().any(|n| n == num))
+            {
+                return Err(limit("invalid privilege column"));
+            }
+        }
+        Ok(())
+    }
+}
+
+// Use catalog attribute numbers, even where Squeal exposes a subset of fields.
+pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result<i16> {
+    if name != "pg_proc" {
+        return Ok((index + 1) as i16);
+    }
+    Ok(match column {
+        "oid" => 1,
+        "proname" => 2,
+        "pronamespace" => 3,
+        "prokind" => 10,
+        "prosecdef" => 11,
+        "proleakproof" => 12,
+        "proisstrict" => 13,
+        "proretset" => 14,
+        "provolatile" => 15,
+        "proparallel" => 16,
+        "pronargs" => 17,
+        "prorettype" => 19,
+        "proargtypes" => 20,
+        "prosrc" => 26,
+        _ => return Err(limit("unmapped pg_proc attribute")),
+    })
+}
+
+fn column_numbers(catalog: &Catalog, name: &str) -> Result<BTreeMap<String, i16>> {
+    let relation = RelationName::new(None, name.to_owned());
+    let table = if matches!(name, "pg_proc" | "pg_authid") || catalog.tables.contains_key(name) {
+        super::table(catalog, &relation)?
+    } else {
+        return Err(SqlError::new(
+            "0A000",
+            "SELECT grants on this relation are not supported",
+        ));
+    };
+    table
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| Ok((c.name.clone(), attribute_number(name, &c.name, i)?)))
+        .collect()
+}
+
+impl Catalog {
+    pub(in crate::sql) fn bootstrap_user(&mut self, user: &str) {
+        if self.namespaces.acls.owner.is_empty() {
+            self.namespaces.acls.owner = user.into();
+        }
+    }
+
+    pub(super) fn grant_select(
+        &mut self,
+        name: RelationName,
+        columns: Vec<String>,
+        grant: bool,
+        user: &str,
+    ) -> Result<()> {
+        if user != self.namespaces.acls.owner() {
+            return Err(SqlError::new(
+                "0A000",
+                "only the bootstrap role can change SELECT privileges",
+            ));
+        }
+        let oid = self.relation_identity(&name)?.oid;
+        let available = column_numbers(self, &name.name)?;
+        let mut candidate = self.clone();
+        candidate.bootstrap_user(user);
+        let entry = candidate.namespaces.acls.objects.entry(oid).or_default();
+        if columns.is_empty() {
+            entry.select = Some(grant);
+            if !grant {
+                entry.columns.clear();
+            }
+        }
+        for column in columns {
+            let num = available.get(&column).ok_or_else(|| {
+                SqlError::new(
+                    "42703",
+                    format!(
+                        "column \"{column}\" of relation \"{}\" does not exist",
+                        name.name
+                    ),
+                )
+            })?;
+            if grant {
+                entry.columns.insert(*num);
+            } else {
+                entry.columns.remove(num);
+            }
+        }
+        candidate.class_catalog.take();
+        candidate.column_catalogs = Default::default();
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovered_grants_require_valid_owner_relation_and_attribute() {
+        let catalog = Catalog::default();
+        let mut acls = Privileges::default();
+        acls.objects.entry(1255).or_default().columns.insert(26);
+        assert!(acls.validate(&catalog).is_err());
+        acls.owner = "tester".into();
+        acls.validate(&catalog).unwrap();
+        acls.objects.entry(1255).or_default().columns.insert(0);
+        assert!(acls.validate(&catalog).is_err());
+        acls.objects.clear();
+        acls.objects.insert(123456, Grants::default());
+        assert!(acls.validate(&catalog).is_err());
+    }
+}
