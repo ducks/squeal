@@ -2315,8 +2315,8 @@ fn source_rows(
                 Some(error) if matches!(error.code, "0A000" | "54001") => return Err(error),
                 Some(error) => vec![
                     Value::Text(error.message),
-                    error.detail.map_or(Value::Null, Value::Text),
-                    error.hint.map_or(Value::Null, Value::Text),
+                    error.detail.map_or(Value::Null, |s| Value::Text(s.into())),
+                    error.hint.map_or(Value::Null, |s| Value::Text(s.into())),
                     Value::Text(error.code.into()),
                 ],
                 None => vec![Value::Null; 4],

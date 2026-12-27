@@ -509,6 +509,10 @@ impl PreparedInsert {
         Ok(())
     }
 
+    pub(in super::super) fn copy_target(&self) -> &str {
+        &self.target.name
+    }
+
     pub(in super::super) fn copy_width(&self) -> usize {
         self.indexes.len()
     }

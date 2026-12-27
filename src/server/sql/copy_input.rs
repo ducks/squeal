@@ -8,15 +8,22 @@ pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
     pub path: Option<String>,
     csv: bool,
+    encoding: String,
     data: Vec<u8>,
 }
 
 impl CopyInput {
-    pub(super) fn new(plan: engine::PreparedInsert, path: Option<String>, csv: bool) -> Self {
+    pub(super) fn new(
+        plan: engine::PreparedInsert,
+        path: Option<String>,
+        csv: bool,
+        encoding: String,
+    ) -> Self {
         Self {
             plan,
             path,
             csv,
+            encoding,
             data: Vec::new(),
         }
     }
@@ -34,13 +41,50 @@ impl CopyInput {
     }
 
     pub(super) fn finish(self) -> Result<(engine::PreparedInsert, Rows), SqlError> {
+        let text = super::encoding::convert(&self.data, &self.encoding).map_err(|mut error| {
+            let line = failed_record(&self.data, &self.encoding, self.csv);
+            error.context = Some(format!("COPY {}, line {line}", self.plan.copy_target()).into());
+            error
+        })?;
         let rows = if self.csv {
-            decode_csv(&self.data, self.width())?
+            decode_csv(&text, self.width())?
         } else {
-            decode(&self.data, self.width())?
+            decode(text.as_bytes(), self.width())?
         };
         Ok((self.plan, rows))
     }
+}
+
+// Conversion normally runs once for all frames. On failure, locate the
+// offending logical record. All supported encodings preserve ASCII delimiters.
+fn failed_record(data: &[u8], encoding: &str, csv: bool) -> usize {
+    let mut start = 0;
+    let mut line = 1;
+    let mut quoted = false;
+    let mut i = 0;
+    while i < data.len() {
+        let byte = data[i];
+        i += 1;
+        match byte {
+            b'"' if csv => quoted = !quoted,
+            b'\\' if !csv => i += 1,
+            b'\r' | b'\n' if !quoted => {
+                if byte == b'\r' && data.get(i) == Some(&b'\n') {
+                    i += 1;
+                }
+                let record = &data[start..i];
+                if (!record.is_ascii() || record.contains(&0))
+                    && super::encoding::convert(record, encoding).is_err()
+                {
+                    break;
+                }
+                start = i;
+                line += 1;
+            }
+            _ => {}
+        }
+    }
+    line
 }
 
 fn bad(message: &str) -> SqlError {
@@ -176,15 +220,7 @@ fn decode(data: &[u8], width: usize) -> Result<Vec<Vec<Option<String>>>, SqlErro
     Ok(rows)
 }
 
-fn decode_csv(data: &[u8], width: usize) -> Result<Rows, SqlError> {
-    let text = std::str::from_utf8(data)
-        .map_err(|_| SqlError::new("22021", "COPY input is not valid UTF8"))?;
-    if text.contains('\0') {
-        return Err(SqlError::new(
-            "22021",
-            "invalid byte sequence for encoding \"UTF8\": 0x00",
-        ));
-    }
+fn decode_csv(text: &str, width: usize) -> Result<Rows, SqlError> {
     let mut rows = Vec::new();
     let mut chars = text.chars().peekable();
     let mut ending = None;
@@ -276,7 +312,7 @@ mod tests {
         super::super::run("CREATE TABLE copy_bounds (value text)", &mut catalog).unwrap();
         let name = super::super::relation::RelationName::new(None, "copy_bounds".into());
         let plan = engine::prepare_insert(name, None, vec![], &catalog, &[]).unwrap();
-        let mut input = CopyInput::new(plan, None, false);
+        let mut input = CopyInput::new(plan, None, false, "UTF8".into());
         input.push(&vec![b'a'; MAX_BYTES]).unwrap();
         assert_eq!(input.push(b"x").unwrap_err().code, "54000");
         assert_eq!(input.data.len(), MAX_BYTES);

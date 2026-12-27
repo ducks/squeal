@@ -278,7 +278,13 @@ pub enum Statement {
     ),
     Drop(RelationName),
     DropSequence(RelationName),
-    CopyFrom(RelationName, Option<Vec<String>>, Option<String>, bool),
+    CopyFrom(
+        RelationName,
+        Option<Vec<String>>,
+        Option<String>,
+        bool,
+        Option<String>,
+    ),
 }
 
 // The outer option marks NOT NULL; its inner option holds an explicit name.
@@ -2513,6 +2519,51 @@ impl Parser<'_> {
         Ok(Statement::Notify(command))
     }
 
+    fn copy_options(&mut self) -> Result<(bool, Option<String>)> {
+        let with = self.eat("with");
+        let modern = self.eat("(");
+        let mut format = None;
+        let mut encoding = None;
+        loop {
+            if (format.is_some() && self.is("format"))
+                || (encoding.is_some() && self.is("encoding"))
+            {
+                return Err(self.fail("conflicting or redundant options"));
+            }
+            if modern && self.eat("format") {
+                let csv = self.eat("csv");
+                if !csv && !self.eat("text") {
+                    return Err(SqlError::new("0A000", "unsupported COPY format"));
+                }
+                format = Some(csv);
+            } else if !modern && format.is_none() && self.eat("csv") {
+                format = Some(true);
+            } else if self.eat("encoding") {
+                let Some(TokenKind::String(name)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+                else {
+                    return Err(self.fail("expected COPY encoding string"));
+                };
+                if name.len() > 63 {
+                    return Err(SqlError::new(
+                        "22023",
+                        "argument to option \"encoding\" must be a valid encoding name",
+                    ));
+                }
+                encoding = Some(name.clone());
+                self.cursor += 1;
+            } else if modern || (with && format.is_none() && encoding.is_none()) {
+                return Err(SqlError::new("0A000", "unsupported COPY options"));
+            } else {
+                break;
+            }
+            if modern && !self.eat(",") {
+                self.expect(")")?;
+                break;
+            }
+        }
+        Ok((format.unwrap_or(false), encoding))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.is("listen") || self.is("unlisten") || self.is("notify") {
             return self.notify_statement();
@@ -3548,23 +3599,8 @@ impl Parser<'_> {
             } else {
                 return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
             };
-            let with = self.eat("with");
-            let csv = if self.eat("(") {
-                self.expect("format")?;
-                let csv = self.eat("csv");
-                if !csv && !self.eat("text") {
-                    return Err(SqlError::new("0A000", "unsupported COPY format"));
-                }
-                self.expect(")")?;
-                csv
-            } else if self.eat("csv") {
-                true
-            } else if with {
-                return Err(SqlError::new("0A000", "unsupported COPY options"));
-            } else {
-                false
-            };
-            return Ok(Statement::CopyFrom(name, columns, path, csv));
+            let (csv, encoding) = self.copy_options()?;
+            return Ok(Statement::CopyFrom(name, columns, path, csv, encoding));
         }
         if self.eat("update") {
             let name = self.relation_name()?;
