@@ -1613,7 +1613,7 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "~" | "!~") {
+                position: if matches!(operator, "+" | "~" | "!~") {
                     operator_position
                 } else {
                     position

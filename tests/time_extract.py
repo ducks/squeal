@@ -16,7 +16,7 @@ def observe(port, native=False):
             assert error_code(events) == code, (sql, events)
             fields = [(c['name'], c['oid'], c['length'], c['modifier'])
                       for e in events if e['tag'] == 'T' for c in e['columns']]
-            messages = [e['fields']['M'] for e in events if e['tag'] == 'E' and code]
+            messages = [(e['fields']['M'], e['fields'].get('P')) for e in events if e['tag'] == 'E' and code]
             results.append((sql, fields if code is None else [], rows(events), code, messages))
 
         def check(sql, code=None):
