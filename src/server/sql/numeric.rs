@@ -173,6 +173,51 @@ impl Numeric {
         }
     }
 
+    pub(super) fn multiply(&self, other: &Self) -> Result<Self> {
+        let (a, b) = (&self.0, &other.0);
+        let limit = || SqlError::new("54000", "numeric result limit exceeded");
+        let mut result = Number {
+            digits: String::new(),
+            point: 0,
+            negative: false,
+            scale: a.scale + b.scale,
+        };
+        if !a.digits.is_empty() && !b.digits.is_empty() {
+            let width = a.digits.len() + b.digits.len();
+            // The product has width or width - 1 digits before removing
+            // trailing zeros, which still count toward the display limit.
+            if width > MAX_DECIMAL + 1 {
+                return Err(limit());
+            }
+            // Each column accumulates at most MAX_DECIMAL products of 9 * 9.
+            let mut columns = vec![0u32; width];
+            for (i, x) in a.digits.bytes().enumerate() {
+                for (j, y) in b.digits.bytes().enumerate() {
+                    columns[i + j + 1] += u32::from(x - b'0') * u32::from(y - b'0');
+                }
+            }
+            for i in (1..width).rev() {
+                columns[i - 1] += columns[i] / 10;
+                columns[i] %= 10;
+            }
+            let first = usize::from(columns[0] == 0);
+            result.point = a.point + b.point - first as i32;
+            result.negative = a.negative != b.negative;
+            while columns.last() == Some(&0) {
+                columns.pop();
+            }
+            result.digits = columns[first..]
+                .iter()
+                .map(|&d| char::from(b'0' + d as u8))
+                .collect();
+        }
+        let product = Numeric(result);
+        if !product.valid() {
+            return Err(limit());
+        }
+        Ok(product)
+    }
+
     pub(super) fn divide_integer(&self, divisor: i64) -> Result<Self> {
         if divisor == 0 {
             return Err(SqlError::new("22012", "division by zero"));
@@ -459,6 +504,31 @@ mod tests {
                 "22003"
             );
         }
+    }
+
+    #[test]
+    fn products_preserve_scale_and_enforce_rendered_limit() {
+        let product = |a: &str, b: &str| input(a).unwrap().multiply(&input(b).unwrap());
+        for (a, b, expected) in [
+            ("-0.00", "-1.35", "0.0000"),
+            ("-1.50", "0.02", "-0.0300"),
+            ("-.002", "-5e2", "1.000"),
+            ("99", "99", "9801"),
+            ("0.85", "0.9", "0.765"),
+            ("9007199254740993.0", "2.00", "18014398509481986.000"),
+        ] {
+            assert_eq!(product(a, b).unwrap().output(), expected);
+        }
+        assert_eq!(product("1e4095", "1").unwrap().output().len(), MAX_DECIMAL);
+        for (a, b) in [("0e-4094", "0.0"), ("1e4095", "-1"), ("9e4095", "2")] {
+            assert_eq!(product(a, b).unwrap_err().code, "54000");
+        }
+        assert_eq!(
+            product(&"9".repeat(2049), &"1".repeat(2049))
+                .unwrap_err()
+                .code,
+            "54000"
+        );
     }
 
     #[test]
