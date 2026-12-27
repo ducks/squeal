@@ -48,12 +48,12 @@ mixed-width keys. Native checks rejected unsupported correlations, a
 second CTE scan and a JSON array larger than 1 MiB. The correlated array
 and login suites matched 39 and 86 observations respectively.
 
-To replay the captured Rails SQL from the feature worktree using local
+To replay the captured Rails SQL from the project root using local
 evidence, run the following command. The test copies the store before
 starting Squeal.
 
 ```sh
-python3 tests/signed_in_tags.py --replay ../../squeal/evidence/runs/20261226-boot/store ../../squeal/evidence/runs/rails-probe-OtUsIs/tag-query.sql
+python3 tests/signed_in_tags.py --replay evidence/runs/20261226-boot/store evidence/runs/20261227-browser-search-tags/tag-query.sql
 ```
 
 The unchanged query returned zero rows on the restore. After marking

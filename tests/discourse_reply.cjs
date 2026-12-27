@@ -27,6 +27,9 @@ module.exports = async function postReply(page, base, capture) {
   console.log("Private message tracking returned 200");
   const topic = page.locator(".topic-list-item[data-topic-id='10'] a.title");
   await topic.waitFor();
+  const tag = page.locator(".topic-list-item[data-topic-id='10'] .discourse-tag[data-tag-name='basil']");
+  await tag.first().waitFor();
+  console.log("Verified basil on the signed-in topic list");
   const timing = postResponse(/^\/topics\/timings$/);
   await capture("login");
   await topic.click();

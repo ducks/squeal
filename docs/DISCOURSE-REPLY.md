@@ -12,8 +12,8 @@ POST /session and POST /posts returned 200. Post 17 appeared as post
 number 3 in topic 10 and rendered again after reload. After killing and
 reopening Squeal, the test read back the unique raw body, member ID,
 nonempty cooked HTML, posts_count 3 and highest_post_number 3.
-The same restart recovered a new reading time of 1,001 ms on post
-number 1 and an increase from 5,000 to 6,001 ms on number 2. These
+The same restart recovered a new reading time of 1,000 ms on post
+number 1 and an increase from 5,000 to 6,000 ms on number 2. These
 are observed durations. The test checks for positive changes, since
 the exact increments depend on browser timing. The original 401-table
 store stays unchanged.
@@ -21,14 +21,14 @@ store stays unchanged.
 Run from Squeal with the pinned PostgreSQL reference available.
 
 ```sh
-make lint test test-index-catalog test-login-queries test-row-mutations test-browser-queries
+make lint test test-index-catalog test-login-queries test-search-tags test-row-mutations test-browser-queries
 python3 tests/correlated_arrays.py
 make test-sql test-transactions test-extended-wire test-named-wire test-storage
 ```
 
-The read state checks matched 86 login and write observations and 39
+The integrated checks matched 100 login and write observations and 39
 correlated ARRAY observations against PostgreSQL 18.7. Both WAL layouts
-passed 80 UPDATE and 62 DELETE observations each. The timing arithmetic
+passed 80 UPDATE and 62 DELETE observations each. The integrated
 build passed 2,086 differential statements. The initial reply build
 passed all 203 storage tests.
 
@@ -52,7 +52,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-browser-indexes/`.
+`evidence/runs/20261227-browser-search-tags/`.
 
 ## SQL exercised by the member session
 
@@ -90,12 +90,29 @@ and [inserts group receipts from a join](INSERT-SELECT-SOURCE.md).
 The fixture exercises the empty group selection. The SQL comparisons
 also cover nonempty groups.
 
+## Signed-in tags and indexing
+
+The capture has no tags. In the disposable copy the harness adds basil
+to topic 10 and marks it unread and watched for member 2. It checks the tag
+ID in TopicTrackingState.report and the visible tag on the signed-in
+latest page. This exercises the [correlated JSON aggregate](SIGNED-IN-TAGS.md) over the union
+of new and unread topics.
+
+The harness clears the existing member vector and resets its version
+before login. Discourse reads [custom fields](SEARCH-FIELDS.md) and
+builds [weighted vectors](SEARCH-VECTOR.md) for the member and reply.
+After the browser reload, the harness drains deferred work before killing
+Squeal. It checks the refreshed member vector and the new post index
+after restart, including weights for the title, category, tag and body.
+The recovered reply has basil at positions 9C and 14, with the unique
+plot identifier at position 25.
+
 ## Limitations
 
-Tagging is off because signed-in tag lists require correlated JSON
-aggregation. The harness calls Discourse's SearchIndexer.disable because
-user custom field matching and full-text indexing remain unsupported.
-Search results will not reflect the new reply.
+The harness verifies the Rails connection before reading the stylesheet
+because the browser can exceed Squeal’s 30-second idle socket deadline.
+The probe covers plain ASCII text with simple and English configurations.
+Search queries, ranking and the results page remain open.
 
 The probe requires both tracking endpoints to return HTTP 200.
 It reports the missing fixture icon, blocked development font and unavailable letter avatars when encountered.

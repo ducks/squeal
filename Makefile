@@ -402,3 +402,10 @@ test-row-mutations:
 test-login-queries:
 	cargo build --bin squeal
 	python3 tests/login_queries.py
+
+.PHONY: test-search-tags
+test-search-tags:
+	cargo build --bin squeal
+	python3 tests/search_fields.py
+	python3 tests/search_vector.py
+	python3 tests/signed_in_tags.py

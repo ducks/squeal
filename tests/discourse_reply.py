@@ -25,11 +25,15 @@ def run(store, work):
     try:
         query(db, 'CREATE TABLE squeal_probe (nonce text)')
         query(db, f"INSERT INTO squeal_probe VALUES ('{nonce}')")
-        if query(db, "SELECT name FROM site_settings WHERE name='tagging_enabled'"):
-            query(db, "UPDATE site_settings SET value='false' WHERE name='tagging_enabled'")
-        else:
-            query(db, "INSERT INTO site_settings (name,value,data_type,created_at,updated_at) "
-                      "VALUES ('tagging_enabled','false',5,now(),now())")
+        # The restored topic is already read, and the capture has no tags.
+        query(db, "INSERT INTO tags (id,name,slug,created_at,updated_at,public_topic_count,staff_topic_count) "
+                  "VALUES (1,'basil','basil',now(),now(),1,1)")
+        query(db, "INSERT INTO topic_tags (id,topic_id,tag_id,created_at,updated_at) VALUES (1,10,1,now(),now())")
+        query(db, "INSERT INTO category_tag_stats (id,category_id,tag_id,topic_count) VALUES (1,6,1,1)")
+        query(db, "UPDATE topic_users SET last_read_post_number=1, notification_level=3 WHERE user_id=2 AND topic_id=10")
+        query(db, "UPDATE topics SET updated_at=now() WHERE id=10")
+        # Make an unchanged restored search row distinguishable from a successful refresh.
+        query(db, "UPDATE user_search_data SET raw_data=NULL, search_data=NULL, version=0 WHERE user_id=2")
         env = dict(os.environ, PGHOST='127.0.0.1', PGPORT=str(db.port), PGUSER='tester',
                    DISCOURSE_DB_HOST='127.0.0.1', DISCOURSE_DB_PORT=str(db.port),
                    DISCOURSE_DB_USERNAME='tester', DISCOURSE_DEV_DB='postgres',
@@ -56,6 +60,18 @@ def run(store, work):
         first, second = timings.splitlines()
         assert first.startswith('1|') and int(first.split('|')[1]) > 0, timings
         assert second.startswith('2|') and int(second.split('|')[1]) > 5000, timings
+        author = query(db, "SELECT version,raw_data,search_data FROM user_search_data WHERE user_id=2")
+        assert author == ("3|squeal_member synthetic capture member|"
+                          "'capture':4B 'member':2A,5B 'squeal':1A 'synthetic':3B"), author
+        search = query(db, "SELECT version,locale,private_message,raw_data,search_data "
+                       f"FROM post_search_data WHERE post_id={int(post)}")
+        version, locale, private, raw_text, vector = search.split('|')
+        assert (version, locale, private) == ('5', 'en', 'f'), search
+        assert body in raw_text, search
+        assert "'grow':1A" in vector and "'captur':7B" in vector, vector
+        assert "'basil':9C,14" in vector and "'summer':23" in vector, vector
+        assert f"'{nonce}':25" in vector, vector
+        print('Recovered refreshed member and weighted reply search rows')
         print('Recovered new and incremented reading times', first, second)
         print(f'Recovered post {post} by member {user} and topic counters after restart')
     finally:

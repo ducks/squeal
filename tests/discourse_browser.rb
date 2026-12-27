@@ -25,7 +25,14 @@ begin
   command = ["node", File.join(__dir__, "discourse_browser.cjs"), url]
   command << ENV.fetch("SQUEAL_SCREENSHOTS") if ENV.key?("SQUEAL_SCREENSHOTS")
   system(*command, exception: true)
-  sizes = ActiveRecord::Base.connection.select_rows(
+  if ENV.key?("SQUEAL_PROBE_NONCE")
+    # Post#index_search queues its work after commit.
+    Scheduler::Defer.stop!(finish_work: true)
+  end
+  # The browser can outlive Squeal's 30-second idle socket deadline.
+  connection = ActiveRecord::Base.connection
+  connection.verify!
+  sizes = connection.select_rows(
     "SELECT id, char_length(content), char_length(source_map) FROM stylesheet_cache WHERE target = 'common'"
   )
   inserted = sizes.find do |id, css, map|

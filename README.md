@@ -183,8 +183,9 @@ retrieves the latest list and all three listed topics, including five posts.
 A [Chromium write probe](docs/DISCOURSE-REPLY.md) signs in and posts a reply
 that survives reload and Squeal restart. ActiveRecord discovers indexes
 [directly from Squeal](docs/INDEX-CATALOG.md#live-index-definitions).
-The probe checks private message tracking and persisted reading times
-with tagging and search indexing disabled.
+The probe checks signed-in topic tags, private message tracking and
+reading times. It verifies the updated member and new reply search
+indexes after restart.
 
 ## Evidence, not just command tags
 
