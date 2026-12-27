@@ -321,6 +321,7 @@ impl Catalog {
             ("proretset", Type::Bool),
         ];
         Table {
+            tablespace: None,
             estimated_rows: None,
             null_counts: None,
             primary_key: None,

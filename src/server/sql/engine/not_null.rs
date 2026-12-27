@@ -158,6 +158,7 @@ impl Catalog {
             .sum::<usize>()
             + self.enum_types().bytes() * 2
             + self.namespaces.bytes() * 2
+            + self.spaces.bytes()
             + self.routines.bytes() * 2
             + self.comment_bytes() * 2
             + self.view_bytes()

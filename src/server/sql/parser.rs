@@ -189,6 +189,8 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug)]
 pub enum Statement {
+    CreateTablespace(String, String),
+    DropTablespace(String),
     SchemaGrant(String, u8, bool),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
@@ -219,6 +221,7 @@ pub enum Statement {
         Vec<ColumnDefinition>,
         Vec<(String, String)>,
         Vec<RelationName>,
+        Option<String>,
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
@@ -2793,6 +2796,17 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("tablespace") {
+                let name = self.identifier()?;
+                self.expect("location")?;
+                let Some(TokenKind::String(location)) =
+                    self.tokens.get(self.cursor).map(|t| &t.kind)
+                else {
+                    return Err(self.fail("expected tablespace location"));
+                };
+                self.cursor += 1;
+                return Ok(Statement::CreateTablespace(name, location.clone()));
+            }
             let replace = if self.eat("or") {
                 self.expect("replace")?;
                 true
@@ -3429,7 +3443,12 @@ impl Parser<'_> {
                     self.expect(",")?;
                 }
             }
-            return Ok(Statement::Create(name, columns, checks, parents));
+            let space = if self.eat("tablespace") {
+                Some(self.identifier()?)
+            } else {
+                None
+            };
+            return Ok(Statement::Create(name, columns, checks, parents, space));
         }
         if self.eat("delete") {
             self.expect("from")?;
@@ -3602,6 +3621,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("tablespace") {
+                return Ok(Statement::DropTablespace(self.identifier()?));
+            }
             if self.eat("trigger") {
                 let name = self.identifier()?;
                 self.expect("on")?;
@@ -4034,7 +4056,7 @@ pub(super) fn validate_enum_references(
         Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
-        Statement::Create(_, columns, _, _) => {
+        Statement::Create(_, columns, ..) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;
                 if let Some(default) = default {
@@ -4098,6 +4120,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
+        | Statement::CreateTablespace(..)
+        | Statement::DropTablespace(_)
         | Statement::SchemaGrant(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
@@ -4553,7 +4577,7 @@ mod enum_tests {
                 scale: 2
             }
         );
-        let Statement::Create(_, columns, _, _) = parse_with_enums(
+        let Statement::Create(_, columns, ..) = parse_with_enums(
             "CREATE TABLE moods(value public.mood DEFAULT 'ok'::mood)",
             &types,
         )

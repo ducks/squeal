@@ -1,0 +1,16 @@
+what = "Create and drop logical in-place tablespaces and track stored table membership"
+why = "The fixture setup opts in to creating a tablespace with an empty location."
+how = "Gate creation on the session setting, allocate durable identities and expose pg_tablespace and pg_class.reltablespace. Enforce dependencies and transaction restrictions."
+backup = "Use the database's local store. Reject external locations and unsupported placement options."
+
+[context]
+id = "052-in-place-tablespaces"
+status = "complete"
+branch = "feature/in-place-tablespaces"
+depends_on = ["051-setup-declarations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablespace.c","src/backend/utils/misc/guc_tables.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Compare the session gate, explicit membership, nonempty drops, transaction restrictions and durable recovery."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/tablespaces.py"]
+evidence = ["docs/IN-PLACE-TABLESPACES.md"]

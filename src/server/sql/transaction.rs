@@ -1058,6 +1058,19 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
+        if !matches!(self.ownership, Ownership::Idle) {
+            let tag = match &statement {
+                Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
+                Statement::DropTablespace(_) => Some("DROP TABLESPACE"),
+                _ => None,
+            };
+            if let Some(tag) = tag {
+                return Err(SqlError::new(
+                    "25001",
+                    format!("{tag} cannot run inside a transaction block"),
+                ));
+            }
+        }
         if matches!(statement, Statement::Vacuum(..)) && !matches!(self.ownership, Ownership::Idle)
         {
             return Err(SqlError::new(
@@ -1254,7 +1267,9 @@ impl Session {
         }
         let write = matches!(
             statement,
-            Statement::SchemaGrant(..)
+            Statement::CreateTablespace(..)
+                | Statement::DropTablespace(_)
+                | Statement::SchemaGrant(..)
                 | Statement::Vacuum(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
