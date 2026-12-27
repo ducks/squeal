@@ -54,7 +54,7 @@ fn unsupported() -> SqlError {
     )
 }
 
-fn numeric_offset(text: &str) -> Result<i64> {
+pub(super) fn numeric_offset(text: &str) -> Result<i64> {
     let syntax = || SqlError::new("22007", "invalid input syntax for numeric time zone");
     let sign = match text.as_bytes().first() {
         Some(b'+') => 1,

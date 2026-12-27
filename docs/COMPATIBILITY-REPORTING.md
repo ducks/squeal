@@ -13,12 +13,12 @@ nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-refer
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
 ```
 
-Omit the override when .cache/reference is clean. At 2858451 both standalone
-batches passed all 27. The schedule completed with pg_regress exit 1,
-203 mismatches and 32 raw matches. The ICU collation test
+Omit the override when .cache/reference is clean. At 24e1894 both standalone
+batches passed all 28. The schedule completed with pg_regress exit 1,
+202 mismatches and 33 raw matches. The ICU collation test
 exited early because ICU collations were absent. Its raw match remains blocked.
 The char, varchar, int2 and int4 files still depend on test_setup. NUMA exercised the unsupported-platform allocation check. Setup fails on four C function declarations.
-The [milestone](../evidence/milestones/089-upstream-sanity.json) records the
+The [milestone](../evidence/milestones/099-upstream-time.json) records the
 revision, selections, checksums and status counts.
 
 ## Report fields
@@ -41,7 +41,7 @@ Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
 The standalone audit in `src/main.rs` covers
-`boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `async`, `dbsize`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa`. These use built-ins and literal expressions or
+`boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `async`, `dbsize`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa`. These use built-ins and literal expressions or
 tables they create themselves. The encoding test requires the runner's UTF8
 database. The standalone batch passes the selected names to pg_regress in
 schedule order in one fresh database. Use an individual name as the profile

@@ -240,6 +240,7 @@ pub enum Type {
     NumericModified { precision: u16, scale: i16 },
     TsVector,
     TsQuery,
+    PgLsn,
     Uuid,
     Oid,
     Regproc,
@@ -247,6 +248,7 @@ pub enum Type {
     Text,
     Varchar(Option<u32>),
     Character(u32),
+    TimeModified(u8),
     Timestamp(Option<u8>),
     Timestamptz(Option<u8>),
     Name,
@@ -303,6 +305,7 @@ impl Type {
             "numeric" | "decimal" => Ok(Self::Numeric),
             "tsvector" => Ok(Self::TsVector),
             "tsquery" => Ok(Self::TsQuery),
+            "pg_lsn" => Ok(Self::PgLsn),
             "uuid" => Ok(Self::Uuid),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
@@ -354,6 +357,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
@@ -366,6 +370,7 @@ impl Type {
             Self::Record => "record",
             Self::Void => "void",
             Self::Character(_) => "bpchar",
+            Self::TimeModified(_) => "time",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
@@ -402,6 +407,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
@@ -410,6 +416,7 @@ impl Type {
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
+            Self::TimeModified(_) => "time without time zone",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
             Self::Timestamptz(_) => "timestamp with time zone",
@@ -455,6 +462,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => 1700,
             Self::TsVector => 3614,
             Self::TsQuery => 3615,
+            Self::PgLsn => 3220,
             Self::Uuid => 2950,
             Self::Oid => 26,
             Self::Regproc => 24,
@@ -467,6 +475,7 @@ impl Type {
             Self::Record => 2249,
             Self::Void => 2278,
             Self::Character(_) => 1042,
+            Self::TimeModified(_) => 1083,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
@@ -485,6 +494,7 @@ impl Type {
             Self::Any | Self::AnyElement | Self::Void => 4,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
+            Self::TimeModified(_) => 8,
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4
@@ -495,7 +505,9 @@ impl Type {
             | Self::Date
             | Self::Enum(_)
             | Self::AnyEnum => 4,
-            Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => 8,
+            Self::PgLsn | Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => {
+                8
+            }
             Self::Name => 64,
             Self::Uuid => 16,
             Self::Cstring => -2,
@@ -522,6 +534,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if let Self::TimeModified(p) = self {
+            return p <= 6;
+        }
         if let Self::Character(n) = self {
             return (1..=super::varchar::MAX_LENGTH).contains(&n);
         }
@@ -543,6 +558,7 @@ impl Type {
                 ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
             }
             Self::Bit(Some(n)) | Self::Varbit(Some(n)) => n as i32,
+            Self::TimeModified(p) => p as i32,
             Self::Varchar(Some(length)) | Self::Character(length) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Vector(identity) => identity.dimensions.map_or(-1, i32::from),
@@ -559,6 +575,7 @@ impl Type {
             Self::Bit(_) => Self::Bit(None),
             Self::Varbit(_) => Self::Varbit(None),
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
+            Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
             Self::Vector(identity) => Self::Vector(identity.with_dimensions(None)),
@@ -571,6 +588,7 @@ impl Type {
         match self {
             Self::NumericModified { .. } => Self::Numeric,
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
+            Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Varchar(_) => Self::Text,
             _ => self,
         }
@@ -599,6 +617,7 @@ pub enum Value {
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
     TsQuery(super::tsquery::TsQuery),
+    PgLsn(u64),
     Uuid(super::uuid::Uuid),
     Halfvec(super::halfvec::HalfVec),
     Vector(super::vector::DenseVector),
@@ -632,6 +651,7 @@ impl Value {
             Self::Numeric(v) => Some(v.output()),
             Self::TsVector(v) => Some(v.output()),
             Self::TsQuery(v) => Some(v.output()),
+            Self::PgLsn(v) => Some(super::lsn::output(*v)),
             Self::Uuid(v) => Some(v.output()),
             Self::Halfvec(v) => Some(v.output()),
             Self::Vector(v) => Some(v.output()),
@@ -760,11 +780,22 @@ pub fn cast_context(
         domain.check(&value)?;
         return Ok(value);
     }
-    let source = if matches!(source, Type::Character(_)) {
+    let source = if matches!(source, Type::Character(_) | Type::TimeModified(_)) {
         source.base_type()
     } else {
         source
     };
+    if let Type::TimeModified(p) = target {
+        let time = super::discovery::Kind::Time;
+        super::discovery::validate_cast(source, Type::Scalar(time))?;
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(text) | Value::Scalar(super::discovery::Kind::Time, text) => {
+                time.parse(&text, i32::from(p))
+            }
+            _ => Err(SqlError::new("XX000", "invalid time conversion")),
+        };
+    }
     if let Type::Character(width) = target {
         let text = match value {
             Value::Null => return Ok(Value::Null),
@@ -826,6 +857,9 @@ pub fn cast_context(
     }
     if source.is_bits() || target.is_bits() {
         return super::bits::cast(value, source, target, explicit, context);
+    }
+    if source == Type::PgLsn || target == Type::PgLsn {
+        return super::lsn::cast(value, source, target, explicit, context);
     }
     if source == Type::Uuid || target == Type::Uuid {
         return super::uuid::cast(value, source, target, explicit, context);
@@ -973,6 +1007,7 @@ pub fn cast_context(
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
                 Value::TsQuery(value) => value.output(),
+                Value::PgLsn(value) => super::lsn::output(value),
                 Value::Uuid(value) => value.output(),
                 Value::Halfvec(value) => value.output(),
                 Value::Vector(value) => value.output(),

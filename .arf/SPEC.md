@@ -1,8 +1,8 @@
 # Squeal specification
 
 Status: reference runner, wire session and first SQL milestone complete.
-Reference PostgreSQL passes 235/235 upstream tests. Squeal passes 27/235 unchanged
-regression files (evidence/milestones/089-upstream-sanity.json), with explicit serialized transactions and optional
+Reference PostgreSQL passes 235/235 upstream tests. Squeal passes 28/235 unchanged
+regression files (evidence/milestones/099-upstream-time.json), with explicit serialized transactions and optional
 durable storage. Process-crash recovery is tested independently of SQL compatibility.
 See evidence/milestones/002-boolean.json, docs/TRANSACTIONS.md and docs/STORAGE.md.
 

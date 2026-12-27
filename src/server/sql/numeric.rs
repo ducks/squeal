@@ -6,7 +6,8 @@ const MAX_DECIMAL: usize = 4096;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Numeric(Number);
+// None is PostgreSQL numeric NaN, which compares above every finite value.
+pub struct Numeric(Option<Number>);
 
 impl TryFrom<String> for Numeric {
     type Error = String;
@@ -32,7 +33,10 @@ impl PartialOrd for Numeric {
 }
 impl Ord for Numeric {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.0.compare(&other.0)
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => a.compare(b),
+            _ => self.0.is_none().cmp(&other.0.is_none()),
+        }
     }
 }
 
@@ -77,14 +81,14 @@ pub fn input(original: &str) -> Result<Numeric> {
         return Err(SqlError::new("54000", "numeric input limit exceeded"));
     }
     let text = original.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
+    if text.eq_ignore_ascii_case("nan") {
+        return Ok(Numeric(None));
+    }
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if matches!(
-        unsigned.to_ascii_lowercase().as_str(),
-        "nan" | "infinity" | "inf"
-    ) {
+    if matches!(unsigned.to_ascii_lowercase().as_str(), "infinity" | "inf") {
         return Err(SqlError::new(
             "0A000",
-            "nonfinite numeric values are not supported",
+            "infinite numeric values are not supported",
         ));
     }
     let invalid = || {
@@ -101,7 +105,7 @@ pub fn input(original: &str) -> Result<Numeric> {
     if number.rendered_len() > MAX_DECIMAL {
         return Err(SqlError::new("54000", "expanded numeric limit exceeded"));
     }
-    Ok(Numeric(number))
+    Ok(Numeric(Some(number)))
 }
 
 pub fn modifier(precision: i32, scale: i32) -> Result<Type> {
@@ -139,7 +143,7 @@ pub fn packed_modifier(typmod: i32) -> Result<Type> {
 
 impl Numeric {
     fn round_scale(&mut self, scale: i16) {
-        let number = &mut self.0;
+        let Some(number) = &mut self.0 else { return };
         let keep = number.point + i32::from(scale);
         if keep < number.digits.len() as i32 {
             let round = keep >= 0
@@ -181,7 +185,9 @@ impl Numeric {
     }
 
     pub(super) fn multiply(&self, other: &Self) -> Result<Self> {
-        let (a, b) = (&self.0, &other.0);
+        let (Some(a), Some(b)) = (&self.0, &other.0) else {
+            return Ok(Numeric(None));
+        };
         let limit = || SqlError::new("54000", "numeric result limit exceeded");
         let mut result = Number {
             digits: String::new(),
@@ -218,7 +224,7 @@ impl Numeric {
                 .map(|&d| char::from(b'0' + d as u8))
                 .collect();
         }
-        let product = Numeric(result);
+        let product = Numeric(Some(result));
         if !product.valid() {
             return Err(limit());
         }
@@ -226,6 +232,12 @@ impl Numeric {
     }
 
     pub(super) fn divide_integer(&self, divisor: i64) -> Result<Self> {
+        let Some(n) = &self.0 else {
+            return Ok(Numeric(None));
+        };
+        if divisor == 0 {
+            return Err(SqlError::new("22012", "division by zero"));
+        }
         // Match numeric.c select_div_scale using the first base-10000 digit.
         fn leading(n: &Number) -> (i32, u16) {
             if n.digits.is_empty() {
@@ -241,9 +253,8 @@ impl Numeric {
                 .fold(0u16, |v, d| v * 10 + u16::from(d - b'0'));
             (weight, first)
         }
-        let n = &self.0;
         let (wa, a) = leading(n);
-        let (wb, b) = leading(&input(&divisor.to_string())?.0);
+        let (wb, b) = leading(&Number::input(&divisor.to_string())?);
         let weight = wa - wb - i32::from(a <= b);
         let scale = (16 - 4 * weight).max(i32::from(n.scale)).min(1000);
         self.divide_at_scale(divisor, scale)
@@ -257,7 +268,9 @@ impl Numeric {
         if divisor == 0 {
             return Err(SqlError::new("22012", "division by zero"));
         }
-        let n = &self.0;
+        let Some(n) = &self.0 else {
+            return Ok(Numeric(None));
+        };
         let divisor_abs = u128::from(divisor.unsigned_abs());
         let mut remainder = 0u128;
         let mut digits = String::new();
@@ -274,12 +287,12 @@ impl Numeric {
         }
         let significant = digits.trim_start_matches('0');
         let point = n.point - (digits.len() - significant.len()) as i32;
-        let mut quotient = Numeric(Number {
+        let mut quotient = Numeric(Some(Number {
             digits: significant.trim_end_matches('0').to_owned(),
             point,
             negative: n.negative != (divisor < 0),
             scale: 0,
-        });
+        }));
         quotient.round_scale(scale as i16);
         if !quotient.valid() {
             return Err(SqlError::new("54000", "numeric result limit exceeded"));
@@ -293,7 +306,9 @@ impl Numeric {
         };
         modifier(i32::from(precision), i32::from(scale))?;
         self.round_scale(scale);
-        let number = &self.0;
+        let Some(number) = &self.0 else {
+            return Ok(self);
+        };
         let maxdigits = i32::from(precision) - i32::from(scale);
         if !number.digits.is_empty() && number.point > maxdigits {
             let bound = if maxdigits == 0 {
@@ -318,28 +333,74 @@ impl Numeric {
     }
 
     pub fn output(&self) -> String {
-        let mut out = String::with_capacity(self.0.rendered_len());
-        self.0.write(&mut out);
+        let Some(n) = &self.0 else {
+            return "NaN".into();
+        };
+        let mut out = String::with_capacity(n.rendered_len());
+        n.write(&mut out);
         out
     }
     pub fn valid(&self) -> bool {
-        self.0.valid() && self.0.rendered_len() <= MAX_DECIMAL
+        self.0
+            .as_ref()
+            .is_none_or(|n| n.valid() && n.rendered_len() <= MAX_DECIMAL)
     }
     pub fn bytes(&self) -> usize {
-        self.0.digits.len() + self.0.rendered_len() + 48
+        self.0
+            .as_ref()
+            .map_or(0, |n| n.digits.len() + n.rendered_len())
+            + 48
     }
     pub fn abs(mut self) -> Self {
-        self.0.negative = false;
-        self
-    }
-    pub fn negate(mut self) -> Self {
-        if !self.0.digits.is_empty() {
-            self.0.negative = !self.0.negative;
+        if let Some(n) = &mut self.0 {
+            n.negative = false;
         }
         self
     }
+    pub fn negate(mut self) -> Self {
+        if let Some(n) = &mut self.0 {
+            if !n.digits.is_empty() {
+                n.negative = !n.negative;
+            }
+        }
+        self
+    }
+    pub(super) fn adjust_lsn(&self, base: u64, subtract: bool) -> Result<u64> {
+        let Some(n) = &self.0 else {
+            let message = if subtract {
+                "cannot subtract NaN from pg_lsn"
+            } else {
+                "cannot add NaN to pg_lsn"
+            };
+            return Err(SqlError::new("0A000", message));
+        };
+        let range = || SqlError::new("22023", "pg_lsn out of range");
+        if n.point > 20 {
+            return Err(range());
+        }
+        let whole = n
+            .digits
+            .bytes()
+            .chain(std::iter::repeat(b'0'))
+            .take(n.point.max(0) as usize)
+            .fold(0i128, |v, c| 10 * v + i128::from(c - b'0'));
+        let sign = if n.negative != subtract { -1 } else { 1 };
+        let mut result = i128::from(base) + sign * whole;
+        // Round the sum. Subtracting 0.5 from a positive LSN rounds
+        // back up. A tie at -0.5 is out of range.
+        if n.point >= 0 {
+            let frac = n.digits.get(n.point as usize..).unwrap_or("");
+            if frac > "5" || (frac == "5" && (sign > 0 || result <= 0)) {
+                result += sign;
+            }
+        }
+        u64::try_from(result).map_err(|_| range())
+    }
+
     pub(super) fn integer(&self, target: Type) -> Result<i64> {
-        let n = &self.0;
+        let Some(n) = &self.0 else {
+            return Err(SqlError::new("0A000", "cannot convert NaN to integer"));
+        };
         let range = || SqlError::new("22003", format!("{} out of range", target.display_name()));
         if n.point > 19 {
             return Err(range());
@@ -372,7 +433,9 @@ impl Numeric {
         Ok(value)
     }
     pub fn binary(&self) -> Vec<u8> {
-        let n = &self.0;
+        let Some(n) = &self.0 else {
+            return vec![0, 0, 0, 0, 0xc0, 0, 0, 0];
+        };
         let weight = if n.digits.is_empty() {
             0
         } else {
@@ -564,7 +627,7 @@ mod tests {
         }
         assert!(input("1e4095").unwrap().valid());
         assert!(input("0.000").unwrap().valid());
-        assert_eq!(input("NaN").unwrap_err().code, "0A000");
+        assert!(input("NaN").unwrap() > input("1e4095").unwrap());
     }
 
     #[test]

@@ -883,6 +883,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Integer(_), Type::Int8)
         | (Value::Float4(_), Type::Float4)
         | (Value::Float8(_), Type::Float8)
+        | (Value::PgLsn(_), Type::PgLsn)
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,
@@ -893,6 +894,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
         (Value::Tid(..), super::tid::TYPE) => true,
+        (Value::Scalar(super::discovery::Kind::Time, s), Type::TimeModified(p)) => {
+            super::discovery::Kind::Time.parse(s, i32::from(p)).as_ref() == Ok(value)
+        }
         (Value::Scalar(k, s), Type::Scalar(t)) => *k == t && k.parse(s, -1).as_ref() == Ok(value),
         (Value::Bits(s), ty) => super::bits::valid(s, ty),
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),
