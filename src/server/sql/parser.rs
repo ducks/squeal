@@ -381,8 +381,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 symbol.push_str("<=");
                 i += 2;
             } else if i < chars.len()
-                && ["::", "<=", ">=", "<>", "!=", "->", "@>", "<@", "||", "~~"]
-                    .contains(&format!("{symbol}{}", chars[i]).as_str())
+                && [
+                    "::", "<=", ">=", "<>", "!=", "->", "@>", "<@", "||", "~~", "^+", "^-",
+                ]
+                .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
                 i += 1;
@@ -911,7 +913,7 @@ impl Parser<'_> {
                     Some(TokenKind::String(_))
                 ) {
                     let ty = self.named_datatype(None, &s, true)?;
-                    let value = self.expr(10)?;
+                    let value = self.expr(11)?;
                     ExprKind::Cast(Box::new(value), ty, None, Some(s))
                 } else if self.eat("(") {
                     self.function_call(s)?
@@ -944,7 +946,7 @@ impl Parser<'_> {
                     self.cursor += 1;
                     literal
                 } else {
-                    let inner = self.expr(9)?;
+                    let inner = self.expr(10)?;
                     if s == "+" {
                         ExprKind::UnaryPlus(Box::new(inner))
                     } else if let ExprKind::Literal(Value::Integer(number), _) = inner.kind {
@@ -1091,7 +1093,7 @@ impl Parser<'_> {
                 ) {
                     return Err(self.fail("expected string literal after type declaration"));
                 }
-                let value = self.expr(10)?;
+                let value = self.expr(11)?;
                 ExprKind::Cast(Box::new(value), ty, None, Some(label))
             }
             TokenKind::Word(s) if s == "extract" && self.eat("(") => {
@@ -1118,7 +1120,7 @@ impl Parser<'_> {
                             .is_some())
                 {
                     let ty = self.named_datatype(None, &s, false)?;
-                    let value = self.expr(10)?;
+                    let value = self.expr(11)?;
                     let label = matches!(ty, Type::Enum(_)).then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)
                 } else if self.eat(".") {
@@ -1195,7 +1197,7 @@ impl Parser<'_> {
                 };
                 continue;
             }
-            if self.is("::") && minimum <= 9 {
+            if self.is("::") && minimum <= 10 {
                 let cast_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
                 let (ty, label) = self.cast_datatype()?;
@@ -1247,7 +1249,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
-                "||", "~~", "<<=", "+", "-", "/", "*",
+                "||", "~~", "<<=", "+", "-", "/", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1258,6 +1260,7 @@ impl Parser<'_> {
             let precedence = match operator {
                 "+" | "-" => 7,
                 "/" | "*" => 8,
+                "^" => 9,
                 "or" => 1,
                 "and" => 2,
                 "->" | "->>" | "?" | "@>" | "<@" | "||" | "~~" | "<<=" => 6,
@@ -1353,7 +1356,7 @@ impl Parser<'_> {
             Some(TokenKind::String(_))
         ) {
             let ty = self.named_datatype(Some(&schema), &name, quoted)?;
-            let value = self.expr(10)?;
+            let value = self.expr(11)?;
             Ok(ExprKind::Cast(Box::new(value), ty, None, Some(name)))
         } else if self.eat("(") {
             if schema != "pg_catalog" && schema != "public" {

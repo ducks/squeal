@@ -858,9 +858,24 @@ fn bind_depth(
             let mut a = child(a)?;
             let b_expr = b;
             let mut b;
-            if matches!(op.as_str(), "+" | "-" | "/" | "*") {
+            if matches!(op.as_str(), "+" | "-" | "/" | "*" | "^") {
                 b = child(b_expr)?;
                 let ty = match (op.as_str(), a.ty, b.ty) {
+                    (
+                        "^",
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+                    )
+                    | (
+                        "-",
+                        Type::Float8,
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+                    )
+                    | ("-", Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Float8) => {
+                        a = coerce_with_context(a, Type::Float8, context)?;
+                        b = coerce_with_context(b, Type::Float8, context)?;
+                        Type::Float8
+                    }
                     (
                         "+",
                         left @ (Type::Int2 | Type::Int4 | Type::Int8),
@@ -1713,6 +1728,17 @@ pub fn evaluate(
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
                 "*" => super::clock_types::scale(a, evaluate(b, row, parameters, context)?)?,
+                "^" | "-" if expr.ty == Type::Float8 => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Float8(x), Value::Float8(y)) => Value::Float8(if op == "^" {
+                            x.power(y)?
+                        } else {
+                            x.subtract(y)?
+                        }),
+                        _ => return Err(SqlError::new("XX000", "invalid float8 operands")),
+                    }
+                }
                 "-" => super::clock_types::subtract(
                     a,
                     evaluate(b, row, parameters, context)?,
