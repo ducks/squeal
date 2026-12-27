@@ -54,6 +54,10 @@ pub enum Source {
     Table(RelationName, Option<String>),
     #[serde(skip)]
     Derived(Box<Select>, Option<String>),
+    #[serde(skip)]
+    Recursive(Box<Select>, Vec<String>, String),
+    #[serde(skip)]
+    Working(String),
     Function(String, Vec<Expr>),
     Join(Box<Source>, Box<Source>, Expr, JoinType),
 }
@@ -1183,7 +1187,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@>", "<@",
-                "||", "~~", "-", "/",
+                "||", "~~", "+", "-", "/",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1192,7 +1196,7 @@ impl Parser<'_> {
                 break;
             };
             let precedence = match operator {
-                "-" => 7,
+                "+" | "-" => 7,
                 "/" => 8,
                 "or" => 1,
                 "and" => 2,
@@ -1490,6 +1494,99 @@ impl Parser<'_> {
         Ok(source)
     }
 
+    fn recursive_select(&mut self) -> Result<Select> {
+        if !self.eat("recursive") {
+            return Err(SqlError::new(
+                "0A000",
+                "only recursive WITH queries are supported",
+            ));
+        }
+        let name = self.identifier()?;
+        let mut labels = Vec::new();
+        if self.eat("(") {
+            loop {
+                labels.push(self.identifier()?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+        }
+        self.expect("as")?;
+        self.expect("(")?;
+        self.expect("select")?;
+        let mut query = self.nested_select()?;
+        self.expect(")")?;
+        self.expect("select")?;
+        let mut outer = self.select()?;
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "expected one recursive UNION and one direct CTE scan",
+            )
+        };
+        if query.unions.len() != 1
+            || !query.order.is_empty()
+            || query.limit.is_some()
+            || query.offset.is_some()
+            || !query.memberships.is_empty()
+            || !outer.memberships.is_empty()
+            || !outer.unions.is_empty()
+        {
+            return Err(unsupported());
+        }
+        let [Source::Table(table, alias)] = outer.sources.as_slice() else {
+            return Err(unsupported());
+        };
+        if table.schema.is_some() || table.name != name {
+            return Err(unsupported());
+        }
+        let qualifier = alias.clone().unwrap_or_else(|| name.clone());
+        fn mark(source: &mut Source, name: &str, depth: usize) -> Result<usize> {
+            if depth > 64 {
+                return Err(SqlError::new("54000", "join nesting limit exceeded"));
+            }
+            match source {
+                Source::Table(table, alias) if table.schema.is_none() && table.name == name => {
+                    *source = Source::Working(alias.take().unwrap_or_else(|| name.to_owned()));
+                    Ok(1)
+                }
+                Source::Table(..) => Ok(0),
+                Source::Join(a, b, _, JoinType::Inner) => {
+                    Ok(mark(a, name, depth + 1)? + mark(b, name, depth + 1)?)
+                }
+                _ => Err(SqlError::new(
+                    "0A000",
+                    "recursive terms require tables and inner joins",
+                )),
+            }
+        }
+        for source in &mut query.sources {
+            if mark(source, &name, 0)? != 0 {
+                return Err(SqlError::new(
+                    "42P19",
+                    "recursive reference in non-recursive term",
+                ));
+            }
+        }
+        let step = &mut query.unions[0].1;
+        if !step.memberships.is_empty() {
+            return Err(unsupported());
+        }
+        let mut references = 0;
+        for source in &mut step.sources {
+            references += mark(source, &name, 0)?;
+        }
+        if references > 1 {
+            return Err(SqlError::new("42P19", "multiple recursive references"));
+        }
+        if references == 0 {
+            return Err(unsupported());
+        }
+        outer.sources = vec![Source::Recursive(Box::new(query), labels, qualifier)];
+        Ok(outer)
+    }
+
     fn nested_select(&mut self) -> Result<Select> {
         if self.subquery_depth >= 6 || self.subquery_count >= 16 {
             return Err(SqlError::new("54000", "subquery limit exceeded"));
@@ -1529,11 +1626,7 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                let alias = if self.eat("as") {
-                    Some(self.identifier()?)
-                } else {
-                    None
-                };
+                let alias = self.optional_relation_alias()?;
                 items.push(Item::Expr(expr, alias));
             }
             if !self.eat(",") {
@@ -1818,6 +1911,9 @@ impl Parser<'_> {
         }
         if self.cursor == self.tokens.len() {
             return Ok(Statement::Empty);
+        }
+        if self.eat("with") {
+            return self.recursive_select().map(Statement::Select);
         }
         if self.eat("select") {
             return Ok(Statement::Select(self.select()?));
@@ -3029,8 +3125,10 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
 
 fn validate_enum_source(source: &Source, enums: &super::enums::Registry) -> Result<()> {
     match source {
-        Source::Table(_, _) => Ok(()),
-        Source::Derived(query, _) => validate_select_enum_references(query, enums),
+        Source::Table(_, _) | Source::Working(_) => Ok(()),
+        Source::Recursive(query, ..) | Source::Derived(query, _) => {
+            validate_select_enum_references(query, enums)
+        }
         Source::Function(_, args) => {
             for arg in args {
                 validate_enum_expression(arg, enums)?;

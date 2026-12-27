@@ -45,6 +45,7 @@ mod namespaces;
 mod not_null;
 #[cfg(test)]
 mod read_perf_tests;
+mod recursive;
 mod relation_identity;
 mod routines;
 mod rows;
@@ -312,7 +313,10 @@ fn collect_query_sources<'a>(
             Source::Table(name, _) => {
                 names.insert(name);
             }
-            Source::Derived(query, _) => collect_query_sources(query, names)?,
+            Source::Working(_) => {}
+            Source::Recursive(query, ..) | Source::Derived(query, _) => {
+                collect_query_sources(query, names)?
+            }
             Source::Function(..) => {}
             Source::Join(left, right, _, _) => {
                 sources(left, names, depth + 1)?;
@@ -1510,6 +1514,8 @@ enum SourceKind<'a> {
     Table(&'a [Vec<Value>], Option<&'a [usize]>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>),
+    Recursive(Box<recursive::Plan<'a>>),
+    Working,
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
         Box<SourcePlan<'a>>,
@@ -1542,6 +1548,21 @@ fn bind_source<'a>(
         return Err(limit("join nesting limit exceeded"));
     }
     match source {
+        Source::Recursive(query, labels, qualifier) => {
+            add_qualifier(qualifiers, &qualifier)?;
+            recursive::prepare(*query, labels, qualifier, catalog, context)
+        }
+        Source::Working(qualifier) => {
+            add_qualifier(qualifiers, &qualifier)?;
+            let mut columns = context.working_columns.to_vec();
+            for col in &mut columns {
+                col.qualifier = Some(qualifier.clone());
+            }
+            Ok(SourcePlan {
+                columns,
+                kind: SourceKind::Working,
+            })
+        }
         Source::Derived(query, alias) => {
             if let Some(name) = &alias {
                 add_qualifier(qualifiers, name)?;
@@ -1900,6 +1921,11 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(rows, _) => Ok(rows.to_vec()),
+        SourceKind::Recursive(plan) => plan.rows(parameters, context),
+        SourceKind::Working => Ok(context
+            .working_rows
+            .ok_or_else(|| SqlError::new("XX000", "missing recursive input"))?
+            .to_vec()),
         SourceKind::Derived(inner) => {
             let mut rows = Vec::new();
             inner.visit_rows(parameters, context, &mut |row| {
@@ -2373,7 +2399,11 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
 
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
-        SourceKind::Table(..) => {}
+        SourceKind::Working | SourceKind::Table(..) => {}
+        SourceKind::Recursive(plan) => {
+            finish_nested_inference(&mut plan.seed)?;
+            finish_nested_inference(&mut plan.step)?;
+        }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner) => finish_nested_inference(inner)?,
         SourceKind::InputErrorInfo(args) => {

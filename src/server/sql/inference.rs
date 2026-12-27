@@ -154,8 +154,8 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
         return Err(SqlError::new("54000", "join nesting limit exceeded"));
     }
     match source {
-        Source::Table(..) => {}
-        Source::Derived(query, _) => attach_select(query, context)?,
+        Source::Table(..) | Source::Working(_) => {}
+        Source::Derived(query, _) | Source::Recursive(query, ..) => attach_select(query, context)?,
         Source::Function(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;

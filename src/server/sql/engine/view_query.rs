@@ -62,7 +62,7 @@ fn sources(
             sources(a, visit)?;
             sources(b, visit)
         }
-        Source::Derived(..) => Err(SqlError::new(
+        Source::Derived(..) | Source::Recursive(..) | Source::Working(_) => Err(SqlError::new(
             "0A000",
             "stored views containing derived tables are not supported",
         )),
