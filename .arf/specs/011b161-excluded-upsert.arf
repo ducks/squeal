@@ -1,0 +1,16 @@
+what = "Expose the proposed row as EXCLUDED in single-row ON CONFLICT updates"
+why = "ActiveRecord writes Discourse search vectors with upsert and assignments from the proposed row."
+how = "Bind the proposed row alongside the target for assignment expressions and filters, after applying INSERT defaults and coercions."
+backup = "Keep multi-row conflicts and extended protocol upserts explicitly unsupported."
+
+[context]
+id = "011b161-excluded-upsert"
+status = "complete"
+branch = "feature/excluded-upsert"
+depends_on = ["011b156-browser-read-state"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c","src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare EXCLUDED assignments, filters, defaults, ambiguity and constraints against the pinned reference."]
+validation = ["make lint test test-login-queries test-row-mutations"]
+evidence = ["docs/INSERT-SELECT-SOURCE.md"]

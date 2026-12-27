@@ -43,6 +43,24 @@ impl Mutation {
         initial: Option<&[Type]>,
         binding: BindingContext,
     ) -> Result<Self> {
+        Self::prepare_inner(statement, catalog, initial, binding, false)
+    }
+
+    pub(super) fn prepare_conflict(
+        statement: Statement,
+        catalog: &Catalog,
+        binding: BindingContext,
+    ) -> Result<Self> {
+        Self::prepare_inner(statement, catalog, None, binding, true)
+    }
+
+    fn prepare_inner(
+        statement: Statement,
+        catalog: &Catalog,
+        initial: Option<&[Type]>,
+        binding: BindingContext,
+        conflict: bool,
+    ) -> Result<Self> {
         let Statement::Mutation(mut target, assignments, filter, mut scope, queries) = statement
         else {
             unreachable!("expected UPDATE or DELETE")
@@ -65,6 +83,12 @@ impl Mutation {
         let qualifier = scope.alias.unwrap_or_else(|| target.name.clone());
         for column in &mut schema {
             column.qualifier = Some(qualifier.clone());
+        }
+        if conflict {
+            schema.extend(table.columns.iter().cloned().map(|mut column| {
+                column.qualifier = Some("excluded".into());
+                column
+            }));
         }
         if let Some(source) = &mut scope.from {
             regclass::source(
@@ -139,6 +163,10 @@ impl Mutation {
         } else {
             Vec::new()
         };
+        // EXCLUDED is visible only while computing SET and WHERE.
+        if conflict {
+            schema.truncate(target_len);
+        }
         let returning = scope
             .returning
             .into_iter()
@@ -278,7 +306,7 @@ impl Mutation {
         catalog: &mut Catalog,
         values: &[Value],
         context: EvaluationContext,
-        only: Option<usize>,
+        conflict: Option<(usize, Vec<Value>)>,
     ) -> Result<Output> {
         self.validate_schema(catalog)?;
         parameters::validate(&self.parameter_types, values)?;
@@ -304,7 +332,10 @@ impl Mutation {
             ..context
         };
         let target = table(catalog, &self.target)?;
-        let sources = self.source_rows(catalog, target, values, context)?;
+        let (only, sources) = match conflict {
+            Some((position, proposed)) => (Some(position), vec![proposed]),
+            None => (None, self.source_rows(catalog, target, values, context)?),
+        };
         let name = &self.target.name;
         let checks = checks::compile(&target.checks, &target.columns)?;
         let mut rows = Vec::with_capacity(target.rows.len());

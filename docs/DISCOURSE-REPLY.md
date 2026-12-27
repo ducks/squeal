@@ -73,7 +73,7 @@ synthetic member. Screenshots and the successful run log are local in
   21000 for multiple rows. General CTEs remain open.
 - Draft counters use single-row INSERT with ON CONFLICT DO NOTHING or
   a matching primary or unique column key and DO UPDATE SET with optional
-  WHERE and RETURNING. This slice covers simple queries without EXCLUDED.
+  WHERE and RETURNING. Search upserts use [EXCLUDED](INSERT-SELECT-SOURCE.md#proposed-rows-in-conflict-updates) in simple queries.
 - Rails nested transactions use [savepoints](TRANSACTIONS.md). The
   composer also needs more than 256 projection columns, now capped at 512.
 
