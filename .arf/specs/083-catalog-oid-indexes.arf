@@ -1,0 +1,15 @@
+what = "Expose and enforce the OID keys of generated system catalogs."
+why = "The upstream sanity_check regression joins pg_attribute, pg_index and pg_class and inspects storage-free relations."
+how = "Build immediate unique keys on generated catalog OIDs with the primary key implementation. Report their pinned identities, attributes and definitions. Persist pg_attrdef OIDs and migrate missing ones."
+backup = "Reject invalid or duplicate catalog keys. Leave physical file identifiers unknown for stored objects without PostgreSQL file mappings."
+[context]
+id = "083-catalog-oid-indexes"
+status = "complete"
+branch = "feature/catalog-oid-indexes"
+depends_on = ["011b127-index-catalog","060-init-privs"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_class.h","src/include/catalog/pg_attrdef.h","src/include/catalog/pg_index.h","src/test/regress/sql/sanity_check.sql"]
+acceptance = ["Compare OID attributes, immediate primary keys, definitions and mapped identities against PostgreSQL.", "Verify duplicate rejection and default identities through DDL, rollback, recovery and migration."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/catalog_oid_indexes.py","python3 tests/column_catalogs.py","python3 tests/index_catalog.py","python3 tests/index_discovery.py","python3 tests/pg_class.py","python3 tests/init_privs.py"]
+evidence = ["docs/CATALOG-OID-INDEXES.md"]

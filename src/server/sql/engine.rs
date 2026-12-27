@@ -862,6 +862,7 @@ impl Catalog {
                 .record_validation(&table.columns, &table.not_null, &table.checks);
         }
         self.validate_relation_state()?;
+        let _ = self.default_ids()?;
         foreign_key::validate_metadata(self)?;
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -952,6 +953,20 @@ fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
 }
 
 fn table_with_path<'a>(
+    catalog: &'a Catalog,
+    name: &RelationName,
+    path: super::SearchPath,
+) -> Result<&'a Table> {
+    let table = lookup_table(catalog, name, path)?;
+    if name.catalog_visible() {
+        if let Some((index, _)) = super::regclass::oid_index(&name.name) {
+            column_catalogs::oid_key(table, index)?;
+        }
+    }
+    Ok(table)
+}
+
+fn lookup_table<'a>(
     catalog: &'a Catalog,
     name: &RelationName,
     path: super::SearchPath,
@@ -1629,6 +1644,15 @@ pub(super) fn execute_with_notices(
             } else {
                 (rows::Rows::default(), "CREATE TABLE".into())
             };
+            if !defaults.is_empty() {
+                let mut ids = catalog.default_ids()?;
+                for default in defaults.values_mut().filter(|d| !d.is_null_constant()) {
+                    default.oid = Some(
+                        ids.next()
+                            .ok_or_else(|| limit("default OID space exhausted"))?,
+                    );
+                }
+            }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();

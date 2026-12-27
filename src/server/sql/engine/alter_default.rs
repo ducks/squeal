@@ -29,7 +29,7 @@ pub(super) fn execute(
             )
         })?;
     // Bind and budget the replacement before changing dependencies or stored metadata.
-    let replacement = expr
+    let mut replacement = expr
         .as_ref()
         .map(|expr| {
             defaults::StoredDefault::new_with_catalog(
@@ -40,6 +40,14 @@ pub(super) fn execute(
             )
         })
         .transpose()?;
+    if let Some(default) = replacement.as_mut().filter(|d| !d.is_null_constant()) {
+        default.oid = Some(
+            catalog
+                .default_ids()?
+                .next()
+                .ok_or_else(|| limit("default OID space exhausted"))?,
+        );
+    }
     let bytes = catalog.metadata_bytes()
         + catalog.ownership_bytes()
         + catalog.relation_oid_bytes()
