@@ -104,6 +104,7 @@ impl Settings {
     }
     pub fn canonical_name(name: &str) -> Result<&'static str> {
         match name.to_ascii_lowercase().as_str() {
+            "max_identifier_length" => Ok("max_identifier_length"),
             "default_tablespace" => Ok("default_tablespace"),
             "default_table_access_method" => Ok("default_table_access_method"),
             "client_min_messages" => Ok("client_min_messages"),
@@ -129,9 +130,12 @@ impl Settings {
         }
     }
 
-    fn field(&self, name: &str) -> Result<(&'static str, &str)> {
+    pub fn get(&self, name: &str) -> Result<(&'static str, String)> {
         let canonical = Self::canonical_name(name)?;
         let value = match canonical {
+            "max_identifier_length" => {
+                return Ok((canonical, (super::types::Type::Name.size() - 1).to_string()));
+            }
             "default_tablespace" => &self.default_tablespace,
             "default_table_access_method" => "heap",
             "client_min_messages" => &self.client_min_messages,
@@ -163,12 +167,7 @@ impl Settings {
             "idle_in_transaction_session_timeout" => &self.idle_transaction_timeout.display,
             _ => unreachable!("canonical settings name"),
         };
-        Ok((canonical, value))
-    }
-
-    pub fn get(&self, name: &str) -> Result<(&'static str, String)> {
-        self.field(name)
-            .map(|(name, value)| (name, value.to_owned()))
+        Ok((canonical, value.to_owned()))
     }
 
     pub fn assign(&mut self, name: &str, value: &str) -> Result<()> {
@@ -181,6 +180,12 @@ impl Settings {
             )
         };
         match name {
+            "max_identifier_length" => {
+                return Err(SqlError::new(
+                    "55P02",
+                    "parameter \"max_identifier_length\" cannot be changed",
+                ));
+            }
             "default_tablespace" => {
                 // Both choices use the database's sole native storage location.
                 if !matches!(value, "" | "pg_default") {
@@ -394,8 +399,8 @@ impl Settings {
 
     pub fn reset(&mut self, name: Option<&str>, defaults: &Self) -> Result<()> {
         if let Some(name) = name {
-            let (_, value) = defaults.field(name)?;
-            self.assign(name, value)
+            let (_, value) = defaults.get(name)?;
+            self.assign(name, &value)
         } else {
             *self = defaults.clone();
             Ok(())
