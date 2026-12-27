@@ -1,0 +1,15 @@
+what = "Compute gcd and lcm for int4 and int8 operands."
+why = "PostgreSQL tests signed minima, zero, argument symmetry and overflow on both integer widths."
+how = "Resolve integer overloads at bind time. Compute the GCD on unsigned magnitudes. Divide by the GCD before checked LCM multiplication and enforce the signed result type."
+backup = "Report 22003 for unrepresentable results, reject unresolved overloads and keep numeric arguments unsupported."
+[context]
+id = "090-integer-gcd-lcm"
+status = "complete"
+branch = "feature/integer-gcd-lcm"
+depends_on = ["080-upstream-int2", "081-derived-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/int.c","src/backend/utils/adt/int8.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/int4.sql","src/test/regress/sql/int8.sql"]
+acceptance = ["Compare all twelve gcd and lcm regression statements plus mixed integer widths, signed minima, nulls, overflow, prepared arguments and regproc output."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/integer_gcd_lcm.py","python3 tests/integer_arithmetic.py"]
+evidence = ["docs/INTEGER-GCD-LCM.md"]
