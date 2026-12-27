@@ -26,6 +26,7 @@ CASES = [
     ('circle', 719, text_array(['<(1,2),3>', None])),
     ('money', 791, text_array(['$1,234.56', None])),
     ('macaddr', 1040, text_array(['08:00:2B:01:02:03', None])),
+    ('macaddr8', 775, text_array(['08:00:2B:01:02:03', None])),
     ('bpchar', 1014, text_array(['x', None])),
     ('time', 1183, text_array(['01:02:03', None])),
     ('interval', 1187, text_array(['1 day 2 hours', None])),
@@ -38,6 +39,7 @@ SCALARS = [
     ('polygon', 604, b'1,2,3,4'), ('line', 628, b'{1,2,3}'),
     ('cidr', 650, b'10.0.0.0/8'), ('circle', 718, b'<(1,2),3>'),
     ('money', 790, b'-1234.125'), ('macaddr', 829, b'08002b010203'),
+    ('macaddr8', 774, b'08002b0102030405'),
     ('bpchar', 1042, b'b  '), ('time', 1083, b'12:03:04.5'),
     ('interval', 1186, b'1 year 2 mons 3 days'),
 ]

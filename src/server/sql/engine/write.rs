@@ -308,6 +308,8 @@ fn prepare_bound(
                                         | Scalar::Line
                                         | Scalar::Lseg
                                         | Scalar::Circle
+                                        | Scalar::Macaddr
+                                        | Scalar::Macaddr8
                                 )
                                 | Type::Timestamp(_)
                                 | Type::Timestamptz(_)

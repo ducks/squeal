@@ -257,6 +257,7 @@ struct Table {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     brin_indexes: Vec<brin::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // Both GIN and hash postings use the original serialized field name.
     gin_indexes: Vec<gin_array::Definition>,
     #[serde(default)]
     primary_key: Option<primary_key::Definition>,

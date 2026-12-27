@@ -189,6 +189,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         | ExprKind::Column(..) => {}
         ExprKind::Cast(e, ..)
         | ExprKind::ExtractEpoch(e)
+        | ExprKind::BitNot(e)
         | ExprKind::UnaryPlus(e)
         | ExprKind::UnaryMinus(e)
         | ExprKind::Not(e)
@@ -273,6 +274,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)

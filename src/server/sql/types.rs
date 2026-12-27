@@ -444,6 +444,12 @@ impl Type {
             _ => -1,
         }
     }
+    pub fn is_mac(self) -> bool {
+        matches!(
+            self,
+            Self::Scalar(super::discovery::Kind::Macaddr | super::discovery::Kind::Macaddr8)
+        )
+    }
     pub fn is_bits(self) -> bool {
         matches!(self, Self::Bit(_) | Self::Varbit(_))
     }
@@ -685,6 +691,9 @@ pub fn cast_context(
             (Value::Null, _) => Ok(Value::Null),
             (Value::Text(s), Type::Scalar(k)) => k.parse(&s, -1),
             (v, _) if source == target => Ok(v),
+            (Value::Scalar(_, text), Type::Scalar(target)) if source.is_mac() => {
+                super::mac::convert(&text, target)
+            }
             (v @ Value::Scalar(k, _), _) => {
                 let mut text = v.wire_with_context(context).unwrap();
                 if k == super::discovery::Kind::Bpchar {
