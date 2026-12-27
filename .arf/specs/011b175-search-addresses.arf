@@ -1,0 +1,16 @@
+what = "Recognize ordinary ASCII dotted hosts and email addresses in search text"
+why = "Splitting an address at punctuation would create separate lexemes and change the positions of following words."
+how = "Scan a bounded candidate, verify label and local part boundaries and return the complete address length to the shared tokenizer."
+backup = "Leave URLs, malformed addresses and numeric prefixes that could be scientific notation outside this recognizer."
+
+[context]
+id = "011b175-search-addresses"
+status = "complete"
+branch = "feature/search-addresses"
+depends_on = ["011b174-discourse-phrases"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tsearch/wparser_def.c","src/backend/tsearch/to_tsany.c"]
+acceptance = ["Verify whole-address recognition and rejection of invalid labels and URL paths. Compare vector text and prepared results at tokenizer integration."]
+validation = ["cargo test --bin squeal addresses_require_complete_tokens", "cargo build --bin squeal && python3 tests/search_addresses.py"]
+evidence = ["docs/SEARCH-ADDRESSES.md"]
