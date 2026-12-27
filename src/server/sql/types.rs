@@ -248,6 +248,7 @@ pub enum Type {
     Text,
     Varchar(Option<u32>),
     Character(u32),
+    TimeModified(u8),
     Timestamp(Option<u8>),
     Timestamptz(Option<u8>),
     Name,
@@ -369,6 +370,7 @@ impl Type {
             Self::Record => "record",
             Self::Void => "void",
             Self::Character(_) => "bpchar",
+            Self::TimeModified(_) => "time",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
@@ -414,6 +416,7 @@ impl Type {
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
+            Self::TimeModified(_) => "time without time zone",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
             Self::Timestamptz(_) => "timestamp with time zone",
@@ -472,6 +475,7 @@ impl Type {
             Self::Record => 2249,
             Self::Void => 2278,
             Self::Character(_) => 1042,
+            Self::TimeModified(_) => 1083,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
@@ -490,6 +494,7 @@ impl Type {
             Self::Any | Self::AnyElement | Self::Void => 4,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
+            Self::TimeModified(_) => 8,
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4
@@ -529,6 +534,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if let Self::TimeModified(p) = self {
+            return p <= 6;
+        }
         if let Self::Character(n) = self {
             return (1..=super::varchar::MAX_LENGTH).contains(&n);
         }
@@ -550,6 +558,7 @@ impl Type {
                 ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
             }
             Self::Bit(Some(n)) | Self::Varbit(Some(n)) => n as i32,
+            Self::TimeModified(p) => p as i32,
             Self::Varchar(Some(length)) | Self::Character(length) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Vector(identity) => identity.dimensions.map_or(-1, i32::from),
@@ -566,6 +575,7 @@ impl Type {
             Self::Bit(_) => Self::Bit(None),
             Self::Varbit(_) => Self::Varbit(None),
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
+            Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
             Self::Vector(identity) => Self::Vector(identity.with_dimensions(None)),
@@ -578,6 +588,7 @@ impl Type {
         match self {
             Self::NumericModified { .. } => Self::Numeric,
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
+            Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Varchar(_) => Self::Text,
             _ => self,
         }
@@ -769,11 +780,22 @@ pub fn cast_context(
         domain.check(&value)?;
         return Ok(value);
     }
-    let source = if matches!(source, Type::Character(_)) {
+    let source = if matches!(source, Type::Character(_) | Type::TimeModified(_)) {
         source.base_type()
     } else {
         source
     };
+    if let Type::TimeModified(p) = target {
+        let time = super::discovery::Kind::Time;
+        super::discovery::validate_cast(source, Type::Scalar(time))?;
+        return match value {
+            Value::Null => Ok(Value::Null),
+            Value::Text(text) | Value::Scalar(super::discovery::Kind::Time, text) => {
+                time.parse(&text, i32::from(p))
+            }
+            _ => Err(SqlError::new("XX000", "invalid time conversion")),
+        };
+    }
     if let Type::Character(width) = target {
         let text = match value {
             Value::Null => return Ok(Value::Null),

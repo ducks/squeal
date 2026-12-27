@@ -319,6 +319,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)

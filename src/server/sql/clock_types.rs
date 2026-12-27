@@ -1,3 +1,4 @@
+mod time;
 use super::discovery::Kind;
 use super::types::*;
 
@@ -265,12 +266,14 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
             "time or interval input limit exceeded",
         ));
     }
+    if kind == Kind::Time {
+        return Ok(format_clock(rounded(time::parse(text)?, typmod)?));
+    }
     let text = text.trim_ascii().to_ascii_lowercase();
     if text.is_empty() {
         return Err(syntax());
     }
     match kind {
-        Kind::Time => Ok(format_clock(rounded(clock(&text, false)?, typmod)?)),
         Kind::Interval => {
             match text.as_str() {
                 "infinity" | "+infinity" => return Ok("infinity".into()),
@@ -389,4 +392,56 @@ pub(super) fn epoch(input: Value) -> Result<Value> {
         n / SECOND,
         n % SECOND
     ))?))
+}
+
+pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value> {
+    let (field, text) = match (unit, input) {
+        (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Text(field), Value::Scalar(Kind::Time, text)) => (field, text),
+        _ => return Err(SqlError::new("XX000", "invalid time part operands")),
+    };
+    let micros = clock(&text, false)?;
+    let sec = micros % MINUTE;
+    let (n, scale) = match field.to_ascii_lowercase().as_str() {
+        "microsecond" | "microseconds" | "us" | "usec" | "usecs" => (sec, 0),
+        "millisecond" | "milliseconds" | "ms" | "msec" | "msecs" => (sec, 3),
+        "second" | "seconds" | "s" | "sec" | "secs" => (sec, 6),
+        "minute" | "minutes" | "m" | "min" | "mins" => (micros / MINUTE % 60, 0),
+        "hour" | "hours" | "h" | "hr" | "hrs" => (micros / HOUR, 0),
+        "epoch" => (micros, 6),
+        "day" | "days" | "week" | "month" | "year" | "quarter" | "decade" | "century"
+        | "millennium" | "isoyear" | "timezone" | "timezone_hour" | "timezone_minute" | "dow"
+        | "doy" | "isodow" | "julian" => {
+            return Err(SqlError::new(
+                "0A000",
+                format!("unit \"{field}\" not supported for type time without time zone"),
+            ));
+        }
+        _ => {
+            return Err(SqlError::new(
+                "22023",
+                format!("unit \"{field}\" not recognized for type time without time zone"),
+            ));
+        }
+    };
+    let factor = 10_i128.pow(scale);
+    if float {
+        let value = if scale == 0 || field.eq_ignore_ascii_case("epoch") {
+            n as f64 / factor as f64
+        } else {
+            (n / SECOND * (SECOND / factor)) as f64 + (n % SECOND) as f64 / factor as f64
+        };
+        return Ok(Value::Float8(super::float8::Float8::new(value)));
+    }
+    let number = if scale == 0 {
+        n.to_string()
+    } else {
+        format!(
+            "{}.{:0width$}",
+            n / factor,
+            n % factor,
+            width = scale as usize
+        )
+    };
+    Ok(Value::Numeric(super::numeric::input(&number)?))
 }

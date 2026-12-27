@@ -303,7 +303,8 @@ fn prepare_bound(
                                 | Type::Int4
                                 | Type::Int8
                                 | Type::Scalar(
-                                    Scalar::Int2Vector
+                                    Scalar::Time
+                                        | Scalar::Int2Vector
                                         | Scalar::JsonPath
                                         | Scalar::Tid
                                         | Scalar::OidVector
@@ -314,6 +315,7 @@ fn prepare_bound(
                                         | Scalar::Macaddr
                                         | Scalar::Macaddr8
                                 )
+                                | Type::TimeModified(_)
                                 | Type::Timestamp(_)
                                 | Type::Timestamptz(_)
                                 | Type::Scalar(crate::sql::discovery::Kind::Path)
@@ -439,6 +441,10 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                 | (
                     Type::Bit(_) | Type::Varbit(_),
                     Type::Bit(_) | Type::Varbit(_)
+                )
+                | (
+                    Type::TimeModified(_) | Type::Scalar(Scalar::Time),
+                    Type::TimeModified(_) | Type::Scalar(Scalar::Time)
                 )
                 | (Type::Timestamp(_), Type::Timestamp(_))
                 | (Type::Halfvec(_), Type::Halfvec(_))

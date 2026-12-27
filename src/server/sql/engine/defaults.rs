@@ -247,6 +247,7 @@ fn type_sql(ty: Type, catalog: &Catalog) -> Result<String> {
         Type::Timestamp(Some(n)) => format!("timestamp({n}) without time zone"),
         Type::Timestamptz(Some(n)) => format!("timestamp({n}) with time zone"),
         Type::NumericModified { precision, scale } => format!("numeric({precision},{scale})"),
+        Type::TimeModified(p) => format!("time({p}) without time zone"),
         Type::Character(n) => format!("character({n})"),
         Type::Varchar(Some(n)) => format!("character varying({n})"),
         Type::Bit(None) => "\"bit\"".into(),

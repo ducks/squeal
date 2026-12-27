@@ -1,0 +1,16 @@
+what = "Extract time fields as numeric or double precision."
+why = "Upstream time checks fractional seconds, hours, invalid units, and ambiguous addition."
+how = "Read canonical time in microseconds, preserve numeric scale for EXTRACT and use floating arithmetic for date_part."
+backup = "Keep the existing interval epoch implementation and reject unsupported units with distinct error codes."
+
+[context]
+id = "098-time-extract"
+status = "complete"
+branch = "feature/time-extract"
+depends_on = ["011b5-timestamp"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c","src/test/regress/sql/time.sql"]
+acceptance = ["Match time field values, result types, fractional scales and invalid unit diagnostics."]
+validation = ["make lint test", "python3 tests/time_extract.py"]
+evidence = ["docs/TIME-EXTRACT.md"]

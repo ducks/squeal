@@ -57,6 +57,7 @@ pub enum Kind {
     Subscripts(Box<Bound>, Box<Bound>, bool),
     Identifier(super::functions::Function, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
+    TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
     SchemaPrivilege(Vec<Bound>),
@@ -194,6 +195,7 @@ pub(super) fn validate_enum_references(
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
@@ -289,6 +291,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
         | Kind::SchemaPrivilege(args)
@@ -929,6 +932,18 @@ fn bind_scalar(
         ),
         ExprKind::ExtractEpoch(inner) => {
             let input = child(inner)?;
+            if input.ty.string_cast_type() == Type::Scalar(super::discovery::Kind::Time) {
+                let unit = Bound {
+                    kind: Kind::Literal(Value::Text("epoch".into())),
+                    ty: Type::Text,
+                    label: "epoch".into(),
+                };
+                return Ok(Bound {
+                    kind: Kind::TimePart(vec![unit, input], false),
+                    ty: Type::Numeric,
+                    label: "extract".into(),
+                });
+            }
             if input.ty != Type::Scalar(super::discovery::Kind::Interval) {
                 return Err(
                     SqlError::new("0A000", "EXTRACT EPOCH requires an interval").at(expr.position)
@@ -1140,6 +1155,13 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
+                if op == "+"
+                    && [a.ty, b.ty]
+                        .iter()
+                        .all(|t| t.string_cast_type() == Type::Scalar(super::discovery::Kind::Time))
+                {
+                    return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(expr.position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
+                }
                 if matches!(op.as_str(), "-" | "*") {
                     match (a.ty, b.ty) {
                         (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
@@ -1608,6 +1630,23 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if matches!(name.as_str(), "date_part" | "extract") && args.len() == 2 {
+                let unit = child(&args[0])?;
+                let time = child(&args[1])?;
+                if time.ty.string_cast_type() == Type::Scalar(super::discovery::Kind::Time)
+                    && matches!(
+                        unit.ty,
+                        Type::Text | Type::Unknown | Type::Varchar(_) | Type::Name
+                    )
+                {
+                    let float = name == "date_part";
+                    return Ok(Bound {
+                        kind: Kind::TimePart(vec![coerce(unit, Type::Text)?, time], float),
+                        ty: if float { Type::Float8 } else { Type::Numeric },
+                        label: name.clone(),
+                    });
+                }
+            }
             if super::vector_functions::named(local).is_some() {
                 return super::vector_functions::bind(
                     name,
@@ -2817,6 +2856,11 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::identifiers::evaluate(*function, &values, context)?
         }
+        Kind::TimePart(args, float) => super::clock_types::time_part(
+            evaluate(&args[0], row, parameters, context)?,
+            evaluate(&args[1], row, parameters, context)?,
+            *float,
+        )?,
         Kind::Rank(args) => {
             let values = args
                 .iter()
