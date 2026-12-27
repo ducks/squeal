@@ -12,8 +12,8 @@ POST /session and POST /posts returned 200. Post 17 appeared as post
 number 3 in topic 10 and rendered again after reload. After killing and
 reopening Squeal, the test read back the unique raw body, member ID,
 nonempty cooked HTML, posts_count 3 and highest_post_number 3.
-The same restart recovered a new reading time of 1,000 ms on post
-number 1 and an increase from 5,000 to 6,000 ms on number 2. These
+The same restart recovered a new reading time of 1,001 ms on post
+number 1 and an increase from 5,000 to 6,001 ms on number 2. These
 are observed durations. The test checks for positive changes, since
 the exact increments depend on browser timing. The original 401-table
 store stays unchanged.
@@ -52,7 +52,7 @@ SQUEAL_SCREENSHOTS=/tmp/squeal-reply python3 ~/dev/squeal/tests/discourse_reply.
 The harness copies the store, starts its own Squeal listener, verifies
 a random database marker in Rails and sets a temporary password for the
 synthetic member. Screenshots and the successful run log are local in
-`evidence/runs/20261227-discourse-phrases/`.
+`evidence/runs/20261227-search-text/`.
 
 ## SQL exercised by the member session
 
@@ -125,7 +125,8 @@ After restart it also checks word order and the gap left by "of".
 
 The harness verifies the Rails connection before reading the stylesheet
 because the browser can exceed Squeal’s 30-second idle socket deadline.
-The probe covers plain ASCII text with simple and English configurations.
+The probe includes an accented compound, Café-style, in the reply and
+checks a signed-in search for it.
 See [query limits](QUERY-MATCH.md) for supported search syntax.
 
 The probe requires both tracking endpoints to return HTTP 200.

@@ -45,4 +45,4 @@ execution, binary values and phrase distances.
 Supported query shapes are flat conjunctions and flat phrase chains.
 Mixed operator trees, direct phrase ranking, custom ranking weights,
 OR and negation remain unsupported. Index and query normalization
-remain limited to plain ASCII words with simple or English configuration.
+remain limited to the [bounded UTF-8 parser](SEARCH-VECTOR.md) with simple or English configuration.

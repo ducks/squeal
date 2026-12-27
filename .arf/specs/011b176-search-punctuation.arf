@@ -1,0 +1,16 @@
+what = "Index UTF-8 text and punctuated words and reuse the parser for queries"
+why = "English posts containing accented names and hyphenated terms previously lost their search index updates."
+how = "Scan UTF-8 words under the pinned C locale, emit both compound and component positions, and preserve address and numeric tokens."
+backup = "Reject markup, URL paths and ambiguous dotted forms explicitly."
+
+[context]
+id = "011b176-search-punctuation"
+status = "complete"
+branch = "feature/search-punctuation"
+depends_on = ["011b174-discourse-phrases","011b175-search-addresses"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tsearch/wparser_def.c","src/backend/tsearch/ts_locale.c"]
+acceptance = ["Compare matching, normalization and vector positions for non-ASCII and punctuated documents with PostgreSQL."]
+validation = ["make test-query-match test-search-tags lint test"]
+evidence = ["docs/SEARCH-VECTOR.md"]

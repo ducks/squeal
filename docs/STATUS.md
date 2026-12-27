@@ -2,6 +2,9 @@
 
 Updated 2026-12-27 UTC.
 
+011b175 and 011b176 add [UTF-8 words, hyphenation and punctuation](SEARCH-VECTOR.md).
+Chromium finds a newly posted Café-style compound after indexing.
+
 011b172 through 011b174 add [multi-word and quoted search](DISCOURSE-PHRASES.md).
 The signed-in probe distinguishes an unordered match from an exact
 phrase and opens the matching reply.
