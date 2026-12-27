@@ -81,12 +81,15 @@ impl Session {
         use Statement::*;
         let mut sources = Sources::default();
         match statement {
-            Create(name, _, _, parents) => {
+            Create(name, _, _, parents, space) => {
                 if parents.iter().any(|parent| self.is_temporary(parent)) {
                     return Err(unsupported());
                 }
                 if name.schema.as_deref() != Some("pg_temp") {
                     return Ok(false);
+                }
+                if space.is_some() {
+                    return Err(unsupported());
                 }
                 name.schema = None;
                 return Ok(true);

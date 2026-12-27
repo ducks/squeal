@@ -12,6 +12,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Text(name.into()),
             Value::Integer(namespace),
             Value::Byte(kind),
+            Value::Integer(
+                catalog
+                    .tables
+                    .get(name)
+                    .and_then(|t| t.tablespace)
+                    .unwrap_or(0)
+                    .into(),
+            ),
             Value::Float4(super::super::float4::Float4::new(
                 catalog
                     .tables
@@ -46,6 +54,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         row(name, oid, 2200, kind)
     });
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -68,6 +77,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relname", Type::Name),
                 ("relnamespace", Type::Oid),
                 ("relkind", Type::Char),
+                ("reltablespace", Type::Oid),
                 ("reltuples", Type::Float4),
             ],
         ),
@@ -92,6 +102,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         }
         "pg_range" => Some(RANGES.get_or_init(|| {
             Table {
+                tablespace: None,
                 estimated_rows: None,
                 null_counts: None,
                 primary_key: None,
@@ -205,6 +216,7 @@ fn collations() -> Table {
         ]
     };
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -250,6 +262,7 @@ fn type_catalog() -> Table {
     let mut inputs: Vec<_> = super::super::functions::input_functions().collect();
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -432,6 +445,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
 
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -498,6 +512,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,

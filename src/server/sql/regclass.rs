@@ -6,6 +6,7 @@ pub(super) const NUMA_VIEW: &str = "pg_shmem_allocations_numa";
 pub(super) const CATALOGS: &[(&str, u32)] = &[
     (NUMA_VIEW, 12138),
     ("pg_stats", 12053),
+    ("pg_tablespace", 1213),
     ("pg_type", 1247),
     ("pg_proc", 1255),
     ("pg_attribute", 1249),

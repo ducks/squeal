@@ -23,6 +23,7 @@ pub struct Settings {
     default_tablespace: String,
     xmloption: String,
     row_security: bool,
+    allow_in_place_tablespaces: bool,
     check_function_bodies: bool,
     client_encoding: String,
     client_min_messages: String,
@@ -44,6 +45,7 @@ impl Default for Settings {
             default_tablespace: String::new(),
             xmloption: "content".into(),
             row_security: true,
+            allow_in_place_tablespaces: false,
             check_function_bodies: true,
             client_encoding: "UTF8".into(),
             client_min_messages: "notice".into(),
@@ -93,6 +95,7 @@ impl Settings {
             relations: None,
             enums: None,
             routines: None,
+            allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             check_function_bodies: self.check_function_bodies,
             statement_timestamp: None,
             transaction_timestamp: None,
@@ -117,6 +120,7 @@ impl Settings {
             "client_encoding" => Ok("client_encoding"),
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
+            "allow_in_place_tablespaces" => Ok("allow_in_place_tablespaces"),
             "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
@@ -148,6 +152,13 @@ impl Settings {
             "client_min_messages" => &self.client_min_messages,
             "client_encoding" => &self.client_encoding,
             "xmloption" => &self.xmloption,
+            "allow_in_place_tablespaces" => {
+                if self.allow_in_place_tablespaces {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "row_security" => {
                 if self.row_security {
                     "on"
@@ -242,7 +253,7 @@ impl Settings {
                 }
                 self.xmloption = mode;
             }
-            "check_function_bodies" | "row_security" => {
+            "allow_in_place_tablespaces" | "check_function_bodies" | "row_security" => {
                 let parsed = match value.to_ascii_lowercase().as_str() {
                     "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,
                     "f" | "fa" | "fal" | "fals" | "false" | "n" | "no" | "of" | "off" | "0" => {
@@ -255,7 +266,9 @@ impl Settings {
                         ));
                     }
                 };
-                if name == "row_security" {
+                if name == "allow_in_place_tablespaces" {
+                    self.allow_in_place_tablespaces = parsed;
+                } else if name == "row_security" {
                     self.row_security = parsed;
                 } else {
                     self.check_function_bodies = parsed;

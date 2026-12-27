@@ -60,6 +60,7 @@ mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
 mod system_catalogs;
+mod tablespaces;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
@@ -101,6 +102,8 @@ pub struct Catalog {
     class_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(default, skip_serializing_if = "tablespaces::Spaces::empty")]
+    spaces: tablespaces::Spaces,
     namespaces: namespaces::Namespaces,
     tables: BTreeMap<String, Table>,
     views: BTreeMap<String, String>,
@@ -142,6 +145,7 @@ impl Default for Catalog {
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
             routine_catalog: Default::default(),
+            spaces: Default::default(),
             namespaces: Default::default(),
             tables: BTreeMap::new(),
             views: BTreeMap::new(),
@@ -178,6 +182,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
             routines: super::routines::Registry,
+            #[serde(default)]
+            spaces: tablespaces::Spaces,
             #[serde(default)]
             namespaces: namespaces::Namespaces,
             tables: BTreeMap<String, Table>,
@@ -230,6 +236,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
             routine_catalog: Default::default(),
+            spaces: stored.spaces,
             namespaces: stored.namespaces,
             tables: stored.tables,
             views: stored.views,
@@ -258,6 +265,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tablespace: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     estimated_rows: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -451,6 +460,7 @@ impl Catalog {
             "pg_opfamily",
             "pg_amproc",
             "pg_amop",
+            "pg_tablespace",
         ] {
             if let Some(name) = names
                 .iter()
@@ -656,6 +666,7 @@ impl Catalog {
 
     fn validate_local(&self) -> Result<()> {
         self.namespaces.validate()?;
+        self.spaces.validate()?;
         self.validate_routines()?;
         self.validate_hash_classes()?;
         self.validate_comments()?;
@@ -714,6 +725,7 @@ impl Catalog {
             if name.is_empty()
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
+                || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
                 || table.columns.is_empty()
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_ROWS
@@ -1207,6 +1219,21 @@ pub(super) fn execute_with_notices(
             )?;
             Ok(Output::command("CREATE EXTENSION"))
         }
+        Statement::CreateTablespace(name, location) => {
+            let mut candidate = catalog.clone();
+            candidate
+                .spaces
+                .create(name, location, context.allow_in_place_tablespaces)?;
+            candidate.validate()?;
+            catalog.spaces = candidate.spaces;
+            catalog.column_catalogs = Default::default();
+            Ok(Output::command("CREATE TABLESPACE"))
+        }
+        Statement::DropTablespace(name) => {
+            catalog.spaces.drop_space(&name, &catalog.tables)?;
+            catalog.column_catalogs = Default::default();
+            Ok(Output::command("DROP TABLESPACE"))
+        }
         Statement::SchemaGrant(name, privileges, grant) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.grant(name, privileges, grant)?;
@@ -1303,48 +1330,51 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
-            let (name, definitions, check_definitions, source, parents) = match statement {
-                Statement::Create(name, definitions, checks, parents) => {
-                    let (definitions, parents) = inheritance::columns(
-                        catalog,
-                        definitions,
-                        parents,
-                        context.search_path,
-                        notices,
-                    )?;
-                    (name, definitions, checks, None, parents)
-                }
-                Statement::CreateAs(name, aliases, select, data) => {
-                    let plan = prepare_select_with_parameters_with_context(
-                        *select,
-                        catalog,
-                        &[],
-                        context.into(),
-                    )?;
-                    if aliases.len() > plan.projections.len() {
-                        return Err(SqlError::new(
-                            "42601",
-                            "too many column names were specified",
-                        ));
+            let (name, definitions, check_definitions, source, parents, tablespace) =
+                match statement {
+                    Statement::Create(name, definitions, checks, parents, space) => {
+                        let tablespace = catalog.spaces.resolve(space.as_deref())?;
+                        let (definitions, parents) = inheritance::columns(
+                            catalog,
+                            definitions,
+                            parents,
+                            context.search_path,
+                            notices,
+                        )?;
+                        (name, definitions, checks, None, parents, tablespace)
                     }
-                    let mut aliases = aliases.into_iter();
-                    let definitions = plan
-                        .describe()
-                        .into_iter()
-                        .map(|column| {
-                            (aliases.next().unwrap_or(column.name), column.ty, None, None)
-                        })
-                        .collect();
-                    (
-                        name,
-                        definitions,
-                        Vec::new(),
-                        Some((plan, data)),
-                        Vec::new(),
-                    )
-                }
-                _ => unreachable!(),
-            };
+                    Statement::CreateAs(name, aliases, select, data) => {
+                        let plan = prepare_select_with_parameters_with_context(
+                            *select,
+                            catalog,
+                            &[],
+                            context.into(),
+                        )?;
+                        if aliases.len() > plan.projections.len() {
+                            return Err(SqlError::new(
+                                "42601",
+                                "too many column names were specified",
+                            ));
+                        }
+                        let mut aliases = aliases.into_iter();
+                        let definitions = plan
+                            .describe()
+                            .into_iter()
+                            .map(|column| {
+                                (aliases.next().unwrap_or(column.name), column.ty, None, None)
+                            })
+                            .collect();
+                        (
+                            name,
+                            definitions,
+                            Vec::new(),
+                            Some((plan, data)),
+                            Vec::new(),
+                            None,
+                        )
+                    }
+                    _ => unreachable!(),
+                };
             require_writable(&name)?;
             let name = name.name;
             if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {
@@ -1555,6 +1585,7 @@ pub(super) fn execute_with_notices(
             catalog.tables.insert(
                 name,
                 Table {
+                    tablespace,
                     estimated_rows: None,
                     null_counts: None,
                     primary_key: None,

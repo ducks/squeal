@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
+    spaces: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
     opfamily: OnceLock<Result<Box<Table>>>,
@@ -18,6 +19,13 @@ pub(super) struct ColumnCatalogs {
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
         let entry = match name {
+            "pg_tablespace" => self.spaces.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_tablespace",
+                    &[("oid", Type::Oid), ("spcname", Type::Name)],
+                    catalog.spaces.rows(),
+                )))
+            }),
             "pg_stats" => self.stats.get_or_init(|| stats(catalog).map(Box::new)),
             "pg_amop" => self
                 .amop
@@ -48,6 +56,7 @@ impl ColumnCatalogs {
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
+            "pg_tablespace" => &mut self.spaces,
             "pg_stats" => &mut self.stats,
             "pg_amop" => &mut self.amop,
             "pg_amproc" => &mut self.amproc,
@@ -65,6 +74,7 @@ impl ColumnCatalogs {
 
 pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
     Table {
+        tablespace: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,

@@ -24,6 +24,7 @@ pub struct EvaluationContext<'a> {
     pub iso_interval: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
+    pub allow_in_place_tablespaces: bool,
     pub check_function_bodies: bool,
     pub routines: Option<&'a super::routines::Registry>,
 }
@@ -43,6 +44,7 @@ impl Default for EvaluationContext<'_> {
             iso_interval: false,
             postgres_date_style: false,
             extra_float_digits: 1,
+            allow_in_place_tablespaces: false,
             check_function_bodies: true,
             routines: None,
         }
@@ -78,6 +80,7 @@ impl<'a> EvaluationContext<'a> {
             iso_interval: self.iso_interval,
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,
+            allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             check_function_bodies: self.check_function_bodies,
             routines: Some(&relations.routines),
         }
