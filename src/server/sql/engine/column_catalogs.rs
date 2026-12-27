@@ -157,16 +157,41 @@ fn stats(catalog: &Catalog) -> Result<Table> {
     ))
 }
 
+// Generated catalogs are read-only. Build the unique key over the actual
+// projection before exposing it, including dynamically allocated objects.
+pub(super) fn oid_key(table: &Table, index: &str) -> Result<primary_key::Definition> {
+    let column = table
+        .columns
+        .iter()
+        .position(|column| column.name == "oid" && column.ty == Type::Oid)
+        .ok_or_else(|| limit("missing catalog OID key"))?;
+    let key = primary_key::Definition {
+        name: index.to_owned(),
+        columns: vec![column],
+        deferred: false,
+    };
+    let mut keys = primary_key::Keys::primary(&key, table)?;
+    for row in &table.rows {
+        if !matches!(row.get(column), Some(Value::Integer(1..=4294967295))) {
+            return Err(limit("invalid catalog OID"));
+        }
+        keys.insert(row)?;
+    }
+    Ok(key)
+}
+
 fn attributes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
-    let builtin = ["pg_proc", "pg_authid"].map(|name| {
-        (
-            name,
-            super::super::regclass::catalog_oid(name).expect("registered system relation"),
-        )
-    });
-    for (name, oid) in builtin.into_iter().chain(
+    let builtin = super::super::regclass::OID_INDEXES
+        .iter()
+        .map(|&(name, _, _)| {
+            (
+                name,
+                super::super::regclass::catalog_oid(name).expect("registered system relation"),
+            )
+        });
+    for (name, oid) in builtin.chain(
         catalog
             .relation_oids
             .iter()
@@ -192,7 +217,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         for (i, column) in columns.iter().enumerate() {
             let ty = column.ty;
             let number = privileges::attribute_number(name, &column.name, i)?;
-            let required = table.is_some_and(|t| t.not_null.contains(&i));
+            let required = (i == 0 && super::super::regclass::oid_index(name).is_some())
+                || table.is_some_and(|t| t.not_null.contains(&i));
             let default = table
                 .and_then(|t| t.defaults.get(&i))
                 .is_some_and(|d| !d.is_null_constant());
@@ -257,6 +283,12 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
                 &mut rows,
                 &mut bytes,
                 vec![
+                    Value::Integer(
+                        default
+                            .oid
+                            .ok_or_else(|| limit("missing column default OID"))?
+                            .into(),
+                    ),
                     Value::Integer((*oid).into()),
                     Value::Integer((i + 1) as i64),
                     Value::Text(sql),
@@ -267,6 +299,7 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
     Ok(relation(
         "pg_attrdef",
         &[
+            ("oid", Type::Oid),
             ("adrelid", Type::Oid),
             ("adnum", Type::Int2),
             ("adbin", Type::PgNodeTree),
@@ -279,21 +312,33 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
     use super::super::discovery::Kind::Int2Vector;
     let mut rows = Vec::new();
     let mut bytes = 0;
-    for (name, table) in &catalog.tables {
-        let oid = catalog
-            .relation_oids
-            .get(name)
-            .ok_or_else(|| limit("missing table identity"))?;
+    use super::super::regclass;
+    let builtin = regclass::OID_INDEXES.iter().map(|&(name, index, _)| {
+        let name = RelationName::new(None, name.into());
+        let table = super::lookup_table(catalog, &name, super::super::SearchPath::Public)?;
+        let key = oid_key(table, index)?;
+        Ok((name.name, table, Some(key)))
+    });
+    let public = catalog
+        .tables
+        .iter()
+        .map(|(name, table)| Ok((name.clone(), table, None)));
+    let identity = |name: &str| {
+        regclass::catalog_oid(name)
+            .or_else(|| catalog.relation_oids.get(name).copied())
+            .ok_or_else(|| limit("missing index or table identity"))
+    };
+    for entry in builtin.chain(public) {
+        let (name, table, key) = entry?;
+        let primary_key = key.as_ref().or(table.primary_key.as_ref());
+        let oid = identity(&name)?;
         let mut add = |index: &str,
                        attributes: &[usize],
                        keys: usize,
                        unique: bool,
                        primary: bool,
                        nulls_not_distinct: bool| {
-            let index_oid = catalog
-                .relation_oids
-                .get(index)
-                .ok_or_else(|| limit("missing index identity"))?;
+            let index_oid = identity(index)?;
             let vector = attributes
                 .iter()
                 .map(usize::to_string)
@@ -303,16 +348,14 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 &mut rows,
                 &mut bytes,
                 vec![
-                    Value::Integer((*index_oid).into()),
-                    Value::Integer((*oid).into()),
+                    Value::Integer(index_oid.into()),
+                    Value::Integer(oid.into()),
                     Value::Integer(attributes.len() as i64),
                     Value::Integer(keys as i64),
                     Value::Bool(unique),
                     Value::Bool(nulls_not_distinct),
                     Value::Bool(primary),
-                    Value::Bool(
-                        !primary || !table.primary_key.as_ref().is_some_and(|key| key.deferred),
-                    ),
+                    Value::Bool(!primary || !primary_key.is_some_and(|key| key.deferred)),
                     Value::Bool(true),
                     Value::Bool(true),
                     Value::Bool(true),
@@ -320,7 +363,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 ],
             )
         };
-        if let Some(key) = &table.primary_key {
+        if let Some(key) = primary_key {
             let columns: Vec<_> = key.columns.iter().map(|column| column + 1).collect();
             add(&key.name, &columns, columns.len(), true, true, false)?;
         }

@@ -862,6 +862,7 @@ impl Catalog {
                 .record_validation(&table.columns, &table.not_null, &table.checks);
         }
         self.validate_relation_state()?;
+        let _ = self.default_ids()?;
         foreign_key::validate_metadata(self)?;
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -954,6 +955,20 @@ fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
 }
 
 fn table_with_path<'a>(
+    catalog: &'a Catalog,
+    name: &RelationName,
+    path: super::SearchPath,
+) -> Result<&'a Table> {
+    let table = lookup_table(catalog, name, path)?;
+    if name.catalog_visible() {
+        if let Some((index, _)) = super::regclass::oid_index(&name.name) {
+            column_catalogs::oid_key(table, index)?;
+        }
+    }
+    Ok(table)
+}
+
+fn lookup_table<'a>(
     catalog: &'a Catalog,
     name: &RelationName,
     path: super::SearchPath,
@@ -1631,6 +1646,15 @@ pub(super) fn execute_with_notices(
             } else {
                 (rows::Rows::default(), "CREATE TABLE".into())
             };
+            if !defaults.is_empty() {
+                let mut ids = catalog.default_ids()?;
+                for default in defaults.values_mut().filter(|d| !d.is_null_constant()) {
+                    default.oid = Some(
+                        ids.next()
+                            .ok_or_else(|| limit("default OID space exhausted"))?,
+                    );
+                }
+            }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
@@ -2544,16 +2568,42 @@ fn prepare_select_arm<'a>(
                 correlations.insert(slot, outer);
             }
         }
+        let exists_keys = query.exists_keys;
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
         let width = if correlations.contains_key(&slot) {
             2
         } else {
             1
         };
-        if inner.projections.len() != width {
+        if let Some(keys) = exists_keys {
+            // Bind all targets for diagnostics, but EXISTS never evaluates their values.
+            if keys > 0 && !inner.aggregates.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "correlated aggregate EXISTS is not supported",
+                ));
+            }
+            if inner.distinct && inner.offset.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "DISTINCT EXISTS with OFFSET is not supported",
+                ));
+            }
+            inner.order.clear();
+            inner.distinct = false;
+            inner.projections = inner.projections.split_off(inner.projections.len() - keys);
+            if inner.filter.as_ref().is_some_and(bind::volatile)
+                || inner.projections.iter().any(bind::volatile)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "volatile EXISTS predicates are not supported",
+                ));
+            }
+        } else if inner.projections.len() != width {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
-        types.push(inner.projections[0].ty);
+        types.push(inner.projections.iter().map(|p| p.ty).collect());
         inner.relations = Default::default();
         memberships.push(inner);
     }
@@ -2630,7 +2680,7 @@ fn prepare_select_arm<'a>(
                 )?;
                 projections.push(Bound {
                     kind: Kind::GroupedSelect(Box::new(key), slot),
-                    ty: types[slot],
+                    ty: types[slot][0],
                     label: alias.unwrap_or_else(|| memberships[slot].projections[0].label.clone()),
                 });
             }
@@ -2643,7 +2693,7 @@ fn prepare_select_arm<'a>(
                     binding,
                     correlations[&slot].position,
                 )?;
-                let element = super::array::Element::from_type(types[slot])
+                let element = super::array::Element::from_type(types[slot][0])
                     .ok_or_else(|| SqlError::new("0A000", "unsupported ARRAY subquery element"))?;
                 projections.push(Bound {
                     kind: Kind::ArraySelect(Box::new(key), slot, element),

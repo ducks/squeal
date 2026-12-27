@@ -193,6 +193,20 @@ impl Privileges {
 
 // Use catalog attribute numbers, even where Squeal exposes a subset of fields.
 pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result<i16> {
+    // The exposed columns in these catalogs omit fields or use a different order.
+    let positions: &[i16] = match name {
+        "pg_class" => &[1, 2, 3, 18, 9, 11, 32, 8],
+        "pg_type" => &[1, 2, 14, 11, 16, 7, 26, 29],
+        "pg_extension" => &[1, 2, 4, 6],
+        "pg_opclass" => &[1, 2, 3, 4, 6, 7, 8, 9],
+        _ => &[],
+    };
+    if !positions.is_empty() {
+        return positions
+            .get(index)
+            .copied()
+            .ok_or_else(|| limit("unmapped catalog attribute"));
+    }
     if name != "pg_proc" {
         return Ok((index + 1) as i16);
     }

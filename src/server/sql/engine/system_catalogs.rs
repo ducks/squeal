@@ -27,7 +27,23 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .and_then(|t| t.estimated_rows)
                     .map_or(-1.0, |n| n as f32),
             )),
-            catalog.namespaces.acls.relation(oid),
+            if kind == b'i' {
+                Value::Null
+            } else {
+                catalog.namespaces.acls.relation(oid)
+            },
+            // No user relation has a PostgreSQL heap file. Zero denotes a
+            // storage-less view or a mapped PostgreSQL bootstrap catalog.
+            if kind == b'v'
+                || matches!(
+                    oid,
+                    1213 | 1247 | 1249 | 1255 | 1259 | 1260 | 2697 | 2703 | 2690 | 2662 | 2677
+                )
+            {
+                Value::Integer(0)
+            } else {
+                Value::Null
+            },
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -42,6 +58,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
         )
     });
+    let indexes = super::super::regclass::OID_INDEXES
+        .iter()
+        .map(|&(_, name, oid)| row(name, oid, 11, b'i'));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.tables.contains_key(name) {
             b'r'
@@ -81,9 +100,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("reltablespace", Type::Oid),
                 ("reltuples", Type::Float4),
                 ("relacl", Type::AclArray),
+                ("relfilenode", Type::Oid),
             ],
         ),
-        rows: builtins.chain(public).collect::<Vec<_>>().into(),
+        rows: builtins
+            .chain(indexes)
+            .chain(public)
+            .collect::<Vec<_>>()
+            .into(),
     }
 }
 

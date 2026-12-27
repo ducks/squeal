@@ -360,7 +360,7 @@ fn index_snapshot_retains_key_order_after_drop_and_replacement() {
         &mut catalog,
     )
     .unwrap();
-    let sql = "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey) WHERE i.indisprimary ORDER BY array_position(i.indkey,a.attnum)";
+    let sql = "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=ANY(i.indkey) WHERE i.indisprimary AND i.indrelid >= 16384 ORDER BY array_position(i.indkey,a.attnum)";
     let syntax = select(sql);
     let snapshot = catalog.snapshot_for_select(&syntax, 1 << 20).unwrap();
     assert!(
@@ -425,4 +425,64 @@ fn derived_snapshot_deduplicates_nested_relations_and_freezes_view_inputs() {
         .execute()
         .unwrap();
     assert_eq!(frozen.rows, vec![vec![Value::Integer(7)]]);
+}
+
+#[test]
+fn generated_catalog_oid_indexes_cover_actual_oid_columns_and_reject_duplicates() {
+    use crate::sql::regclass;
+    let catalog = Catalog::default();
+    let mut identities = BTreeSet::new();
+    for &(name, oid) in regclass::CATALOGS {
+        assert!(identities.insert(oid));
+        let target = RelationName::new(None, name.into());
+        if catalog.relation_identity(&target).unwrap().kind
+            != relation_identity::RelationKind::Table
+        {
+            continue;
+        }
+        let relation = table(&catalog, &target).unwrap();
+        let key = regclass::oid_index(name);
+        assert_eq!(
+            key.is_some(),
+            relation.columns.iter().any(|c| c.name == "oid"),
+            "{name}"
+        );
+        if let Some((index, oid)) = key {
+            assert!(identities.insert(oid));
+            assert_eq!(regclass::catalog_name(oid), Some(index));
+            assert_eq!(regclass::catalog_oid(index), Some(oid));
+        }
+    }
+    let oid = vec![Value::Integer(10)];
+    let invalid =
+        column_catalogs::relation("objects", &[("oid", Type::Oid)], vec![oid.clone(), oid]);
+    assert_eq!(
+        column_catalogs::oid_key(&invalid, "objects_oid_index")
+            .err()
+            .unwrap()
+            .code,
+        "23505"
+    );
+}
+
+#[test]
+fn default_oid_migration_preserves_existing_keys_and_rejects_collisions() {
+    let mut catalog = Catalog::default();
+    run(
+        "CREATE TABLE ids (a int DEFAULT 1, b int DEFAULT 2)",
+        &mut catalog,
+    )
+    .unwrap();
+    let mut data = serde_json::to_value(&catalog).unwrap();
+    let defaults = &mut data["tables"]["ids"]["defaults"];
+    let existing = defaults["0"]["oid"].as_u64().unwrap() as u32;
+    defaults["1"].as_object_mut().unwrap().remove("oid");
+    let mut restored: Catalog = serde_json::from_value(data).unwrap();
+    assert!(restored.migrate_default_oids().unwrap());
+    assert!(!restored.migrate_default_oids().unwrap());
+    restored.validate().unwrap();
+    let defaults = &mut restored.tables.get_mut("ids").unwrap().defaults;
+    assert_eq!(defaults[&0].oid, Some(existing));
+    defaults.get_mut(&1).unwrap().oid = Some(existing);
+    assert!(restored.validate().is_err());
 }

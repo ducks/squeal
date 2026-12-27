@@ -164,10 +164,7 @@ pub(super) fn definition(args: &[Value], context: EvaluationContext) -> Result<V
         [Value::Integer(oid), Value::Integer(n), Value::Bool(pretty)] => (*oid, *n, *pretty),
         _ => return Err(SqlError::new("XX000", "invalid index definition arguments")),
     };
-    let Some(definition) = context
-        .relations
-        .and_then(|r| r.indexes.entries.get(&(oid as u32)))
-    else {
+    let Some(definition) = context.relations.and_then(|r| r.indexes.get(oid as u32)) else {
         return Ok(Value::Null);
     };
     if column == 0 {

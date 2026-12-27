@@ -41,6 +41,7 @@ impl Database {
         let sequences_migrated = catalog.migrate_sequences()?;
         let relations_migrated = catalog.migrate_relations()?;
         let not_null_migrated = catalog.migrate_not_null_names()?;
+        let defaults_migrated = catalog.migrate_default_oids()?;
         let mut database = Self {
             catalog: recovered,
             store: Some(store),
@@ -48,7 +49,7 @@ impl Database {
             generation: 0,
             notifications: Default::default(),
         };
-        if sequences_migrated || relations_migrated || not_null_migrated {
+        if sequences_migrated || relations_migrated || not_null_migrated || defaults_migrated {
             database.publish(catalog)?;
         }
         Ok(database)
