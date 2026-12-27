@@ -206,6 +206,7 @@ pub enum Type {
     Regclass,
     Text,
     Varchar(Option<u32>),
+    Character(u32),
     Timestamp(Option<u8>),
     Timestamptz(Option<u8>),
     Name,
@@ -318,6 +319,7 @@ impl Type {
             Self::Char => "char",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
+            Self::Character(_) => "bpchar",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
@@ -360,6 +362,7 @@ impl Type {
             Self::Text => "text",
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
+            Self::Character(_) => "character",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
             Self::Timestamptz(_) => "timestamp with time zone",
@@ -409,6 +412,7 @@ impl Type {
             Self::Char => 18,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
+            Self::Character(_) => 1042,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
@@ -458,6 +462,9 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
+        if let Self::Character(n) = self {
+            return (1..=super::varchar::MAX_LENGTH).contains(&n);
+        }
         if let Self::Bit(Some(n)) | Self::Varbit(Some(n)) = self {
             return (1..=super::bits::MAX).contains(&n);
         }
@@ -476,7 +483,7 @@ impl Type {
                 ((i32::from(precision) << 16) | (i32::from(scale) & 0x7ff)) + 4
             }
             Self::Bit(Some(n)) | Self::Varbit(Some(n)) => n as i32,
-            Self::Varchar(Some(length)) => length as i32 + 4,
+            Self::Varchar(Some(length)) | Self::Character(length) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Vector(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Timestamp(Some(precision)) | Self::Timestamptz(Some(precision)) => {
@@ -491,6 +498,7 @@ impl Type {
             Self::NumericModified { .. } => Self::Numeric,
             Self::Bit(_) => Self::Bit(None),
             Self::Varbit(_) => Self::Varbit(None),
+            Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
             Self::Vector(identity) => Self::Vector(identity.with_dimensions(None)),
@@ -502,6 +510,7 @@ impl Type {
     pub fn string_cast_type(self) -> Self {
         match self {
             Self::NumericModified { .. } => Self::Numeric,
+            Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::Varchar(_) => Self::Text,
             _ => self,
         }
@@ -678,6 +687,22 @@ pub fn cast_context(
         let value = cast_context(value, source, domain.base(), explicit, context)?;
         domain.check(&value)?;
         return Ok(value);
+    }
+    let source = if matches!(source, Type::Character(_)) {
+        source.base_type()
+    } else {
+        source
+    };
+    if let Type::Character(width) = target {
+        let text = match value {
+            Value::Null => return Ok(Value::Null),
+            Value::Scalar(super::discovery::Kind::Bpchar, s) => s,
+            value => match cast_context(value, source, Type::Text, false, context)? {
+                Value::Text(s) => s,
+                _ => return Err(SqlError::new("XX000", "invalid character conversion")),
+            },
+        };
+        return super::varchar::character(text, width, explicit);
     }
     if matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)) {
         super::discovery::validate_cast(source, target)?;
@@ -993,6 +1018,13 @@ pub fn compare_values(
 ) -> Result<Option<std::cmp::Ordering>> {
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
+    }
+    if let (
+        Value::Scalar(super::discovery::Kind::Bpchar, a),
+        Value::Scalar(super::discovery::Kind::Bpchar, b),
+    ) = (left, right)
+    {
+        return Ok(Some(a.trim_end_matches(' ').cmp(b.trim_end_matches(' '))));
     }
     if matches!(
         (left_type, right_type),

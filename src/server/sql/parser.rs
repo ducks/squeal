@@ -769,10 +769,9 @@ impl Parser<'_> {
                 name = "float8".into();
             } else if name == "character" || name == "char" {
                 if !self.eat("varying") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "SQL CHAR is not supported; internal byte type requires quoted \"char\"",
-                    ));
+                    return self
+                        .character_length(type_position, true)
+                        .map(|n| Type::Character(n.unwrap_or(1)));
                 }
                 name = "varchar".into();
             }
@@ -938,7 +937,25 @@ impl Parser<'_> {
                 Type::Varbit(n)
             });
         }
-        if matches!(ty, Type::Varchar(_)) && self.eat("(") {
+        if matches!(
+            ty,
+            Type::Varchar(_) | Type::Scalar(super::discovery::Kind::Bpchar)
+        ) {
+            let fixed = matches!(ty, Type::Scalar(_));
+            if let Some(length) = self.character_length(type_position, fixed)? {
+                return Ok(if fixed {
+                    Type::Character(length)
+                } else {
+                    Type::Varchar(Some(length))
+                });
+            }
+        }
+        Ok(ty)
+    }
+
+    fn character_length(&mut self, type_position: usize, fixed: bool) -> Result<Option<u32>> {
+        let name = if fixed { "char" } else { "varchar" };
+        if self.eat("(") {
             if self.is("-") {
                 return Err(SqlError::new("42601", "syntax error at or near \"-\"")
                     .at(self.tokens[self.cursor].position));
@@ -957,24 +974,25 @@ impl Parser<'_> {
                 SqlError::new("22023", "invalid character varying length").at(token.position)
             })?;
             if length == 0 {
-                return Err(
-                    SqlError::new("22023", "length for type varchar must be at least 1")
-                        .at(type_position),
-                );
+                return Err(SqlError::new(
+                    "22023",
+                    format!("length for type {name} must be at least 1"),
+                )
+                .at(type_position));
             }
             if length > super::varchar::MAX_LENGTH {
                 return Err(SqlError::new(
                     "22023",
                     format!(
-                        "length for type varchar cannot exceed {}",
+                        "length for type {name} cannot exceed {}",
                         super::varchar::MAX_LENGTH
                     ),
                 )
                 .at(type_position));
             }
-            return Ok(Type::Varchar(Some(length)));
+            return Ok(Some(length));
         }
-        Ok(ty)
+        Ok(None)
     }
     fn expr(&mut self, minimum: u8) -> Result<Expr> {
         self.depth += 1;
@@ -1167,9 +1185,21 @@ impl Parser<'_> {
                     ExprKind::MinMax(s == "greatest", args)
                 }
             }
+            // Unlike a column declaration or ::char, a bare typed literal has no width.
+            TokenKind::Word(s)
+                if matches!(s.as_str(), "char" | "character")
+                    && matches!(
+                        self.tokens.get(self.cursor).map(|t| &t.kind),
+                        Some(TokenKind::String(_))
+                    ) =>
+            {
+                let ty = Type::Scalar(super::discovery::Kind::Bpchar);
+                ExprKind::Cast(Box::new(self.expr(11)?), ty, None, Some(ty.name().into()))
+            }
             TokenKind::Word(s)
                 if (s == "double" && self.is("precision"))
-                    || ((s == "character" || s == "char") && self.is("varying"))
+                    || ((s == "character" || s == "char")
+                        && (self.is("varying") || self.is("(")))
                     || (matches!(s.as_str(), "varchar" | "bit" | "varbit") && self.is("("))
                     || (s == "bit"
                         && (self.is("varying")

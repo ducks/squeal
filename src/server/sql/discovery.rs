@@ -53,12 +53,7 @@ impl Kind {
                 if width > 1024 * 1024 {
                     return Err(SqlError::new("54000", "character width limit exceeded"));
                 }
-                let mut value = super::varchar::input(text.into(), Some(width), false)?;
-                value.extend(std::iter::repeat_n(
-                    ' ',
-                    width as usize - value.chars().count(),
-                ));
-                value
+                return super::varchar::character(text.into(), width, false);
             }
             Self::Bpchar => text.into(),
             Self::Xml => {
@@ -147,6 +142,11 @@ fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if target.base_type() == Type::Scalar(Kind::Bpchar)
+        && source.base_type() == Type::Scalar(Kind::Bpchar)
+    {
+        return Ok(());
+    }
     if (matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)))
         && source != target
         && !matches!(
