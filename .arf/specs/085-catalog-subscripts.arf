@@ -6,7 +6,7 @@ backup = "Return NULL for an absent element and reject unsupported subscripts."
 [context]
 id = "085-catalog-subscripts"
 status = "complete"
-branch = "feature/catalog-subscripts"
+branch = "feature/sanity-catalogs"
 depends_on = ["011b116-catalog-vectors","084-upstream-pipeline"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"

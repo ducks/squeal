@@ -6,7 +6,7 @@ fn local(source: &Source, name: &str) -> bool {
             alias.as_ref().unwrap_or(&table.name) == name
         }
         Source::Join(left, right, ..) => local(left, name) || local(right, name),
-        Source::Derived(_, Some(alias), _)
+        Source::Derived(_, Some(alias), ..)
         | Source::Recursive(_, _, alias)
         | Source::Working(alias)
         | Source::Subscripts(alias, _)
