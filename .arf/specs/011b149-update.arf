@@ -1,0 +1,16 @@
+what = "Update rows with single-table SET assignments and an optional WHERE clause"
+why = "Saving edits and tracking state in Rails require changes to existing rows."
+how = "Bind each right hand side to the target schema, evaluate all assignments against the original row and submit replacements to the shared mutation executor."
+backup = "Reject ambiguous targets, unsupported DEFAULT assignments and excessive assignment lists before changing the table."
+
+[context]
+id = "011b149-update"
+status = "in_progress"
+branch = "feature/update"
+depends_on = ["011b148-row-mutations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c", "src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare simultaneous assignments, row selection, errors, RETURNING, parameter binding, rollback and recovered rows with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/update.py", "make lint test"]
+evidence = ["docs/UPDATE.md"]

@@ -2683,6 +2683,33 @@ impl Parser<'_> {
             }
             return Ok(Statement::CopyFrom(name, columns));
         }
+        if self.eat("update") {
+            let name = self.relation_name()?;
+            self.expect("set")?;
+            let mut assignments = Vec::new();
+            loop {
+                if assignments.len() == 128 {
+                    return Err(SqlError::new("54000", "UPDATE assignment limit exceeded"));
+                }
+                let column = self.identifier()?;
+                self.expect("=")?;
+                assignments.push((column, self.expr(0)?));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            let filter = if self.eat("where") {
+                Some(self.expr(0)?)
+            } else {
+                None
+            };
+            return Ok(Statement::Mutation(
+                name,
+                Some(assignments),
+                filter,
+                self.returning()?,
+            ));
+        }
         if self.eat("insert") {
             self.expect("into")?;
             let name = self.relation_name()?;
