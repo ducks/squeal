@@ -1,0 +1,16 @@
+what = "Use integer join keys with harmless text and name comparisons."
+why = "After loading the regression tables, joining pg_class and pg_attribute would exceed the candidate budget without a key probe."
+how = "Permit direct columns and literal text in additional same-type comparisons and recheck the full predicate on each candidate."
+backup = "Keep volatile expressions and fallible casts on the bounded scan path."
+
+[context]
+id = "096-join-conjunction"
+status = "complete"
+branch = "feature/join-conjunction"
+depends_on = ["083-catalog-oid-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/sanity_check.sql"]
+acceptance = ["Find the matching attribute of 100 user tables with the name filter on either side."]
+validation = ["make lint test", "cargo test large_catalog_join"]
+evidence = ["src/server/sql/engine/join_tests.rs"]
