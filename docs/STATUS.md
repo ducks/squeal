@@ -2,8 +2,8 @@
 
 Updated 2026-12-27 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/067-upstream-having.json)
-at 671ee7f qualified **19/235**. The same files matched on both engines
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/073-copy-roundtrip.json)
+at 702d86d qualified **20/235**. The same files matched on both engines
 in fresh standalone batches. Setup still fails. The ICU test took its skip
 path and receives no credit. [Reproduction](COMPATIBILITY-REPORTING.md).
 
@@ -787,11 +787,11 @@ bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
 ownership remain covered by the existing driver and protocol checks.
 Portal suspension, broader catalog/schema support and constant-folding/error-phase
 differences remain separate work. See .arf/ROADMAP.md for the application gates.
-The latest verified whole-test score is 19/235.
+The latest verified whole-test score is 20/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **19/235 unchanged upstream tests passed** including `boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `infinite_recurse`, `select_having`, `delete`, `init_privs`, `async`, `numa`.
+- Squeal: **20/235 unchanged upstream tests passed** including `boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyencoding`, `infinite_recurse`, `select_having`, `delete`, `init_privs`, `async`, `numa`.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL

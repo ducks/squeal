@@ -21,7 +21,7 @@ async fn main() -> Result<()> {
     let mut address: SocketAddr = "127.0.0.1:55432".parse()?;
     let mut names = BTreeSet::from(["postgres".to_string()]);
     let mut data_dir = None;
-    let mut copy_directory = None;
+    let mut copy_directory = copy_directory::Directories::default();
     let mut checkpoint_every = 16;
     let mut preallocate = true;
     while let Some(arg) = args.next() {
@@ -56,11 +56,17 @@ async fn main() -> Result<()> {
                     .parse::<u64>()?;
                 ensure!(checkpoint_every > 0, "checkpoint interval must be positive");
             }
-            "--copy-from-dir" => {
-                ensure!(copy_directory.is_none(), "duplicate --copy-from-dir");
-                copy_directory = Some(Arc::new(copy_directory::CopyDirectory::open(
+            "--copy-from-dir" | "--copy-scratch-dir" => {
+                let slot = if arg == "--copy-from-dir" {
+                    &mut copy_directory.source
+                } else {
+                    &mut copy_directory.scratch
+                };
+                ensure!(slot.is_none(), "duplicate {arg}");
+                *slot = Some(copy_directory::CopyDirectory::open(
                     &args.next().context("missing COPY directory")?,
-                )?));
+                    &arg,
+                )?);
             }
             "--data-dir" => {
                 data_dir = Some(std::path::PathBuf::from(
@@ -68,7 +74,7 @@ async fn main() -> Result<()> {
                 ))
             }
             _ => anyhow::bail!(
-                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--copy-from-dir ABSOLUTE_PATH] [--database NAME] [--checkpoint-every N] [--wal-layout preallocated|append]"
+                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--copy-from-dir ABSOLUTE_PATH] [--copy-scratch-dir ABSOLUTE_PATH] [--database NAME] [--checkpoint-every N] [--wal-layout preallocated|append]"
             ),
         }
     }
@@ -113,6 +119,7 @@ async fn main() -> Result<()> {
     println!("Squeal listening on {}", listener.local_addr()?);
     let permits = Arc::new(Semaphore::new(64));
     let mut sessions = JoinSet::new();
+    let copy_directory = Arc::new(copy_directory);
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     loop {
         tokio::select! {

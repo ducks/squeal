@@ -1,0 +1,16 @@
+what = "Transcode simple queries and text results for LATIN1 and EUC_JP clients of a UTF8 database."
+why = "PostgreSQL clients can select an encoding during startup or change it transactionally before sending or reading data."
+how = "Canonicalize settings, decode simple Query frames and encode column names and result values with PostgreSQL mappings. Check RETURNING compatibility before publishing mutations."
+backup = "Fail non-UTF8 extended messages explicitly until Sync. Reject invalid source bytes and unrepresentable characters, preserving transactional settings and atomic writes."
+
+[context]
+id = "066-client-encoding"
+status = "complete"
+branch = "feature/client-encoding"
+depends_on = ["011b45-utf8-client-encoding", "064-copy-encoding-conversion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/encnames.c", "src/backend/commands/variable.c", "src/backend/utils/mb/mbutils.c", "src/backend/utils/mb/Unicode/utf8_to_euc_jp.map", "src/backend/libpq/pqformat.c", "src/backend/access/common/printtup.c"]
+acceptance = ["Compare startup aliases, SET, LOCAL, RESET, rollback, raw query and result bytes, unrepresentable character errors and failed RETURNING atomicity. Check unsupported extended messages and Sync recovery."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/client_legacy_encoding.py", "python3 tests/client_encoding.py", "python3 tests/set_config.py"]
+evidence = ["docs/CLIENT-LEGACY-ENCODING.md"]

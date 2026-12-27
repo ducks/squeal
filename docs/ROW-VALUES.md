@@ -48,3 +48,9 @@ The differential suite compares 25 observations including prepared
 parameters, nested records, binary descriptors, escaping, table rows,
 NULL tests and an arithmetic error inside a field. A Rust test checks
 field position boundaries and retained type modifiers.
+
+After the COPY integration the debug server exhausted a worker stack
+before rejecting a 17-level record. The binder and evaluator now dispatch
+nested rows before entering scalar expression handling. The wire tests
+accept depth 16, verify SQLSTATE 54000 at depth 17 and query the same
+connection after rejection.

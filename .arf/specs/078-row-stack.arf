@@ -1,0 +1,16 @@
+what = "Keep nested row constructors off the scalar dispatch stack"
+why = "The integrated debug server exhausted the worker stack before enforcing its record depth limit."
+how = "Dispatch row fields before entering the larger scalar binding and evaluation functions."
+backup = "Preserve field width, depth, and memory limits and the recursive function guard."
+
+[context]
+id = "078-row-stack"
+status = "complete"
+branch = "feature/upstream-encoding"
+depends_on = ["057-row-values","062-row-fields","073-copy-roundtrip"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/rowtypes.sql"]
+acceptance = ["Accept 16 nested rows, reject 17 with 54000 and continue serving the same connection."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/row_values.py && python3 tests/row_fields.py"]
+evidence = ["docs/ROW-VALUES.md"]

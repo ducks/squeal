@@ -3,8 +3,9 @@ pub struct SqlError {
     pub code: &'static str,
     pub message: String,
     pub position: Option<usize>,
-    pub hint: Option<String>,
-    pub detail: Option<String>,
+    pub hint: Option<Box<str>>,
+    pub detail: Option<Box<str>>,
+    pub context: Option<Box<str>>,
     pub constraint: Option<Box<str>>,
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
@@ -159,6 +160,7 @@ impl SqlError {
             position: None,
             hint: None,
             detail: None,
+            context: None,
             constraint: None,
         }
     }
@@ -167,11 +169,11 @@ impl SqlError {
         self
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
+        self.hint = Some(hint.into().into_boxed_str());
         self
     }
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some(detail.into().into_boxed_str());
         self
     }
 }
