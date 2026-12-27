@@ -1,4 +1,58 @@
+use super::bind::{Bound, Kind, coerce_with_context};
 use super::types::*;
+
+pub(super) fn bind_gcd_lcm(
+    name: &str,
+    inputs: Vec<Bound>,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    let diagnostic = |args: &[Bound], code, failure| {
+        let signature = args
+            .iter()
+            .map(|arg| arg.ty.display_name())
+            .collect::<Vec<_>>()
+            .join(", ");
+        SqlError::new(code, format!("function {name}({signature}) {failure}")).at(position)
+    };
+    let [a, b]: [Bound; 2] = inputs
+        .try_into()
+        .map_err(|args: Vec<Bound>| diagnostic(&args, "42883", "does not exist"))?;
+    let types = [a.ty.domain_base(), b.ty.domain_base()];
+    if !types.iter().all(|ty| {
+        matches!(
+            ty.numeric_base(),
+            Type::Unknown | Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric
+        )
+    }) {
+        return Err(diagnostic(&[a, b], "42883", "does not exist"));
+    }
+    let ty = if types.iter().any(|ty| ty.numeric_base() == Type::Numeric) {
+        return Err(SqlError::new("0A000", "numeric gcd and lcm are not supported").at(position));
+    } else if types.contains(&Type::Int8) {
+        Type::Int8
+    } else if types.contains(&Type::Int4) {
+        Type::Int4
+    } else {
+        return Err(diagnostic(&[a, b], "42725", "is not unique"));
+    };
+    Ok(Bound {
+        kind: Kind::Binary(
+            name.into(),
+            Box::new(coerce_with_context(a, ty, context)?),
+            Box::new(coerce_with_context(b, ty, context)?),
+        ),
+        ty,
+        label: name.into(),
+    })
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     if matches!(
@@ -24,6 +78,15 @@ pub(super) fn binary(op: &str, left: Value, right: Value, ty: Type) -> Result<Va
         _ => return Err(SqlError::new("XX000", "invalid integer operands")),
     };
     let value = match op {
+        // The magnitude of a signed minimum fits only in the unsigned width.
+        "gcd" => i64::try_from(gcd(x.unsigned_abs(), y.unsigned_abs())).ok(),
+        "lcm" if x == 0 || y == 0 => Some(0),
+        "lcm" => {
+            let (a, b) = (x.unsigned_abs(), y.unsigned_abs());
+            (a / gcd(a, b))
+                .checked_mul(b)
+                .and_then(|v| i64::try_from(v).ok())
+        }
         "-" => x.checked_sub(y),
         "*" => x.checked_mul(y),
         // PostgreSQL promotes int2 to int32 for the shift, then truncates.

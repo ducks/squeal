@@ -1907,6 +1907,10 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if matches!(named(name), Some(Function::Gcd | Function::Lcm)) {
+                let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
+            }
             if named(name) == Some(Function::Abs) {
                 let invalid =
                     || SqlError::new("42883", "abs requires a numeric argument").at(expr.position);
@@ -2441,7 +2445,7 @@ fn evaluate_scalar(
                     super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
                 }
                 "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
-                "-" | "*" | "<<" | ">>"
+                "-" | "*" | "<<" | ">>" | "gcd" | "lcm"
                     if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) =>
                 {
                     super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
