@@ -159,6 +159,7 @@ impl Catalog {
             + self.enum_types().bytes() * 2
             + self.namespaces.bytes() * 2
             + self.routines.bytes() * 2
+            + self.hash_classes.len() * 1024
             + self.comment_bytes() * 2
             + self.view_bytes()
     }

@@ -22,6 +22,7 @@ mod extensions;
 mod foreign_key;
 mod gin_array;
 mod grouping;
+mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
@@ -90,6 +91,8 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hash_classes: Vec<hash_class::Definition>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -133,6 +136,7 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            hash_classes: Vec::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -168,6 +172,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            hash_classes: Vec<hash_class::Definition>,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -218,6 +224,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -440,6 +447,10 @@ impl Catalog {
             "pg_index",
             "pg_inherits",
             "pg_stats",
+            "pg_opclass",
+            "pg_opfamily",
+            "pg_amproc",
+            "pg_amop",
         ] {
             if let Some(name) = names
                 .iter()
@@ -646,6 +657,7 @@ impl Catalog {
     fn validate_local(&self) -> Result<()> {
         self.namespaces.validate()?;
         self.validate_routines()?;
+        self.validate_hash_classes()?;
         self.validate_comments()?;
         inheritance::validate(self)?;
         self.validate_views()?;
@@ -1169,6 +1181,10 @@ pub(super) fn execute_with_notices(
         Statement::DropTrigger(name, relation) => {
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
+        }
+        Statement::CreateHashClass(name, input, function) => {
+            catalog.create_hash_class(name, input, function, context.search_path)?;
+            Ok(Output::command("CREATE OPERATOR CLASS"))
         }
         Statement::CreateFunction(name, body, replace) => {
             catalog.create_function(name, body, replace, context)?;
