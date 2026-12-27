@@ -45,6 +45,7 @@ pub enum Element {
     Jsonb,
     Numeric,
     TsVector,
+    TsQuery,
     Int4Range,
     Range(super::ranges::Kind),
     Scalar(super::discovery::Kind),
@@ -102,6 +103,7 @@ impl Element {
         Self::Jsonb,
         Self::Numeric,
         Self::TsVector,
+        Self::TsQuery,
         Self::Int4Range,
         Self::Range(super::ranges::Kind::Numeric),
         Self::Range(super::ranges::Kind::Timestamp),
@@ -142,6 +144,7 @@ impl Element {
             Self::Jsonb => Type::Jsonb,
             Self::Numeric => Type::Numeric,
             Self::TsVector => Type::TsVector,
+            Self::TsQuery => Type::TsQuery,
             Self::Int4Range => Type::Int4Range,
             Self::Range(kind) => Type::Range(kind),
             Self::Domain(d) => Type::Domain(d),
@@ -173,6 +176,7 @@ impl Element {
             Type::Jsonb => Self::Jsonb,
             Type::Numeric => Self::Numeric,
             Type::TsVector => Self::TsVector,
+            Type::TsQuery => Self::TsQuery,
             Type::Int4Range => Self::Int4Range,
             Type::Range(kind) => Self::Range(kind),
             Type::Domain(d) => Self::Domain(d),
@@ -205,6 +209,7 @@ impl Element {
             Self::Jsonb => 3807,
             Self::Numeric => 1231,
             Self::TsVector => 3643,
+            Self::TsQuery => 3645,
             Self::Int4Range => 3905,
             Self::Range(kind) => kind as i32 + 1,
             Self::Domain(d) => d as i32 - 1,
@@ -238,6 +243,7 @@ impl Element {
             Self::Jsonb => "_jsonb",
             Self::Numeric => "_numeric",
             Self::TsVector => "_tsvector",
+            Self::TsQuery => "_tsquery",
             Self::Int4Range => "_int4range",
             Self::Range(super::ranges::Kind::Numeric) => "_numrange",
             Self::Range(super::ranges::Kind::Timestamp) => "_tsrange",
@@ -273,6 +279,7 @@ impl Element {
             Self::Jsonb => "jsonb[]",
             Self::Numeric => "numeric[]",
             Self::TsVector => "tsvector[]",
+            Self::TsQuery => "tsquery[]",
             Self::Int4Range => "int4range[]",
             Self::Range(super::ranges::Kind::Numeric) => "numrange[]",
             Self::Range(super::ranges::Kind::Timestamp) => "tsrange[]",
@@ -851,6 +858,7 @@ pub fn heap_bytes(array: &Array) -> usize {
                     Value::Bytes(bytes) => bytes.capacity(),
                     Value::Jsonb(value) => super::jsonb::heap_bytes(value),
                     Value::TsVector(value) => value.bytes(),
+                    Value::TsQuery(value) => value.bytes(),
                     Value::Numeric(value) => value.bytes(),
                     _ => 0,
                 })
@@ -871,6 +879,7 @@ pub fn bytes(array: &Array) -> usize {
             | Value::Bytes(_)
             | Value::Jsonb(_)
             | Value::TsVector(_)
+            | Value::TsQuery(_)
             | Value::Range(_)
             | Value::Bits(_)
             | Value::Numeric(_) => value.bytes().saturating_mul(2).saturating_add(4),
@@ -1076,6 +1085,7 @@ fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
             super::timestamptz::validate_input(time)?;
             Value::Timestamptz(time)
         }
+        Element::TsQuery => Value::TsQuery(super::tsquery::from_binary(raw)?),
         Element::Domain(_) | Element::Scalar(_) | Element::Numeric | Element::TsVector => {
             return Err(SqlError::new(
                 "0A000",
@@ -1148,6 +1158,7 @@ pub fn encode(array: &Array) -> Result<Vec<u8>> {
             Value::Uuid(v) => v.binary(),
             Value::Numeric(v) => v.binary(),
             Value::TsVector(v) => v.binary(),
+            Value::TsQuery(v) => v.binary(),
             Value::Int4Range(v) => v.binary(),
             Value::Bits(s) => super::bits::encode(s),
             Value::Range(v) => v.binary(|bound| {

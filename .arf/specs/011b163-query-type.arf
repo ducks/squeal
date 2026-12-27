@@ -1,0 +1,16 @@
+what = "Parse, store and transfer bounded tsquery values"
+why = "Search predicates require typed query operands and text casts that preserve prefix flags and weight masks."
+how = "Represent a conjunction as ordered terms and encode the corresponding left-associated PostgreSQL query tree."
+backup = "Reject other operators, parentheses and oversized values explicitly."
+
+[context]
+id = "011b163-query-type"
+status = "complete"
+branch = "feature/query-type"
+depends_on = ["011b159-search-vector"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tsquery.c", "src/backend/utils/adt/tsquery_op.c", "src/backend/utils/adt/tsquery_util.c", "src/include/tsearch/ts_type.h"]
+acceptance = ["Compare text, binary, parameters, metadata, ordering and recovery of query values against PostgreSQL."]
+validation = ["make lint test", "python3 tests/query_type.py", "python3 tests/type_discovery.py", "python3 tests/sql_differential.py --tsvector-only"]
+evidence = ["docs/QUERY-TYPE.md"]
