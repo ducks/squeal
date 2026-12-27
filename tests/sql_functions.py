@@ -24,6 +24,8 @@ def observe(port, read_only=False):
             record(sql, query(client, sql), code)
 
         if not read_only:
+            check("CREATE FUNCTION invalid_body() RETURNS int AS 'SELECT 1', 'link' LANGUAGE SQL", "42P13")
+            check("CREATE FUNCTION invalid_body() RETURNS int LANGUAGE SQL AS 'SELECT 1', 'link'", "42P13")
             check("""create function part_hashint4_noop(value int4, seed int8)
     returns int8 as $$
     select value + seed;
@@ -78,8 +80,13 @@ def observe(port, read_only=False):
 
 def unsupported(port):
     with closing(NamedClient(port)) as client:
+        for options in ["AS 'testlib', 'unsafe_fn' LANGUAGE C STRICT STABLE PARALLEL SAFE",
+                        "LANGUAGE C AS 'testlib', 'unsafe_fn'", "LANGUAGE C AS 'testlib'"]:
+            events = query(client, f"CREATE FUNCTION unsafe_fn() RETURNS int {options}")
+            assert error_code(events) == '0A000', events
+            assert [e['fields']['M'] for e in events if e['tag'] == 'E'] == [
+                'LANGUAGE C requires PostgreSQL binary module support']
         for sql in [
-                "CREATE FUNCTION unsafe_fn() RETURNS int AS 'testlib', 'unsafe_fn' LANGUAGE C",
                 "CREATE FUNCTION unsafe_fn() RETURNS int AS 'SELECT 1 FROM pg_proc' LANGUAGE SQL",
                 "CREATE FUNCTION unsafe_fn() RETURNS int AS 'SELECT 1,2' LANGUAGE SQL",
                 "CREATE FUNCTION unsafe_fn() RETURNS int AS 'SELECT 1 WHERE false' LANGUAGE SQL",
