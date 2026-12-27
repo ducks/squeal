@@ -1025,29 +1025,39 @@ impl Session {
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
         }
-        if let Statement::Insert(name, columns, inputs, returning, conflict) = &statement {
+        if matches!(
+            statement,
+            Statement::Insert(..) | Statement::InsertSelect(..)
+        ) {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
-            let plan = match &self.ownership {
-                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+            let catalog = match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => &tx.working,
+                _ => unreachable!(),
+            };
+            let context = self.evaluation_context();
+            let plan = match statement {
+                Statement::Insert(name, columns, inputs, returning, conflict) => {
                     engine::prepare_insert_with_context(
-                        name.clone(),
-                        columns.clone(),
-                        inputs.clone(),
-                        &tx.working,
+                        name,
+                        columns,
+                        inputs,
+                        catalog,
                         &[],
-                        self.evaluation_context().into(),
+                        context.into(),
                     )?
+                    .with_returning(&returning)?
+                    .with_conflict(conflict)
+                }
+                Statement::InsertSelect(name, columns, select, returning, conflict) => {
+                    engine::prepare_insert_select(
+                        name, columns, *select, catalog, context, conflict,
+                    )?
+                    .with_returning(&returning)?
                 }
                 _ => unreachable!(),
             };
-            let output = self
-                .execute_prepared_insert(
-                    plan.with_returning(returning)?
-                        .with_conflict(conflict.clone()),
-                    &[],
-                )
-                .await?;
+            let output = self.execute_prepared_insert(plan, &[]).await?;
             if idle {
                 self.sync().await?;
             }

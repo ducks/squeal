@@ -41,6 +41,90 @@ pub(in super::super) fn prepare_insert(
     )
 }
 
+pub(in super::super) fn prepare_insert_select(
+    name: RelationName,
+    columns: Option<Vec<String>>,
+    select: Select,
+    catalog: &Catalog,
+    context: EvaluationContext,
+    conflict: Option<Box<Conflict>>,
+) -> Result<PreparedInsert> {
+    use super::super::parser::{ExprKind, Item};
+    let unknown = select
+        .items
+        .iter()
+        .map(|item| {
+            matches!(
+                item,
+                Item::Expr(
+                    Expr {
+                        kind: ExprKind::Literal(_, Type::Unknown),
+                        ..
+                    },
+                    _
+                )
+            )
+        })
+        .collect::<Vec<_>>();
+    let preserve_literals =
+        select.unions.is_empty() && select.items.iter().all(|i| matches!(i, Item::Expr(..)));
+    let plan = prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+    let literal = |(index, field): (usize, &Bound), value| Expr {
+        kind: ExprKind::Literal(
+            value,
+            if preserve_literals && unknown[index] {
+                Type::Unknown
+            } else {
+                field.ty
+            },
+        ),
+        position: 1,
+    };
+    // Validate target types even if no source rows qualify.
+    let template = plan
+        .projections
+        .iter()
+        .enumerate()
+        .map(|f| literal(f, Value::Null))
+        .collect();
+    let mut empty = prepare_insert_with_context(
+        name.clone(),
+        columns.clone(),
+        vec![template],
+        catalog,
+        &[],
+        context.into(),
+    )?;
+    let mut inputs = Vec::new();
+    let mut bytes = 0;
+    plan.visit_rows(&[], context.with_relations(&plan.relations), &mut |row| {
+        if inputs.len() == MAX_ROWS {
+            return Err(limit("INSERT source row limit exceeded"));
+        }
+        if !inputs.is_empty() && conflict.is_some() {
+            return Err(SqlError::new(
+                "0A000",
+                "ON CONFLICT requires at most one source row",
+            ));
+        }
+        let mut input = Vec::with_capacity(row.len());
+        for (field, value) in plan.projections.iter().enumerate().zip(row) {
+            bytes = budget(bytes, std::mem::size_of::<Expr>() + value.bytes())?;
+            input.push(literal(field, value.clone()));
+        }
+        inputs.push(input);
+        Ok(true)
+    })?;
+    if inputs.is_empty() {
+        empty.rows.clear();
+        return Ok(empty.with_conflict(conflict));
+    }
+    Ok(
+        prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?
+            .with_conflict(conflict),
+    )
+}
+
 pub(in super::super) fn prepare_insert_with_context(
     name: RelationName,
     columns: Option<Vec<String>>,

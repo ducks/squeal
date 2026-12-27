@@ -1,0 +1,16 @@
+what = "Feed SELECT results into INSERT through the simple query protocol"
+why = "Read receipts are created from a join between allowed groups and memberships."
+how = "Validate source and target, materialize under a memory bound and pass typed rows to the normal INSERT path."
+backup = "Reject multiple source rows with ON CONFLICT before writing anything."
+
+[context]
+id = "011b155-insert-select-source"
+status = "complete"
+branch = "feature/insert-select-source"
+depends_on = ["011b151-discourse-reply"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/analyze.c", "doc/src/sgml/ref/insert.sgml"]
+acceptance = ["Compare joined sources, empty results, RETURNING, self reads, atomic failures and single row conflicts."]
+validation = ["make test-login-queries lint test"]
+evidence = ["docs/INSERT-SELECT-SOURCE.md"]
