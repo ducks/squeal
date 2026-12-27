@@ -636,6 +636,7 @@ impl Catalog {
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange
+                            | Type::Any
                             | Type::AnyEnum
                     )
                     || matches!(column.ty, Type::Array(super::array::Element::Varchar(Some(n))) if n == 0 || n > super::varchar::MAX_LENGTH)
@@ -724,6 +725,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,
+        (v, Type::Domain(d)) => stored_value_valid(v, d.base()) && d.check(v).is_ok(),
         (Value::Hstore(id, value), Type::Hstore(oid)) => *id == oid && value.valid(),
         (Value::Enum(value), Type::Enum(oid)) => {
             value.oid == oid && value.label.len() < 64 && !value.label.contains('\0')
@@ -1149,7 +1151,7 @@ pub fn execute_with_context(
             for (column, ty, required, default) in definitions {
                 if matches!(
                     ty,
-                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum
+                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::Any | Type::AnyEnum
                 ) {
                     return Err(SqlError::new(
                         "42P16",
@@ -1567,6 +1569,28 @@ fn bind_source<'a>(
     }
 }
 
+// For large plain equality joins, probe only matching keys. Preserve input
+// order inside each bucket, including duplicate keys, and never match NULL.
+fn equality_keys(on: &Bound, width: usize) -> Option<(usize, usize)> {
+    let Kind::Binary(op, a, b) = &on.kind else {
+        return None;
+    };
+    if op != "="
+        || a.ty != b.ty
+        || !matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
+    {
+        return None;
+    }
+    let (Kind::Column(x), Kind::Column(y)) = (&a.kind, &b.kind) else {
+        return None;
+    };
+    let (l, r) = if x < y { (*x, *y) } else { (*y, *x) };
+    if l >= width || r < width {
+        return None;
+    }
+    Some((l, r - width))
+}
+
 fn join_rows(
     left: Vec<Vec<Value>>,
     right: &[Vec<Value>],
@@ -1580,14 +1604,41 @@ fn join_rows(
     } else {
         right.len()
     };
+    let mut buckets = BTreeMap::<i64, Vec<&Vec<Value>>>::new();
+    let mut scan = Vec::new();
+    let mut key = None;
     if left.len().saturating_mul(right_count) > MAX_ROWS {
-        return Err(limit("cross join row limit exceeded"));
+        let exceeded = || limit("cross join row limit exceeded");
+        if left.len() > MAX_ROWS || right.len() > MAX_ROWS {
+            return Err(exceeded());
+        }
+        let (l, r) = on
+            .and_then(|expr| equality_keys(expr, left[0].len()))
+            .ok_or_else(exceeded)?;
+        key = Some(l);
+        for row in right {
+            if let Value::Integer(n) = row[r] {
+                buckets.entry(n).or_default().push(row);
+            }
+        }
+    } else if !left.is_empty() {
+        scan.extend(right);
     }
     let mut joined = Vec::new();
     let mut bytes = 0;
     for left in left {
         let mut matched = false;
-        for right in right {
+        let candidates = match key {
+            Some(i) => match left[i] {
+                Value::Integer(n) => buckets.get(&n).map_or(&[][..], Vec::as_slice),
+                _ => &[],
+            },
+            None => scan.as_slice(),
+        };
+        if joined.len() + candidates.len().max(usize::from(null_columns.is_some())) > MAX_ROWS {
+            return Err(limit("cross join row limit exceeded"));
+        }
+        for &right in candidates {
             let mut row = left.clone();
             row.extend(right.clone());
             // Bound candidate work, not only retained matches; restrictive ON cannot bypass the budget.

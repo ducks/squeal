@@ -39,3 +39,41 @@ fn left_join_null_rows_obey_row_and_payload_budgets() {
         ]
     );
 }
+
+#[test]
+fn large_integer_joins_keep_duplicates_and_nulls_bounded() {
+    let mut catalog = Catalog::default();
+    let run = |sql: &str, c: &mut Catalog| crate::sql::run(sql, c);
+    run("CREATE TABLE keys (id int, tag int)", &mut catalog).unwrap();
+    let values = (0..100)
+        .map(|i| format!("({i},1)"))
+        .collect::<Vec<_>>()
+        .join(",");
+    run(
+        &format!("INSERT INTO keys VALUES {values},(0,2),(NULL,1)"),
+        &mut catalog,
+    )
+    .unwrap();
+    let rows = run(
+        "SELECT a.id,b.tag FROM keys a LEFT JOIN keys b ON b.id=a.id",
+        &mut catalog,
+    )
+    .unwrap()
+    .rows;
+    assert_eq!(rows.len(), 104);
+    assert_eq!(rows[0], [Value::Integer(0), Value::Integer(1)]);
+    assert_eq!(rows[1], [Value::Integer(0), Value::Integer(2)]);
+    assert_eq!(rows[103], [Value::Null, Value::Null]);
+    for condition in ["a.tag=b.tag", "a.id=a.id", "a.id<b.id"] {
+        assert_eq!(
+            run(
+                &format!("SELECT 1 FROM keys a JOIN keys b ON {condition} LIMIT 1"),
+                &mut catalog
+            )
+            .err()
+            .unwrap()
+            .code,
+            "54000"
+        );
+    }
+}

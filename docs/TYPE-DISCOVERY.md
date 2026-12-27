@@ -1,5 +1,45 @@
 # Type discovery
 
+## 011b117
+
+The [release report](../evidence/milestones/011b117-information-domains.json)
+separates the unmodified 25-query replay from a second pass over the three
+dependent discovery queries. The second pass builds the element filter
+from the first two live results on a separate connection. It compares
+only type names and their multiplicity. The strict pass still uses every
+original SQL statement, ordered row and command tag.
+
+| Inventory | Captured rows | Strict replay rows | Live discovery rows |
+| --- | ---: | ---: | ---: |
+| Named types | 38 | 38 | 38 |
+| Domains, ranges and enums | 13 | 13 | 13 |
+| Element types | 58 | 50 | 55 |
+| All inputs | 1,441 | 112 | Outside second pass |
+
+The local domain OIDs follow the pinned PostgreSQL 18.7 initdb build.
+The original capture uses different IDs even below 16384. The strict
+element filter therefore misses the five domain arrays. The three names
+missing with live IDs are _hstore, _ai_moderation_setting_type and
+_hotlinked_media_status. The last two are application enum arrays.
+Exact replay remains at 21 of 25.
+
+The five information_schema types support qualified names, arrays,
+text parameters, base-type row descriptions, storage and recovery.
+cardinal_number rejects negative values. yes_or_no checks YES or NO
+after applying the varchar(3) modifier. time_stamp uses timestamptz(2)
+and defaults to the transaction timestamp. The other two base types are
+varchar for character_data and name for sql_identifier.
+Domain operators require explicit casts to the base type. General
+CREATE DOMAIN and binary domain I/O remain unsupported. Direct domain_in
+checks the input and rejects displaying a non-NULL pseudo-type result.
+
+Run `make test-type-discovery test-schemas` inside the Nix shell. The
+domain suite compares 74 observations with PostgreSQL on each WAL layout,
+including restart, failed multirow inserts and non-UTC parameter binding.
+The metadata suite checks 107 built-in records. For a fresh import use
+the [boot replay commands](DISCOURSE-BOOT-REPLAY.md). The final command
+continues to exit 1 for raw differences.
+
 ## 011b115
 
 All 38 named types now resolve. The [release replay](../evidence/milestones/011b115-scalar-discovery.json)

@@ -14,6 +14,8 @@ pub enum Function {
     RangeIn = 3834,
     AnyRangeIn = 3832,
     EnumIn = 3506,
+    DomainIn = 2597,
+    AnyIn = 2294,
     AnyEnumIn = 3504,
     AnyArrayIn = 2296,
     BoolIn = 1242,
@@ -77,6 +79,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("range_in", Function::RangeIn),
     ("anyrange_in", Function::AnyRangeIn),
     ("enum_in", Function::EnumIn),
+    ("domain_in", Function::DomainIn),
+    ("any_in", Function::AnyIn),
     ("anyenum_in", Function::AnyEnumIn),
     ("anyarray_in", Function::AnyArrayIn),
     ("boolin", Function::BoolIn),
@@ -130,6 +134,7 @@ impl Function {
         Some(match self {
             Self::AnyArrayIn => Type::AnyArray,
             Self::AnyRangeIn => Type::AnyRange,
+            Self::AnyIn => Type::Any,
             Self::AnyEnumIn => Type::AnyEnum,
             Self::RangeIn => Type::Int4Range,
             Self::BoolIn => Type::Bool,
@@ -183,6 +188,11 @@ pub fn input_functions() -> impl Iterator<Item = (super::types::Type, Function)>
     FUNCTIONS
         .iter()
         .filter_map(|(_, function)| function.input_type().map(|ty| (ty, *function)))
+        .chain(
+            super::domains::ALL
+                .into_iter()
+                .map(|domain| (super::types::Type::Domain(domain), Function::DomainIn)),
+        )
         .chain(
             super::ranges::KINDS
                 .into_iter()
@@ -283,6 +293,10 @@ mod tests {
             let sql = match function {
                 Function::CharLength => format!("SELECT {name}('aé雪')"),
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
+                Function::DomainIn => format!(
+                    "SELECT {name}(NULL,{},-1)",
+                    super::super::domains::Domain::CardinalNumber as i32
+                ),
                 Function::EnumIn => format!("SELECT {name}(NULL,0)"),
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
                 Function::InputIsValid => format!("SELECT {name}('true', 'bool')"),

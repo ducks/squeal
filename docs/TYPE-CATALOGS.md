@@ -9,7 +9,8 @@ Pg_type is generated from the executable input-function inventory.
 The [type inventory](TYPE-DISCOVERY.md) includes scalar types, arrays,
 six ranges and pseudo-types. Array entries share array_in and carry actual
 element OIDs. Each range has a pg_range row referencing its subtype.
-Domains and composite row types remain outside the inventory.
+Five qualified information_schema domains reference native base types.
+User-defined domains and composite row types remain outside the inventory.
 [User-defined enums](ENUMS.md) add transaction-visible pg_type rows with their
 durable type OIDs, enum_in and typtype `e`.
 The native [public halfvec type](HALFVEC.md) adds a base-type row with local OID
@@ -23,8 +24,7 @@ PostgreSQL built-in inventory excludes this native row.
 | pg_range | rngtypid: oid, rngsubtype: oid |
 
 Typinput identifies a real implemented input routine. Cstring is marked as a
-pseudo type, as are anyarray, anyrange and anyenum. There are 27 base types and one range
-type. PostgreSQL's
+pseudo type, as are any, anyarray, anyrange and anyenum. PostgreSQL's
 name.typelem = 18 is preserved because name contains char bytes. The supported
 array entries do not imply subscripting support.
 
@@ -58,8 +58,8 @@ fields.
 
 Reference comparisons filter PostgreSQL to the shared supported type inventory.
 Separate Squeal-only assertions check that the complete local inventory contains
-exactly 32 built-in types and one range, separately from dynamic enum rows. Those assertions do not claim PostgreSQL's
-larger catalog inventory is reproduced.
+107 built-in records including six ranges and five domains. Dynamic enums
+and extension types are verified separately.
 
 ## Actual ActiveRecord result
 

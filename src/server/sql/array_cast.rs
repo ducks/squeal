@@ -3,7 +3,9 @@ use super::types::*;
 pub fn require_concrete(ty: Type) -> Result<()> {
     if matches!(
         ty,
-        Type::Scalar(_) | Type::Array(super::array::Element::Scalar(_))
+        Type::Domain(_)
+            | Type::Scalar(_)
+            | Type::Array(super::array::Element::Scalar(_) | super::array::Element::Domain(_))
     ) {
         return Err(SqlError::new("0A000", "scalar operators are unsupported"));
     }
@@ -13,7 +15,10 @@ pub fn require_concrete(ty: Type) -> Result<()> {
             "could not identify an equality operator for type json",
         ));
     }
-    if matches!(ty, Type::AnyArray | Type::AnyRange | Type::AnyEnum) {
+    if matches!(
+        ty,
+        Type::AnyArray | Type::AnyRange | Type::Any | Type::AnyEnum
+    ) {
         return Err(SqlError::new(
             "0A000",
             format!(

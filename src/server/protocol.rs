@@ -244,9 +244,9 @@ async fn description(
         data.push(0);
         data.extend_from_slice(&0_i32.to_be_bytes());
         data.extend_from_slice(&0_i16.to_be_bytes());
-        data.extend_from_slice(&column.ty.oid().to_be_bytes());
-        data.extend_from_slice(&column.ty.size().to_be_bytes());
-        data.extend_from_slice(&column.ty.typmod().to_be_bytes());
+        data.extend_from_slice(&column.ty.domain_base().oid().to_be_bytes());
+        data.extend_from_slice(&column.ty.domain_base().size().to_be_bytes());
+        data.extend_from_slice(&column.ty.domain_base().typmod().to_be_bytes());
         data.extend_from_slice(&format.to_be_bytes());
     }
     send(stream, b'T', &data).await

@@ -12,7 +12,7 @@ fn conflicts_with_public_function(name: &str) -> bool {
         || super::super::vector_functions::named(name).is_some()
 }
 
-// All registered input routines are strict, parallel-safe scalar functions.
+// domain_in also checks NULL inputs.
 // Their SQL return type can differ from the concrete type accepted by a cast.
 fn input_row(
     oid: u32,
@@ -30,7 +30,7 @@ fn input_row(
         Value::Integer(nargs),
         Value::Text(name.into()),
         Value::Byte(volatility),
-        Value::Bool(true),
+        Value::Bool(oid != super::super::functions::Function::DomainIn as u32),
         Value::Bool(false),
         Value::Byte(b's'),
         Value::Byte(b'f'),
@@ -53,6 +53,7 @@ fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
         let (result, nargs, volatility) = match input {
             Function::ArrayIn => (Type::AnyArray, 3, b's'),
             Function::RangeIn | Function::AnyRangeIn => (Type::AnyRange, 3, b's'),
+            Function::DomainIn => (Type::Any, 3, b's'),
             Function::EnumIn => (Type::AnyEnum, 2, b's'),
             Function::XmlIn
             | Function::MoneyIn

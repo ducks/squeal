@@ -90,6 +90,9 @@ fn expand_formats(formats: &[i16], count: usize) -> Result<Vec<i16>> {
 }
 
 fn type_oid(oid: i32) -> Result<Type> {
+    if let Some(d) = sql::domains::ALL.into_iter().find(|d| *d as i32 == oid) {
+        return Ok(Type::Domain(d));
+    }
     if let Some(k) = sql::discovery::KINDS.into_iter().find(|k| k.oid() == oid) {
         return Ok(Type::Scalar(k));
     }
@@ -244,7 +247,7 @@ fn decode_with_relations(
         });
     }
     if format == 0 {
-        return sql::decode_text_value(text(bytes)?, ty);
+        return sql::decode_text_value(text(bytes)?, ty, context);
     }
     match (ty, bytes.len()) {
         (Type::Int4Range, _) => Ok(Value::Int4Range(sql::int4range::Int4Range::from_binary(
@@ -265,9 +268,11 @@ fn decode_with_relations(
         (Type::Array(element), _) => {
             Ok(Value::Array(Box::new(sql::array::decode(bytes, element)?)))
         }
-        (Type::Scalar(_), _) => Err(SqlError::new("0A000", "binary scalar input is unsupported")),
+        (Type::Domain(_) | Type::Any | Type::Scalar(_), _) => {
+            Err(SqlError::new("0A000", "binary scalar input is unsupported"))
+        }
         (Type::Inet, _) => Ok(Value::Inet(sql::inet::decode(bytes)?)),
-        (Type::Json, _) => sql::decode_text_value(text(bytes)?, ty),
+        (Type::Json, _) => sql::decode_text_value(text(bytes)?, ty, context),
         (Type::Jsonb, _) => {
             let Some((&version, payload)) = bytes.split_first() else {
                 return Err(SqlError::new("08P01", "insufficient data left in message"));
@@ -278,7 +283,7 @@ fn decode_with_relations(
                     format!("unsupported jsonb version number {version}"),
                 ));
             }
-            sql::decode_text_value(text(payload)?, ty)
+            sql::decode_text_value(text(payload)?, ty, context)
         }
         (Type::Date, 4) => {
             let value = i32::from_be_bytes(bytes.try_into().expect("checked width"));
@@ -958,8 +963,8 @@ impl State {
                 for (index, (column, format)) in
                     output.columns.iter().zip(&portal.formats).enumerate()
                 {
-                    if *format == 1 && !output.rows.is_empty() && (matches!(column.ty, Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_)))
-                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_)))))) {
+                    if *format == 1 && !output.rows.is_empty() && (matches!(column.ty, Type::Domain(_) | Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))
+                        || (column.ty == Type::AnyArray && output.rows.iter().any(|row| matches!(&row[index], Value::Array(a) if matches!(a.element, sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))))) {
                         return Err(SqlError::new("0A000","binary result format is unsupported for this type"));
                     }
                 }

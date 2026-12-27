@@ -48,6 +48,7 @@ pub enum Element {
     Int4Range,
     Range(super::ranges::Kind),
     Scalar(super::discovery::Kind),
+    Domain(super::domains::Domain),
     Bit(Option<u32>),
     Varbit(Option<u32>),
     Int4,
@@ -75,6 +76,11 @@ impl Element {
         entries
     };
     const CORE: &[Self] = &[
+        Self::Domain(super::domains::Domain::CardinalNumber),
+        Self::Domain(super::domains::Domain::CharacterData),
+        Self::Domain(super::domains::Domain::SqlIdentifier),
+        Self::Domain(super::domains::Domain::TimeStamp),
+        Self::Domain(super::domains::Domain::YesOrNo),
         Self::Int4,
         Self::Int8,
         Self::Name,
@@ -138,6 +144,7 @@ impl Element {
             Self::TsVector => Type::TsVector,
             Self::Int4Range => Type::Int4Range,
             Self::Range(kind) => Type::Range(kind),
+            Self::Domain(d) => Type::Domain(d),
             Self::Scalar(kind) => Type::Scalar(kind),
             Self::Bit(n) => Type::Bit(n),
             Self::Varbit(n) => Type::Varbit(n),
@@ -168,6 +175,7 @@ impl Element {
             Type::TsVector => Self::TsVector,
             Type::Int4Range => Self::Int4Range,
             Type::Range(kind) => Self::Range(kind),
+            Type::Domain(d) => Self::Domain(d),
             Type::Scalar(kind) => Self::Scalar(kind),
             Type::Bit(n) => Self::Bit(n),
             Type::Varbit(n) => Self::Varbit(n),
@@ -199,6 +207,7 @@ impl Element {
             Self::TsVector => 3643,
             Self::Int4Range => 3905,
             Self::Range(kind) => kind as i32 + 1,
+            Self::Domain(d) => d as i32 - 1,
             Self::Scalar(kind) => kind.array_oid(),
             Self::Bit(_) => 1561,
             Self::Varbit(_) => 1563,
@@ -212,6 +221,7 @@ impl Element {
     pub fn name(self) -> &'static str {
         match self {
             Self::Int4 => "_int4",
+            Self::Domain(d) => d.array_name(),
             Self::Scalar(kind) => kind.array_name(),
             Self::Bool => "_bool",
             Self::Bytea => "_bytea",
@@ -246,6 +256,7 @@ impl Element {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Int4 => "integer[]",
+            Self::Domain(d) => d.array_display_name(),
             Self::Scalar(kind) => kind.array_display_name(),
             Self::Bool => "boolean[]",
             Self::Bytea => "bytea[]",
@@ -647,7 +658,7 @@ pub fn input(
                         Value::Text(value),
                         Type::Unknown,
                         element.ty(),
-                        explicit,
+                        explicit && !matches!(element, Element::Domain(_)),
                         context,
                     )?,
                     _ => unreachable!(),
@@ -897,10 +908,10 @@ impl<'a> Binary<'a> {
 }
 
 fn require_binary(element: Element) -> Result<()> {
-    if let Element::Scalar(kind) = element {
+    if matches!(element, Element::Domain(_) | Element::Scalar(_)) {
         return Err(SqlError::new(
             "0A000",
-            format!("binary {} arrays are not supported", kind.name()),
+            format!("binary {} arrays are not supported", element.ty().name()),
         ));
     }
     Ok(())
@@ -1065,7 +1076,7 @@ fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
             super::timestamptz::validate_input(time)?;
             Value::Timestamptz(time)
         }
-        Element::Scalar(_) | Element::Numeric | Element::TsVector => {
+        Element::Domain(_) | Element::Scalar(_) | Element::Numeric | Element::TsVector => {
             return Err(SqlError::new(
                 "0A000",
                 format!("binary {} parameters are not supported", ty.name()),

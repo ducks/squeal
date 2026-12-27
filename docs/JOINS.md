@@ -38,10 +38,14 @@ NULL row. Column types are bound before execution and retained for NULL results.
 Left joins can be chained with inner joins; their predicates retain the same
 operand-local namespace and parameter inference as inner joins.
 
-The first executor uses bounded nested loops and materializes intermediate rows.
-Every join rejects a candidate Cartesian product above 10,000 pairs before ON
-filtering, and checks candidate value payload against the 32 MiB budget. A
-restrictive predicate or a small nonzero LIMIT cannot evade these bounds. Joined
+The materializing executor uses nested loops up to 10,000 candidate pairs.
+For larger products, an equality between two plain columns of the same
+integer or OID type can use a lookup on the right input. Each input and
+the matched output are limited to 10,000 rows. The lookup skips NULL
+keys, preserves duplicate order and charges NULL-extended left rows.
+All other materialized joins still reject larger Cartesian products before
+evaluating ON. The 32 MiB candidate payload bound remains in effect.
+A nonzero LIMIT cannot bypass either bound. Joined
 source column counts are capped at 512, while SELECT output remains capped at
 128; see [wide-source qualification](WIDE-JOIN-SOURCES.md). Source binding and evaluation have
 a 64-level tree-depth guard. These are execution limits, not a total RSS bound.

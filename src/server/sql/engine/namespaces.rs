@@ -27,6 +27,7 @@ impl Namespaces {
         match name {
             "public" => Some(2200),
             "pg_catalog" => Some(11),
+            "information_schema" => Some(self.entries.get(name).copied().unwrap_or(12423)),
             name => self.entries.get(name).copied(),
         }
     }
@@ -35,6 +36,13 @@ impl Namespaces {
             vec![Value::Integer(11), Value::Text("pg_catalog".into())],
             vec![Value::Integer(2200), Value::Text("public".into())],
         ];
+        // Keep the identity of a namespace created before domains were available.
+        if !self.entries.contains_key("information_schema") {
+            rows.push(vec![
+                Value::Integer(12423),
+                Value::Text("information_schema".into()),
+            ]);
+        }
         rows.extend(
             self.entries.iter().map(|(name, oid)| {
                 vec![Value::Integer(i64::from(*oid)), Value::Text(name.clone())]
@@ -104,7 +112,7 @@ impl Namespaces {
                     .detail("The prefix \"pg_\" is reserved for system schemas."),
             );
         }
-        if name == "public" || self.entries.contains_key(&name) {
+        if self.oid(&name).is_some() {
             return Err(SqlError::new(
                 "42P06",
                 format!("schema \"{name}\" already exists"),

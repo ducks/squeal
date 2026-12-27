@@ -1,0 +1,16 @@
+what = "Execute the information_schema domains and expose their array and routine identities"
+why = "The second adapter discovery query lacks five domains. Expanding pg_type also makes its equality self-join exceed the nested loop candidate budget."
+how = "Coerce to native base values with domain modifiers and constraints, validate storage on recovery, and use bounded integer equality lookups for large joins. Measure live element discovery separately from captured OID replay."
+backup = "Keep raw replay unchanged. Limit domain support to the five qualified types in the pinned initialization script and reject unsupported binary and operator cases."
+
+[context]
+id = "011b117-information-domains"
+status = "complete"
+branch = "feature/information-domains"
+depends_on = ["011b116-catalog-vectors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/information_schema.sql", "src/backend/utils/adt/domains.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat"]
+acceptance = ["Verify all five domains and arrays against the pinned database, including invalid values and recovery.", "Keep the pg_type self-join executable while bounding duplicate matches and respecting NULLs.", "Compare strict boot results and independently report names discovered with live OIDs."]
+validation = ["make lint test test-schemas test-type-discovery", "make test-storage test-sql test-wire test-extended-wire test-named-wire", "discourse-env make test-activerecord", "discourse-env python3 tests/discourse_boot.py --active-record"]
+evidence = ["docs/TYPE-DISCOVERY.md", "docs/JOINS.md"]
