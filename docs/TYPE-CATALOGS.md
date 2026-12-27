@@ -20,13 +20,41 @@ PostgreSQL built-in inventory excludes this native row.
 
 | Relation | Available columns and types |
 | --- | --- |
-| pg_type | oid: oid, typname: name, typelem: oid, typdelim: internal char, typinput: regproc, typtype: internal char, typbasetype: oid |
+| pg_type | oid: oid, typname: name, typelem: oid, typdelim: internal char, typinput: regproc, typtype: internal char, typbasetype: oid, typcollation: oid |
+| pg_collation | oid: oid, collname: name, collnamespace: oid, collowner: oid, collprovider: internal char, collisdeterministic: bool, collencoding: int4, collcollate: text, collctype: text, colllocale: text, collicurules: text, collversion: text |
 | pg_range | rngtypid: oid, rngsubtype: oid |
 
 Typinput identifies a real implemented input routine. Cstring is marked as a
 pseudo type, as are any, anyarray, anyrange and anyenum. PostgreSQL's
 name.typelem = 18 is preserved because name contains char bytes. The supported
 array entries do not imply subscripting support.
+
+## Collation discovery
+
+Slice 011b118 exposes `pg_collation` through the ordinary catalog, `pg_class`
+and `regclass` paths with relation OID 3456. It reports the three collations
+supported for the pinned C locale. All three are deterministic, belong to
+`pg_catalog` and use encoding -1. The default provider has NULL locale fields.
+The two libc entries use their names for both `collcollate` and `collctype`.
+
+| OID | Name | Provider | Types using this collation by default |
+| --- | --- | --- | --- |
+| 100 | default | d | text, varchar, bpchar |
+| 950 | C | c | name and the information_schema domains character_data, sql_identifier, yes_or_no |
+| 951 | POSIX | c | None |
+
+Arrays inherit their element collation. Noncollatable types report zero,
+including enums, hstore, vector and halfvec. A left join to `pg_collation`
+therefore returns NULL for their collation name. Explicit COLLATE clauses,
+collation DDL, alternate locale behavior and the remaining PostgreSQL provider
+and locale inventory are outside this slice.
+
+`nix-shell --run 'cargo build --bin squeal && python3 tests/collation_catalog.py'`
+matched PostgreSQL 18.7 in 13 comparisons. These cover the three rows with all
+12 fields, relation identities, the 107 built-in type rows before and after
+enum creation, and prepared joins in text and binary formats.
+`nix-shell --run 'cargo test --bin squeal catalog'` passed 40 tests,
+including write rejection, reserved names during recovery and dynamic types.
 
 ## Names, immutability and snapshots
 
@@ -43,7 +71,7 @@ charge registry metadata; built-in rows remain shared. Ordinary user tables reta
 their per-portal snapshot charges, deduplication, leases and isolation.
 
 Catalog tables are never serialized to WAL or checkpoints. Stored state containing
-a user table named pg_type or pg_range is rejected rather than silently hidden
+a user table named pg_type, pg_range or pg_collation is rejected rather than silently hidden
 by builtin lookup. Older development data using those reserved names therefore
 requires an explicit rename before upgrading.
 
