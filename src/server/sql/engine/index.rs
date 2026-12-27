@@ -253,6 +253,24 @@ pub(super) struct Definition {
 }
 
 impl Definition {
+    pub(super) fn attributes(&self) -> Vec<usize> {
+        let mut attributes: Vec<_> = self.columns.iter().map(|c| c + 1).collect();
+        for keys in [&self.lower_keys, &self.md5_keys, &self.date_keys]
+            .into_iter()
+            .flatten()
+        {
+            for &position in keys.iter() {
+                attributes[position] = 0;
+            }
+        }
+        if let Some(keys) = &self.coalesce_keys {
+            for &(position, _) in keys.iter() {
+                attributes[position] = 0;
+            }
+        }
+        attributes
+    }
+
     pub(super) fn supports_reference(&self, column: usize) -> bool {
         self.columns == [column]
             && self.predicate.is_none()

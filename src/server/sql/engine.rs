@@ -355,7 +355,7 @@ impl Catalog {
             .map(|name| table_with_path(self, name, path))
             .transpose()?;
         let mut columns = Vec::new();
-        for relation in ["pg_attribute", "pg_attrdef"] {
+        for relation in ["pg_attribute", "pg_attrdef", "pg_index"] {
             if let Some(name) = names
                 .iter()
                 .find(|n| n.catalog_visible() && n.name == relation)

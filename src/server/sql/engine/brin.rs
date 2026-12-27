@@ -29,7 +29,7 @@ impl Summary {
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
     pub(super) name: String,
-    column: usize,
+    pub(super) column: usize,
     ranges: Vec<Summary>,
 }
 
