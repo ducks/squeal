@@ -1,0 +1,16 @@
+what = "Report recurring diagnostic gaps in verified regression runs"
+why = "Whole-file scores hide how often early SQL errors recur and cause further failures."
+how = "Read actual diff headers and added ERROR lines, reconcile failed names with the runner and report the first and recurring messages separately."
+backup = "Refuse partial reports or missing files and never alter qualification or comparison."
+
+[context]
+id = "077-upstream-diagnostics"
+status = "complete"
+branch = "feature/upstream-diagnostics"
+depends_on = ["067-upstream-having"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/pg_regress.c"]
+acceptance = ["Reconcile a complete run and retain raw matches without credit and mismatches without added errors."]
+validation = ["make lint test", "python3 scripts/regression-gaps.py evidence/runs/1798410139533313776-3590160-squeal"]
+evidence = ["docs/REGRESSION-GAPS.md"]
