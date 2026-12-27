@@ -1,0 +1,16 @@
+what = "Read CSV records through COPY FROM STDIN and permitted server files"
+why = "The upstream copyencoding file uses CSV on both sides of the encoding conversion."
+how = "Decode quote state across physical lines and preserve NULL versus quoted empty text before the existing typed insert."
+backup = "Reject malformed records and unsupported options before publishing rows."
+
+[context]
+id = "065-copy-csv"
+status = "complete"
+branch = "feature/copy-csv"
+depends_on = ["040-copy-directory"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copyfromparse.c","src/test/regress/sql/copyencoding.sql"]
+acceptance = ["Compare file input, single-byte frames, Unicode, line endings, quotes, statement failure and restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/copy_csv.py && python3 tests/copy_directory.py"]
+evidence = ["docs/COPY-DIRECTORY.md"]

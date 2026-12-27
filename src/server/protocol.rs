@@ -1,7 +1,7 @@
 mod extended;
 mod idle;
-use crate::copy_directory::CopyDirectory;
-use crate::sql;
+use crate::copy_directory::Directories;
+use crate::sql::{self, encoding};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -208,7 +208,28 @@ async fn startup(
     bail!("too many encryption negotiation requests")
 }
 
-async fn sql_error(stream: &mut TcpStream, failure: sql::SqlError) -> Result<()> {
+fn message_bytes(fields: &str, name: &str) -> Vec<u8> {
+    encoding::encode(fields, name).unwrap_or_else(|_| {
+        fields
+            .chars()
+            .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
+            .collect()
+    })
+}
+
+async fn notification(stream: &mut TcpStream, packet: &[u8], name: &str) -> Result<()> {
+    if encoding::utf8(name) {
+        return send(stream, b'A', packet).await;
+    }
+    let mut converted = packet[..4].to_vec();
+    match encoding::encode(std::str::from_utf8(&packet[4..])?, name) {
+        Ok(bytes) => converted.extend(bytes),
+        Err(failure) => return sql_error(stream, failure, name).await,
+    }
+    send(stream, b'A', &converted).await
+}
+
+async fn sql_error(stream: &mut TcpStream, failure: sql::SqlError, name: &str) -> Result<()> {
     let mut fields = format!("SERROR\0VERROR\0C{}\0M{}\0", failure.code, failure.message);
     if let Some(position) = failure.position {
         fields.push_str(&format!("P{position}\0"));
@@ -219,11 +240,14 @@ async fn sql_error(stream: &mut TcpStream, failure: sql::SqlError) -> Result<()>
     if let Some(constraint) = failure.constraint {
         fields.push_str(&format!("n{constraint}\0"));
     }
+    if let Some(context) = failure.context {
+        fields.push_str(&format!("W{context}\0"));
+    }
     if let Some(detail) = failure.detail {
         fields.push_str(&format!("D{detail}\0"));
     }
     fields.push('\0');
-    send(stream, b'E', fields.as_bytes()).await
+    send(stream, b'E', &message_bytes(&fields, name)).await
 }
 
 async fn report_settings(stream: &mut TcpStream, session: &mut sql::Session) -> Result<()> {
@@ -237,13 +261,20 @@ async fn description(
     stream: &mut TcpStream,
     columns: &[sql::Column],
     formats: &[i16],
+    name: &str,
 ) -> Result<()> {
     if columns.is_empty() {
         return send(stream, b'n', &[]).await;
     }
     let mut data = (columns.len() as i16).to_be_bytes().to_vec();
     for (column, format) in columns.iter().zip(formats) {
-        data.extend_from_slice(column.name.as_bytes());
+        if encoding::utf8(name) {
+            data.extend_from_slice(column.name.as_bytes());
+        } else {
+            data.extend(
+                encoding::encode(&column.name, name).map_err(|e| anyhow::anyhow!(e.message))?,
+            );
+        }
         data.push(0);
         data.extend_from_slice(&0_i32.to_be_bytes());
         data.extend_from_slice(&0_i16.to_be_bytes());
@@ -255,10 +286,10 @@ async fn description(
     send(stream, b'T', &data).await
 }
 
-async fn send_notices(stream: &mut TcpStream, notices: Vec<String>) -> Result<()> {
+async fn send_notices(stream: &mut TcpStream, notices: Vec<String>, name: &str) -> Result<()> {
     for message in notices {
         let fields = format!("SNOTICE\0VNOTICE\0C00000\0M{message}\0\0");
-        send(stream, b'N', fields.as_bytes()).await?;
+        send(stream, b'N', &message_bytes(&fields, name)).await?;
     }
     Ok(())
 }
@@ -267,6 +298,8 @@ async fn send_reply(
     stream: &mut TcpStream,
     reply: extended::Reply,
     context: sql::EvaluationContext<'_>,
+    name: &str,
+    session: &mut sql::Session,
 ) -> Result<()> {
     match reply {
         extended::Reply::Complete(tag) => send(stream, tag, &[]).await,
@@ -283,7 +316,7 @@ async fn send_reply(
                 }
                 send(stream, b't', &data).await?;
             }
-            description(stream, &columns, &formats).await
+            description(stream, &columns, &formats, name).await
         }
         extended::Reply::Executed {
             output,
@@ -296,7 +329,7 @@ async fn send_reply(
                     "SWARNING\0VWARNING\0C{}\0M{}\0\0",
                     notice.code, notice.message
                 );
-                send(stream, b'N', fields.as_bytes()).await?;
+                send(stream, b'N', &message_bytes(&fields, name)).await?;
             }
             if output.tag.is_empty() && failure.is_none() {
                 return send(stream, b'I', &[]).await;
@@ -305,20 +338,30 @@ async fn send_reply(
             for values in &output.rows {
                 let mut row = (values.len() as i16).to_be_bytes().to_vec();
                 for ((value, column), format) in values.iter().zip(&output.columns).zip(&formats) {
-                    match extended::encode(value, column.ty, *format, context)
-                        .map_err(|e| anyhow::anyhow!(e.message))?
-                    {
-                        Some(bytes) => {
+                    let bytes = if *format == 0 && !encoding::utf8(name) {
+                        value
+                            .wire_with_context(context)
+                            .map(|s| encoding::encode(&s, name))
+                            .transpose()
+                    } else {
+                        extended::encode(value, column.ty, *format, context)
+                    };
+                    match bytes {
+                        Err(failure) => {
+                            session.fail();
+                            return sql_error(stream, failure, name).await;
+                        }
+                        Ok(Some(bytes)) => {
                             row.extend_from_slice(&(bytes.len() as i32).to_be_bytes());
                             row.extend_from_slice(&bytes);
                         }
-                        None => row.extend_from_slice(&(-1_i32).to_be_bytes()),
+                        Ok(None) => row.extend_from_slice(&(-1_i32).to_be_bytes()),
                     }
                 }
                 send(stream, b'D', &row).await?;
             }
             match failure {
-                Some(error) => sql_error(stream, error).await,
+                Some(error) => sql_error(stream, error, name).await,
                 None => send(stream, b'C', format!("{}\0", output.tag).as_bytes()).await,
             }
         }
@@ -330,49 +373,73 @@ async fn query(
     data: &[u8],
     session: &mut sql::Session,
     idle: &mut idle::Timer,
-    copy_directory: Option<Arc<CopyDirectory>>,
+    copy_directory: Arc<Directories>,
 ) -> Result<()> {
     ensure!(data.last() == Some(&0), "query missing terminator");
     ensure!(
         !data[..data.len() - 1].contains(&0),
         "query contains embedded terminator"
     );
-    let text = match std::str::from_utf8(&data[..data.len() - 1]) {
-        Ok(text) => text,
-        Err(_) => {
+    let name = session.client_encoding();
+    let raw = &data[..data.len() - 1];
+    let input = if encoding::utf8(name) {
+        std::str::from_utf8(raw)
+            .map(std::borrow::Cow::Borrowed)
+            .map_err(|_| sql::SqlError::new("22021", "query is not valid UTF8"))
+    } else {
+        encoding::convert(raw, name).map(std::borrow::Cow::Owned)
+    };
+    let text = match &input {
+        Ok(text) => text.as_ref(),
+        Err(failure) => {
             session.fail();
-            error(stream, false, "22021", "query is not valid UTF8").await?;
+            sql_error(stream, failure.clone(), name).await?;
             report_settings(stream, session).await?;
             return ready(stream, session, idle).await;
         }
     };
     let prior_context = session.evaluation_context();
-    let result = match session.start_copy(text).await {
-        Ok(Some(mut input)) => {
-            if let Some(path) = input.path.take() {
-                match CopyDirectory::load(copy_directory, path)
-                    .await
-                    .and_then(|data| input.push(&data))
-                {
-                    Ok(()) => session
-                        .finish_copy(input)
-                        .await
-                        .map(|output| (output, None, None)),
-                    Err(error) => {
-                        session.fail();
-                        Err(error)
-                    }
-                }
-            } else {
-                receive_copy(stream, session, input)
-                    .await?
-                    .map(|(output, notice)| (output, notice, None))
-            }
+    let result = if let Some(export) = session.copy_export(text).await {
+        let result = match export {
+            Ok((path, bytes, output)) => copy_directory
+                .save(path, bytes)
+                .await
+                .map(|_| (output, None, None)),
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            session.fail();
         }
-        Ok(None) => session.query_partial(text).await,
-        Err(failure) => Err(failure),
+        result
+    } else {
+        match session.start_copy(text).await {
+            Ok(Some(mut input)) => {
+                if let Some(path) = input.path.take() {
+                    match copy_directory
+                        .load(path)
+                        .await
+                        .and_then(|data| input.push(&data))
+                    {
+                        Ok(()) => session
+                            .finish_copy(input)
+                            .await
+                            .map(|output| (output, None, None)),
+                        Err(error) => {
+                            session.fail();
+                            Err(error)
+                        }
+                    }
+                } else {
+                    receive_copy(stream, session, input)
+                        .await?
+                        .map(|(output, notice)| (output, notice, None))
+                }
+            }
+            Ok(None) => session.query_partial(text).await,
+            Err(failure) => Err(failure),
+        }
     };
-    send_notices(stream, session.take_notices()).await?;
+    send_notices(stream, session.take_notices(), name).await?;
     match result {
         Ok((output, notice, failure)) => {
             let context = if failure.is_some() {
@@ -382,7 +449,7 @@ async fn query(
             };
             let formats = vec![0; output.columns.len()];
             if !output.columns.is_empty() {
-                description(stream, &output.columns, &formats).await?;
+                description(stream, &output.columns, &formats, name).await?;
             }
             send_reply(
                 stream,
@@ -393,10 +460,12 @@ async fn query(
                     failure,
                 },
                 context,
+                name,
+                session,
             )
             .await?;
         }
-        Err(failure) => sql_error(stream, failure).await?,
+        Err(failure) => sql_error(stream, failure, name).await?,
     }
     report_settings(stream, session).await?;
     ready(stream, session, idle).await
@@ -413,7 +482,7 @@ async fn ready(
             let Ok(packet) = session.endpoint.receiver.try_recv() else {
                 break;
             };
-            send(stream, b'A', &packet).await?;
+            notification(stream, &packet, session.client_encoding()).await?;
         }
     }
     idle.arm(session.idle_transaction_timeout_millis());
@@ -469,7 +538,7 @@ async fn receive_copy(
 pub async fn session(
     mut stream: TcpStream,
     databases: Arc<crate::Databases>,
-    copy_directory: Option<Arc<CopyDirectory>>,
+    copy_directory: Arc<Directories>,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
     let Some(mut session) = startup(&mut stream, &databases).await? else {
@@ -487,7 +556,7 @@ pub async fn session(
                     biased;
                     tag = stream.read_u8() => break tag?,
                     Some(packet) = session.endpoint.receiver.recv(), if session.status() == b'I' && !extended.discard => {
-                        send(&mut stream, b'A', &packet).await?;
+                        notification(&mut stream, &packet, session.client_encoding()).await?;
                     }
                 }
             };
@@ -560,7 +629,7 @@ pub async fn session(
                     }
                     Err(failure) => {
                         extended.clear_portal();
-                        sql_error(&mut stream, failure).await?;
+                        sql_error(&mut stream, failure, session.client_encoding()).await?;
                         session.status()
                     }
                 };
@@ -570,10 +639,22 @@ pub async fn session(
                 ready(&mut stream, &mut session, &mut idle).await?;
             }
             (tag @ (b'P' | b'B' | b'D' | b'E' | b'C' | b'H'), data) => {
+                let name = session.client_encoding();
+                if tag != b'H' && !encoding::utf8(name) {
+                    extended.fail(&mut session);
+                    error(
+                        &mut stream,
+                        false,
+                        "0A000",
+                        "extended query protocol requires UTF8 client encoding",
+                    )
+                    .await?;
+                    continue;
+                }
                 let prior_context = session.evaluation_context();
                 match extended.handle(tag, &data, &mut session).await {
                     Ok(reply) => {
-                        send_notices(&mut stream, session.take_notices()).await?;
+                        send_notices(&mut stream, session.take_notices(), name).await?;
                         let context = if matches!(
                             &reply,
                             extended::Reply::Executed {
@@ -585,11 +666,11 @@ pub async fn session(
                         } else {
                             session.evaluation_context()
                         };
-                        send_reply(&mut stream, reply, context).await?
+                        send_reply(&mut stream, reply, context, name, &mut session).await?
                     }
                     Err(failure) => {
                         extended.fail(&mut session);
-                        sql_error(&mut stream, failure).await?;
+                        sql_error(&mut stream, failure, session.client_encoding()).await?;
                     }
                 }
                 extended.reap(&mut session);

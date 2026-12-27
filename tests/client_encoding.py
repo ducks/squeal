@@ -51,7 +51,7 @@ def qualify():
                     finally:
                         client.close()
                 report['startup_aliases'].append(alias)
-            for alias in ['LATIN1', 'SQL_ASCII', 'nonsense', 'UTF8' + '-' * 60]:
+            for alias in ['LATIN2', 'SQL_ASCII', 'nonsense', 'UTF8' + '-' * 60]:
                 client = EncodingClient(sq.port, alias)
                 try:
                     assert error_code(client.initial) == '0A000'
@@ -85,7 +85,7 @@ def qualify():
                     assert all(error_code(result) is None for result in results), (sql, results)
                     assert normalized(results[0]) == normalized(results[1]), (sql, results)
                     report['comparisons'].append('extended: ' + sql)
-            for alias in ['LATIN1', 'SQL_ASCII', 'WIN1252', 'nonsense', 'UTF8' + '-' * 60]:
+            for alias in ['LATIN2', 'SQL_ASCII', 'WIN1252', 'nonsense', 'UTF8' + '-' * 60]:
                 results = [query(client, f"SET client_encoding = '{alias}'") for client in clients]
                 assert error_code(results[1]) == '0A000', results
                 report['unsupported'].append({'alias': alias, 'postgres': normalized(results[0]),
@@ -120,7 +120,7 @@ def qualify():
             compare('DROP TABLE encoding_rows')
             bad = clients[1]
             query(bad, 'BEGIN')
-            assert error_code(query(bad, "SET client_encoding = 'LATIN1'")) == '0A000'
+            assert error_code(query(bad, "SET client_encoding = 'LATIN2'")) == '0A000'
             assert error_code(query(bad, 'SELECT 1')) == '25P02'
             query(bad, 'ROLLBACK')
             compare('SHOW client_encoding')

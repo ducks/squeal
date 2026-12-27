@@ -1,0 +1,16 @@
+what = "Round-trip CSV with explicit or session encodings"
+why = "Upstream copyencoding checks both explicit and client-selected conversions, with exact invalid byte diagnostics."
+how = "Resolve client_encoding at COPY time and reuse the protocol encoders and COPY decoder in the private run directory."
+backup = "Keep unsupported encodings and unsafe file targets unavailable."
+
+[context]
+id = "073-copy-roundtrip"
+status = "in_progress"
+branch = "feature/copy-roundtrip"
+depends_on = ["066-client-encoding","067-upstream-having","068-copy-encoding","070-copy-export"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/copyencoding.sql"]
+acceptance = ["Run the original file in both audited and full schedules.", "Verify encoded output and failure context on both servers."]
+validation = ["make lint test test-upstream-sql", "make test-standalone-reference test-standalone test-setup test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

@@ -1,0 +1,16 @@
+what = "Render COPY of a SELECT query as bounded UTF8 CSV."
+why = "The copyencoding regression exports a query with both explicit and default UTF8 encoding before reading those bytes under other encodings."
+how = "Parse a parenthesized SELECT, quoted path and COPY options. Execute against the current session and render typed output as CSV with PostgreSQL quoting rules."
+backup = "Require CSV, cap the fully escaped payload at 8 MiB and return errors before handing bytes to the file layer."
+
+[context]
+id = "069-sql-copy-export"
+status = "complete"
+branch = "feature/sql-copy-export"
+depends_on = ["040-copy-directory","061-escape-strings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copy.c","src/backend/commands/copyto.c","src/test/regress/sql/copyencoding.sql","src/test/regress/expected/copyencoding.out"]
+acceptance = ["Render UTF8, empty strings, NULL, delimiters, quotes, line breaks and the single-field end marker.", "Observe uncommitted rows and rollback, count output rows and reject unsupported or oversized exports."]
+validation = ["cargo test --bin squeal copy_export"]
+evidence = ["docs/SQL-COPY-EXPORT.md"]

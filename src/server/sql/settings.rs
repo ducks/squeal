@@ -25,7 +25,7 @@ pub struct Settings {
     row_security: bool,
     allow_in_place_tablespaces: bool,
     check_function_bodies: bool,
-    client_encoding: String,
+    client_encoding: &'static str,
     client_min_messages: String,
     standard_conforming_strings: String,
     interval_style: String,
@@ -47,7 +47,7 @@ impl Default for Settings {
             row_security: true,
             allow_in_place_tablespaces: false,
             check_function_bodies: true,
-            client_encoding: "UTF8".into(),
+            client_encoding: "UTF8",
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
             bytea_output: "hex".into(),
@@ -64,16 +64,31 @@ impl Default for Settings {
 
 impl Settings {
     pub fn supports_client_encoding(value: &str) -> bool {
+        Self::encoding_name(value).is_some()
+    }
+
+    pub(super) fn client_encoding(&self) -> &'static str {
+        self.client_encoding
+    }
+
+    pub(super) fn encoding_name(value: &str) -> Option<&'static str> {
         // pg_char_to_encoding bounds the original name before stripping punctuation.
         if value.is_empty() || value.len() >= 64 || value.contains('\0') {
-            return false;
+            return None;
         }
         let alias: String = value
             .bytes()
             .filter(|byte| byte.is_ascii_alphanumeric())
             .map(|byte| byte.to_ascii_lowercase() as char)
             .collect();
-        matches!(alias.as_str(), "utf8" | "unicode")
+        match alias.as_str() {
+            // PostgreSQL preserves this exact alias for older JDBC clients.
+            "unicode" if value == "UNICODE" => Some("UNICODE"),
+            "utf8" | "unicode" => Some("UTF8"),
+            "latin1" | "iso88591" => Some("LATIN1"),
+            "eucjp" => Some("EUC_JP"),
+            _ => None,
+        }
     }
 
     pub fn idle_transaction_timeout_millis(&self) -> u32 {
@@ -152,7 +167,7 @@ impl Settings {
             "default_tablespace" => &self.default_tablespace,
             "default_table_access_method" => "heap",
             "client_min_messages" => &self.client_min_messages,
-            "client_encoding" => &self.client_encoding,
+            "client_encoding" => self.client_encoding,
             "xmloption" => &self.xmloption,
             "allow_in_place_tablespaces" => {
                 if self.allow_in_place_tablespaces {
@@ -277,19 +292,12 @@ impl Settings {
                 }
             }
             "client_encoding" => {
-                if !Self::supports_client_encoding(value) {
-                    return Err(SqlError::new(
+                self.client_encoding = Self::encoding_name(value).ok_or_else(|| {
+                    SqlError::new(
                         "0A000",
-                        "only UTF8 client encoding is supported",
-                    ));
-                }
-                // PostgreSQL preserves this exact alias for older JDBC clients.
-                self.client_encoding = if value == "UNICODE" {
-                    "UNICODE"
-                } else {
-                    "UTF8"
-                }
-                .into();
+                        "only UTF8, LATIN1 and EUC_JP client encodings are supported",
+                    )
+                })?;
             }
             "transaction_timeout" => {
                 if timeout::Timeout::parse(name, value)?.millis != 0 {
@@ -450,7 +458,7 @@ impl Settings {
 
     pub fn parameter_status(&self) -> Vec<(&'static str, &str)> {
         vec![
-            ("client_encoding", &self.client_encoding),
+            ("client_encoding", self.client_encoding),
             ("DateStyle", &self.date_style),
             ("IntervalStyle", &self.interval_style),
             ("TimeZone", &self.timezone),
@@ -738,7 +746,7 @@ mod tests {
             "-".repeat(59)
         )));
         let before = settings.clone();
-        for value in ["LATIN1", "SQL_ASCII", "UTF16", "", "nonsense", "UTF8\0junk"] {
+        for value in ["LATIN2", "SQL_ASCII", "UTF16", "", "nonsense", "UTF8\0junk"] {
             assert!(!Settings::supports_client_encoding(value));
             assert_eq!(
                 settings.assign("client_encoding", value).unwrap_err().code,
