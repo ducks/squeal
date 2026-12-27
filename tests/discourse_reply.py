@@ -51,6 +51,12 @@ def run(store, work):
         assert user == '2' and raw == body and int(size) > 0, reply
         counts = query(db, "SELECT posts_count,highest_post_number FROM topics WHERE id=10")
         assert counts == '3|3', counts
+        timings = query(db, "SELECT post_number,msecs FROM post_timings "
+                        "WHERE topic_id=10 AND user_id=2 AND post_number IN (1,2) ORDER BY post_number")
+        first, second = timings.splitlines()
+        assert first.startswith('1|') and int(first.split('|')[1]) > 0, timings
+        assert second.startswith('2|') and int(second.split('|')[1]) > 5000, timings
+        print('Recovered new and incremented reading times', first, second)
         print(f'Recovered post {post} by member {user} and topic counters after restart')
     finally:
         db.kill()

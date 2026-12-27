@@ -27,8 +27,10 @@ column typmods use the actual timestamp type.
 
 ## Scope
 
-This is not the complete PostgreSQL date parser. Named-month, relative-date,
-compact-date, slash-date, timezone-suffixed and submicrosecond input forms remain
+The ISO clock accepts a whitespace-separated UTC suffix, ignoring case.
+It preserves the wall clock for timestamp without time zone. Named months,
+relative dates, compact dates, slash dates, other time zone suffixes and
+submicrosecond inputs remain
 unsupported. Valid forms outside the implemented grammar fail explicitly with
 0A000. Declared precision above six is also unsupported because PostgreSQL's
 warning-and-clamp behavior is not implemented. Timestamp with time zone, date,

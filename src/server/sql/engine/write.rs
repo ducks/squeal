@@ -1,4 +1,4 @@
-use super::super::parser::Conflict;
+use super::super::parser::{Conflict, ExprKind, MutationScope};
 use super::super::{inference, parameters};
 use super::*;
 mod effects;
@@ -727,13 +727,24 @@ impl PreparedInsert {
                 let returning = self
                     .returning
                     .iter()
-                    .map(|&i| self.schema[i].0.clone())
+                    .map(|&i| {
+                        (
+                            Expr {
+                                kind: ExprKind::Column(None, self.schema[i].0.clone()),
+                                position: 1,
+                            },
+                            None,
+                        )
+                    })
                     .collect();
                 let stmt = Statement::Mutation(
                     self.target.clone(),
                     Some(assignments.clone()),
                     filter.clone(),
-                    returning,
+                    Box::new(MutationScope {
+                        returning,
+                        ..Default::default()
+                    }),
                     vec![],
                 );
                 super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;

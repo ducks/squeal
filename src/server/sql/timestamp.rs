@@ -104,6 +104,13 @@ pub fn input(original: &str) -> Result<i64> {
     if day > days[(month - 1) as usize] {
         return Err(field());
     }
+    // A timestamp without time zone keeps the wall clock when a zone is supplied.
+    let time = time.map(|clock| match clock.rsplit_once(whitespace) {
+        Some((value, zone)) if zone.eq_ignore_ascii_case("UTC") => {
+            value.trim_end_matches(whitespace)
+        }
+        _ => clock,
+    });
     let micros = parse_time(time, syntax, field)?;
     let julian = date_to_julian(year, month, day);
     let value = (julian - EPOCH_JULIAN)

@@ -182,7 +182,8 @@ boots with updated dependencies and plugins disabled. The [Rack smoke test](docs
 retrieves the latest list and all three listed topics, including five posts.
 A [Chromium write probe](docs/DISCOURSE-REPLY.md) signs in and posts a reply
 that survives reload and Squeal restart. It uses cached Rails schema metadata
-with tagging and search indexing disabled. Two background requests still fail.
+with tagging and search indexing disabled. The probe checks private message
+tracking and persisted reading times.
 
 ## Evidence, not just command tags
 
@@ -194,7 +195,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 | --- | --- |
 | Complete, unchanged upstream regression files | **2/235**: `boolean` and `comments` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
-| SQL differential comparisons | 2,078 statements matched PostgreSQL |
+| SQL differential comparisons | 2,086 statements matched PostgreSQL |
 | Rust / Python unit tests | 423 / 24 passed |
 | Storage and crash-recovery tests | 203 passed |
 | Real ActiveRecord operations | Reference and Squeal outcomes matched |

@@ -163,6 +163,13 @@ pub enum Conflict {
     Update(Vec<String>, Vec<(String, Expr)>, Option<Expr>),
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct MutationScope {
+    pub alias: Option<String>,
+    pub from: Option<Source>,
+    pub returning: Vec<(Expr, Option<String>)>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Statement {
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
@@ -206,7 +213,7 @@ pub enum Statement {
         RelationName,
         Option<Vec<(String, Expr)>>,
         Option<Expr>,
-        Vec<String>,
+        Box<MutationScope>,
         Vec<Select>,
     ),
     InsertSelect(
@@ -1963,7 +1970,7 @@ impl Parser<'_> {
         ))
     }
 
-    fn assignments(&mut self) -> Result<(Assignments, Option<Expr>)> {
+    fn assignments(&mut self) -> Result<Assignments> {
         let mut assignments = Vec::new();
         loop {
             if assignments.len() == 128 {
@@ -1977,12 +1984,11 @@ impl Parser<'_> {
             }
         }
 
-        let filter = if self.eat("where") {
-            Some(self.expr(0)?)
-        } else {
-            None
-        };
-        Ok((assignments, filter))
+        Ok(assignments)
+    }
+
+    fn mutation_filter(&mut self) -> Result<Option<Expr>> {
+        self.eat("where").then(|| self.expr(0)).transpose()
     }
 
     fn conflict(&mut self) -> Result<Option<Box<Conflict>>> {
@@ -2003,18 +2009,36 @@ impl Parser<'_> {
         self.expect("do")?;
         self.expect("update")?;
         self.expect("set")?;
-        let (assignments, filter) = self.assignments()?;
+        let assignments = self.assignments()?;
+        let filter = self.mutation_filter()?;
         Ok(Some(Box::new(Conflict::Update(keys, assignments, filter))))
     }
 
     fn returning(&mut self) -> Result<Vec<String>> {
+        self.returning_columns(Self::identifier)
+    }
+
+    fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
+        self.returning_columns(|parser| {
+            let name = parser.identifier()?;
+            let position = parser.tokens[parser.cursor - 1].position;
+            let kind = if parser.eat(".") {
+                ExprKind::Column(Some(name), parser.identifier()?)
+            } else {
+                ExprKind::Column(None, name)
+            };
+            Ok((Expr { kind, position }, parser.optional_relation_alias()?))
+        })
+    }
+
+    fn returning_columns<T>(&mut self, column: fn(&mut Self) -> Result<T>) -> Result<Vec<T>> {
         let mut names = Vec::new();
         if self.eat("returning") {
             loop {
                 if names.len() >= 128 {
                     return Err(SqlError::new("54000", "RETURNING column limit exceeded"));
                 }
-                names.push(self.identifier()?);
+                names.push(column(self)?);
                 if !self.eat(",") {
                     break;
                 }
@@ -2852,16 +2876,14 @@ impl Parser<'_> {
                 return Err(SqlError::new("0A000", "DELETE USING is not supported"));
             }
             self.memberships = Some(Vec::new());
-            let filter = if self.eat("where") {
-                Some(self.expr(0)?)
-            } else {
-                None
-            };
             return Ok(Statement::Mutation(
                 name,
                 None,
-                filter,
-                self.returning()?,
+                self.mutation_filter()?,
+                Box::new(MutationScope {
+                    returning: self.mutation_returning()?,
+                    ..Default::default()
+                }),
                 self.memberships.take().unwrap(),
             ));
         }
@@ -2885,14 +2907,27 @@ impl Parser<'_> {
         }
         if self.eat("update") {
             let name = self.relation_name()?;
+            let alias = if self.is("set") {
+                None
+            } else {
+                self.optional_relation_alias()?
+            };
             self.expect("set")?;
             self.memberships = Some(Vec::new());
-            let (assignments, filter) = self.assignments()?;
+            let assignments = self.assignments()?;
+            let from = self
+                .eat("from")
+                .then(|| self.joined_source(0))
+                .transpose()?;
             return Ok(Statement::Mutation(
                 name,
                 Some(assignments),
-                filter,
-                self.returning()?,
+                self.mutation_filter()?,
+                Box::new(MutationScope {
+                    alias,
+                    from,
+                    returning: self.mutation_returning()?,
+                }),
                 self.memberships.take().unwrap(),
             ));
         }
@@ -3371,7 +3406,10 @@ pub(super) fn validate_enum_references(
             }
             Ok(())
         }
-        Statement::Mutation(_, assignments, filter, _, queries) => {
+        Statement::Mutation(_, assignments, filter, scope, queries) => {
+            if let Some(source) = &scope.from {
+                validate_enum_source(source, enums)?;
+            }
             for query in queries {
                 validate_select_enum_references(query, enums)?;
             }

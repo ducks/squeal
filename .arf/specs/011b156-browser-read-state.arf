@@ -1,0 +1,16 @@
+what = "Verify reading time and private message tracking while posting a browser reply"
+why = "Both requests returned server errors during the first authenticated probe."
+how = "Require both responses and verify new and incremented timings after a Squeal restart."
+backup = "Keep the synthetic restore untouched and record any remaining SQL gaps."
+
+[context]
+id = "011b156-browser-read-state"
+status = "complete"
+branch = "feature/browser-read-state"
+depends_on = ["011b152-pm-array","011b153-timing-update","011b154-timing-power","011b155-insert-select-source"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/timestamp.c", "doc/src/sgml/ref/update.sgml","doc/src/sgml/ref/insert.sgml"]
+acceptance = ["Require HTTP 200 for both tracking requests, login and reply. Verify persisted timing data and the rendered reply."]
+validation = ["make lint test test-login-queries test-row-mutations","python3 tests/discourse_reply.py $STORE"]
+evidence = ["docs/DISCOURSE-REPLY.md"]

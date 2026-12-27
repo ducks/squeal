@@ -16,25 +16,28 @@ module.exports = async function postReply(page, base, capture) {
   await page.locator("#login-account-password").fill(process.env.SQUEAL_MEMBER_PASSWORD);
   await (await challenge).finished();
   const login = postResponse(/^\/session$/);
+  const tracking = page.waitForResponse(r =>
+    new URL(r.url()).pathname === "/u/squeal_member/private-message-topic-tracking-state"
+  );
   await page.locator("#login-button").click();
   assert.equal((await login).status(), 200);
   await page.locator("#current-user").waitFor();
 
-  // The background private message tracking query can open an error dialog.
-  const dialog = page.locator("#dialog-holder").filter({ hasText: "500 Internal Server Error" });
-  await page.addLocatorHandler(dialog, async () => {
-    console.warn("Closing HTTP 500 dialog");
-    await dialog.getByRole("button", { name: "OK" }).click();
-  });
+  assert.equal((await tracking).status(), 200);
+  console.log("Private message tracking returned 200");
   const topic = page.locator(".topic-list-item[data-topic-id='10'] a.title");
   await topic.waitFor();
-  await topic.click({ trial: true });
+  const timing = postResponse(/^\/topics\/timings$/);
   await capture("login");
   await topic.click();
   await page.locator("article[data-post-id='13']").waitFor();
+  assert.equal((await timing).status(), 200);
+  console.log("Reading time update returned 200");
   await page.locator("#topic-footer-buttons .btn.create").first().click();
   const body = process.env.SQUEAL_REPLY_BODY;
-  await page.locator(".d-editor-input").fill(body);
+  const editor = page.locator(".d-editor-input");
+  await editor.click();
+  await editor.pressSequentially(body, { delay: 12 });
   const sent = postResponse(/^\/posts(\.json)?$/);
   await page.locator("#reply-control button.create").click();
   const response = await sent;
@@ -46,6 +49,7 @@ module.exports = async function postReply(page, base, capture) {
   assert.equal(result.post_number, 3);
   const reply = page.locator(`article[data-post-id="${result.id}"] .cooked`).getByText(body);
   await reply.waitFor();
+  await editor.waitFor({ state: "hidden" });
   await page.reload({ waitUntil: "domcontentloaded" });
   await reply.waitFor();
   await reply.scrollIntoViewIfNeeded();

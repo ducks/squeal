@@ -21,7 +21,7 @@ async function main() {
     await page.route("**/*", route =>
       new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort()
     );
-    page.on("pageerror", error => failures.push(error.message));
+    page.on("pageerror", error => failures.push(error.stack ?? error.message));
     page.on("requestfailed", request => {
       if (request.failure()?.errorText !== "net::ERR_ABORTED") failures.push(request.url());
     });
@@ -42,12 +42,8 @@ async function main() {
 
     if (process.env.SQUEAL_PROBE_NONCE) {
       await require("./discourse_reply.cjs")(page, base, capture);
-      const known = new Set([
-        "500 /u/squeal_member/private-message-topic-tracking-state",
-        "500 /topics/timings",
-      ]);
       const unexpected = failures.filter(failure => {
-        if (known.has(failure) || /^503 \/letter_avatar_proxy\//.test(failure) ||
+        if (/^503 \/letter_avatar_proxy\//.test(failure) ||
             /^http:\/\/localhost:\d+\/fonts\/InterVariable\.woff2/.test(failure)) {
           console.warn("Browser diagnostic", failure);
           return false;
