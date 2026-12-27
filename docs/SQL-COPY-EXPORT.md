@@ -15,7 +15,9 @@ comma, quote, carriage return or newline are quoted, with each internal
 quote doubled. A lone backslash followed by a period is quoted in a
 single-column row for compatibility with older readers.
 
-This slice supports UTF8 CSV query output with default comma, double
+Output uses client_encoding unless explicitly overridden. Supported
+encodings are UTF8, LATIN1 and EUC_JP. The server writes to its
+[opt-in scratch directory](COPY-SCRATCH.md) using CSV with default comma, double
 quote and LF. The fully escaped data must fit within 8 MiB. An empty
 result produces zero bytes and a COPY 0 tag.
 

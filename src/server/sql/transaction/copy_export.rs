@@ -30,20 +30,25 @@ impl Session {
                     .ok_or(error)??
             }
         };
-        let encoding = export.encoding.as_deref().unwrap_or("UTF8");
-        if !encoding.eq_ignore_ascii_case("UTF8")
-            && !encoding.eq_ignore_ascii_case("UTF-8")
-            && !encoding.eq_ignore_ascii_case("UNICODE")
-        {
-            return Err(SqlError::new(
-                "0A000",
-                "COPY query export requires UTF8 encoding",
-            ));
-        }
+        let encoding = crate::sql::Settings::encoding_name(
+            export.encoding.as_deref().unwrap_or(self.client_encoding()),
+        )
+        .ok_or_else(|| SqlError::new("0A000", "unsupported COPY output encoding"))?;
         let (output, _) = self
             .execute_statement(Statement::Select(export.select))
             .await?;
         let data = csv(&output, self.command_context())?;
+        let data = if crate::sql::encoding::utf8(encoding) {
+            data
+        } else {
+            let text = std::str::from_utf8(&data)
+                .map_err(|_| SqlError::new("22021", "invalid UTF8 in COPY output"))?;
+            let bytes = crate::sql::encoding::encode(text, encoding)?;
+            if bytes.len() > MAX_BYTES {
+                return Err(SqlError::new("54000", "COPY output exceeds 8 MiB limit"));
+            }
+            bytes
+        };
         Ok((
             export.path,
             data,
@@ -148,7 +153,7 @@ mod tests {
             "COPY (SELECT n FROM absent) TO '/data/n' WITH (FORMAT csv)",
             "COPY (SELECT 1) TO STDOUT WITH (FORMAT csv)",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT text)",
-            "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv, ENCODING 'LATIN1')",
+            "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv, ENCODING 'UTF16')",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv); DELETE FROM data",
         ] {
             assert!(

@@ -191,6 +191,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "infinite_recurse" => "standalone: creates its own recursive function and checks version()",
         "select_having" => "standalone: creates and drops test_having with its own ten rows",
         "init_privs" => "standalone: inspects initial ACLs and grants on built-in catalogs only",
+        "copyencoding" => {
+            "standalone: creates its own table and CSV file in the private results directory"
+        }
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"

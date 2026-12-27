@@ -977,7 +977,7 @@ impl Session {
             self.fail();
             return Err(temporary::unsupported());
         }
-        let encoding = encoding.unwrap_or_else(|| "UTF8".into());
+        let encoding = encoding.unwrap_or_else(|| self.client_encoding().into());
         let context = self.command_context();
         self.prepare_extended(|catalog| {
             super::encoding::convert(&[], &encoding)?;

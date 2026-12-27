@@ -71,7 +71,7 @@ impl Settings {
         self.client_encoding
     }
 
-    fn encoding_name(value: &str) -> Option<&'static str> {
+    pub(super) fn encoding_name(value: &str) -> Option<&'static str> {
         // pg_char_to_encoding bounds the original name before stripping punctuation.
         if value.is_empty() || value.len() >= 64 || value.contains('\0') {
             return None;
