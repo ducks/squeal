@@ -1,3 +1,4 @@
+mod copy_export;
 #[cfg(test)]
 mod lock_timeout_tests;
 mod temporary;

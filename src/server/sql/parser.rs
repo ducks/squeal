@@ -2513,6 +2513,51 @@ impl Parser<'_> {
         Ok(Statement::Notify(command))
     }
 
+    fn copy_options(&mut self) -> Result<(bool, Option<String>)> {
+        let with = self.eat("with");
+        let modern = self.eat("(");
+        let mut format = None;
+        let mut encoding = None;
+        loop {
+            if (format.is_some() && self.is("format"))
+                || (encoding.is_some() && self.is("encoding"))
+            {
+                return Err(self.fail("conflicting or redundant options"));
+            }
+            if modern && self.eat("format") {
+                let csv = self.eat("csv");
+                if !csv && !self.eat("text") {
+                    return Err(SqlError::new("0A000", "unsupported COPY format"));
+                }
+                format = Some(csv);
+            } else if !modern && format.is_none() && self.eat("csv") {
+                format = Some(true);
+            } else if self.eat("encoding") {
+                let Some(TokenKind::String(name)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+                else {
+                    return Err(self.fail("expected COPY encoding string"));
+                };
+                if name.len() > 63 {
+                    return Err(SqlError::new(
+                        "22023",
+                        "argument to option \"encoding\" must be a valid encoding name",
+                    ));
+                }
+                encoding = Some(name.clone());
+                self.cursor += 1;
+            } else if modern || (with && format.is_none() && encoding.is_none()) {
+                return Err(SqlError::new("0A000", "unsupported COPY options"));
+            } else {
+                break;
+            }
+            if modern && !self.eat(",") {
+                self.expect(")")?;
+                break;
+            }
+        }
+        Ok((format.unwrap_or(false), encoding))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.is("listen") || self.is("unlisten") || self.is("notify") {
             return self.notify_statement();
@@ -4170,12 +4215,12 @@ pub fn parse_with_enums(sql: &str, enums: &super::enums::Registry) -> Result<Sta
     parse_with_path(sql, Some(enums), super::SearchPath::Public)
 }
 
-pub fn parse_with_path(
+fn statement_parser<'a>(
     sql: &str,
-    enums: Option<&super::enums::Registry>,
+    enums: Option<&'a super::enums::Registry>,
     search_path: super::SearchPath,
-) -> Result<Statement> {
-    let mut parser = Parser {
+) -> Result<Parser<'a>> {
+    Ok(Parser {
         enums,
         search_path,
         source: sql.chars().collect(),
@@ -4185,7 +4230,74 @@ pub fn parse_with_path(
         subquery_count: 0,
         subquery_depth: 0,
         memberships: None,
+    })
+}
+
+pub(super) struct Export {
+    pub select: Select,
+    pub path: String,
+    pub encoding: Option<String>,
+}
+
+pub(super) fn copy_export(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+) -> Option<Result<Export>> {
+    let prefix = sql.trim_start();
+    if !prefix.starts_with("--")
+        && !prefix.starts_with("/*")
+        && !prefix
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case("copy"))
+    {
+        return None;
+    }
+    // Ordinary statements, including malformed ones, still use their normal parser.
+    let mut parser = statement_parser(sql, enums, search_path).ok()?;
+    if !parser.eat("copy") || !parser.eat("(") {
+        return None;
+    }
+    Some(export_query(parser))
+}
+
+fn export_query(mut parser: Parser<'_>) -> Result<Export> {
+    parser.expect("select")?;
+    let select = parser.select()?;
+    parser.expect(")")?;
+    parser.expect("to")?;
+    let Some(TokenKind::String(path)) = parser.tokens.get(parser.cursor).map(|t| &t.kind) else {
+        return Err(SqlError::new(
+            "0A000",
+            "COPY query export requires a file path",
+        ));
     };
+    let path = path.clone();
+    parser.cursor += 1;
+    let (csv, encoding) = parser.copy_options()?;
+    if !csv {
+        return Err(SqlError::new(
+            "0A000",
+            "COPY query export requires CSV format",
+        ));
+    }
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(parser.fail("unexpected trailing COPY clause"));
+    }
+    Ok(Export {
+        select,
+        path,
+        encoding,
+    })
+}
+
+pub fn parse_with_path(
+    sql: &str,
+    enums: Option<&super::enums::Registry>,
+    search_path: super::SearchPath,
+) -> Result<Statement> {
+    let mut parser = statement_parser(sql, enums, search_path)?;
     let result = parser.statement()?;
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {
