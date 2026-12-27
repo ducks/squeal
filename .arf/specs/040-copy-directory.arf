@@ -1,0 +1,16 @@
+what = "Opt in to bounded server-side text COPY from one trusted directory."
+why = "PostgreSQL test_setup.sql imports shared data with absolute paths rather than client CopyData frames."
+how = "Pin a read-only directory descriptor on startup, read a direct regular file without following symlinks, and use the existing COPY decoder and transactional insertion path."
+backup = "Default deny file access. Fail closed on unsafe paths, special files, invalid input, and size or row limits."
+
+[context]
+id = "040-copy-directory"
+status = "complete"
+branch = "feature/copy-directory"
+depends_on = ["011b8-copy-text-input"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/copy.c","src/backend/commands/copyfrom.c","src/backend/commands/copyfromparse.c","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify rollback, malformed inputs, text escapes and copy counts against PostgreSQL.", "Check default denial, traversal, symlinks, nonregular files and resource limits.", "Load PostgreSQL regression data using unchanged test_setup.sql."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/copy_directory.py"]
+evidence = ["docs/COPY-DIRECTORY.md"]

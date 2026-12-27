@@ -879,7 +879,7 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(name, columns)) = parser::parse(sql) else {
+        let Ok(Statement::CopyFrom(name, columns, path)) = parser::parse(sql) else {
             return Ok(None);
         };
         if matches!(self.ownership, Ownership::Implicit(_)) {
@@ -904,7 +904,7 @@ impl Session {
             Ok(plan)
         })
         .await
-        .map(|plan| Some(super::copy_input::CopyInput::new(plan)))
+        .map(|plan| Some(super::copy_input::CopyInput::new(plan, path)))
     }
 
     pub async fn finish_copy(
