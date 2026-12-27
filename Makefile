@@ -163,6 +163,7 @@ test-type-discovery:
 	python3 tests/discovery_address_money.py
 	python3 tests/discovery_clock.py
 	python3 tests/discovery_scalar_arrays.py
+	python3 tests/catalog_vectors.py
 
 .PHONY: test-pg-class
 test-pg-class:

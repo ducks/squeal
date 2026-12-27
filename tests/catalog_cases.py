@@ -5,7 +5,7 @@ from extended_protocol_reference import Client
 
 OIDS = '16, 18, 19, 20, 23, 24, 25, 26, 2275'
 SCALAR_AND_ARRAY_OIDS = (
-    '142, 143, 600, 601, 602, 603, 604, 628, 629, 650, 651, 718, 719, 790, '
+    '22, 30, 1006, 1013, 142, 143, 600, 601, 602, 603, 604, 628, 629, 650, 651, 718, 719, 790, '
     '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187'
 )
 NAMES = "'bool', 'char', 'name', 'int8', 'int4', 'regproc', 'text', 'oid', 'cstring'"
@@ -100,15 +100,15 @@ def check_protocol(reference_port, squeal_port):
                 for e in events if e['tag'] == 'D']
         assert rows == [
             ['16', 'bool'], ['17', 'bytea'], ['18', 'char'], ['19', 'name'],
-            ['20', 'int8'], ['21', 'int2'], ['23', 'int4'], ['24', 'regproc'],
-            ['25', 'text'], ['26', 'oid'], ['114', 'json'], ['142', 'xml'],
+            ['20', 'int8'], ['21', 'int2'], ['22', 'int2vector'], ['23', 'int4'], ['24', 'regproc'],
+            ['25', 'text'], ['26', 'oid'], ['30', 'oidvector'], ['114', 'json'], ['142', 'xml'],
             ['143', '_xml'], ['199', '_json'], ['600', 'point'], ['601', 'lseg'],
             ['602', 'path'], ['603', 'box'], ['604', 'polygon'], ['628', 'line'],
             ['629', '_line'], ['650', 'cidr'], ['651', '_cidr'], ['700', 'float4'],
             ['701', 'float8'], ['718', 'circle'], ['719', '_circle'], ['790', 'money'],
             ['791', '_money'], ['829', 'macaddr'], ['869', 'inet'], ['1000', '_bool'],
             ['1001', '_bytea'], ['1002', '_char'], ['1003', '_name'], ['1005', '_int2'],
-            ['1007', '_int4'], ['1009', '_text'], ['1014', '_bpchar'], ['1015', '_varchar'],
+            ['1006', '_int2vector'], ['1007', '_int4'], ['1009', '_text'], ['1013', '_oidvector'], ['1014', '_bpchar'], ['1015', '_varchar'],
             ['1016', '_int8'], ['1017', '_point'], ['1018', '_lseg'], ['1019', '_path'],
             ['1020', '_box'], ['1021', '_float4'], ['1022', '_float8'], ['1027', '_polygon'],
             ['1028', '_oid'], ['1040', '_macaddr'], ['1041', '_inet'], ['1042', 'bpchar'],

@@ -13,6 +13,8 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
+011b116 adds [catalog vectors](../docs/TYPE-DISCOVERY.md) and their arrays.
+
 011b115 [scalar discovery](../docs/TYPE-DISCOVERY.md) covers all 38 named
 types and 92 built-in type records. Four strict comparisons still differ.
 Five information_schema domains, their arrays, dynamic arrays, int2vector,

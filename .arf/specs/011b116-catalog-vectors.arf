@@ -1,0 +1,16 @@
+what = "Register and execute PostgreSQL catalog vector inputs and their arrays"
+why = "The captured element query includes int2vector and oidvector."
+how = "Use bounded native text codecs and compare casts, functions, arrays, errors and restart behavior against PostgreSQL."
+backup = "Reject binary formats and operators outside this text slice."
+
+[context]
+id = "011b116-catalog-vectors"
+status = "complete"
+branch = "feature/catalog-vectors"
+depends_on = ["011b115-scalar-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/int.c", "src/backend/utils/adt/oid.c", "src/backend/utils/adt/numutils.c", "src/include/catalog/pg_type.dat"]
+acceptance = ["Both catalog vector types and their arrays resolve to executable inputs.", "Check whitespace, signed and base-prefixed input, range errors and restart on both WAL layouts."]
+validation = ["make lint test", "python3 tests/catalog_vectors.py", "python3 tests/type_discovery.py"]
+evidence = ["docs/TYPE-DISCOVERY.md"]
