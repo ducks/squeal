@@ -953,8 +953,10 @@ fn bind_depth(
                     return Ok(bound);
                 }
                 if (matches!(a.ty, Type::Hstore(_)) || matches!(b.ty, Type::Hstore(_)))
-                    && (!matches!(op.as_str(), "=" | "<>" | "!=")
-                        || context.search_path == super::SearchPath::Empty)
+                    && (!matches!(
+                        op.as_str(),
+                        "=" | "<>" | "!=" | "is distinct from" | "is not distinct from"
+                    ) || context.search_path == super::SearchPath::Empty)
                 {
                     return Err(SqlError::new(
                         "42883",
@@ -1683,8 +1685,8 @@ pub fn evaluate(
                     let b = evaluate(b, row, parameters, context)?;
                     if let Some(ordering) = compare_values(&a, types.0, &b, types.1, context)? {
                         Value::Bool(match op.as_str() {
-                            "=" => ordering.is_eq(),
-                            "<>" | "!=" => !ordering.is_eq(),
+                            "=" | "is not distinct from" => ordering.is_eq(),
+                            "<>" | "!=" | "is distinct from" => !ordering.is_eq(),
                             "<" => ordering.is_lt(),
                             ">" => ordering.is_gt(),
                             "<=" => !ordering.is_gt(),
@@ -1692,7 +1694,11 @@ pub fn evaluate(
                             _ => unreachable!(),
                         })
                     } else {
-                        Value::Null
+                        match op.as_str() {
+                            "is distinct from" => Value::Bool(a != b),
+                            "is not distinct from" => Value::Bool(a == b),
+                            _ => Value::Null,
+                        }
                     }
                 }
             }

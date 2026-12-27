@@ -1169,6 +1169,27 @@ impl Parser<'_> {
             if self.is("is") && minimum <= 3 {
                 self.cursor += 1;
                 let negate = self.eat("not");
+                if self.eat("distinct") {
+                    self.expect("from")?;
+                    let right = self.expr(4)?;
+                    // A bare NULL needs no equality operator on the other type.
+                    let kind =
+                        if matches!(right.kind, ExprKind::Literal(Value::Null, Type::Unknown)) {
+                            ExprKind::Is(Box::new(left), None, !negate, true)
+                        } else if matches!(left.kind, ExprKind::Literal(Value::Null, Type::Unknown))
+                        {
+                            ExprKind::Is(Box::new(right), None, !negate, true)
+                        } else {
+                            let op = if negate {
+                                "is not distinct from"
+                            } else {
+                                "is distinct from"
+                            };
+                            ExprKind::Binary(op.into(), Box::new(left), Box::new(right))
+                        };
+                    left = Expr { position, kind };
+                    continue;
+                }
                 let null_test = self.is("null");
                 let target = if self.eat("true") {
                     Some(true)
