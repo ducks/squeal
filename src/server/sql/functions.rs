@@ -9,6 +9,10 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     CurrentSchemas = 1403,
+    UnicodeVersion = 4549,
+    UnicodeAssigned = 6105,
+    Normalize = 4350,
+    IsNormalized = 4351,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -103,6 +107,10 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
+    ("unicode_version", Function::UnicodeVersion),
+    ("unicode_assigned", Function::UnicodeAssigned),
+    ("normalize", Function::Normalize),
+    ("is_normalized", Function::IsNormalized),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -378,9 +386,10 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::DatabaseEncoding => format!("SELECT {name}()"),
+                Function::UnicodeVersion | Function::DatabaseEncoding => format!("SELECT {name}()"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
-                Function::ConvertFrom
+                Function::IsNormalized
+                | Function::ConvertFrom
                 | Function::Point
                 | Function::Line
                 | Function::Lseg
@@ -426,6 +435,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::UnicodeVersion => vec![Value::Text("16.0".into())],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],

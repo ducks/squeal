@@ -50,6 +50,7 @@ pub enum Kind {
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
     Rank(Vec<Bound>),
+    Unicode(super::functions::Function, Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
@@ -169,6 +170,7 @@ pub(super) fn validate_enum_references(
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
         | Kind::Rank(args)
+        | Kind::Unicode(_, args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -249,6 +251,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
         | Kind::Rank(args)
+        | Kind::Unicode(_, args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -1442,6 +1445,47 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if let Some(
+                function @ (Function::UnicodeVersion
+                | Function::UnicodeAssigned
+                | Function::Normalize
+                | Function::IsNormalized),
+            ) = named(name)
+            {
+                let (arity, ty) = match function {
+                    Function::UnicodeVersion => (0, Type::Text),
+                    Function::UnicodeAssigned => (1, Type::Bool),
+                    Function::Normalize => (2, Type::Text),
+                    _ => (2, Type::Bool),
+                };
+                let invalid = || {
+                    SqlError::new("42883", format!("invalid arguments for {name}"))
+                        .at(expr.position)
+                };
+                if args.len() != arity {
+                    return Err(invalid());
+                }
+                let mut values = Vec::with_capacity(arity);
+                for arg in args {
+                    let value = child(arg)?;
+                    if !matches!(
+                        value.ty.domain_base().string_cast_type(),
+                        Type::Unknown
+                            | Type::Text
+                            | Type::Name
+                            | Type::Char
+                            | Type::Scalar(super::discovery::Kind::Bpchar)
+                    ) {
+                        return Err(invalid());
+                    }
+                    values.push(coerce_with_context(value, Type::Text, context)?);
+                }
+                return Ok(Bound {
+                    kind: Kind::Unicode(function, values),
+                    ty,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::DatabaseEncoding) {
                 if !args.is_empty() {
                     return Err(SqlError::new(
@@ -2223,6 +2267,13 @@ pub fn evaluate(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::tsvector::matching::rank_value(&values)?
+        }
+        Kind::Unicode(function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::unicode::evaluate(*function, &values)?
         }
         Kind::Replace(args) => {
             let values = args
