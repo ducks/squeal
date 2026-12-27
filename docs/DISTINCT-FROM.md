@@ -15,3 +15,5 @@ make lint test
 All 36 observations matched, including the outer join used by suggested
 topics and a NULL parameter. The [restored forum](TAG-VISIBILITY.md)
 passed that filter and failed at MIN(ftl.user_id) in the topic links query.
+
+The following slice added [integer MIN](TOPIC-LINKS.md) for this query.

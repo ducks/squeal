@@ -381,3 +381,6 @@ test-topic-queries:
 	python3 tests/sum.py
 	python3 tests/epoch_interval.py
 	python3 tests/random_order.py
+	python3 tests/recursive_cte.py
+	python3 tests/distinct_from.py
+	python3 tests/topic_links.py

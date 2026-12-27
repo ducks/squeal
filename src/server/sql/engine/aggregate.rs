@@ -5,6 +5,7 @@ use crate::sql::parser::{Expr, ExprKind};
 enum Operation {
     Count,
     Sum(Type),
+    Min(Type),
     Max(Type),
 }
 
@@ -27,16 +28,22 @@ pub(super) fn bind_aggregate(
     let (operation, argument) = match (name.as_str(), args.as_slice()) {
         ("count", []) => (Operation::Count, None),
         ("count", [arg]) => (Operation::Count, Some(bind_arg(arg)?)),
-        ("max", [arg]) => {
+        ("min" | "max", [arg]) => {
             let argument = bind_arg(arg)?;
             let ty = argument.ty.domain_base();
             if !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8) {
-                return Err(
-                    SqlError::new("0A000", "only integer MAX inputs are supported")
-                        .at(expr.position),
-                );
+                return Err(SqlError::new(
+                    "0A000",
+                    "only integer MIN and MAX inputs are supported",
+                )
+                .at(expr.position));
             }
-            (Operation::Max(ty), Some(argument))
+            let operation = if name == "min" {
+                Operation::Min(ty)
+            } else {
+                Operation::Max(ty)
+            };
+            (operation, Some(argument))
         }
         ("sum", [arg]) => {
             let argument = bind_arg(arg)?;
@@ -65,7 +72,7 @@ pub(super) fn bind_aggregate(
             };
             (Operation::Sum(output), Some(argument))
         }
-        ("sum" | "count" | "max", _) => {
+        ("sum" | "count" | "min" | "max", _) => {
             return Err(
                 SqlError::new("42883", format!("{name} requires one argument")).at(expr.position),
             );
@@ -74,7 +81,7 @@ pub(super) fn bind_aggregate(
     };
     let output = match operation {
         Operation::Count => Type::Int8,
-        Operation::Sum(ty) | Operation::Max(ty) => ty,
+        Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
     let index = if let Some(index) = plans.iter().position(|p| {
         p.operation == operation
@@ -126,6 +133,10 @@ impl State {
             match (&plan.operation, value) {
                 (_, Some(Value::Null)) => {}
                 (Operation::Count, _) => *total = Some(total.unwrap_or(0) + 1),
+                (Operation::Min(_), Some(Value::Integer(n))) => {
+                    let n = i128::from(n);
+                    *total = Some(total.map_or(n, |previous| previous.min(n)));
+                }
                 (Operation::Max(_), Some(Value::Integer(n))) => {
                     let n = i128::from(n);
                     *total = Some(total.map_or(n, |previous| previous.max(n)));

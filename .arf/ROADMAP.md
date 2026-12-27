@@ -21,7 +21,12 @@ GET /latest.json returned HTTP 200 with topic IDs 5, 10 and 8.
 011b137 [integer MAX](../docs/INTEGER-MAX.md) returns the last visible post number.
 011b138 [post ages](../docs/INTERVAL-EPOCH.md) and 011b139
 [random ordering](../docs/RANDOM-ORDER.md) let the request reach the recursive
-subcategory lookup. WITH RECURSIVE is still unsupported.
+subcategory lookup.
+
+011b140 through 011b142 add [recursive traversal](../docs/RECURSIVE-CTE.md),
+[NULL-safe comparisons](../docs/DISTINCT-FROM.md) and [integer MIN](../docs/TOPIC-LINKS.md).
+On the restored development forum, all three listed topics returned HTTP 200
+with the expected five posts. Browser rendering and plugins remain unverified.
 
 011b128 through 011b132 [tag counts](../docs/TAG-COUNTS.md) cover UNION,
 UNION ALL, GROUP BY and integer SUM. Populated tag queries matched

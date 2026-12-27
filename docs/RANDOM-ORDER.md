@@ -35,3 +35,5 @@ WITH RECURSIVE subcategories AS (
 )
 SELECT id FROM subcategories
 ```
+
+The following slice added [recursive category traversal](RECURSIVE-CTE.md) for this query.
