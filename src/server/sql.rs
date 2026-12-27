@@ -17,6 +17,7 @@ pub(crate) mod date;
 mod decimal;
 pub(crate) mod discovery;
 pub(crate) mod domains;
+mod encoding;
 mod engine;
 pub(crate) mod enums;
 #[cfg(test)]

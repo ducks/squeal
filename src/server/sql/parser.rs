@@ -1129,6 +1129,14 @@ impl Parser<'_> {
                 let value = self.expr(11)?;
                 ExprKind::Cast(Box::new(value), ty, None, Some(label))
             }
+            TokenKind::Word(s) if s == "position" && self.eat("(") => {
+                // Stop above IN precedence. The underlying function takes the haystack first.
+                let needle = self.expr(6)?;
+                self.expect("in")?;
+                let haystack = self.expr(6)?;
+                self.expect(")")?;
+                ExprKind::Call(s, vec![haystack, needle])
+            }
             TokenKind::Word(s) if s == "extract" && self.eat("(") => {
                 self.expect("epoch")?;
                 self.expect("from")?;

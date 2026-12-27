@@ -40,6 +40,7 @@ pub enum Kind {
     Md5(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
+    Encoding(super::functions::Function, Box<Bound>, Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
@@ -149,6 +150,7 @@ pub(super) fn validate_enum_references(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
@@ -229,6 +231,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::Subscripts(a, b, _)
+        | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
         | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
@@ -1423,6 +1426,35 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if named(name) == Some(Function::DatabaseEncoding) {
+                if !args.is_empty() {
+                    return Err(SqlError::new(
+                        "42883",
+                        "getdatabaseencoding requires no arguments",
+                    )
+                    .at(expr.position));
+                }
+                return Ok(Bound {
+                    kind: Kind::Literal(Value::Text("UTF8".into())),
+                    ty: Type::Name,
+                    label: name.clone(),
+                });
+            }
+            if let Some(function @ (Function::Position | Function::ConvertFrom)) = named(name) {
+                let [a, b] = args.as_slice() else {
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires two arguments"))
+                            .at(expr.position),
+                    );
+                };
+                return super::encoding::bind(
+                    function,
+                    child(a)?,
+                    child(b)?,
+                    expr.position,
+                    context,
+                );
+            }
             if named(name) == Some(Function::CurrentSchemas) {
                 let invalid = || {
                     SqlError::new("42883", "current_schemas requires one boolean argument")
@@ -2309,6 +2341,11 @@ pub fn evaluate(
             row,
             parameters,
             context,
+        )?,
+        Kind::Encoding(function, a, b) => super::encoding::evaluate(
+            *function,
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
         )?,
         Kind::TextSearch(function, a, b) => super::tsvector::search::evaluate(
             *function,
