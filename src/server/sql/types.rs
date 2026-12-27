@@ -179,6 +179,7 @@ impl SqlError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Type {
+    AclArray,
     Record,
     Array(super::array::Element),
     AnyArray,
@@ -328,6 +329,7 @@ impl Type {
             Self::Regclass => "regclass",
             Self::Name => "name",
             Self::Char => "char",
+            Self::AclArray => "_aclitem",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Record => "record",
@@ -382,6 +384,7 @@ impl Type {
             Self::Char => "\"char\"",
             Self::Name => "name",
             Self::Unknown => "unknown",
+            Self::AclArray => "aclitem[]",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Record => "record",
@@ -425,6 +428,7 @@ impl Type {
             Self::Regclass => 2205,
             Self::Name => 19,
             Self::Char => 18,
+            Self::AclArray => 1034,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
             Self::Record => 2249,
@@ -693,6 +697,9 @@ pub fn cast_context(
     context: EvaluationContext,
 ) -> Result<Value> {
     super::column_functions::validate_cast(source, target)?;
+    if source == Type::AclArray && matches!(target, Type::Text | Type::AclArray) {
+        return Ok(value);
+    }
     if source == Type::PgNodeTree || target == Type::PgNodeTree {
         if source == Type::PgNodeTree || value == Value::Null {
             return Ok(value);

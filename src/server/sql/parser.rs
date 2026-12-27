@@ -201,6 +201,7 @@ pub enum Statement {
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
+    GrantSelect(RelationName, Vec<String>, bool, String),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
@@ -2544,6 +2545,34 @@ impl Parser<'_> {
             if !grant {
                 self.expect("revoke")?;
             }
+            if self.eat("select") {
+                let mut columns = Vec::new();
+                if self.eat("(") {
+                    loop {
+                        columns.push(self.identifier()?);
+                        if self.eat(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
+                self.expect("on")?;
+                self.eat("table");
+                let name = self.relation_name()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                if !self.eat("current_user") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only CURRENT_USER is supported for SELECT grants",
+                    ));
+                }
+                return Ok(Statement::GrantSelect(
+                    name,
+                    columns,
+                    grant,
+                    "postgres".into(),
+                ));
+            }
             let mut privileges = 0;
             if self.eat("all") {
                 self.eat("privileges");
@@ -4275,6 +4304,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropSequence(_)
         | Statement::CreateTablespace(..)
         | Statement::DropTablespace(_)
+        | Statement::GrantSelect(..)
         | Statement::SchemaGrant(..)
         | Statement::Vacuum(..)
         | Statement::Analyze(_)

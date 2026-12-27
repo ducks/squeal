@@ -27,6 +27,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .and_then(|t| t.estimated_rows)
                     .map_or(-1.0, |n| n as f32),
             )),
+            catalog.namespaces.acls.relation(oid),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -79,6 +80,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relkind", Type::Char),
                 ("reltablespace", Type::Oid),
                 ("reltuples", Type::Float4),
+                ("relacl", Type::AclArray),
             ],
         ),
         rows: builtins.chain(public).collect::<Vec<_>>().into(),
@@ -306,6 +308,7 @@ fn type_catalog() -> Table {
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
+                    | Type::AclArray
                     | Type::PgNodeTree
                     | Type::Json
                     | Type::Jsonb

@@ -4,6 +4,8 @@ use std::sync::OnceLock;
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
     spaces: OnceLock<Result<Box<Table>>>,
+    initial: OnceLock<Result<Box<Table>>>,
+    authid: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
     opfamily: OnceLock<Result<Box<Table>>>,
@@ -19,6 +21,12 @@ pub(super) struct ColumnCatalogs {
 impl ColumnCatalogs {
     pub(super) fn get<'a>(&'a self, name: &str, catalog: &Catalog) -> Option<Result<&'a Table>> {
         let entry = match name {
+            "pg_init_privs" => self
+                .initial
+                .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.initial()))),
+            "pg_authid" => self
+                .authid
+                .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.authid()))),
             "pg_tablespace" => self.spaces.get_or_init(|| {
                 Ok(Box::new(relation(
                     "pg_tablespace",
@@ -57,6 +65,8 @@ impl ColumnCatalogs {
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
             "pg_tablespace" => &mut self.spaces,
+            "pg_authid" => &mut self.authid,
+            "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,
             "pg_amop" => &mut self.amop,
             "pg_amproc" => &mut self.amproc,
@@ -150,8 +160,26 @@ fn stats(catalog: &Catalog) -> Result<Table> {
 fn attributes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
-    for (name, &oid) in &catalog.relation_oids {
-        let table = catalog.tables.get(name);
+    let builtin = ["pg_proc", "pg_authid"].map(|name| {
+        (
+            name,
+            super::super::regclass::catalog_oid(name).expect("registered system relation"),
+        )
+    });
+    for (name, oid) in builtin.into_iter().chain(
+        catalog
+            .relation_oids
+            .iter()
+            .map(|(name, oid)| (name.as_str(), *oid)),
+    ) {
+        let table = if super::super::regclass::catalog_oid(name).is_some() {
+            Some(super::table(
+                catalog,
+                &RelationName::new(None, name.into()),
+            )?)
+        } else {
+            catalog.tables.get(name)
+        };
         let view;
         let columns = if let Some(t) = table {
             t.columns.as_slice()
@@ -163,6 +191,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
         };
         for (i, column) in columns.iter().enumerate() {
             let ty = column.ty;
+            let number = privileges::attribute_number(name, &column.name, i)?;
             let required = table.is_some_and(|t| t.not_null.contains(&i));
             let default = table
                 .and_then(|t| t.defaults.get(&i))
@@ -175,7 +204,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Text(column.name.clone()),
                     Value::Integer(ty.oid().into()),
                     Value::Integer(ty.size().into()),
-                    Value::Integer((i + 1) as i64),
+                    Value::Integer(number.into()),
                     Value::Integer(i64::from(matches!(ty, Type::Array(_)))),
                     Value::Integer(ty.typmod().into()),
                     Value::Bool(required),
@@ -184,6 +213,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Byte(0),
                     Value::Bool(false),
                     Value::Integer(system_catalogs::collation(ty).into()),
+                    catalog.namespaces.acls.column(oid, number),
                 ],
             )?;
         }
@@ -204,6 +234,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attgenerated", Type::Char),
             ("attisdropped", Type::Bool),
             ("attcollation", Type::Oid),
+            ("attacl", Type::AclArray),
         ],
         rows,
     ))

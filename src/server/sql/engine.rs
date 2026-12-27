@@ -51,6 +51,7 @@ mod aggregate;
 mod join_tests;
 mod namespaces;
 mod not_null;
+mod privileges;
 #[cfg(test)]
 mod read_perf_tests;
 mod recursive;
@@ -453,6 +454,8 @@ impl Catalog {
         let mut columns = Vec::new();
         for relation in [
             "pg_attribute",
+            "pg_init_privs",
+            "pg_authid",
             "pg_attrdef",
             "pg_index",
             "pg_inherits",
@@ -667,6 +670,7 @@ impl Catalog {
 
     fn validate_local(&self) -> Result<()> {
         self.namespaces.validate()?;
+        self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
         self.validate_routines()?;
         self.validate_hash_classes()?;
@@ -1241,6 +1245,10 @@ pub(super) fn execute_with_notices(
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))
         }
+        Statement::GrantSelect(name, columns, grant, user) => {
+            catalog.grant_select(name, columns, grant, &user)?;
+            Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
+        }
         Statement::SchemaGrant(name, privileges, grant) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.grant(name, privileges, grant)?;
@@ -1652,6 +1660,7 @@ pub(super) fn execute_with_notices(
                 }
             }
             if let Some(oid) = catalog.relation_oids.remove(&name.name) {
+                catalog.namespaces.acls.remove(oid);
                 catalog.relation_comments.remove(&oid);
                 catalog.description_catalog.take();
             }
