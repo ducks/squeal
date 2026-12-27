@@ -194,6 +194,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "copyencoding" => {
             "standalone: creates its own table and CSV file in the private results directory"
         }
+        "json_encoding" => {
+            "standalone: UTF8 literal JSON and JSONB expressions with no relation dependencies"
+        }
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"
