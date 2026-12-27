@@ -1113,6 +1113,12 @@ fn bind_depth(
                 format!("function {} does not exist", name),
             ));
         }
+        ExprKind::Call(name, _) if name == "sum" => {
+            return Err(
+                SqlError::new("42803", "aggregate SUM is not allowed in this context")
+                    .at(expr.position),
+            );
+        }
         ExprKind::Call(name, args) => {
             if args.is_empty()
                 && context.search_path == super::SearchPath::Public

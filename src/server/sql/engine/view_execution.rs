@@ -66,7 +66,7 @@ impl PreparedSelect<'_> {
         context: EvaluationContext,
         visit: &mut Visitor<'_>,
     ) -> Result<()> {
-        if self.distinct || !self.order.is_empty() {
+        if self.distinct || !self.order.is_empty() || !self.sums.is_empty() {
             // Consume the sort input first, but defer eligible outputs until demanded.
             self.visit_materialized(parameters, context, &mut |row| visit(&row))?;
             return Ok(());

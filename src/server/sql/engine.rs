@@ -47,6 +47,7 @@ mod routines;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
+mod sum;
 mod system_catalogs;
 #[cfg(test)]
 mod timestamptz_tests;
@@ -1929,6 +1930,7 @@ pub(super) struct PreparedSelect<'a> {
     parameter_types: Vec<Type>,
     plans: Vec<SourcePlan<'a>>,
     filter: Option<Bound>,
+    sums: Vec<sum::Plan>,
     projections: Vec<Bound>,
     order: Vec<(super::order::Key, bool)>,
     offset: Option<Bound>,
@@ -2041,6 +2043,7 @@ fn prepare_select_bound<'a>(
     } else {
         None
     };
+    let mut sums = Vec::new();
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
@@ -2062,7 +2065,11 @@ fn prepare_select_bound<'a>(
                 }
             }
             Item::Expr(expr, alias) => {
-                let mut bound = bind::bind_with_aliases(&expr, &columns, &aliases, binding)?;
+                let mut bound = match sum::bind_sum(&expr, &columns, &aliases, binding, &mut sums)?
+                {
+                    Some(total) => total,
+                    None => bind::bind_with_aliases(&expr, &columns, &aliases, binding)?,
+                };
                 if let Some(alias) = alias {
                     bound.label = alias;
                 }
@@ -2080,7 +2087,15 @@ fn prepare_select_bound<'a>(
         .order
         .iter()
         .map(|(expr, desc)| {
-            let key = super::order::bind(expr, &projections, &columns, &aliases, binding)?;
+            let key =
+                if let Some(total) = sum::bind_sum(expr, &columns, &aliases, binding, &mut sums)? {
+                    match projections.iter().position(|p| *p == total) {
+                        Some(index) => super::order::Key::Output(index),
+                        None => super::order::Key::Expression(total),
+                    }
+                } else {
+                    super::order::bind(expr, &projections, &columns, &aliases, binding)?
+                };
             if let super::order::Key::Output(index) = &key {
                 if projections[*index].ty == Type::Unknown {
                     projections[*index] = bind::coerce(projections[*index].clone(), Type::Text)?;
@@ -2124,6 +2139,9 @@ fn prepare_select_bound<'a>(
             ),
         ));
     }
+    if !sums.is_empty() {
+        sum::validate(&projections, &order, &columns)?;
+    }
     let mut offset = select
         .offset
         .as_ref()
@@ -2136,6 +2154,9 @@ fn prepare_select_bound<'a>(
         .transpose()?;
     let parameter_types = if let Some(context) = inference {
         resolve_unknown_projections(&mut projections)?;
+        for plan in &mut sums {
+            super::inference::finish(&mut plan.argument)?;
+        }
         for projection in &mut projections {
             super::inference::finish(projection)?;
         }
@@ -2165,6 +2186,7 @@ fn prepare_select_bound<'a>(
         parameter_types,
         plans,
         filter,
+        sums,
         projections,
         order,
         offset,
@@ -2323,6 +2345,7 @@ impl PreparedSelect<'_> {
             parameter_types: _,
             plans,
             filter,
+            sums,
             projections,
             order,
             offset,
@@ -2355,7 +2378,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = &filter {
+            if let Some(filter) = filter.as_ref().filter(|_| sums.is_empty()) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -2403,7 +2426,11 @@ impl PreparedSelect<'_> {
             Ok(true)
         };
         if count != Some(0) {
-            view_execution::scan(plans, parameters, context, &mut visit)?;
+            if sums.is_empty() {
+                view_execution::scan(plans, parameters, context, &mut visit)?;
+            } else {
+                sum::scan(self, parameters, context, &mut visit)?;
+            }
         }
         if *distinct {
             // All values in a column have one bound type. NULLs compare equal here,
