@@ -96,7 +96,9 @@ impl Database {
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
         let new_relation = match &statement {
-            Statement::Create(name, _, _) => Some((name.name.clone(), false)),
+            Statement::Create(name, _, _) | Statement::CreateAs(name, ..) => {
+                Some((name.name.clone(), false))
+            }
             Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
                 Some((name.name.clone(), false))
             }
@@ -1207,6 +1209,7 @@ impl Session {
         let write = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateAs(..)
                 | Statement::CreateView(..)
                 | Statement::DropView(..)
                 | Statement::CommentView(..)
