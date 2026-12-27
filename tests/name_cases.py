@@ -26,6 +26,18 @@ QUERIES = [f"SELECT '{value}'::name, '{value}'::text::name" for value in [
     'SELECT label = plain, label IN (plain, NULL) FROM name_values ORDER BY label',
     'SELECT DISTINCT label FROM name_values ORDER BY label',
     'SELECT a.label, b.label FROM name_values AS a LEFT JOIN name_values AS b ON a.label = b.plain ORDER BY 1, 2',
+    "SELECT label FROM name_values WHERE label ~ '.*' ORDER BY label",
+    "SELECT label FROM name_values WHERE label !~ '.*'",
+    "SELECT label FROM name_values WHERE label ~ '[0-9]' ORDER BY label",
+    "SELECT label FROM name_values WHERE label ~ '.*ell.*'",
+    f"SELECT '{LONG}'::name ~ '{LONG}', '{LONG}'::name !~ '{LONG}'",
+    "SELECT 'x'::name !~ NULL, NULL::name !~ '[a-z]'",
+    "SELECT 'id_009'::name ~ '^[a-zA-Z_]+[0-9]+$', 'é'::name ~ '[^a-z]'",
+    "SELECT ']'::text ~ '[]-]', '-a'::varchar !~ '^[-a]*$', 'A' ~ '[a-z]'::name",
+    "SELECT 'x'::name !~ '[z-a]'",
+    "SELECT 'x'::name ~ '[a-b-c]'",
+    "SELECT 'x'::name ~ '[a'",
+    "SELECT 'x'::name !~ 1",
     'DROP TABLE name_values',
 ]
 
@@ -34,10 +46,13 @@ SCRIPTS = ['\\t off\n'
 
 
 def check_protocol(reference_port, squeal_port):
-    cases = []
+    cases = [("SELECT 'x'::name !~ 1", [], [], [], [])]
     for value in [b'', b'x' * 63, b'x' * 64, ('é' * 32).encode(), None, b'bad\0name', b'\xff']:
         for binary in [0, 1]:
             cases.append(('SELECT $1', [19], [value], [binary], [binary]))
+    for fmt in [0, 1]:
+        for op in ['~', '!~']:
+            cases.append((f'SELECT $1::name {op} $2', [], [b'id_5', b'[0-9]'], [fmt], [fmt]))
     for sql in [
         "SELECT $1 = 'x'::name", "SELECT COALESCE($1, 'x'::name)",
         "SELECT COALESCE(NULL::name, $1::text)",

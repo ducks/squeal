@@ -34,7 +34,7 @@ pub(super) fn evaluate(left: Value, right: Value) -> Result<Value> {
     }
 }
 
-fn check(x: f64, y: f64, result: f64) -> Result<()> {
+pub(super) fn check(x: f64, y: f64, result: f64) -> Result<()> {
     if result.is_infinite() && x.is_finite() && y.is_finite() {
         return Err(SqlError::new("22003", "value out of range: overflow"));
     }

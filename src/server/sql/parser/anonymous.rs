@@ -1,0 +1,157 @@
+use super::*;
+use crate::sql::{
+    bind::{self, Bound, Column},
+    plpgsql::{MAX_BODY_BYTES, MAX_STATEMENTS},
+};
+
+enum Action {
+    Assign(usize, Bound),
+    Notice(String, Vec<Bound>),
+}
+
+fn string(parser: &mut Parser<'_>) -> Result<String> {
+    let Some(TokenKind::String(s)) = parser.tokens.get(parser.cursor).map(|t| &t.kind) else {
+        return Err(parser.fail("expected string literal"));
+    };
+    parser.cursor += 1;
+    Ok(s.clone())
+}
+
+pub(super) fn statement(parser: &mut Parser<'_>) -> Result<Statement> {
+    Ok(Statement::Do(string(parser)?))
+}
+
+pub(in crate::sql) fn execute(
+    body: &str,
+    context: EvaluationContext,
+    notices: &mut Vec<String>,
+) -> Result<()> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err(SqlError::new("54000", "anonymous block exceeds byte limit"));
+    }
+    let mut parser = Parser {
+        search_path: context.search_path,
+        enums: context.enums,
+        source: body.chars().collect(),
+        tokens: tokenize(body)?,
+        cursor: 0,
+        depth: 0,
+        subquery_count: 0,
+        subquery_depth: 0,
+        memberships: None,
+    };
+    let mut locals: Vec<Column> = Vec::new();
+    if parser.eat("declare") {
+        while !parser.is("begin") {
+            if locals.len() == 64 {
+                return Err(SqlError::new("54000", "too many block variables"));
+            }
+            let name = parser.identifier()?;
+            if locals.iter().any(|column| column.name == name) {
+                return Err(parser.fail("duplicate declaration"));
+            }
+            let ty = parser.datatype()?;
+            if !matches!(
+                ty,
+                Type::Text | Type::Array(super::super::array::Element::Text)
+            ) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "expected text or text[] block variable",
+                ));
+            }
+            parser.expect(";")?;
+            locals.push(Column {
+                qualifier: None,
+                name,
+                ty,
+            });
+        }
+    }
+    parser.expect("begin")?;
+    let mut actions = Vec::new();
+    let bind = |parser: &mut Parser<'_>| {
+        bind::bind_with_context(&parser.expr(0)?, &locals, context.into())
+    };
+    while !parser.eat("end") {
+        if actions.len() == MAX_STATEMENTS {
+            return Err(SqlError::new("54000", "too many block statements"));
+        }
+        if parser.eat("raise") {
+            parser.expect("notice")?;
+            let format = string(&mut parser)?;
+            let mut args = Vec::new();
+            while parser.eat(",") {
+                if args.len() == 64 {
+                    return Err(SqlError::new("54000", "too many notice arguments"));
+                }
+                args.push(bind(&mut parser)?);
+            }
+            actions.push(Action::Notice(format, args));
+        } else {
+            let name = parser.identifier()?;
+            let i = locals
+                .iter()
+                .position(|column| column.name == name)
+                .ok_or_else(|| {
+                    SqlError::new("0A000", "expected a variable assignment or RAISE NOTICE")
+                })?;
+            parser.expect(":")?;
+            parser.expect("=")?;
+            let value = bind(&mut parser)?;
+            let target = locals[i].ty;
+            if value.ty != target && value.ty != Type::Unknown {
+                return Err(SqlError::new("0A000", "unsupported variable conversion"));
+            }
+            actions.push(Action::Assign(i, bind::coerce(value, target)?));
+        }
+        parser.expect(";")?;
+    }
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(parser.fail("unexpected syntax after anonymous block"));
+    }
+    let mut values = vec![Value::Null; locals.len()];
+    let mut bytes = 0;
+    for action in actions {
+        let eval = |expr| bind::evaluate(expr, &values, &[], context);
+        match action {
+            Action::Assign(i, expr) => {
+                let value = eval(&expr)?;
+                bytes += value.bytes();
+                values[i] = value;
+            }
+            Action::Notice(format, args) => {
+                let mut message = String::new();
+                let mut args = args.iter();
+                let mut chars = format.chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c != '%' || chars.next_if_eq(&'%').is_some() {
+                        message.push(c);
+                    } else {
+                        let expr = args
+                            .next()
+                            .ok_or_else(|| parser.fail("too few parameters specified for RAISE"))?;
+                        let text = eval(expr)?.wire_with_context(context);
+                        message.push_str(text.as_deref().unwrap_or("<NULL>"));
+                        if message.len() > 1024 * 1024 {
+                            return Err(SqlError::new("54000", "notice size limit exceeded"));
+                        }
+                    }
+                }
+                if args.next().is_some() {
+                    return Err(parser.fail("too many parameters specified for RAISE"));
+                }
+                bytes += message.len();
+                notices.push(message);
+            }
+        }
+        if bytes > 8 * 1024 * 1024 {
+            return Err(SqlError::new(
+                "54000",
+                "anonymous block memory limit exceeded",
+            ));
+        }
+    }
+    Ok(())
+}

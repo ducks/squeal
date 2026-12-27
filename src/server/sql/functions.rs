@@ -14,6 +14,9 @@ pub enum Function {
     Position = 849,
     CharLength = 1381,
     Length = 1317,
+    ParseIdent = 1268,
+    Repeat = 1622,
+    Format = 3539,
     Masklen = 697,
     Lower = 870,
     Md5 = 2311,
@@ -71,6 +74,17 @@ pub enum Function {
     PolygonIn = 347,
     LineIn = 1490,
     CidrIn = 1267,
+    CircleArea = 1468,
+    Diameter = 1469,
+    Radius = 1470,
+    Center = 1543,
+    CircleDistance = 1471,
+    CircleEq = 1462,
+    CircleNe = 1463,
+    CircleLt = 1464,
+    CircleGt = 1465,
+    CircleLe = 1466,
+    CircleGe = 1467,
     CircleIn = 1450,
     MoneyIn = 886,
     MacaddrIn = 436,
@@ -108,6 +122,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("length", Function::Length),
+    ("parse_ident", Function::ParseIdent),
+    ("repeat", Function::Repeat),
+    ("format", Function::Format),
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
     ("md5", Function::Md5),
@@ -165,6 +182,17 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("poly_in", Function::PolygonIn),
     ("line_in", Function::LineIn),
     ("cidr_in", Function::CidrIn),
+    ("area", Function::CircleArea),
+    ("diameter", Function::Diameter),
+    ("radius", Function::Radius),
+    ("center", Function::Center),
+    ("circle_distance", Function::CircleDistance),
+    ("circle_eq", Function::CircleEq),
+    ("circle_ne", Function::CircleNe),
+    ("circle_lt", Function::CircleLt),
+    ("circle_gt", Function::CircleGt),
+    ("circle_le", Function::CircleLe),
+    ("circle_ge", Function::CircleGe),
     ("circle_in", Function::CircleIn),
     ("cash_in", Function::MoneyIn),
     ("macaddr_in", Function::MacaddrIn),
@@ -378,10 +406,18 @@ mod tests {
                 continue;
             }
             let sql = match function {
+                Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::DatabaseEncoding => format!("SELECT {name}()"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::ConvertFrom
                 | Function::Point
+                | Function::CircleDistance
+                | Function::CircleEq
+                | Function::CircleNe
+                | Function::CircleLt
+                | Function::CircleGt
+                | Function::CircleLe
+                | Function::CircleGe
                 | Function::Line
                 | Function::Lseg
                 | Function::LineEq
@@ -395,6 +431,7 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
+                Function::Repeat => format!("SELECT {name}(NULL,NULL)"),
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),

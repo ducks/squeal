@@ -180,6 +180,8 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "boolean" => "standalone: creates and drops BOOLTBL1-4, no external tables or C modules",
         "comments" => "standalone: six literal SELECTs with aliases and SQL comments",
         "md5" => "standalone: fourteen literal SELECTs over text and bytea",
+        "circle" => "standalone: creates CIRCLE_TBL, uses its own rows and built-in geometry",
+        "name" => "standalone: creates and drops NAME_TBL, uses a local anonymous block",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"
         }

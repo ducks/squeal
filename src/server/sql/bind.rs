@@ -36,6 +36,7 @@ pub enum Kind {
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
     PathFunction(super::functions::Function, Box<Bound>),
+    CircleFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     Md5(Box<Bound>),
@@ -49,6 +50,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    Identifier(super::functions::Function, Vec<Bound>),
     Rank(Vec<Bound>),
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
@@ -141,6 +143,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -168,6 +171,7 @@ pub(super) fn validate_enum_references(
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
@@ -224,6 +228,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -248,6 +253,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
@@ -903,6 +909,28 @@ fn bind_depth(
         ),
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
+            if op == "[]" {
+                let Type::Array(element) = a.ty else {
+                    return Err(SqlError::new("42804", "cannot subscript a non-array type")
+                        .at(expr.position));
+                };
+                let index = child(b)?;
+                if !matches!(index.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
+                    return Err(
+                        SqlError::new("42804", "array subscript must have type integer")
+                            .at(b.position),
+                    );
+                }
+                return Ok(Bound {
+                    label: a.label.clone(),
+                    kind: Kind::Binary(
+                        op.clone(),
+                        Box::new(a),
+                        Box::new(coerce(index, Type::Int4)?),
+                    ),
+                    ty: element.ty(),
+                });
+            }
             let b_expr = b;
             let mut b;
             if matches!(op.as_str(), "+" | "-" | "/" | "*" | "^") {
@@ -1022,12 +1050,16 @@ fn bind_depth(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~~" | "~~*" | "~") {
+            } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~") {
                 b = child(b_expr)?;
-                if ![a.ty, b.ty]
-                    .iter()
-                    .all(|ty| matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown))
-                {
+                if ![a.ty, b.ty].iter().all(|ty| {
+                    matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown)
+                        || (*ty == Type::Name && matches!(op.as_str(), "~" | "!~"))
+                }) {
+                    if matches!(op.as_str(), "~" | "!~") {
+                        return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
+                            .at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+                    }
                     return Err(
                         SqlError::new("42883", "operator does not exist for these types")
                             .at(expr.position),
@@ -1037,6 +1069,24 @@ fn bind_depth(
                 b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
+                if op == "||"
+                    && [a.ty, b.ty].iter().all(|ty| {
+                        matches!(
+                            ty,
+                            Type::Unknown | Type::Text | Type::Name | Type::Varchar(_)
+                        )
+                    })
+                {
+                    return Ok(Bound {
+                        kind: Kind::Binary(
+                            op.clone(),
+                            Box::new(coerce(a, Type::Text)?),
+                            Box::new(coerce(b, Type::Text)?),
+                        ),
+                        ty: Type::Text,
+                        label: "?column?".into(),
+                    });
+                }
                 if op == "||"
                     && matches!(
                         (a.ty, b.ty),
@@ -1089,6 +1139,16 @@ fn bind_depth(
                         ),
                     )
                     .at(expr.position));
+                }
+                let circle = Type::Scalar(super::discovery::Kind::Circle);
+                if a.ty == circle || b.ty == circle {
+                    if let Some(function) = super::geometry::circle::operator(op) {
+                        return super::geometry::bind(function, a, b, "?column?", expr.position);
+                    }
+                }
+                if op == "<->" {
+                    return Err(SqlError::new("0A000", "distance requires circle operands")
+                        .at(expr.position));
                 }
                 let line = Type::Scalar(super::discovery::Kind::Line);
                 if op == "=" && (a.ty == line || b.ty == line) {
@@ -1489,6 +1549,12 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if let Some(function @ (Function::ParseIdent | Function::Repeat | Function::Format)) =
+                named(name)
+            {
+                let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::identifiers::bind(function, name, args, expr.position);
+            }
             if named(name) == Some(Function::TsRankCd) {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::tsvector::matching::bind_rank(args, expr.position);
@@ -1555,6 +1621,27 @@ fn bind_depth(
                     ty: Type::Text,
                     label: name.clone(),
                 });
+            }
+            if let Some(
+                function @ (Function::CircleArea
+                | Function::Center
+                | Function::Diameter
+                | Function::Radius),
+            ) = named(name)
+            {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("{name} requires one circle argument"),
+                    )
+                    .at(expr.position));
+                };
+                return super::geometry::circle::bind_unary(
+                    function,
+                    child(arg)?,
+                    name,
+                    arg.position,
+                );
             }
             if let Some(
                 function @ (Function::IsOpen
@@ -1772,7 +1859,14 @@ fn bind_depth(
                     function @ (Function::Point
                     | Function::Line
                     | Function::Lseg
-                    | Function::LineEq),
+                    | Function::LineEq
+                    | Function::CircleDistance
+                    | Function::CircleEq
+                    | Function::CircleNe
+                    | Function::CircleLt
+                    | Function::CircleGt
+                    | Function::CircleLe
+                    | Function::CircleGe),
                 ) => {
                     return super::geometry::bind(function, a, b, name, expr.position);
                 }
@@ -1990,6 +2084,23 @@ pub fn evaluate(
                     a,
                     evaluate(b, row, parameters, context)?,
                 )?,
+                "[]" => match (a, evaluate(b, row, parameters, context)?) {
+                    (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Array(array), Value::Integer(index)) => {
+                        match array.dimensions.as_slice() {
+                            [dim] => array
+                                .values
+                                .get((index - i64::from(dim.lower)) as usize)
+                                .cloned()
+                                .unwrap_or(Value::Null),
+                            _ => Value::Null,
+                        }
+                    }
+                    _ => return Err(SqlError::new("XX000", "invalid array subscript")),
+                },
+                "||" if expr.ty == Type::Text => {
+                    super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
+                }
                 "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -2032,11 +2143,11 @@ pub fn evaluate(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid inet operands")),
                 },
-                "~" => match (a, evaluate(b, row, parameters, context)?) {
+                "~" | "!~" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
-                    (Value::Text(text), Value::Text(pattern)) => {
-                        Value::Bool(super::text_search_fields::matches(&text, &pattern)?)
-                    }
+                    (Value::Text(text), Value::Text(pattern)) => Value::Bool(
+                        super::text_search_fields::matches(&text, &pattern)? != (op == "!~"),
+                    ),
                     _ => {
                         return Err(SqlError::new(
                             "XX000",
@@ -2217,6 +2328,13 @@ pub fn evaluate(
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
         }
+        Kind::Identifier(function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::identifiers::evaluate(*function, &values, context)?
+        }
         Kind::Rank(args) => {
             let values = args
                 .iter()
@@ -2358,6 +2476,10 @@ pub fn evaluate(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
+        Kind::CircleFunction(function, input) => super::geometry::circle::property(
+            *function,
+            evaluate(input, row, parameters, context)?,
+        )?,
         Kind::PathFunction(function, input) => {
             super::path::evaluate(*function, evaluate(input, row, parameters, context)?)?
         }

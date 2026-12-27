@@ -35,7 +35,7 @@ pub(super) fn inline(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>>
                 Kind::Binary(op, left, right) if op == "and" => {
                     has_pattern(left) || has_pattern(right)
                 }
-                Kind::Binary(op, ..) => op == "~",
+                Kind::Binary(op, ..) => matches!(op.as_str(), "~" | "!~"),
                 _ => false,
             }
         }
@@ -623,6 +623,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -650,6 +651,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
@@ -735,6 +737,7 @@ fn rewrite(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -762,6 +765,7 @@ fn rewrite(
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::Identifier(_, args)
         | Kind::Rank(args)
         | Kind::Replace(args)
         | Kind::StringInput(args)

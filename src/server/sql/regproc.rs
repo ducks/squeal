@@ -34,8 +34,11 @@ pub fn input(value: &str) -> Result<u32> {
     if name.is_some_and(|name| {
         matches!(
             name.as_str(),
-            "point"
+            "area"
+                | "center"
+                | "point"
                 | "lseg"
+                | "format"
                 | "regexp_replace"
                 | "position"
                 | "md5"
@@ -60,8 +63,8 @@ pub fn output(value: u32) -> String {
     if value == 0 {
         "-".into()
     } else if let Some(
-        name @ ("point" | "lseg" | "regexp_replace" | "position" | "md5" | "char_length"
-        | "setweight" | "to_tsvector" | "to_tsquery" | "ts_rank_cd"),
+        name @ ("area" | "center" | "point" | "lseg" | "format" | "regexp_replace" | "position"
+        | "md5" | "char_length" | "setweight" | "to_tsvector" | "to_tsquery" | "ts_rank_cd"),
     ) = super::functions::name_for_oid(value)
     {
         format!("pg_catalog.{}", super::regclass::quote(name))

@@ -52,6 +52,9 @@ impl SettingsState {
         }
     }
 
+    pub fn allows_notice(&self) -> bool {
+        self.current.allows_notice("NOTICE")
+    }
     pub fn warning(&self, warning: SqlError) -> Option<SqlError> {
         self.current.allows_notice("WARNING").then_some(warning)
     }

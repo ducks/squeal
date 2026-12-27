@@ -307,6 +307,7 @@ fn prepare_bound(
                                         | Scalar::Point
                                         | Scalar::Line
                                         | Scalar::Lseg
+                                        | Scalar::Circle
                                 )
                                 | Type::Timestamp(_)
                                 | Type::Timestamptz(_)

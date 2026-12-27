@@ -1,0 +1,16 @@
+what = "Match name values with ~ and !~ and support ASCII bracket expressions."
+why = "Upstream name queries filter stored identifiers by digit ranges and negated matches."
+how = "Bind name inputs and text patterns, preserve NULLs and share a bounded ASCII membership mask with regexp_replace."
+backup = "Reject unimplemented class syntax and return 2201B for malformed ranges."
+
+[context]
+id = "029-name-regex"
+status = "complete"
+branch = "feature/name-regex"
+depends_on = ["007i2d-name-type", "011b160-search-fields", "011b164-query-regex"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regexp.c", "src/backend/regex/regcomp.c", "src/test/regress/sql/name.sql"]
+acceptance = ["Compare stored names, ranges, negation, text pattern inference, invalid patterns and NULL values against PostgreSQL."]
+validation = ["make lint test test-sql", "python3 tests/query_regex.py", "python3 tests/search_fields.py"]
+evidence = ["docs/SEARCH-FIELDS.md", "docs/QUERY-REGEX.md"]
