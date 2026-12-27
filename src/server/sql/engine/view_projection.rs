@@ -659,6 +659,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(b, used);
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -780,6 +781,7 @@ fn rewrite(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)

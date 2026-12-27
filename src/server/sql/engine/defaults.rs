@@ -418,6 +418,7 @@ impl StoredDefault {
                 let select = Select {
                     distinct: false,
                     unions: Vec::new(),
+                    exists_keys: None,
                     memberships: Vec::new(),
                     items: vec![Item::Expr(expr.clone(), None)],
                     sources: vec![],

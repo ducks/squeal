@@ -209,6 +209,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -302,6 +303,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)

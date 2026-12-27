@@ -79,6 +79,7 @@ pub enum Kind {
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
+    Exists(usize, Vec<Bound>),
     ScalarSelect(usize),
     InSelect(Box<Bound>, usize, bool),
     ScalarArray(Box<super::scalar_array::Plan>),
@@ -177,6 +178,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -267,6 +269,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -674,6 +677,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -833,6 +837,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Call(..)
         | ExprKind::RoutineCall(..)
         | ExprKind::Field(..)
+        | ExprKind::Exists(..)
         | ExprKind::Row(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
@@ -1353,10 +1358,26 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Exists(slot, keys) => {
+            let types = context
+                .membership_types
+                .get(*slot)
+                .filter(|types| types.len() == keys.len())
+                .ok_or_else(|| SqlError::new("0A000", "EXISTS outside its SELECT"))?;
+            let probes = keys
+                .iter()
+                .zip(types)
+                .map(|(key, ty)| {
+                    super::engine::membership::bind(child(key)?, *ty, context, key.position)
+                })
+                .collect::<Result<_>>()?;
+            (Kind::Exists(*slot, probes), Type::Bool, "exists".into())
+        }
         ExprKind::ScalarSelect(slot) => {
             let ty = *context
                 .membership_types
                 .get(*slot)
+                .and_then(|types| types.first())
                 .ok_or_else(|| SqlError::new("0A000", "scalar subquery outside its scope"))?;
             (Kind::ScalarSelect(*slot), ty, "?column?".into())
         }
@@ -1365,6 +1386,7 @@ fn bind_scalar(
             let ty = *context
                 .membership_types
                 .get(*slot)
+                .and_then(|types| types.first())
                 .ok_or_else(|| SqlError::new("0A000", "subquery outside its SELECT"))?;
             let needle = super::engine::membership::bind(needle, ty, context, expr.position)?;
             (
@@ -2179,6 +2201,16 @@ fn evaluate_scalar(
                 .row_number
                 .ok_or_else(|| SqlError::new("XX000", "missing row number"))?,
         ),
+        Kind::Exists(slot, probes) => {
+            let keys = probes
+                .iter()
+                .map(|p| evaluate(p, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing EXISTS scope"))?
+                .exists(*slot, &keys, parameters, context)?
+        }
         Kind::ScalarSelect(slot) => context
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?

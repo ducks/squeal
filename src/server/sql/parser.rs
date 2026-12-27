@@ -2,6 +2,7 @@ use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
 mod escape;
+mod exists;
 mod function;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
@@ -47,6 +48,8 @@ pub enum ExprKind {
     ),
     In(Box<Expr>, Vec<Expr>, bool),
     #[serde(skip)]
+    Exists(usize, Vec<Expr>),
+    #[serde(skip)]
     ScalarSelect(usize),
     #[serde(skip)]
     InSelect(Box<Expr>, usize, bool),
@@ -90,6 +93,8 @@ pub struct Select {
     pub distinct: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unions: Vec<(bool, Select)>,
+    #[serde(skip)]
+    pub exists_keys: Option<usize>,
     #[serde(skip)]
     pub memberships: Vec<Select>,
     pub items: Vec<Item>,
@@ -1146,6 +1151,20 @@ impl Parser<'_> {
                 let value = super::bits::input(&format!("{s}{digits}"), Type::Bit(None), false)?;
                 ExprKind::Literal(value, Type::Bit(None))
             }
+            TokenKind::Word(s) if s == "exists" => {
+                self.expect("(")?;
+                self.expect("select")?;
+                let mut query = self.nested_select()?;
+                self.expect(")")?;
+                let keys = exists::keys(&mut query)?;
+                let plans = self
+                    .memberships
+                    .as_mut()
+                    .ok_or_else(|| SqlError::new("0A000", "EXISTS outside query scope"))?;
+                let slot = plans.len();
+                plans.push(query);
+                ExprKind::Exists(slot, keys)
+            }
             TokenKind::Word(s) if s == "not" => ExprKind::Not(Box::new(self.expr(3)?)),
             TokenKind::Word(s) if s == "true" || s == "false" => {
                 ExprKind::Literal(Value::Bool(s == "true"), Type::Bool)
@@ -1781,6 +1800,7 @@ impl Parser<'_> {
             rows.push(Select {
                 distinct: false,
                 unions: vec![],
+                exists_keys: None,
                 memberships: vec![],
                 items,
                 sources: vec![],
@@ -1890,6 +1910,7 @@ impl Parser<'_> {
                     Box::new(Select {
                         distinct: false,
                         unions: Vec::new(),
+                        exists_keys: None,
                         memberships: Vec::new(),
                         items: vec![Item::Expr(expr, Some(alias.clone()))],
                         sources: Vec::new(),
@@ -2038,6 +2059,7 @@ impl Parser<'_> {
         Ok(Select {
             distinct: false,
             unions: vec![],
+            exists_keys: None,
             memberships: vec![],
             items,
             sources,
@@ -2265,6 +2287,7 @@ impl Parser<'_> {
         Ok(Select {
             distinct,
             unions: Vec::new(),
+            exists_keys: None,
             memberships: std::mem::replace(&mut self.memberships, outer).unwrap(),
             items,
             sources,
@@ -2297,6 +2320,7 @@ impl Parser<'_> {
         Ok(Select {
             distinct: false,
             unions: Vec::new(),
+            exists_keys: None,
             memberships: Vec::new(),
             items: vec![Item::Star(None)],
             sources: vec![Source::Derived(Box::new(query), None, false)],
@@ -4524,6 +4548,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

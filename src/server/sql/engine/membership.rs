@@ -167,12 +167,14 @@ pub(in super::super) fn bind(
 
 // Bound plans can execute repeatedly with different parameter values. Only the
 // current execution owns these sets. Short-circuited predicates never scan them.
+type ExistenceKeys = BTreeSet<Vec<Value>>;
 type CorrelatedGroups = BTreeMap<Value, Vec<Value>>;
 pub(crate) struct Inputs<'a> {
     arrays: Vec<OnceLock<Result<CorrelatedGroups>>>,
     plans: &'a [PreparedSelect<'a>],
     scalars: Vec<OnceLock<Result<Value>>>,
     sets: Vec<OnceLock<Result<BTreeSet<Value>>>>,
+    exists: Vec<OnceLock<Result<ExistenceKeys>>>,
     bytes: Option<Arc<AtomicUsize>>,
 }
 
@@ -194,6 +196,7 @@ impl<'a> Inputs<'a> {
             plans,
             arrays: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             scalars: (0..plans.len()).map(|_| OnceLock::new()).collect(),
+            exists: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             sets: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             bytes,
         }
@@ -327,6 +330,56 @@ impl<'a> Inputs<'a> {
             Ok(value.unwrap_or(Value::Null))
         })
         .clone()
+    }
+
+    pub(in super::super) fn exists(
+        &self,
+        slot: usize,
+        key: &[Value],
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        if key.contains(&Value::Null) {
+            return Ok(Value::Bool(false));
+        }
+        let cell = self
+            .exists
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid EXISTS slot"))?;
+        let values = cell
+            .get_or_init(|| {
+                let mut values = BTreeSet::new();
+                let mut count = 0;
+                self.plans[slot].visit_rows(parameters, context, &mut |row| {
+                    count += 1;
+                    if count > MAX_ROWS {
+                        return Err(limit("EXISTS input row limit exceeded"));
+                    }
+                    if !row.contains(&Value::Null) && !values.contains(row) {
+                        let size = 64
+                            + row
+                                .iter()
+                                .map(|v| v.bytes() + std::mem::size_of::<Value>())
+                                .sum::<usize>();
+                        if self
+                            .bytes
+                            .as_ref()
+                            .unwrap()
+                            .fetch_add(size, Ordering::Relaxed)
+                            + size
+                            > MAX_BYTES
+                        {
+                            return Err(limit("EXISTS memory limit exceeded"));
+                        }
+                        values.insert(row.to_vec());
+                    }
+                    Ok(!key.is_empty())
+                })?;
+                Ok(values)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok(Value::Bool(values.contains(key)))
     }
 
     pub(in super::super) fn test(
