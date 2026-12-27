@@ -2666,6 +2666,19 @@ impl Parser<'_> {
             }
             return Ok(Statement::Create(name, columns, checks));
         }
+        if self.eat("delete") {
+            self.expect("from")?;
+            let name = self.relation_name()?;
+            if self.is("using") {
+                return Err(SqlError::new("0A000", "DELETE USING is not supported"));
+            }
+            let filter = if self.eat("where") {
+                Some(self.expr(0)?)
+            } else {
+                None
+            };
+            return Ok(Statement::Mutation(name, None, filter, self.returning()?));
+        }
         if self.eat("copy") {
             let name = self.relation_name()?;
             let columns = if self.eat("(") {

@@ -5,11 +5,11 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub(super) struct Definition {
     pub(super) name: String,
-    column: usize,
-    parent: u32,
-    parent_column: usize,
+    pub(super) column: usize,
+    pub(super) parent: u32,
+    pub(super) parent_column: usize,
     key: u32,
-    on_delete: DeleteAction,
+    pub(super) on_delete: DeleteAction,
 }
 
 impl Definition {
