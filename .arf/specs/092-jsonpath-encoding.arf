@@ -1,0 +1,16 @@
+what = "Support UTF8 jsonpath scalar values, variables and object member paths."
+why = "The PostgreSQL JSONPath encoding regression needs decoded Unicode strings and member names, precise escape errors and canonical output."
+how = "Register the type, array and input function. Parse scalar and member expressions, validate contiguous Unicode escapes, quote decoded strings with the JSON serializer and exchange version-one binary messages."
+backup = "Bound input and rendered text with the discovery scalar limits. Reject unsupported path operations and unknown binary versions."
+
+[context]
+id = "092-jsonpath-encoding"
+status = "complete"
+branch = "feature/jsonpath-encoding"
+depends_on = ["011b115-scalar-discovery","011b15-jsonb"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/jsonpath.c","src/backend/utils/adt/jsonpath_scan.l","src/backend/utils/adt/jsonpath_gram.y","src/include/catalog/pg_type.dat","src/include/catalog/pg_proc.dat","src/test/regress/sql/jsonpath_encoding.sql","src/test/regress/expected/jsonpath_encoding.out"]
+acceptance = ["Match unchanged jsonpath_encoding.sql under UTF8.", "Compare scalar and member rendering, escape diagnostics, metadata, binary transfer and recovery with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/jsonpath_encoding.py && python3 tests/type_discovery.py","pg_regress --use-existing jsonpath_encoding"]
+evidence = ["docs/JSONPATH-ENCODING.md"]
