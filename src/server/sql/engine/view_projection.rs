@@ -614,7 +614,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
                 }
             }
         }
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -639,6 +640,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
             referenced_columns(b, used);
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)
@@ -715,7 +717,8 @@ fn rewrite(
                 }
             }
         }
-        Kind::ArraySelect(e, ..)
+        Kind::GroupedSelect(e, ..)
+        | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -740,6 +743,7 @@ fn rewrite(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
         | Kind::IndexDefinition(args)

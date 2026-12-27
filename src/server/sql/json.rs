@@ -2,6 +2,84 @@ use super::types::*;
 
 const MAX_DEPTH: usize = 128;
 
+pub(super) fn check_value(ty: Type) -> Result<()> {
+    if matches!(
+        ty,
+        Type::Int2
+            | Type::Int4
+            | Type::Int8
+            | Type::Text
+            | Type::Varchar(_)
+            | Type::Unknown
+            | Type::Json
+            | Type::Bool
+    ) {
+        return Ok(());
+    }
+    Err(SqlError::new("0A000", "unsupported JSON input type"))
+}
+
+pub(super) fn check_object(fields: &[super::bind::Bound]) -> Result<()> {
+    for pair in fields.chunks_exact(2) {
+        if !matches!(pair[0].ty, Type::Text | Type::Unknown | Type::Varchar(_)) {
+            return Err(SqlError::new("0A000", "JSON keys require text"));
+        }
+        check_value(pair[1].ty)?;
+    }
+    Ok(())
+}
+
+pub(super) fn append(output: &mut String, value: Value) -> Result<()> {
+    match value {
+        Value::Text(text) => super::jsonb::write_string(&text, output),
+        Value::Json(json) => output.push_str(&json),
+        Value::Null => output.push_str("null"),
+        Value::Integer(n) => output.push_str(&n.to_string()),
+        Value::Bool(b) => output.push_str(if b { "true" } else { "false" }),
+        _ => return Err(SqlError::new("XX000", "invalid JSON value")),
+    }
+    if output.len() >= 1024 * 1024 {
+        return Err(SqlError::new("54000", "JSON result exceeds size limit"));
+    }
+    Ok(())
+}
+
+pub(super) fn object(
+    fields: &[super::bind::Bound],
+    row: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+) -> Result<Value> {
+    if fields.len() % 2 != 0 {
+        return Err(SqlError::new(
+            "22023",
+            "argument list must have even number of elements",
+        ));
+    }
+    let mut output = String::from("{");
+    for (i, pair) in fields.chunks_exact(2).enumerate() {
+        if i > 0 {
+            output.push_str(", ");
+        }
+        let key = super::bind::evaluate(&pair[0], row, parameters, context)?;
+        if key == Value::Null {
+            return Err(SqlError::new(
+                "22004",
+                "null value not allowed for object key",
+            ));
+        }
+        append(&mut output, key)?;
+        output.push_str(" : ");
+        append(
+            &mut output,
+            super::bind::evaluate(&pair[1], row, parameters, context)?,
+        )?;
+    }
+    output.push('}');
+    validate(&output)?;
+    Ok(Value::Json(output))
+}
+
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     let source = source.string_cast_type();
     let target = target.string_cast_type();

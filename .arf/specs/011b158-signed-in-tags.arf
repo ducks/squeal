@@ -1,0 +1,16 @@
+what = "Return each signed-in user's topic tags from the live tracking report."
+why = "The report wraps the new and unread topic union in a CTE with a correlated JSON aggregate."
+how = "Plan a single CTE scan as a derived source, collect JSON objects by correlation key, and project the matching aggregate."
+backup = "Reject unsupported correlations and bound JSON and query memory."
+
+[context]
+id = "011b158-signed-in-tags"
+status = "complete"
+branch = "feature/signed-in-tags"
+depends_on = ["011b157-index-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/json.c", "src/backend/parser/parse_cte.c", "src/backend/executor/nodeSubplan.c"]
+acceptance = ["Compare CTE scans, joined tags, missing matches, duplicate keys, NULLs, repeated execution and JSON output with PostgreSQL."]
+validation = ["make lint test", "python3 tests/signed_in_tags.py"]
+evidence = ["docs/SIGNED-IN-TAGS.md"]
