@@ -308,6 +308,7 @@ fn resolve_expr_collect(
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

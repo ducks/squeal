@@ -116,6 +116,12 @@ impl Mutation {
         let mut nested = Vec::new();
         let mut types = Vec::new();
         for mut query in queries {
+            if query.exists_keys.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "EXISTS in mutations is not supported",
+                ));
+            }
             regclass_targets.extend(regclass::resolve_select(
                 &mut query,
                 &catalog.relation_names(),
@@ -132,7 +138,7 @@ impl Mutation {
             let [field] = plan.projections.as_slice() else {
                 return Err(SqlError::new("42601", "subquery has too many columns"));
             };
-            types.push(field.ty);
+            types.push(vec![field.ty]);
             nested.push((query, field.ty));
         }
         let binding = BindingContext {

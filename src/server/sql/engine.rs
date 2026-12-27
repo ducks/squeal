@@ -2542,16 +2542,42 @@ fn prepare_select_arm<'a>(
                 correlations.insert(slot, outer);
             }
         }
+        let exists_keys = query.exists_keys;
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
         let width = if correlations.contains_key(&slot) {
             2
         } else {
             1
         };
-        if inner.projections.len() != width {
+        if let Some(keys) = exists_keys {
+            // Bind all targets for diagnostics, but EXISTS never evaluates their values.
+            if keys > 0 && !inner.aggregates.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "correlated aggregate EXISTS is not supported",
+                ));
+            }
+            if inner.distinct && inner.offset.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "DISTINCT EXISTS with OFFSET is not supported",
+                ));
+            }
+            inner.order.clear();
+            inner.distinct = false;
+            inner.projections = inner.projections.split_off(inner.projections.len() - keys);
+            if inner.filter.as_ref().is_some_and(bind::volatile)
+                || inner.projections.iter().any(bind::volatile)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "volatile EXISTS predicates are not supported",
+                ));
+            }
+        } else if inner.projections.len() != width {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
-        types.push(inner.projections[0].ty);
+        types.push(inner.projections.iter().map(|p| p.ty).collect());
         inner.relations = Default::default();
         memberships.push(inner);
     }
@@ -2628,7 +2654,7 @@ fn prepare_select_arm<'a>(
                 )?;
                 projections.push(Bound {
                     kind: Kind::GroupedSelect(Box::new(key), slot),
-                    ty: types[slot],
+                    ty: types[slot][0],
                     label: alias.unwrap_or_else(|| memberships[slot].projections[0].label.clone()),
                 });
             }
@@ -2641,7 +2667,7 @@ fn prepare_select_arm<'a>(
                     binding,
                     correlations[&slot].position,
                 )?;
-                let element = super::array::Element::from_type(types[slot])
+                let element = super::array::Element::from_type(types[slot][0])
                     .ok_or_else(|| SqlError::new("0A000", "unsupported ARRAY subquery element"))?;
                 projections.push(Bound {
                     kind: Kind::ArraySelect(Box::new(key), slot, element),

@@ -111,7 +111,7 @@ impl<'a> EvaluationContext<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
     pub(super) working_columns: &'a [super::bind::Column],
-    pub(super) membership_types: &'a [Type],
+    pub(super) membership_types: &'a [Vec<Type>],
     pub search_path: super::SearchPath,
     pub enums: Option<&'a super::enums::Registry>,
     pub timezone: super::timezone::TimeZone,

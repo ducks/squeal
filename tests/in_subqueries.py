@@ -1,4 +1,4 @@
-"""Compare one-column membership predicates and prepared execution with PostgreSQL."""
+"""Compare membership and existence predicates and prepared execution with PostgreSQL."""
 from contextlib import closing
 from pathlib import Path
 import tempfile
@@ -28,10 +28,42 @@ def observe(port, native=False):
         truth = """SELECT n, n IN (SELECT k FROM choices), n NOT IN (SELECT k FROM choices),
                    label IN (SELECT label FROM choices) FROM items ORDER BY n"""
         check(truth)
+        existence = ("SELECT n, EXISTS (SELECT 1 FROM choices c WHERE c.k=i.n), "
+                     "NOT EXISTS (SELECT 1 FROM choices c WHERE k=i.n AND c.label=i.label) "
+                     "FROM items i ORDER BY n")
+        check(existence)
+        check("SELECT EXISTS (SELECT * FROM choices), NOT EXISTS (SELECT k,label FROM choices)")
+        check("SELECT EXISTS (SELECT 1), EXISTS (SELECT NULL WHERE false), EXISTS (SELECT NULL)")
+        check("SELECT EXISTS (SELECT count(*) FROM choices)")
         check("INSERT INTO choices VALUES (1,'y'),(1,'y'),(3,'z')")
         check(truth)
         check("INSERT INTO choices VALUES (NULL,NULL)")
         check(truth)
+        check(existence)
+        check("SELECT EXISTS (SELECT 1/0 FROM choices), EXISTS (SELECT 1 FROM choices LIMIT 0)")
+        check("SELECT EXISTS (SELECT 1 FROM choices OFFSET 4), EXISTS (SELECT 1 FROM choices OFFSET 3)")
+        check("SELECT n FROM items i WHERE NOT EXISTS (SELECT 1 FROM choices c "
+              "WHERE i.n=k AND label=i.label AND k > 0 AND label IS NOT NULL) ORDER BY n")
+        check("SELECT n FROM items i WHERE EXISTS (SELECT 1 FROM choices c "
+              "WHERE k=i.n AND label=i.label AND (k=3 OR k=1)) ORDER BY n")
+        check("SELECT n FROM items i WHERE EXISTS (SELECT * FROM selected c WHERE k=i.n)")
+        check("SELECT n,EXISTS (SELECT 1 WHERE i.n = 1) FROM items i ORDER BY n")
+        check("SELECT EXISTS (SELECT 1 WHERE NOT EXISTS (SELECT 1 WHERE false))")
+        check("SELECT EXISTS (SELECT missing FROM choices)", '42703')
+        check("SELECT EXISTS (SELECT 1 FROM missing)", '42P01')
+        check("SELECT i.n FROM items i WHERE EXISTS (SELECT 1 FROM choices c WHERE c.k=i.label)", '42883')
+        check("CREATE TABLE links (parent int, keys int[], enabled boolean, valid boolean)")
+        check("INSERT INTO links VALUES (1,'[0:1]={1,2}',true,true),(2,'[0:1]={2,3}',true,NULL)")
+        check("SELECT n FROM items i WHERE NOT EXISTS (SELECT 1 FROM links l "
+              "WHERE parent=i.n AND keys[0]=i.n AND enabled AND valid) ORDER BY n")
+        sql = ("SELECT n FROM items i WHERE EXISTS (SELECT 1 FROM choices c WHERE "
+               "c.k=i.n AND c.k>$1::bigint) ORDER BY n")
+        record('parse exists', client.named_parse(sql, 'existence'))
+        record('describe exists', client.named_describe('existence'))
+        for cutoff in [b'0', b'1', None]:
+            record('bind exists', client.named_bind('existence', values=(cutoff,)))
+            record('execute exists', client.named_execute())
+            client.sync()
         check("SELECT NULL IN (SELECT 1 WHERE false), NULL NOT IN (SELECT 1 WHERE false)")
         check("SELECT 1 IN (SELECT 1), 'x' IN (SELECT 'x'), 1 NOT IN (SELECT NULL::int)")
         check("SELECT 1::smallint IN (SELECT 32769), 2147483648::bigint IN (SELECT 1)")
@@ -60,6 +92,9 @@ def observe(port, native=False):
             client.sync()
         if native:
             for sql, code in [
+                ("SELECT EXISTS (SELECT 1 FROM choices WHERE " + " AND ".join(["k=i.n"] * 33)
+                 + ") FROM items i", '54000'),
+                ("SELECT EXISTS (SELECT 1 FROM choices WHERE k=i.n OFFSET 1) FROM items i", '0A000'),
                 ("CREATE VIEW v AS SELECT 1 IN (SELECT 1) AS ok", '0A000'),
                 ("SELECT n FROM items WHERE n IN (SELECT items.n)", '42P01'),
                 ("SELECT " + "1 IN (SELECT " * 7 + "1" + ")" * 7, '54000'),
@@ -85,7 +120,7 @@ def main():
             server.kill()
         for left, right in zip(expected, actual, strict=True):
             assert left == right, (left, right)
-        print(len(expected), 'IN subquery observations matched PostgreSQL')
+        print(len(expected), 'IN and EXISTS subquery observations matched PostgreSQL')
 
 
 if __name__ == '__main__':

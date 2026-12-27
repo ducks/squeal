@@ -1,0 +1,16 @@
+what = "Evaluate EXISTS and NOT EXISTS predicates with local filters and multiple equality correlations."
+why = "The catalog sanity query checks that a qualifying index exists for each relation and attribute pair."
+how = "Bind original targets for diagnostics. Project only inner equality keys and probe an execution-local set with qualified outer columns. Stop uncorrelated scans at the first row."
+backup = "Preserve SQL NULL semantics and the shared subquery memory budget. Reject unsupported grouping, pagination and volatile predicates on correlated scans."
+
+[context]
+id = "082-exists"
+status = "complete"
+branch = "feature/exists"
+depends_on = ["011b134-in-subqueries"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeSubplan.c","src/backend/optimizer/plan/subselect.c","src/backend/parser/parse_expr.c","src/test/regress/sql/sanity_check.sql"]
+acceptance = ["Compare EXISTS and NOT EXISTS over empty, duplicate, nullable and filtered inputs, including multiple keys and a subscript expression.", "Verify ignored projection values, binding errors, repeated prepared executions and limits."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/in_subqueries.py && python3 tests/correlated_arrays.py"]
+evidence = ["docs/EXISTS.md"]
