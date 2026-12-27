@@ -179,6 +179,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
         "boolean" => "standalone: creates and drops BOOLTBL1-4, no external tables or C modules",
+        "async" => "standalone: session notification commands and built-in queue functions",
         "comments" => "standalone: six literal SELECTs with aliases and SQL comments",
         "md5" => "standalone: fourteen literal SELECTs over text and bytea",
         "circle" => "standalone: creates CIRCLE_TBL, uses its own rows and built-in geometry",

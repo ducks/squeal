@@ -355,6 +355,10 @@ test-upstream-sql:
 	python3 tests/vacuum.py
 	python3 tests/inheritance.py
 	python3 tests/analyze.py
+	python3 tests/schema_grants.py
+	python3 tests/sql_functions.py
+	python3 tests/user_ranges.py
+	python3 tests/async_notify.py
 	python3 tests/create_table_as.py
 	python3 tests/copy_directory.py
 	python3 tests/sum.py
