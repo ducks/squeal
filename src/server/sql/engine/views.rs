@@ -287,6 +287,7 @@ impl Catalog {
                             | Type::AnyArray
                             | Type::AnyRange
                             | Type::Any
+                            | Type::AnyElement
                             | Type::AnyEnum
                     )
                 {

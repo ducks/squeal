@@ -790,6 +790,7 @@ impl Catalog {
                             | Type::AnyArray
                             | Type::AnyRange
                             | Type::Any
+                            | Type::AnyElement
                             | Type::AnyEnum
                     )
                     || matches!(column.ty, Type::Array(super::array::Element::Varchar(Some(n))) if n == 0 || n > super::varchar::MAX_LENGTH)
@@ -1472,6 +1473,7 @@ pub(super) fn execute_with_notices(
                         | Type::AnyArray
                         | Type::AnyRange
                         | Type::Any
+                        | Type::AnyElement
                         | Type::AnyEnum
                 ) {
                     return Err(SqlError::new(

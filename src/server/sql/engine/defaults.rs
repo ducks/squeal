@@ -111,6 +111,7 @@ fn supported_type(ty: Type) -> bool {
                 | Type::AnyArray
                 | Type::AnyRange
                 | Type::Any
+                | Type::AnyElement
                 | Type::AnyEnum
         )
         && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)

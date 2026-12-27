@@ -1,0 +1,16 @@
+what = "Resolve anyelement in scalar SQL functions"
+why = "The setup record helpers use a polymorphic argument and sometimes return its type."
+how = "Represent OID 2283 in the catalog and specialize the stored SQL expression with concrete call types."
+backup = "Reject indeterminate and inconsistent arguments, pseudo-type storage and unsupported expressions."
+
+[context]
+id = "059-polymorphic-signatures"
+status = "complete"
+branch = "feature/polymorphic-signatures"
+depends_on = ["058-upstream-recursion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/test_setup.sql","src/backend/parser/parse_coerce.c","src/include/catalog/pg_type.dat"]
+acceptance = ["Compare type inference, records, nested calls, replacement and error states against PostgreSQL and repeat calls after restart."]
+validation = ["make lint test test-sql", "python3 tests/anyelement.py"]
+evidence = ["docs/SQL-FUNCTIONS.md"]

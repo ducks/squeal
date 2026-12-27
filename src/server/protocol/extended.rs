@@ -139,6 +139,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         194 => Ok(Type::PgNodeTree),
         2275 => Ok(Type::Cstring),
         2277 => Ok(Type::AnyArray),
+        2283 => Ok(Type::AnyElement),
         _ => Err(SqlError::new(
             "0A000",
             format!("parameter type OID {oid} is not supported"),
@@ -259,7 +260,7 @@ fn decode_with_relations(
             "42883",
             "no binary input function available for type anyenum",
         )),
-        (Type::AnyRange, _) => Err(SqlError::new(
+        (Type::AnyRange | Type::AnyElement, _) => Err(SqlError::new(
             "42883",
             format!("no binary input function available for type {}", ty.name()),
         )),
@@ -385,7 +386,7 @@ pub(super) fn encode(
     if format == 0 {
         return Ok(value.wire_with_context(context).map(String::into_bytes));
     }
-    if matches!(ty, Type::AnyRange | Type::AnyEnum) {
+    if matches!(ty, Type::AnyRange | Type::AnyEnum | Type::AnyElement) {
         return Err(SqlError::new(
             "42883",
             format!("no binary output function available for type {}", ty.name()),
@@ -789,7 +790,9 @@ impl State {
                 };
                 let mut values = Vec::with_capacity(count);
                 for (ty, format) in statement.parameter_types().iter().zip(formats) {
-                    if matches!(ty, Type::AnyRange | Type::AnyEnum) && format == 1 {
+                    if matches!(ty, Type::AnyRange | Type::AnyEnum | Type::AnyElement)
+                        && format == 1
+                    {
                         return Err(SqlError::new(
                             "42883",
                             format!("no binary input function available for type {}", ty.name()),
@@ -985,7 +988,8 @@ impl State {
                         .iter()
                         .zip(&portal.formats)
                         .any(|(column, format)| {
-                            matches!(column.ty, Type::AnyRange | Type::AnyEnum) && *format == 1
+                            matches!(column.ty, Type::AnyRange | Type::AnyEnum | Type::AnyElement)
+                                && *format == 1
                         })
                 {
                     return Err(SqlError::new(
@@ -996,8 +1000,10 @@ impl State {
                                 .columns
                                 .iter()
                                 .zip(&portal.formats)
-                                .find(|(c, f)| matches!(c.ty, Type::AnyRange | Type::AnyEnum)
-                                    && **f == 1)
+                                .find(|(c, f)| matches!(
+                                    c.ty,
+                                    Type::AnyRange | Type::AnyEnum | Type::AnyElement
+                                ) && **f == 1)
                                 .expect("checked output")
                                 .0
                                 .ty
