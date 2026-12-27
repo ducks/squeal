@@ -1895,13 +1895,27 @@ fn bind_source<'a>(
                 kind: SourceKind::Working,
             })
         }
-        Source::Derived(query, alias, scalar) => {
+        Source::Derived(query, alias, scalar, labels) => {
             if let Some(name) = &alias {
                 add_qualifier(qualifiers, name)?;
             }
             // Bind against the catalog alone, without any columns from siblings.
             let mut plan = prepare_select_bound(*query, catalog, &[], None, context)?;
             let mut columns = plan.describe();
+            if labels.len() > columns.len() {
+                return Err(SqlError::new(
+                    "42P10",
+                    format!(
+                        "table \"{}\" has {} columns available but {} columns specified",
+                        alias.as_deref().unwrap_or_default(),
+                        columns.len(),
+                        labels.len()
+                    ),
+                ));
+            }
+            for (column, label) in columns.iter_mut().zip(labels) {
+                column.name = label;
+            }
             for column in &mut columns {
                 column.qualifier.clone_from(&alias);
             }
