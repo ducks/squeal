@@ -90,3 +90,23 @@ async fn settings_restore_and_dropped_waiter_do_not_leak_lock_ownership() {
     session.query("RESET lock_timeout").await.unwrap();
     assert_eq!(session.settings.lock_timeout_millis(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn statement_deadline_includes_time_before_waiting_for_the_database() {
+    let database = Arc::new(Mutex::new(Database::memory()));
+    let mut session = Session::new(database.clone());
+    session.query("SET statement_timeout = 25").await.unwrap();
+    session.query("SET lock_timeout = 20").await.unwrap();
+    let held = database.lock().await;
+    session.start_message(super::super::clock::MessageTime::now().unwrap());
+    let context = session.evaluation_context();
+    tokio::time::advance(Duration::from_millis(15)).await;
+    context.check_timeout().unwrap();
+    let start = tokio::time::Instant::now();
+    let error = session.query("SELECT 1").await.err().unwrap();
+    assert_eq!(error.code, "57014");
+    assert_eq!(start.elapsed(), Duration::from_millis(10));
+    assert_eq!(context.check_timeout().unwrap_err().code, "57014");
+    drop(held);
+    session.query("SELECT 1").await.unwrap();
+}

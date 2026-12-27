@@ -53,8 +53,9 @@ def observe(port):
                  command('BEGIN'), command('ROLLBACK'))
         records.append(check('SELECT id FROM pipe_rows ORDER BY id'))
         pipeline(command('BEGIN'), command('SELECT $1'), SYNC, command('ROLLBACK'), syncs=2)
-        pipeline(command('SET LOCAL statement_timeout=0'), command('SHOW statement_timeout'),
-                 SYNC, command('SELECT 1'), command('SET LOCAL statement_timeout=0'), syncs=2)
+        pipeline(command("SET LOCAL statement_timeout='1h'"), command('SHOW statement_timeout'),
+                 SYNC, command('SHOW statement_timeout'), command("SET LOCAL statement_timeout='2h'"),
+                 command('SHOW statement_timeout'), syncs=2)
         for sql in ['SAVEPOINT x', 'LOCK pipe_rows', 'VACUUM pipe_rows',
                     'REINDEX TABLE CONCURRENTLY pipe_rows']:
             pipeline(command(sql), command('SELECT 2'))

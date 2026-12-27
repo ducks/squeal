@@ -1,43 +1,32 @@
-# Disabled statement timeout
+# Statement timeout
 
-Squeal exposes `statement_timeout` only in its disabled state. `SHOW` returns `0`;
-`SET`, `SET SESSION`, `SET LOCAL`, `RESET` and `DEFAULT` use the existing session
-setting machinery. The accepted value syntax is an optionally signed decimal
-integer consisting entirely of zero digits, with optional ASCII whitespace.
+Statement timeout accepts integer durations with the same units and
+rounding as lock timeout. Zero disables cancellation. SET LOCAL uses the
+normal setting frame, so Sync restores the prior value after an implicit
+pipeline transaction. Fractional and exponent inputs remain unsupported.
 
-PostgreSQL defines zero as disabling statement cancellation. Squeal currently has
-no statement-cancellation timer, so this state describes the executor's actual
-behavior. There is no configurable enabled timer or cancellation guarantee in
-this slice. All other values fail with SQLSTATE 0A000 before acknowledgement.
+A simple query starts one monotonic timer. Extended queries carry it across
+Parse, Bind, Describe and Execute, including client delays. Execute, error
+recovery and Sync clear the deadline. A catalog wait observes the earlier
+of the remaining statement timeout (57014) or lock timeout (55P03).
 
-This intentionally includes some forms PostgreSQL accepts, such as `0ms` and
-`0.0`, as well as enabled deadlines. PostgreSQL's full GUC numeric/unit parser and
-its invalid-value error distinctions are not implemented here. These are recorded
-compatibility gaps, not successful comparisons. Nonzero startup settings remain
-unsupported by the existing startup parameter boundary.
+Execution checks the deadline cooperatively during expression evaluation,
+row collection and before staged writes publish. It can overrun inside a
+single expensive operation. A stalled COPY input is checked when data is
+processed. Network reads, result delivery and durable commit are not
+preempted. This is not a strict wall-clock bound on connection lifetime.
 
-Transport deadlines remain separate operational limits; `statement_timeout = 0`
-does not remove them. Slice 011b42 now provides real configurable
-[lock timeouts](LOCK-TIMEOUT.md), replacing the former fixed 30-second acquisition
-guard. The other timeout settings have not been added by this slice.
+## Verification
 
-## Qualification
+Use the commands in spec 076. The PostgreSQL comparison in
+tests/disabled_timeout.py covers parsing, reporting, resets, rollback,
+lock contention, delayed Bind and Execute, delayed COPY rows, cancellation
+and recovery. The pipeline comparison checks one-hour and two-hour local
+settings across Sync. A paused-clock test verifies that time already spent
+on a statement reduces the remaining wait for the database.
 
-`tests/disabled_timeout.py` compares successful simple and extended-protocol
-settings, SHOW results, scope, reset and transaction behavior with PostgreSQL 18.7.
-Notice comparison retains SQLSTATE and primary message while excluding
-implementation-specific source locations. Other successful frames compare exactly.
-Unsupported values are recorded separately against the reference; the Squeal
-error must be explicit and leave the session recoverable. Rust tests cover
-validation, atomic rejection, canonical zero and absence of ParameterStatus.
-
-Run `make test-settings-wire` inside the Nix shell for settings tests and the
-focused reference comparison. Strict dump replay separately establishes how far
-the original captured file proceeds; it is never filtered to skip unsupported SQL.
-
-The focused run passes 59 successful comparisons and records six unsupported
-cases separately. The strict original dump now accepts line 10 and stops at line
-11, `SET lock_timeout = 0`, with SQLSTATE 42704. This is not a full restore pass.
-Lint, 249 Rust/22 Python tests, 2,074 SQL comparisons, all wire/transaction tests
-and unchanged ActiveRecord operations pass. See
-[milestone evidence](../evidence/milestones/011b41-disabled-statement-timeout.json).
+The earlier [disabled-only milestone](../evidence/milestones/011b41-disabled-statement-timeout.json)
+records dump replay before enabled timers and [lock timeouts](LOCK-TIMEOUT.md).
+That evidence is historical. Transport deadlines remain independent of
+statement cancellation. Startup options still follow the server's existing
+allowlist. Use SET, SET LOCAL or RESET in an established session.

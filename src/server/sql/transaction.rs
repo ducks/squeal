@@ -325,6 +325,7 @@ pub struct Session {
     pub(crate) user: String,
     pub(crate) endpoint: notify::Endpoint,
     temporary: Option<Box<Catalog>>,
+    statement_deadline: Option<tokio::time::Instant>,
     message_time: Option<super::clock::MessageTime>,
     failed_transaction_time: Option<super::clock::MessageTime>,
     catalog: Arc<Mutex<Database>>,
@@ -442,6 +443,7 @@ impl Session {
 
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         let mut context = self.settings.evaluation_context();
+        context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
         context.transaction_timestamp = match &self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => Some(tx.started_at.micros()),
@@ -457,6 +459,23 @@ impl Session {
     // message changes statement time without changing an existing transaction.
     pub fn start_message(&mut self, time: super::clock::MessageTime) {
         self.message_time = Some(time);
+        self.arm_statement();
+    }
+
+    fn arm_statement(&mut self) {
+        let millis = self.settings.statement_timeout_millis();
+        if millis != 0 && self.statement_deadline.is_none() {
+            self.statement_deadline =
+                Some(tokio::time::Instant::now() + Duration::from_millis(u64::from(millis)));
+        }
+    }
+
+    pub(crate) fn finish_statement(&mut self) {
+        self.statement_deadline = None;
+    }
+
+    pub(crate) fn check_statement_timeout(&self) -> Result<(), SqlError> {
+        super::types::check_deadline(self.statement_deadline)
     }
 
     fn command_context(&self) -> super::types::EvaluationContext<'static> {
@@ -615,6 +634,7 @@ impl Session {
                         unreachable!("successful extended start owns a catalog")
                     };
                     let output = plan.execute(&mut tx.working, values, context)?;
+                    context.check_timeout()?;
                     tx.dirty = true;
                     tx.executed = true;
                     Ok((output, None))
@@ -675,6 +695,7 @@ impl Session {
         Self {
             user: "postgres".into(),
             temporary: None,
+            statement_deadline: None,
             message_time: None,
             failed_transaction_time: None,
             catalog,
@@ -743,13 +764,26 @@ impl Session {
     async fn lock(&self) -> Result<OwnedMutexGuard<Database>, SqlError> {
         let wait = self.catalog.clone().lock_owned();
         let millis = self.settings.lock_timeout_millis();
-        let mut guard = if millis == 0 {
-            wait.await
+        self.check_statement_timeout()?;
+        let lock_deadline = (millis != 0)
+            .then(|| tokio::time::Instant::now() + Duration::from_millis(u64::from(millis)));
+        let first = self
+            .statement_deadline
+            .into_iter()
+            .chain(lock_deadline)
+            .min();
+        let mut guard = if let Some(deadline) = first {
+            tokio::time::timeout_at(deadline, wait).await.map_err(|_| {
+                if self.statement_deadline == Some(deadline) {
+                    SqlError::statement_timeout()
+                } else {
+                    SqlError::new("55P03", "canceling statement due to lock timeout")
+                }
+            })?
         } else {
-            tokio::time::timeout(Duration::from_millis(u64::from(millis)), wait)
-                .await
-                .map_err(|_| SqlError::new("55P03", "canceling statement due to lock timeout"))?
+            wait.await
         };
+        self.check_statement_timeout()?;
         guard.available()?;
         guard.catalog.bootstrap_user(&self.user);
         Ok(guard)
@@ -834,12 +868,17 @@ impl Session {
                         )
                         .map(super::Value::Integer)
                     };
-                    let result = plan.execute_with_sequence_access(
-                        &mut tx.working,
-                        values,
-                        context,
-                        &mut allocate,
-                    );
+                    let result = plan
+                        .execute_with_sequence_access(
+                            &mut tx.working,
+                            values,
+                            context,
+                            &mut allocate,
+                        )
+                        .and_then(|output| {
+                            context.check_timeout()?;
+                            Ok(output)
+                        });
                     if result.is_ok() {
                         tx.dirty = true;
                         tx.executed = true;
@@ -915,6 +954,7 @@ impl Session {
         sql: &str,
     ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
         let mut failure = None;
+        self.arm_statement();
         self.notices.clear();
         let result = if matches!(self.ownership, Ownership::Implicit(_)) {
             Err(SqlError::new(
@@ -942,6 +982,7 @@ impl Session {
             }
             Ok((output, notice))
         });
+        self.finish_statement();
         if result.is_err() || failure.is_some() {
             self.fail();
         }
@@ -1047,6 +1088,7 @@ impl Session {
         mut statement: Statement,
         failure: &mut Option<SqlError>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
+        self.check_statement_timeout()?;
         if matches!(statement, Statement::Empty) {
             return Ok((Output::command(""), None));
         }
@@ -1407,6 +1449,7 @@ impl Session {
                     &mut notices,
                     context,
                 )?;
+                context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
                     let mut updated = tx.committed.catalog.clone();
@@ -1431,6 +1474,7 @@ impl Session {
                     let output =
                         catalog.execute_working(&mut working, statement, &mut notices, context)?;
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
+                    context.check_timeout()?;
                     catalog.publish_transaction(working)?;
                     output
                 } else {

@@ -487,6 +487,7 @@ async fn ready(
             notification(stream, &packet, session.client_encoding()).await?;
         }
     }
+    session.finish_statement();
     idle.arm(session.idle_transaction_timeout_millis());
     send(stream, b'Z', &[session.status()]).await
 }
@@ -674,6 +675,9 @@ pub async fn session(
                         extended.fail(&mut session);
                         sql_error(&mut stream, failure, session.client_encoding()).await?;
                     }
+                }
+                if tag == b'E' || extended.discard {
+                    session.finish_statement();
                 }
                 extended.reap(&mut session);
             }

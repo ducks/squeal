@@ -660,6 +660,9 @@ impl State {
         data: &[u8],
         session: &mut sql::Session,
     ) -> Result<Reply> {
+        if matches!(tag, b'P' | b'B' | b'D' | b'E') {
+            session.check_statement_timeout()?;
+        }
         let mut reader = Reader(data);
         match tag {
             b'P' => {

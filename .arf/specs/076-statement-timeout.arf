@@ -1,0 +1,15 @@
+what = "Enable statement_timeout for statement execution and catalog waits."
+why = "PostgreSQL psql_pipeline.sql sets active local deadlines and shows the reset at Sync."
+how = "Reuse timeout parsing and transactional settings. Carry one monotonic deadline through extended messages and expression evaluation. Bound lock waits by the earlier timeout."
+backup = "Reject unsupported fractional settings and document cooperative cancellation. Do not interrupt durable publication."
+[context]
+id = "076-statement-timeout"
+status = "complete"
+branch = "feature/statement-timeout"
+depends_on = ["074-psql-pipeline", "011b42-lock-timeout"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/tcop/postgres.c","src/backend/utils/misc/timeout.c","src/test/regress/sql/psql_pipeline.sql"]
+acceptance = ["Compare statement timeouts and lock timeout ordering with PostgreSQL.", "Check extended deadlines across Parse, Bind, Execute, COPY input and Sync recovery."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/disabled_timeout.py","python3 tests/psql_pipeline.py","python3 tests/lock_timeout.py","python3 tests/extended_wire.py"]
+evidence = ["docs/STATEMENT-TIMEOUT.md"]
