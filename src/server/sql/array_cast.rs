@@ -7,7 +7,8 @@ pub fn require_concrete(ty: Type) -> Result<()> {
     }
     if matches!(
         ty,
-        Type::Domain(_)
+        Type::Record
+            | Type::Domain(_)
             | Type::Scalar(_)
             | Type::Array(super::array::Element::Scalar(_) | super::array::Element::Domain(_))
     ) {

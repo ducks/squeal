@@ -282,6 +282,7 @@ impl Catalog {
                         column.ty,
                         Type::Unknown
                             | Type::PgNodeTree
+                            | Type::Record
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange

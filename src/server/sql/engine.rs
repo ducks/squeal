@@ -784,6 +784,7 @@ impl Catalog {
                         column.ty,
                         Type::Unknown
                             | Type::PgNodeTree
+                            | Type::Record
                             | Type::Void
                             | Type::Cstring
                             | Type::AnyArray
@@ -1465,6 +1466,7 @@ pub(super) fn execute_with_notices(
                 if matches!(
                     ty,
                     Type::PgNodeTree
+                        | Type::Record
                         | Type::Void
                         | Type::Cstring
                         | Type::AnyArray

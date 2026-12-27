@@ -1,0 +1,15 @@
+what = "Evaluate anonymous ROW expressions with typed positional fields."
+why = "Anonymous composite values need field descriptors and PostgreSQL record text and binary output for downstream consumers."
+how = "Bind fields individually, retain each type with its evaluated value, expose one-based field access and encode records with the existing scalar wire codecs."
+backup = "Limit width, retained size and nesting. Reject SQL record comparisons and storage of anonymous records."
+[context]
+id = "057-row-values"
+status = "complete"
+branch = "feature/row-values"
+depends_on = ["043-sql-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c","src/backend/utils/adt/rowtypes.c","src/backend/executor/execExprInterp.c","src/include/catalog/pg_type.dat","src/test/regress/sql/rowtypes.sql"]
+acceptance = ["Compare typed, NULL, escaped and nested record values, anonymous descriptor metadata and text and binary wire results with PostgreSQL.", "Exercise position lookup and enforce width, depth and size limits."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/row_values.py"]
+evidence = ["docs/ROW-VALUES.md"]
