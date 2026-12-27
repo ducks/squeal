@@ -59,6 +59,7 @@ mod routines;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
+pub(super) mod serial;
 mod system_catalogs;
 mod tablespaces;
 #[cfg(test)]
@@ -1129,6 +1130,11 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<String>,
 ) -> Result<Output> {
+    if serial::needs_expansion(&statement) {
+        return serial::expand(statement, catalog, |step, staged| {
+            execute_with_notices(step, staged, context, notices)
+        });
+    }
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
@@ -1332,12 +1338,12 @@ pub(super) fn execute_with_notices(
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
-                    Statement::Create(name, definitions, checks, parents, space) => {
-                        let tablespace = catalog.spaces.resolve(space.as_deref())?;
+                    Statement::Create(name, definitions, checks, options) => {
+                        let tablespace = catalog.spaces.resolve(options.space.as_deref())?;
                         let (definitions, parents) = inheritance::columns(
                             catalog,
                             definitions,
-                            parents,
+                            options.parents,
                             context.search_path,
                             notices,
                         )?;

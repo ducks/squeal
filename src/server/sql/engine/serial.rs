@@ -1,0 +1,92 @@
+use super::*;
+use crate::sql::{parser::ExprKind, sequence::Options};
+
+pub(in super::super) fn needs_expansion(statement: &Statement) -> bool {
+    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || options.primary.is_some())
+}
+
+fn sequence_name(catalog: &Catalog, table: &str, column: &str) -> Result<RelationName> {
+    for index in 0..=catalog.relation_oids.len() {
+        let suffix = if index == 0 {
+            "seq".into()
+        } else {
+            format!("seq{index}")
+        };
+        let name = generated_object_name(table, column, &suffix);
+        if !catalog.relation_oids.contains_key(&name) {
+            return Ok(RelationName::new(Some("public".into()), name));
+        }
+    }
+    Err(limit("serial sequence name search exhausted"))
+}
+
+// Use the same DDL paths as explicit sequences, defaults, ownership and keys.
+// Only publish the group after all steps, including key validation, succeed.
+pub(in super::super) fn expand(
+    statement: Statement,
+    catalog: &mut Catalog,
+    mut execute: impl FnMut(Statement, &mut Catalog) -> Result<Output>,
+) -> Result<Output> {
+    let Statement::Create(name, mut columns, checks, mut options) = statement else {
+        unreachable!("expected CREATE TABLE")
+    };
+    require_writable(&name)?;
+    let mut staged = catalog.clone();
+    let mut owners = Vec::new();
+    for index in std::mem::take(&mut options.serial) {
+        let (column, ty, _, default) = &mut columns[index];
+        let sequence = sequence_name(&staged, &name.name, column)?;
+        execute(
+            Statement::CreateSequence(
+                sequence.clone(),
+                Options {
+                    ty: Some(*ty),
+                    ..Default::default()
+                },
+            ),
+            &mut staged,
+        )?;
+        let oid = staged.relation_oids[&sequence.name];
+        let arg = Expr {
+            kind: ExprKind::Literal(Value::Relation(oid), Type::Regclass),
+            position: 1,
+        };
+        *default = Some(Expr {
+            kind: ExprKind::Call("nextval".into(), vec![arg]),
+            position: 1,
+        });
+        owners.push((sequence, column.clone()));
+    }
+    let primary = options.primary.take();
+    let output = execute(
+        Statement::Create(name.clone(), columns, checks, options),
+        &mut staged,
+    )?;
+    for (sequence, column) in owners {
+        execute(
+            Statement::AlterSequenceOwner(sequence, Some((name.clone(), column))),
+            &mut staged,
+        )?;
+    }
+    if let Some(column) = primary {
+        execute(
+            Statement::AddPrimaryKey(name, None, vec![column]),
+            &mut staged,
+        )?;
+    }
+    *catalog = staged;
+    Ok(output)
+}
+
+#[test]
+fn failed_table_does_not_publish_serial_sequence() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    let before = serde_json::to_value(&catalog).unwrap();
+    assert!(run("CREATE TABLE t (i serial, i int)", &mut catalog).is_err());
+    assert_eq!(serde_json::to_value(&catalog).unwrap(), before);
+    run("CREATE TABLE t (i serial PRIMARY KEY)", &mut catalog).unwrap();
+    assert!(catalog.relation_oids.contains_key("t_i_seq"));
+    run("DROP TABLE t", &mut catalog).unwrap();
+    assert!(!catalog.relation_oids.contains_key("t_i_seq"));
+}
