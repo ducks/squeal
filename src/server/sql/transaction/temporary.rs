@@ -157,6 +157,7 @@ impl Session {
     ) -> Result<Output, SqlError> {
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
+        let encoding = self.client_encoding();
         let slot = match &mut self.ownership {
             Ownership::Idle => {
                 let _guard = self.lock().await?;
@@ -172,6 +173,7 @@ impl Session {
         // Never pass this catalog to Database::execute_working or publish.
         let mut working = slot.clone().unwrap_or_default();
         let output = engine::execute_with_context(statement, &mut working, context)?;
+        crate::sql::encoding::check_output(&output, encoding, context)?;
         *slot = (!working.tables_empty()).then_some(working);
         Ok(output)
     }

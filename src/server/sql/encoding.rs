@@ -271,3 +271,102 @@ fn japanese_mapping_boundaries() {
         "22021"
     );
 }
+
+// PostgreSQL uses the lowest EUC_JP code for duplicate mappings and also
+// accepts U+00A6 as an alias of U+FFE4. Build the inverse only for clients
+// requesting non-ASCII EUC_JP output.
+fn jp_code(c: char) -> Option<u32> {
+    use std::collections::HashMap;
+    static CODES: std::sync::OnceLock<HashMap<char, u32>> = std::sync::OnceLock::new();
+    CODES
+        .get_or_init(|| {
+            let mut codes = HashMap::new();
+            let mut add = |bytes: &[u8]| {
+                if let Ok(text) = euc_jp(bytes) {
+                    let code = bytes.iter().fold(0, |n, &byte| n * 256 + u32::from(byte));
+                    codes.entry(text.chars().next().unwrap()).or_insert(code);
+                }
+            };
+            for b in 0xa1..=0xdf {
+                add(&[0x8e, b]);
+            }
+            for a in 0xa1..=0xfe {
+                for b in 0xa1..=0xfe {
+                    add(&[a, b]);
+                }
+            }
+            for a in 0xa1..=0xfe {
+                for b in 0xa1..=0xfe {
+                    add(&[0x8f, a, b]);
+                }
+            }
+            codes.insert('\u{a6}', 0x8fa2c3);
+            codes
+        })
+        .get(&c)
+        .copied()
+}
+
+pub(crate) fn utf8(name: &str) -> bool {
+    matches!(name, "UTF8" | "UNICODE")
+}
+
+// The wire layer supplies the canonical setting name.
+pub(crate) fn encode(text: &str, name: &str) -> Result<Vec<u8>> {
+    if utf8(name) {
+        return Ok(text.as_bytes().to_vec());
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        let unmapped = || {
+            SqlError::new(
+                "22P05",
+                format!(
+                    "character with byte sequence {} in encoding \"UTF8\" has no equivalent in encoding \"{name}\"",
+                    hex(c.encode_utf8(&mut [0; 4]).as_bytes())
+                ),
+            )
+        };
+        match name {
+            "LATIN1" => out.push(u8::try_from(c).map_err(|_| unmapped())?),
+            "EUC_JP" if c.is_ascii() => out.push(c as u8),
+            "EUC_JP" => {
+                let code = jp_code(c).ok_or_else(unmapped)?.to_be_bytes();
+                out.extend_from_slice(if code[1] == 0 { &code[2..] } else { &code[1..] });
+            }
+            _ => return Err(SqlError::new("0A000", "unsupported client encoding")),
+        }
+    }
+    Ok(out)
+}
+
+// Validate RETURNING values before autocommit publishes any changes.
+pub(super) fn check_output(
+    output: &super::Output,
+    name: &str,
+    context: EvaluationContext,
+) -> Result<()> {
+    if !utf8(name) {
+        let context = context.with_relations(&output.relations);
+        for column in &output.columns {
+            encode(&column.name, name)?;
+        }
+        for value in output.rows.iter().flatten() {
+            if let Some(text) = value.wire_with_context(context) {
+                encode(&text, name)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn postgres_japanese_inverse_uses_canonical_codes() {
+    // Ⅰ has both a two-byte code and a three-byte extension code.
+    assert_eq!(
+        encode("Ⅰ¦￤黑", "EUC_JP").unwrap(),
+        b"\xad\xb5\x8f\xa2\xc3\x8f\xa2\xc3\x8f\xf4\xfe"
+    );
+    assert_eq!(encode("東京", "LATIN1").unwrap_err().code, "22P05");
+    assert_eq!(encode("café\u{80}", "LATIN1").unwrap(), b"caf\xe9\x80");
+}

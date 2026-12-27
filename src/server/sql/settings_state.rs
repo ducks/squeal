@@ -16,6 +16,10 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn client_encoding(&self) -> &'static str {
+        self.current.client_encoding()
+    }
+
     pub fn idle_transaction_timeout_millis(&self) -> u32 {
         self.current.idle_transaction_timeout_millis()
     }
