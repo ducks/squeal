@@ -943,7 +943,7 @@ impl Session {
         if matches!(self.ownership, Ownership::FailedExplicit) {
             return Err(Self::aborted());
         }
-        if let Statement::Insert(name, columns, inputs) = &statement {
+        if let Statement::Insert(name, columns, inputs, returning) = &statement {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
             let plan = match &self.ownership {
@@ -959,7 +959,9 @@ impl Session {
                 }
                 _ => unreachable!(),
             };
-            let output = self.execute_prepared_insert(plan, &[]).await?;
+            let output = self
+                .execute_prepared_insert(plan.with_returning(returning)?, &[])
+                .await?;
             if idle {
                 self.sync().await?;
             }

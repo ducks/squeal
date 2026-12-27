@@ -4,7 +4,7 @@ use super::types::{SqlError, Type, Value};
 use super::{Catalog, run};
 
 fn prepare(query: &str, catalog: &Catalog, types: &[Type]) -> Result<PreparedInsert, SqlError> {
-    let Statement::Insert(name, columns, rows) =
+    let Statement::Insert(name, columns, rows, _) =
         parser::parse_with_enums(query, catalog.enum_types())?
     else {
         panic!("write preparation test requires INSERT");
@@ -13,7 +13,7 @@ fn prepare(query: &str, catalog: &Catalog, types: &[Type]) -> Result<PreparedIns
 }
 
 fn infer(query: &str, catalog: &Catalog, types: &[Type]) -> Result<PreparedInsert, SqlError> {
-    let Statement::Insert(name, columns, rows) =
+    let Statement::Insert(name, columns, rows, _) =
         parser::parse_with_enums(query, catalog.enum_types())?
     else {
         panic!("write preparation test requires INSERT");
@@ -345,7 +345,7 @@ fn write_preparation_checks_schema_again_at_execution() {
 fn insert_capacity_uses_current_rows_and_failures_are_atomic() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE write_capacity (n int)", &mut catalog).unwrap();
-    let Statement::Insert(name, columns, rows) =
+    let Statement::Insert(name, columns, rows, _) =
         parser::parse("INSERT INTO write_capacity VALUES (1)").unwrap()
     else {
         unreachable!();

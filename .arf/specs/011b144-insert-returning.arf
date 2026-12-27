@@ -1,0 +1,16 @@
+what = "Return named columns from INSERT VALUES and DEFAULT VALUES"
+why = "ActiveRecord requests generated IDs when caching a newly compiled stylesheet."
+how = "Resolve column names against the prepared target schema and project the checked rows after trigger suppression. Use normal row metadata, transaction and portal handling."
+backup = "Limit RETURNING to 128 unqualified column names and bound result memory before publishing the insert."
+
+[context]
+id = "011b144-insert-returning"
+status = "complete"
+branch = "feature/insert-returning"
+depends_on = ["011b143-simple-query-size"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeModifyTable.c"]
+acceptance = ["Compare generated IDs, column order, multirow statements, errors, rollback and prepared execution with PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/insert_returning.py", "make lint test"]
+evidence = ["docs/INSERT-RETURNING.md"]

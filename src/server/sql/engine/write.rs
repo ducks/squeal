@@ -5,6 +5,7 @@ mod effects;
 #[derive(Clone)]
 pub(crate) struct PreparedInsert {
     copy_from: bool,
+    returning: Vec<usize>,
     target_oid: Option<u32>,
     not_null: BTreeSet<usize>,
     not_null_names: Option<BTreeMap<usize, String>>,
@@ -258,6 +259,7 @@ fn prepare_bound(
     };
     Ok(PreparedInsert {
         copy_from: false,
+        returning: Vec::new(),
         target_oid: catalog.relation_oids.get(&name.name).copied(),
         not_null: table.not_null.clone(),
         not_null_names: table.not_null_names.clone(),
@@ -451,8 +453,29 @@ impl PreparedInsert {
         &self.parameter_types
     }
 
+    pub(in super::super) fn with_returning(mut self, names: &[String]) -> Result<Self> {
+        for name in names {
+            let index = self
+                .schema
+                .iter()
+                .position(|(column, _)| column == name)
+                .ok_or_else(|| {
+                    SqlError::new("42703", format!("column \"{name}\" does not exist"))
+                })?;
+            self.returning.push(index);
+        }
+        Ok(self)
+    }
+
     pub fn describe(&self) -> Vec<Column> {
-        Vec::new()
+        self.returning
+            .iter()
+            .map(|&i| Column {
+                qualifier: None,
+                name: self.schema[i].0.clone(),
+                ty: self.schema[i].1,
+            })
+            .collect()
     }
 
     #[cfg(test)]
@@ -595,6 +618,7 @@ impl PreparedInsert {
             retained_keys = budget(retained_keys, keys.bytes())?;
             indexes.push((predicate, keys));
         }
+        let columns = self.describe();
         for input in self.rows {
             let before_row = bytes;
             // Count NULL placeholders before allocating, then replace their charge per field.
@@ -640,11 +664,24 @@ impl PreparedInsert {
         }
         foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
         let count = staged.len();
-        let output = Output::command(if self.copy_from {
+        let mut output = Output::command(if self.copy_from {
             format!("COPY {count}")
         } else {
             format!("INSERT 0 {count}")
         });
+        if !self.returning.is_empty() {
+            output.columns = columns;
+            output.relations = relations;
+            let mut retained = 0;
+            for row in &staged {
+                let mut projected = Vec::with_capacity(self.returning.len());
+                for &i in &self.returning {
+                    retained = budget(retained, row[i].bytes() + std::mem::size_of::<Value>())?;
+                    projected.push(row[i].clone());
+                }
+                output.rows.push(projected);
+            }
+        }
         if staged.is_empty() {
             return Ok(output);
         }

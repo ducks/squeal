@@ -186,7 +186,7 @@ fn prepared_insert_and_copy_keep_resolved_targets() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE ns_write (id int)", &mut catalog).unwrap();
     let name = RelationName::new(None, "ns_write".into());
-    let Statement::Insert(_, _, inputs) =
+    let Statement::Insert(_, _, inputs, _) =
         parser::parse("INSERT INTO ns_write VALUES (31)").unwrap()
     else {
         panic!("INSERT required")
