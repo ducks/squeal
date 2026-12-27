@@ -203,6 +203,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "psql_pipeline" => {
             "standalone: creates its own tables and exercises psql pipeline boundaries"
         }
+        "time" => "standalone: creates TIME_TBL and uses built-in clock values and time zones",
         "dbsize" => "standalone: size formatting and parsing over literal input and VALUES",
         "jsonpath_encoding" => "standalone: UTF8 JSONPath literals without relation dependencies",
         "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
