@@ -893,6 +893,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
         (Value::Tid(..), super::tid::TYPE) => true,
+        (Value::Scalar(super::discovery::Kind::Time, s), Type::TimeModified(p)) => {
+            super::discovery::Kind::Time.parse(s, i32::from(p)).as_ref() == Ok(value)
+        }
         (Value::Scalar(k, s), Type::Scalar(t)) => *k == t && k.parse(s, -1).as_ref() == Ok(value),
         (Value::Bits(s), ty) => super::bits::valid(s, ty),
         (Value::Numeric(v), ty) if ty.is_numeric() => v.valid_for(ty),

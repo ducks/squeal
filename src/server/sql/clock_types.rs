@@ -1,3 +1,4 @@
+mod time;
 use super::discovery::Kind;
 use super::types::*;
 
@@ -265,12 +266,14 @@ pub(super) fn parse(kind: Kind, text: &str, typmod: i32) -> Result<String> {
             "time or interval input limit exceeded",
         ));
     }
+    if kind == Kind::Time {
+        return Ok(format_clock(rounded(time::parse(text)?, typmod)?));
+    }
     let text = text.trim_ascii().to_ascii_lowercase();
     if text.is_empty() {
         return Err(syntax());
     }
     match kind {
-        Kind::Time => Ok(format_clock(rounded(clock(&text, false)?, typmod)?)),
         Kind::Interval => {
             match text.as_str() {
                 "infinity" | "+infinity" => return Ok("infinity".into()),
