@@ -44,8 +44,8 @@ bundle exec ruby ~/dev/squeal/tests/discourse_latest.rb
 This used Discourse 4b36feff16f with newer dependencies and plugins disabled.
 The original dependency locks, plugins and browser rendering remain unverified.
 
-## Next application failure
+## Topic detail follow-up
 
 A follow-up GET of `/t/5.json` returned HTTP 500 in TopicsController while
 counting posts. The failure reproduces with `SELECT COUNT(*) FROM posts`.
-The parser reports an unsupported expression at the star.
+The [COUNT slice](COUNT.md) fixed that parser failure.

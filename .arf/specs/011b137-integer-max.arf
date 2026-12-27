@@ -1,0 +1,16 @@
+what = "Return the largest non-NULL signed integer in each group"
+why = "Discourse retrieves the highest visible post number after counting posts."
+how = "Track a running maximum in the shared bounded aggregate state, preserving the input integer width and NULL for empty groups."
+backup = "Reject unsupported MAX input types and aggregate contexts."
+
+[context]
+id = "011b137-integer-max"
+status = "complete"
+branch = "feature/integer-max"
+depends_on = ["011b136-count"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_aggregate.dat", "src/backend/executor/nodeAgg.c"]
+acceptance = ["Compare all signed integer widths, negative results, grouped and empty inputs, errors and binary output.", "Retry the topic request."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/sum.py"]
+evidence = ["docs/INTEGER-MAX.md"]
