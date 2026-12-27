@@ -35,6 +35,7 @@ pub fn input(value: &str) -> Result<u32> {
         matches!(
             name.as_str(),
             "regexp_replace"
+                | "md5"
                 | "char_length"
                 | "setweight"
                 | "to_tsvector"
@@ -56,8 +57,8 @@ pub fn output(value: u32) -> String {
     if value == 0 {
         "-".into()
     } else if let Some(
-        name @ ("regexp_replace" | "char_length" | "setweight" | "to_tsvector" | "to_tsquery"
-        | "ts_rank_cd"),
+        name @ ("regexp_replace" | "md5" | "char_length" | "setweight" | "to_tsvector"
+        | "to_tsquery" | "ts_rank_cd"),
     ) = super::functions::name_for_oid(value)
     {
         format!("pg_catalog.{name}")

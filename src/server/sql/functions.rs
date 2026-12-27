@@ -13,6 +13,7 @@ pub enum Function {
     Length = 1317,
     Masklen = 697,
     Lower = 870,
+    Md5 = 2311,
     TextLeft = 3060,
     Replace = 2087,
     RegexpReplace = 2285,
@@ -95,6 +96,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("length", Function::Length),
     ("masklen", Function::Masklen),
     ("lower", Function::Lower),
+    ("md5", Function::Md5),
     ("left", Function::TextLeft),
     ("replace", Function::Replace),
     ("regexp_replace", Function::RegexpReplace),
@@ -248,6 +250,10 @@ pub fn named(name: &str) -> Option<Function> {
 }
 
 pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    // The bytea overload shares the text function's binder and evaluator.
+    if oid == 2321 {
+        return Some("md5");
+    }
     FUNCTIONS
         .iter()
         .find_map(|(name, function)| (*function as u32 == oid).then_some(*name))
@@ -290,6 +296,11 @@ pub(super) fn random() -> super::types::Result<super::types::Value> {
     let mantissa = u64::from_ne_bytes(bytes) >> 12;
     let value = mantissa as f64 / (1_u64 << 52) as f64;
     Ok(Value::Float8(super::float8::Float8::new(value)))
+}
+
+pub(super) fn md5_hex(bytes: &[u8]) -> String {
+    use md5::{Digest, Md5};
+    format!("{:x}", Md5::digest(bytes))
 }
 
 pub(super) fn text_left(mut text: String, count: i32) -> String {

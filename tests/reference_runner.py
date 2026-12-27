@@ -80,18 +80,24 @@ class ReferenceRunnerTest(unittest.TestCase):
         self.check_squeal_standalone('boolean')
 
     def test_comments_standalone_reference_and_squeal(self):
+        self.check_standalone('comments')
+
+    def test_md5_standalone_reference_and_squeal(self):
+        self.check_standalone('md5')
+
+    def check_standalone(self, profile):
         for negative in [False, True]:
             with self.subTest(engine='reference', negative=negative):
-                args = ['--profile', 'comments'] + (['--negative-control'] if negative else [])
+                args = ['--profile', profile] + (['--negative-control'] if negative else [])
                 report, directory = self.run_case(*args, success=not negative)
-                self.assertEqual(report['selected'], ['comments'])
-                test = next(t for t in report['tests'] if t['name'] == 'comments')
+                self.assertEqual(report['selected'], [profile])
+                test = next(t for t in report['tests'] if t['name'] == profile)
                 self.assertEqual(test['prerequisite_tests'], [])
                 self.assertEqual(test['qualified_pass'], not negative)
                 self.assertEqual(report['raw_output_matches'], 0 if negative else 1)
                 if negative:
                     self.assertIn('SQUEAL NEGATIVE CONTROL', (directory / 'regress/regression.diffs').read_text())
-        self.check_squeal_standalone('comments')
+        self.check_squeal_standalone(profile)
 
     def check_squeal_standalone(self, profile):
         for negative in [False, True]:

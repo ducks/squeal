@@ -37,6 +37,7 @@ pub enum Kind {
     CharLength(Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
+    Md5(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -138,6 +139,7 @@ pub(super) fn validate_enum_references(
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
         | Kind::Masklen(e)
+        | Kind::Md5(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -217,6 +219,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
         | Kind::Masklen(e)
+        | Kind::Md5(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -1481,6 +1484,30 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::Md5) {
+                let invalid = || {
+                    SqlError::new("42883", "md5 requires one text or bytea argument")
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                let target = match input.ty.domain_base().string_cast_type() {
+                    Type::Bytea => Type::Bytea,
+                    Type::Unknown
+                    | Type::Text
+                    | Type::Name
+                    | Type::Char
+                    | Type::Scalar(super::discovery::Kind::Bpchar) => Type::Text,
+                    _ => return Err(invalid()),
+                };
+                return Ok(Bound {
+                    kind: Kind::Md5(Box::new(coerce_with_context(input, target, context)?)),
+                    ty: Type::Text,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::Masklen) {
                 let invalid = || {
                     SqlError::new("42883", "masklen requires an inet argument").at(expr.position)
@@ -2248,6 +2275,12 @@ pub fn evaluate(
             Value::Null => Value::Null,
             Value::Inet(ip) => Value::Integer(i64::from(ip.masklen())),
             _ => return Err(SqlError::new("XX000", "invalid masklen operand")),
+        },
+        Kind::Md5(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Text(text) => Value::Text(super::functions::md5_hex(text.as_bytes())),
+            Value::Bytes(bytes) => Value::Text(super::functions::md5_hex(&bytes)),
+            _ => return Err(SqlError::new("XX000", "invalid md5 argument")),
         },
         Kind::Lower(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
