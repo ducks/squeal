@@ -60,7 +60,7 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
             })))
         }
         (Function::ConvertFrom, Value::Bytes(bytes), Value::Text(name)) => {
-            convert(bytes, &name).map(Value::Text)
+            convert(&bytes, &name).map(Value::Text)
         }
         _ => Err(SqlError::new(
             "XX000",
@@ -69,7 +69,7 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
     }
 }
 
-fn convert(bytes: Vec<u8>, name: &str) -> Result<String> {
+pub(crate) fn convert(bytes: &[u8], name: &str) -> Result<String> {
     let normalized: String = name
         .bytes()
         .filter(u8::is_ascii_alphanumeric)
@@ -81,12 +81,22 @@ fn convert(bytes: Vec<u8>, name: &str) -> Result<String> {
             if bytes.contains(&0) {
                 return Err(invalid());
             }
-            String::from_utf8(bytes).map_err(|_| invalid())
+            std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| invalid())
         }
-        "euckr" => euc_kr(&bytes),
+        "euckr" => euc_kr(bytes),
+        "eucjp" => euc_jp(bytes),
+        "latin1" | "iso88591" => {
+            if bytes.contains(&0) {
+                return Err(invalid("LATIN1", &[0]));
+            }
+            // ISO-8859-1 maps C1 controls directly, unlike Windows-1252.
+            Ok(bytes.iter().copied().map(char::from).collect())
+        }
         _ => Err(SqlError::new(
             "0A000",
-            "only UTF8 and EUC_KR conversion is supported",
+            "only UTF8, EUC_KR, LATIN1 and EUC_JP conversion is supported",
         )),
     }
 }
@@ -134,4 +144,123 @@ fn decode_chunk(bytes: &[u8], text: &mut String) -> Result<()> {
         .ok_or_else(|| SqlError::new("22P05", "character has no equivalent in UTF8"))?;
     text.push_str(&decoded);
     Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("0x{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn invalid(name: &str, bytes: &[u8]) -> SqlError {
+    SqlError::new(
+        "22021",
+        format!(
+            "invalid byte sequence for encoding \"{name}\": {}",
+            hex(bytes)
+        ),
+    )
+}
+
+fn jp_width(lead: u8) -> usize {
+    match lead {
+        0..=127 => 1,
+        0x8f => 3,
+        _ => 2,
+    }
+}
+
+// PostgreSQL's JIS X 0212 extension rows from euc_jp_to_utf8.map (see encoding/COPYRIGHT).
+// WHATWG places vendor extensions in other rows of JIS X 0208.
+const JP_F3: &str = "ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅠⅡ";
+const JP_F4: &str = concat!(
+    "ⅢⅣⅤⅥⅦⅧⅨⅩ＇＂㈱№℡炻仼僴凬匇匤﨎咊坙﨏塚增寬峵嵓﨑德悅",
+    "愠敎昻晥晴朗栁﨓﨔橫櫢淸淲瀨凞猪甁皂皞益礰礼神祥福竧靖精綠緖羽荢",
+    "﨟薰蘒﨡蠇諸譿賴赶﨣﨤逸郞都鄕﨧﨨閒隆﨩霻靍靑飯飼館馞髙魲鶴黑"
+);
+
+fn euc_jp(bytes: &[u8]) -> Result<String> {
+    // pg_convert verifies the entire source before looking up any mappings.
+    let mut rest = bytes;
+    while let Some(&lead) = rest.first() {
+        let width = jp_width(lead);
+        match rest {
+            [1..=127, ..]
+            | [0x8e, 0xa1..=0xdf, ..]
+            | [0x8f, 0xa1..=0xfe, 0xa1..=0xfe, ..]
+            | [0xa1..=0xfe, 0xa1..=0xfe, ..] => rest = &rest[width..],
+            _ => return Err(invalid("EUC_JP", &rest[..width.min(rest.len())])),
+        }
+    }
+    let mut text = String::with_capacity(bytes.len());
+    let mut decoder = encoding_rs::EUC_JP.new_decoder_without_bom_handling();
+    rest = bytes;
+    while let Some(&lead) = rest.first() {
+        let raw;
+        (raw, rest) = rest.split_at(jp_width(lead));
+        let unmapped = || {
+            SqlError::new(
+                "22P05",
+                format!(
+                    "character with byte sequence {} in encoding \"EUC_JP\" has no equivalent in encoding \"UTF8\"",
+                    hex(raw)
+                ),
+            )
+        };
+        match *raw {
+            [ascii] => text.push(char::from(ascii)),
+            [0xf9..=0xfc, _] | [0x8f, 0xa2, 0xb7] => return Err(unmapped()),
+            [0x8f, 0xa2, 0xc3] => text.push('\u{ffe4}'),
+            [0x8f, 0xf3, b @ 0xf3..=0xfe] => text.push(
+                JP_F3
+                    .chars()
+                    .nth(usize::from(b - 0xf3))
+                    .ok_or_else(unmapped)?,
+            ),
+            [0x8f, 0xf4, b] => text.push(
+                JP_F4
+                    .chars()
+                    .nth(usize::from(b - 0xa1))
+                    .ok_or_else(unmapped)?,
+            ),
+            _ => {
+                text.reserve(4);
+                let (result, _) =
+                    decoder.decode_to_string_without_replacement(raw, &mut text, false);
+                if result != encoding_rs::DecoderResult::InputEmpty {
+                    return Err(unmapped());
+                }
+            }
+        }
+    }
+    Ok(text)
+}
+
+#[test]
+fn copy_encoding_bytes_and_diagnostics() {
+    let raw = "あ".as_bytes();
+    assert_eq!(convert(raw, "LATIN1").unwrap(), "ã\u{81}\u{82}");
+    let err = convert(raw, "EUC_JP").unwrap_err();
+    assert_eq!(err.code, "22021");
+    assert_eq!(
+        err.message,
+        "invalid byte sequence for encoding \"EUC_JP\": 0xe3 0x81"
+    );
+}
+
+#[test]
+fn japanese_mapping_boundaries() {
+    assert_eq!(JP_F3.chars().count(), 12);
+    assert_eq!(JP_F4.chars().count(), 94);
+    assert_eq!(
+        convert(b"\x8e\xb1\xa4\xa2\x8f\xf4\xfe", "euc-jp").unwrap(),
+        "ｱあ黑"
+    );
+    assert_eq!(convert(b"\xf9\xa1", "EUC_JP").unwrap_err().code, "22P05");
+    assert_eq!(
+        convert(b"\xf9\xa1\x8f", "EUC_JP").unwrap_err().code,
+        "22021"
+    );
 }
