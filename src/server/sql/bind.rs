@@ -34,6 +34,7 @@ pub enum Kind {
     Valid(Box<Bound>, Box<Bound>),
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>),
+    Lower(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
@@ -123,6 +124,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -189,6 +191,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -1303,9 +1306,10 @@ fn bind_depth(
                     label: name.clone(),
                 });
             }
-            if named(name) == Some(Function::CharLength) {
+            if let Some(function @ (Function::CharLength | Function::Lower)) = named(name) {
                 let invalid = || {
-                    SqlError::new("42883", "char_length requires a text argument").at(expr.position)
+                    SqlError::new("42883", format!("{name} requires a text argument"))
+                        .at(expr.position)
                 };
                 let [arg] = args.as_slice() else {
                     return Err(invalid());
@@ -1317,9 +1321,15 @@ fn bind_depth(
                 ) {
                     return Err(invalid());
                 }
+                let input = Box::new(coerce(input, Type::Text)?);
+                let (kind, ty) = if function == Function::Lower {
+                    (Kind::Lower(input), Type::Text)
+                } else {
+                    (Kind::CharLength(input), Type::Int4)
+                };
                 return Ok(Bound {
-                    kind: Kind::CharLength(Box::new(coerce(input, Type::Text)?)),
-                    ty: Type::Int4,
+                    kind,
+                    ty,
                     label: name.clone(),
                 });
             }
@@ -1931,6 +1941,14 @@ pub fn evaluate(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
+        Kind::Lower(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Text(mut text) => {
+                text.make_ascii_lowercase();
+                Value::Text(text)
+            }
+            _ => return Err(SqlError::new("XX000", "invalid lower argument")),
+        },
         Kind::CharLength(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Text(text) => Value::Integer(text.chars().count() as i64),

@@ -8,6 +8,7 @@ pub enum Function {
     Random = 1598,
     CurrentSchemas = 1403,
     CharLength = 1381,
+    Lower = 870,
     TextLeft = 3060,
     ArrayPosition = 3277,
     GenRandomUuid = 3432,
@@ -78,6 +79,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
     ("char_length", Function::CharLength),
+    ("lower", Function::Lower),
     ("left", Function::TextLeft),
     ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
@@ -326,6 +328,7 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
+                Function::Lower => format!("SELECT {name}('AZÉ雪')"),
                 Function::CharLength => format!("SELECT {name}('aé雪')"),
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::DomainIn => format!(
@@ -353,6 +356,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::Lower => vec![Value::Text("azÉ雪".into())],
                 Function::CharLength => vec![Value::Integer(3)],
                 Function::TextLeft => vec![Value::Text("aé".into())],
                 Function::BoolEq => vec![Value::Bool(false)],

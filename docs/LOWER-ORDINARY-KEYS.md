@@ -34,3 +34,14 @@ records fail startup for an invalid type, lost lower flag or invalid order.
 
 The slice adds no upstream regression credit. Strict dump replay is a
 separate integration check.
+
+## Scalar expressions
+
+Slice 011b146 also supports lower(text) in projections, filters and
+ordering. It uses the same C-locale ASCII folding as the index keys.
+Range lower bounds and alternate collations remain outside this slice.
+
+Run `cargo build --bin squeal && python3 tests/lower_text.py` in the Nix
+shell. All 15 observations matched PostgreSQL 18.7, including non-ASCII
+characters, NULLs, prepared parameters and the theme ordering query.
+Both ordinary index tests in `python3 tests/lower_ordinary.py` passed.
