@@ -1,0 +1,16 @@
+what = "Index catalog vectors with zero-based SQL subscripts"
+why = "Catalog sanity checks examine the first pg_index.indkey attribute and compare it to pg_attribute.attnum."
+how = "Bind int2vector and oidvector element types and read the requested canonical decimal token."
+backup = "Return NULL for an absent element and reject unsupported subscripts."
+
+[context]
+id = "085-catalog-subscripts"
+status = "complete"
+branch = "feature/catalog-subscripts"
+depends_on = ["011b116-catalog-vectors","084-upstream-pipeline"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/arraysubs.c","src/test/regress/sql/sanity_check.sql"]
+acceptance = ["Verify both vector types before and after restart under both WAL layouts, including missing positions and computed indexes."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/catalog_vectors.py"]
+evidence = ["docs/TYPE-DISCOVERY.md"]

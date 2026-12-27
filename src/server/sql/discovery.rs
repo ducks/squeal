@@ -90,13 +90,23 @@ pub(super) fn vector_element(ty: Type) -> Option<super::array::Element> {
 
 // Stored vector text is canonical decimal input with at most 10,000 elements.
 pub(super) fn vector_values(text: &str) -> Result<Vec<Value>> {
+    text.split_ascii_whitespace().map(vector_item).collect()
+}
+
+fn vector_item(item: &str) -> Result<Value> {
+    item.parse::<i64>()
+        .map(Value::Integer)
+        .map_err(|_| SqlError::new("XX000", "invalid catalog vector element"))
+}
+
+pub(super) fn vector_at(text: &str, index: i64) -> Result<Value> {
+    // int2vector and oidvector have a fixed lower bound of zero.
+    let Ok(index) = usize::try_from(index) else {
+        return Ok(Value::Null);
+    };
     text.split_ascii_whitespace()
-        .map(|item| {
-            item.parse::<i64>()
-                .map(Value::Integer)
-                .map_err(|_| SqlError::new("XX000", "invalid catalog vector element"))
-        })
-        .collect()
+        .nth(index)
+        .map_or(Ok(Value::Null), vector_item)
 }
 
 fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {

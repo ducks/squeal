@@ -1079,9 +1079,12 @@ fn bind_scalar(
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
             if op == "[]" {
-                let Type::Array(element) = a.ty else {
-                    return Err(SqlError::new("42804", "cannot subscript a non-array type")
-                        .at(expr.position));
+                let element = match a.ty {
+                    Type::Array(element) => element,
+                    ty => super::discovery::vector_element(ty).ok_or_else(|| {
+                        SqlError::new("42804", "cannot subscript a non-array type")
+                            .at(expr.position)
+                    })?,
                 };
                 let index = child(b)?;
                 if !matches!(index.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
@@ -2434,6 +2437,11 @@ fn evaluate_scalar(
                                 .unwrap_or(Value::Null),
                             _ => Value::Null,
                         }
+                    }
+                    (Value::Scalar(kind, text), Value::Integer(index))
+                        if super::discovery::vector_element(Type::Scalar(kind)).is_some() =>
+                    {
+                        super::discovery::vector_at(&text, index)?
                     }
                     _ => return Err(SqlError::new("XX000", "invalid array subscript")),
                 },
