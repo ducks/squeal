@@ -1,0 +1,16 @@
+what = "Deparse stored column defaults for catalog readers"
+why = "Schema discovery needs the expression behind each typed default without consuming sequence values, reading a clock or generating a UUID."
+how = "Use the validated stored source, typed literal and coercion steps. Resolve sequence identities through the catalog and render explicit casts with PostgreSQL type names."
+backup = "Retain canonical names for older snapshots that did not distinguish equivalent function spellings. Reject invalid metadata."
+
+[context]
+id = "011b119-default-expressions"
+status = "complete"
+branch = "feature/default-expressions"
+depends_on = ["011b117-information-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/ruleutils.c", "src/backend/utils/adt/format_type.c", "src/backend/catalog/heap.c"]
+acceptance = ["Render the default forms from the captured restore, including implicit assignment coercions and quoted sequence names.", "Verify recovery of both legacy and new sources and preserve deferred execution."]
+validation = ["cargo test --bin squeal sql::engine::defaults", "RUST_MIN_STACK=8388608 cargo test --bin squeal --quiet"]
+evidence = ["docs/DEFAULT-EXPRESSIONS.md"]
