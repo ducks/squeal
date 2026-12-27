@@ -1714,7 +1714,37 @@ impl Parser<'_> {
     }
 
     fn select(&mut self) -> Result<Select> {
-        let mut query = self.select_arm()?;
+        let query = self.select_arm()?;
+        self.select_tail(query)
+    }
+
+    fn parenthesized_arm(&mut self) -> Result<Select> {
+        self.expect("select")?;
+        let query = self.nested_select()?;
+        self.expect(")")?;
+        if query.unions.is_empty()
+            && query.order.is_empty()
+            && query.limit.is_none()
+            && query.offset.is_none()
+        {
+            return Ok(query);
+        }
+        // Keep local ordering and pagination below the enclosing set operation.
+        Ok(Select {
+            distinct: false,
+            unions: Vec::new(),
+            memberships: Vec::new(),
+            items: vec![Item::Star(None)],
+            sources: vec![Source::Derived(Box::new(query), None)],
+            filter: None,
+            group_by: Vec::new(),
+            order: Vec::new(),
+            limit: None,
+            offset: None,
+        })
+    }
+
+    fn select_tail(&mut self, mut query: Select) -> Result<Select> {
         while self.eat("union") {
             if query.unions.len() >= 15 {
                 return Err(SqlError::new("54000", "UNION arm limit exceeded"));
@@ -1723,8 +1753,13 @@ impl Parser<'_> {
             if !all {
                 self.eat("distinct");
             }
-            self.expect("select")?;
-            query.unions.push((all, self.select_arm()?));
+            let arm = if self.eat("(") {
+                self.parenthesized_arm()?
+            } else {
+                self.expect("select")?;
+                self.select_arm()?
+            };
+            query.unions.push((all, arm));
         }
         let outer = self
             .memberships
@@ -1953,6 +1988,10 @@ impl Parser<'_> {
         }
         if self.cursor == self.tokens.len() {
             return Ok(Statement::Empty);
+        }
+        if self.eat("(") {
+            let query = self.parenthesized_arm()?;
+            return self.select_tail(query).map(Statement::Select);
         }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);

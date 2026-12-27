@@ -27,6 +27,18 @@ def observe(port):
         check("INSERT INTO members VALUES (1,1),(2,1),(NULL,2),(4,3)")
         check("INSERT INTO visible_groups VALUES (1,1),(2,2),(3,3)")
         check("CREATE VIEW all_tags AS SELECT tag_id FROM direct_tags")
+        check("(SELECT 1 AS n LIMIT 0) UNION ALL (SELECT 2 LIMIT 1) ORDER BY n")
+        check("(SELECT 1 AS n UNION ALL SELECT 3 ORDER BY n DESC LIMIT 1) UNION SELECT 2 ORDER BY n")
+        check("SELECT 1 UNION ALL (SELECT tag_id FROM members ORDER BY tag_id DESC LIMIT 2) LIMIT 1")
+        check("(SELECT category_id AS id FROM direct_tags ORDER BY category_id LIMIT 1 OFFSET 1) "
+              "UNION ALL (SELECT group_id FROM members ORDER BY group_id DESC LIMIT 1) ORDER BY id DESC")
+        check("(SELECT '1') UNION (SELECT 2) ORDER BY 1")
+        flags = ' UNION '.join(
+            f'(SELECT {i} FROM {table} WHERE {field}={i} LIMIT 1)'
+            for i in (6, 3, 4, 8, 10, 7, 2)
+            for table, field in [('direct_tags','category_id'), ('members','group_id')]
+        )
+        check(flags + " ORDER BY 1")
         left = "SELECT tag_id FROM direct_tags WHERE category_id IN (1,2)"
         right = ("SELECT m.tag_id FROM members m INNER JOIN visible_groups g "
                  "ON g.group_id=m.group_id AND g.category_id IN (1,2)")
@@ -57,6 +69,8 @@ def observe(port):
         check("SELECT 1 UNION SELECT 2 LIMIT 0")
         check("SELECT DISTINCT tag_id FROM direct_tags UNION ALL SELECT tag_id FROM members ORDER BY 1")
         for name, sql, values in [
+            ('local_limit', '(SELECT tag_id AS id FROM direct_tags ORDER BY 1 LIMIT $1) '
+             'UNION ALL (SELECT tag_id FROM members ORDER BY 1 LIMIT $2) ORDER BY id', (b'2',b'1')),
             ('find', "SELECT tag_id FROM direct_tags WHERE category_id=$1 UNION ALL "
                      "SELECT tag_id FROM members WHERE group_id=$2 ORDER BY 1 LIMIT $3",
              (b'1', b'1', b'3')),
