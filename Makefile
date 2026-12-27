@@ -363,9 +363,20 @@ test-upstream-sql:
 	python3 tests/init_privs.py
 	python3 tests/tid.py
 	python3 tests/integer_arithmetic.py
+	python3 tests/integer_format.py
+	python3 tests/integer_series.py
+	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py
 	python3 tests/derived_tables.py
+	python3 tests/catalog_oid_indexes.py
+	python3 tests/in_subqueries.py
+	python3 tests/catalog_vectors.py
+	python3 tests/join_using.py
+	python3 tests/simple_batch.py
+	python3 tests/copy_stdout.py
 	python3 tests/json_encoding.py
+	python3 tests/jsonpath_encoding.py
+	python3 tests/dbsize.py
 	python3 tests/copy_encoding_conversion.py
 	python3 tests/serial_delete.py
 	python3 tests/deferred_primary.py
@@ -448,6 +459,11 @@ test-tag-visibility:
 	cargo build --bin squeal
 	python3 tests/in_subqueries.py
 	python3 tests/derived_tables.py
+	python3 tests/catalog_oid_indexes.py
+	python3 tests/catalog_vectors.py
+	python3 tests/join_using.py
+	python3 tests/simple_batch.py
+	python3 tests/copy_stdout.py
 	python3 tests/tag_visibility.py
 
 .PHONY: test-topic-queries

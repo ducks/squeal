@@ -85,6 +85,7 @@ impl<'a> Cursor<'a> {
             },
             SourceKind::Inherited(..)
             | SourceKind::NumaAllocations
+            | SourceKind::Series(_)
             | SourceKind::InputErrorInfo(_)
             | SourceKind::Working
             | SourceKind::Recursive(_)
@@ -471,6 +472,11 @@ impl<'a> JoinCursor<'a> {
                         let mut row = left.clone();
                         row.extend_from_slice(right);
                         self.budget.charge(&row)?;
+                        if bind::evaluate(self.on, &row, self.parameters, self.context)?
+                            != Value::Bool(true)
+                        {
+                            continue;
+                        }
                         return Ok(Some(row));
                     }
                 }
@@ -510,6 +516,12 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(usize, usize)> {
     let Kind::Binary(op, a, b) = &on.kind else {
         return None;
     };
+    if op == "and" {
+        // Probe one integer key and recheck the full predicate for each candidate.
+        if let Some((JoinProbe::Direct(left), right)) = super::equality_keys(on, width) {
+            return Some((left.0, right.0));
+        }
+    }
     if op != "=" || a.ty != b.ty {
         return None;
     }

@@ -72,10 +72,14 @@ fn resolve_source(source: &mut Source, types: &[Type], depth: usize) -> Result<(
     match source {
         Source::Table(..) | Source::Only(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => resolve_select(query, types)?,
-        Source::Function(_, args) | Source::Subscripts(_, args) => {
+        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for expr in args {
                 resolve_expr(expr, types, 0)?;
             }
+        }
+        Source::Using(left, right, ..) => {
+            resolve_source(left, types, depth + 1)?;
+            resolve_source(right, types, depth + 1)?;
         }
         Source::Join(left, right, on, _) => {
             resolve_source(left, types, depth + 1)?;
@@ -129,6 +133,7 @@ fn resolve_expr(expr: &mut Expr, types: &[Type], depth: usize) -> Result<()> {
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)

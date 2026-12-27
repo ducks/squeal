@@ -1,12 +1,24 @@
 use super::{Output, Ownership, Session, SqlError, Statement, parser};
 use crate::sql::{EvaluationContext, copy_input::MAX_BYTES};
 
-type Export = (String, Vec<u8>, Output);
+pub struct Export {
+    pub path: Option<String>,
+    output: Output,
+    context: EvaluationContext<'static>,
+    encoding: &'static str,
+    csv: bool,
+    header: bool,
+    columns: Vec<usize>,
+    force: Vec<bool>,
+    next: usize,
+    failure: Option<SqlError>,
+}
 
 impl Session {
     pub async fn copy_export(&mut self, sql: &str) -> Option<Result<Export, SqlError>> {
         let path = self.evaluation_context().search_path;
         let parsed = parser::copy_export(sql, None, path)?;
+        self.arm_statement();
         Some(self.export_query(sql, parsed).await)
     }
 
@@ -15,11 +27,8 @@ impl Session {
         sql: &str,
         parsed: Result<parser::Export, SqlError>,
     ) -> Result<Export, SqlError> {
-        if matches!(self.ownership, Ownership::Implicit(_)) {
-            return Err(SqlError::new(
-                "0A000",
-                "simple Query during an unsynchronized extended cycle is not supported",
-            ));
+        if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
+            return Err(Self::unsynchronized_query());
         }
         self.notices.clear();
         let export = match parsed {
@@ -34,45 +43,182 @@ impl Session {
             export.encoding.as_deref().unwrap_or(self.client_encoding()),
         )
         .ok_or_else(|| SqlError::new("0A000", "unsupported COPY output encoding"))?;
-        let (output, _) = self
-            .execute_statement(Statement::Select(export.select))
-            .await?;
-        let data = csv(&output, self.command_context())?;
-        let data = if crate::sql::encoding::utf8(encoding) {
-            data
-        } else {
-            let text = std::str::from_utf8(&data)
-                .map_err(|_| SqlError::new("22021", "invalid UTF8 in COPY output"))?;
-            let bytes = crate::sql::encoding::encode(text, encoding)?;
-            if bytes.len() > MAX_BYTES {
-                return Err(SqlError::new("54000", "COPY output exceeds 8 MiB limit"));
+        // Keep one transaction and its catalog lock through the last frame.
+        self.start_extended_command().await?;
+        if let Some(table) = &export.table {
+            if !self.is_temporary(table)
+                && self
+                    .evaluation_context()
+                    .search_path
+                    .public_visible(table.schema.as_deref())
+                && self
+                    .prepare_extended(|catalog| Ok(catalog.has_view(&table.name)))
+                    .await?
+            {
+                return Err(SqlError::new(
+                    "42809",
+                    format!("cannot copy from view \"{}\"", table.name),
+                )
+                .hint("Try the COPY (SELECT ...) TO variant."));
             }
-            bytes
+        }
+        let mut failure = None;
+        let constant = export.select.sources.is_empty() && export.select.unions.is_empty();
+        let (output, _) = self
+            .execute_statement_partial(Statement::Select(export.select), &mut failure)
+            .await?;
+        if constant && output.rows.is_empty() {
+            if let Some(error) = failure.take() {
+                return Err(error);
+            }
+        }
+        let indices = |names: Vec<String>| -> Result<Vec<usize>, SqlError> {
+            let mut seen = vec![false; output.columns.len()];
+            let mut result = Vec::new();
+            for name in names {
+                let index = output
+                    .columns
+                    .iter()
+                    .position(|c| c.name == name)
+                    .ok_or_else(|| {
+                        let relation = export
+                            .table
+                            .as_ref()
+                            .map(|t| format!(" of relation \"{}\"", t.name))
+                            .unwrap_or_default();
+                        SqlError::new(
+                            "42703",
+                            format!("column \"{name}\"{relation} does not exist"),
+                        )
+                    })?;
+                if seen[index] {
+                    return Err(SqlError::new(
+                        "42701",
+                        format!("column \"{name}\" specified more than once"),
+                    ));
+                }
+                seen[index] = true;
+                result.push(index);
+            }
+            Ok(result)
         };
-        Ok((
-            export.path,
-            data,
-            Output::command(format!("COPY {}", output.rows.len())),
-        ))
+        let columns: Vec<_> = match export.columns {
+            None => (0..output.columns.len()).collect(),
+            Some(names) => indices(names)?,
+        };
+        let mut force = vec![false; output.columns.len()];
+        match export.options.quote {
+            Some(parser::ForceQuote::All) => force.fill(true),
+            Some(parser::ForceQuote::Names(names)) => {
+                for index in indices(names)? {
+                    if !columns.contains(&index) {
+                        return Err(SqlError::new(
+                            "42P10",
+                            format!(
+                                "FORCE_QUOTE column \"{}\" not referenced by COPY",
+                                output.columns[index].name
+                            ),
+                        ));
+                    }
+                    force[index] = true;
+                }
+            }
+            None => {}
+        }
+        Ok(Export {
+            path: export.path,
+            output,
+            context: self.command_context(),
+            encoding,
+            csv: export.csv,
+            header: export.options.header.unwrap_or(false),
+            columns,
+            force,
+            next: 0,
+            failure,
+        })
     }
 }
 
-fn csv(output: &Output, context: EvaluationContext) -> Result<Vec<u8>, SqlError> {
-    let mut data = Vec::new();
-    let context = context.with_relations(&output.relations);
-    for row in &output.rows {
-        for (index, value) in row.iter().enumerate() {
-            if index != 0 {
-                append(&mut data, b",")?;
+impl Export {
+    pub fn width(&self) -> usize {
+        self.columns.len()
+    }
+
+    pub fn command(&self) -> Output {
+        Output::command(format!("COPY {}", self.next))
+    }
+
+    pub fn file_data(&mut self) -> Result<Vec<u8>, SqlError> {
+        let mut data = Vec::new();
+        while let Some(frame) = self.next_frame()? {
+            append(&mut data, &frame)?;
+        }
+        Ok(data)
+    }
+
+    // PostgreSQL sends one CopyData per record, including the optional header.
+    pub fn next_frame(&mut self) -> Result<Option<Vec<u8>>, SqlError> {
+        self.context.check_timeout()?;
+        let header = std::mem::take(&mut self.header);
+        if !header && self.next == self.output.rows.len() {
+            return self.failure.take().map_or(Ok(None), Err);
+        }
+        let mut data = Vec::new();
+        let context = self.context.with_relations(&self.output.relations);
+        for (position, &i) in self.columns.iter().enumerate() {
+            let column = &self.output.columns[i];
+            if position > 0 {
+                append(&mut data, if self.csv { b"," } else { b"\t" })?;
             }
-            let Some(text) = value.wire_with_context(context) else {
-                continue;
+            let value = if header {
+                Some(column.name.clone())
+            } else {
+                self.output.rows[self.next][i].wire_with_context(context)
             };
-            field(&mut data, &text, row.len() == 1)?;
+            match value {
+                None if self.csv => (),
+                None => append(&mut data, b"\\N")?,
+                Some(s) if self.csv => {
+                    field(&mut data, &s, self.width() == 1, !header && self.force[i])?
+                }
+                Some(s) => text_field(&mut data, &s)?,
+            }
         }
         append(&mut data, b"\n")?;
+        if !header {
+            self.next += 1;
+        }
+        if !crate::sql::encoding::utf8(self.encoding) {
+            let text = std::str::from_utf8(&data)
+                .map_err(|_| SqlError::new("22021", "invalid UTF8 in COPY output"))?;
+            data = crate::sql::encoding::encode(text, self.encoding)?;
+            if data.len() > MAX_BYTES {
+                return Err(SqlError::new("54000", "COPY output exceeds 8 MiB limit"));
+            }
+        }
+        Ok(Some(data))
     }
-    Ok(data)
+}
+
+fn text_field(data: &mut Vec<u8>, text: &str) -> Result<(), SqlError> {
+    let mut start = 0;
+    for (i, byte) in text.bytes().enumerate() {
+        let escape = match byte {
+            b'\\' => b"\\\\",
+            8 => b"\\b",
+            12 => b"\\f",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\t' => b"\\t",
+            11 => b"\\v",
+            _ => continue,
+        };
+        append(data, &text.as_bytes()[start..i])?;
+        append(data, escape)?;
+        start = i + 1;
+    }
+    append(data, &text.as_bytes()[start..])
 }
 
 fn append(data: &mut Vec<u8>, bytes: &[u8]) -> Result<(), SqlError> {
@@ -83,9 +229,11 @@ fn append(data: &mut Vec<u8>, bytes: &[u8]) -> Result<(), SqlError> {
     Ok(())
 }
 
-fn field(data: &mut Vec<u8>, text: &str, single: bool) -> Result<(), SqlError> {
-    let quote =
-        text.is_empty() || (single && text == r"\.") || text.contains([',', '"', '\n', '\r']);
+fn field(data: &mut Vec<u8>, text: &str, single: bool, force: bool) -> Result<(), SqlError> {
+    let quote = force
+        || text.is_empty()
+        || (single && text == r"\.")
+        || text.contains([',', '"', '\n', '\r']);
     if !quote {
         return append(data, text.as_bytes());
     }
@@ -110,11 +258,19 @@ mod tests {
         Session::new(Arc::new(Mutex::new(Database::memory())))
     }
 
+    async fn file(session: &mut Session, sql: &str) -> (String, Vec<u8>, Output) {
+        let mut export = session.copy_export(sql).await.unwrap().unwrap();
+        let bytes = export.file_data().unwrap();
+        session.finish_statement();
+        session.sync().await.unwrap();
+        (export.path.take().unwrap(), bytes, export.command())
+    }
+
     #[tokio::test]
     async fn copy_export_escapes_csv_and_reports_rows() {
         let mut session = session();
         let sql = r#"/* copy */ COPY (SELECT E'\u3042', '', NULL, 'a,b', 'a"b"', E'x\ny', E'z\r', '\.') TO '/data/a''b.csv' WITH (FORMAT csv, ENCODING 'UTF8');"#;
-        let (path, bytes, command) = session.copy_export(sql).await.unwrap().unwrap();
+        let (path, bytes, command) = file(&mut session, sql).await;
         assert_eq!(path, "/data/a'b.csv");
         assert_eq!(
             bytes,
@@ -122,11 +278,11 @@ mod tests {
         );
         assert_eq!(command.tag, "COPY 1");
         assert!(command.columns.is_empty() && command.rows.is_empty());
-        let (_, bytes, _) = session
-            .copy_export(r"COPY (SELECT '\.') TO '/data/one' WITH (FORMAT csv)")
-            .await
-            .unwrap()
-            .unwrap();
+        let (_, bytes, _) = file(
+            &mut session,
+            r"COPY (SELECT '\.') TO '/data/one' WITH (FORMAT csv)",
+        )
+        .await;
         assert_eq!(bytes, b"\"\\.\"\n");
     }
 
@@ -140,18 +296,18 @@ mod tests {
             .await
             .unwrap();
         let sql = "COPY (SELECT n FROM data ORDER BY n) TO '/data/n' WITH (FORMAT csv)";
-        let (_, bytes, command) = session.copy_export(sql).await.unwrap().unwrap();
+        let (_, bytes, command) = file(&mut session, sql).await;
         assert_eq!(bytes, b"1\n3\n");
         assert_eq!(command.tag, "COPY 2");
         session.query("ROLLBACK").await.unwrap();
-        let (_, bytes, command) = session.copy_export(sql).await.unwrap().unwrap();
+        let (_, bytes, command) = file(&mut session, sql).await;
         assert!(bytes.is_empty());
         assert_eq!(command.tag, "COPY 0");
         assert!(session.copy_export("COPY data FROM STDIN").await.is_none());
         assert!(session.copy_export("SELECT 1").await.is_none());
         for invalid in [
             "COPY (SELECT n FROM absent) TO '/data/n' WITH (FORMAT csv)",
-            "COPY (SELECT 1) TO STDOUT WITH (FORMAT csv)",
+            "COPY (SELECT 1) TO STDOUT WITH (FORMAT binary)",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT text)",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv, ENCODING 'UTF16')",
             "COPY (SELECT 1) TO '/data/n' WITH (FORMAT csv); DELETE FROM data",
@@ -166,7 +322,10 @@ mod tests {
     #[test]
     fn copy_export_bounds_escape_expansion() {
         let mut data = vec![0; MAX_BYTES - 3];
-        assert_eq!(field(&mut data, "\"", true).unwrap_err().code, "54000");
+        assert_eq!(
+            field(&mut data, "\"", true, false).unwrap_err().code,
+            "54000"
+        );
         assert_eq!(data.len(), MAX_BYTES);
     }
 }

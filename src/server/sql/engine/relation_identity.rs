@@ -76,6 +76,11 @@ impl Catalog {
                         || name.name == "pg_stats"
                     {
                         RelationKind::View
+                    } else if super::super::regclass::OID_INDEXES
+                        .iter()
+                        .any(|&(_, _, id)| id == oid)
+                    {
+                        RelationKind::Index
                     } else {
                         RelationKind::Table
                     },

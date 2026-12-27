@@ -158,10 +158,14 @@ fn annotate_source(source: &mut Source, context: &Arc<Context>, depth: usize) ->
     match source {
         Source::Table(..) | Source::Only(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => attach_select(query, context)?,
-        Source::Function(_, args) | Source::Subscripts(_, args) => {
+        Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for e in args {
                 annotate(e, context, 0)?;
             }
+        }
+        Source::Using(a, b, ..) => {
+            annotate_source(a, context, depth + 1)?;
+            annotate_source(b, context, depth + 1)?;
         }
         Source::Join(a, b, on, _) => {
             annotate_source(a, context, depth + 1)?;
@@ -209,6 +213,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -286,6 +291,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Size(_, e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -305,6 +311,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)

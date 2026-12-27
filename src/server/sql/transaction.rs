@@ -41,6 +41,7 @@ impl Database {
         let sequences_migrated = catalog.migrate_sequences()?;
         let relations_migrated = catalog.migrate_relations()?;
         let not_null_migrated = catalog.migrate_not_null_names()?;
+        let defaults_migrated = catalog.migrate_default_oids()?;
         let mut database = Self {
             catalog: recovered,
             store: Some(store),
@@ -48,7 +49,7 @@ impl Database {
             generation: 0,
             notifications: Default::default(),
         };
-        if sequences_migrated || relations_migrated || not_null_migrated {
+        if sequences_migrated || relations_migrated || not_null_migrated || defaults_migrated {
             database.publish(catalog)?;
         }
         Ok(database)
@@ -335,6 +336,7 @@ pub struct Session {
     settings: super::settings_state::SettingsState,
     sequence_currvals: BTreeMap<u64, i64>,
     sequence_last: Option<u64>,
+    simple_batch: bool,
     notices: Vec<String>,
 }
 
@@ -707,6 +709,7 @@ impl Session {
             settings: super::settings_state::SettingsState::new(defaults),
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
+            simple_batch: false,
             notices: Vec::new(),
             endpoint: Default::default(),
         }
@@ -737,7 +740,52 @@ impl Session {
         }
     }
 
+    pub(crate) fn simple_statements<'a>(
+        &mut self,
+        sql: &'a str,
+    ) -> Result<Vec<(usize, &'a str)>, SqlError> {
+        if matches!(self.ownership, Ownership::Implicit(_)) {
+            return Err(Self::unsynchronized_query());
+        }
+        let statements = parser::simple_statements(sql, self.evaluation_context().search_path)?;
+        self.simple_batch = statements.len() > 1;
+        Ok(statements)
+    }
+
+    pub(crate) fn in_batch(&self) -> bool {
+        self.simple_batch
+    }
+
+    pub(crate) async fn begin_simple_command(&mut self) -> Result<(), SqlError> {
+        self.arm_statement();
+        // A transaction exit in the middle starts a new implicit group.
+        if self.simple_batch && matches!(self.ownership, Ownership::Idle) {
+            self.start_extended_command().await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn finish_batch(&mut self) -> Result<(), SqlError> {
+        self.simple_batch = false;
+        self.sync().await.map(drop)
+    }
+
+    pub(crate) async fn sync_copy(&mut self) -> Result<(), SqlError> {
+        if !self.simple_batch {
+            self.sync().await?;
+        }
+        Ok(())
+    }
+
+    fn unsynchronized_query() -> SqlError {
+        SqlError::new(
+            "0A000",
+            "simple Query during an unsynchronized extended cycle is not supported",
+        )
+    }
+
     pub fn fail(&mut self) {
+        self.simple_batch = false;
         self.extended_error();
     }
 
@@ -958,11 +1006,8 @@ impl Session {
         let mut failure = None;
         self.arm_statement();
         self.notices.clear();
-        let result = if matches!(self.ownership, Ownership::Implicit(_)) {
-            Err(SqlError::new(
-                "0A000",
-                "simple Query during an unsynchronized extended cycle is not supported",
-            ))
+        let result = if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
+            Err(Self::unsynchronized_query())
         } else {
             match self.parse_statement(sql).await {
                 Ok(Statement::Do(body)) => {
@@ -996,7 +1041,7 @@ impl Session {
             return Err(Self::aborted());
         }
         match &self.ownership {
-            Ownership::Explicit(tx) => tx.committed.available()?,
+            Ownership::Implicit(tx) | Ownership::Explicit(tx) => tx.committed.available()?,
             _ => {
                 let _guard = self.lock().await?;
             }
@@ -1015,12 +1060,9 @@ impl Session {
         let Ok(Statement::CopyFrom(name, columns, path, csv, encoding)) = parser::parse(sql) else {
             return Ok(None);
         };
-        if matches!(self.ownership, Ownership::Implicit(_)) {
+        if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
             self.fail();
-            return Err(SqlError::new(
-                "0A000",
-                "simple Query during an unsynchronized extended cycle is not supported",
-            ));
+            return Err(Self::unsynchronized_query());
         }
         if self.is_temporary(&name) {
             self.fail();
@@ -1053,7 +1095,7 @@ impl Session {
         // COPY mode does not accept settings commands between CopyInResponse
         // and CopyDone, so these are the same settings used to start the COPY.
         let context = self.command_context();
-        let result = async {
+        let mut result: Result<Output, SqlError> = async {
             let (plan, rows) = input.finish()?;
             let plan = self
                 .prepare_extended(|catalog| {
@@ -1061,11 +1103,13 @@ impl Session {
                 })
                 .await?;
             let output = self.execute_prepared_insert(plan, &[]).await?;
-            self.sync().await?;
+            self.sync_copy().await?;
             Ok(output)
         }
         .await;
-        if result.is_err() {
+        if let Err(error) = &mut result {
+            // COPY fields use synthetic expressions without SQL source locations.
+            error.position = None;
             self.fail();
         }
         result
@@ -1104,7 +1148,7 @@ impl Session {
             let tag = if commit { "COMMIT" } else { "ROLLBACK" };
             // Parse/Bind may own a working catalog without having entered an
             // implicit execution block. Such an exit still warns like idle.
-            let prepare_only = matches!(&self.ownership, Ownership::Implicit(tx) if !tx.executed);
+            let warn_idle = matches!(&self.ownership, Ownership::Implicit(tx) if self.simple_batch || !tx.executed);
             let previous = std::mem::replace(&mut self.ownership, Ownership::Idle);
             self.failed_transaction_time = None;
             self.transaction_ended = true;
@@ -1120,7 +1164,7 @@ impl Session {
                     }
                     Ok((
                         Output::command(tag),
-                        if prepare_only {
+                        if warn_idle {
                             self.settings.warning(SqlError::new(
                                 "25P01",
                                 "there is no transaction in progress",
@@ -1156,7 +1200,8 @@ impl Session {
                 ));
             }
         }
-        let in_block = matches!(self.ownership, Ownership::Explicit(_))
+        let in_block = self.simple_batch
+            || matches!(self.ownership, Ownership::Explicit(_))
             || matches!(&self.ownership, Ownership::Implicit(tx) if tx.executed);
         if matches!(statement, Statement::LockTable(_)) && !in_block {
             return Err(SqlError::new(

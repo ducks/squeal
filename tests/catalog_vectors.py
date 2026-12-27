@@ -70,6 +70,11 @@ def observe(port, restart=False):
             check(f"INSERT INTO catalog_vectors VALUES (1,{','.join(values)}),"
                   "(2,'','{}','','{}'),(3,NULL,NULL,NULL,NULL)")
         check('SELECT * FROM catalog_vectors ORDER BY id')
+        check('SELECT a[-1],a[0],a[1],a[2],c[0],c[1],c[2],c[99] FROM catalog_vectors ORDER BY id')
+        check('SELECT a[NULL], c[id-1] FROM catalog_vectors ORDER BY id')
+        check("SELECT ('-32768 32767'::int2vector)[1], ('4294967295'::oidvector)[0]")
+        check("SELECT ('1 2'::int2vector)[2147483647], ('1 2'::oidvector)[-1]")
+        check("SELECT ('1 2'::int2vector)[0] = 1, ('2 9'::oidvector)[1] = 9::oid")
     return out
 
 

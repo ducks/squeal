@@ -28,6 +28,7 @@ pub enum Kind {
     Column(usize),
     Cast(Box<Bound>, bool),
     Abs(Box<Bound>),
+    Size(super::functions::Function, Box<Bound>),
     UnaryPlus(Box<Bound>),
     UnaryMinus(Box<Bound>),
     Not(Box<Bound>),
@@ -82,6 +83,7 @@ pub enum Kind {
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
+    Exists(usize, Vec<Bound>),
     ScalarSelect(usize),
     InSelect(Box<Bound>, usize, bool),
     ScalarArray(Box<super::scalar_array::Plan>),
@@ -164,6 +166,7 @@ pub(super) fn validate_enum_references(
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Size(_, e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -183,6 +186,7 @@ pub(super) fn validate_enum_references(
             child(b)?;
         }
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -260,6 +264,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Size(_, e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -276,6 +281,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
         Kind::ArrayConstructor(_, args, _)
+        | Kind::Exists(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -683,6 +689,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)
         | ExprKind::RoutineCall(_, args)
+        | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
@@ -842,6 +849,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Call(..)
         | ExprKind::RoutineCall(..)
         | ExprKind::Field(..)
+        | ExprKind::Exists(..)
         | ExprKind::Row(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
@@ -1009,8 +1017,12 @@ fn bind_scalar(
             let matches: Vec<_> = columns
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| {
+                .filter(|(index, c)| {
                     c.name == *name
+                        && (qualifier.is_some()
+                            || context
+                                .visible_columns
+                                .is_none_or(|visible| visible.contains(index)))
                         && qualifier
                             .as_ref()
                             .is_none_or(|q| c.qualifier.as_ref() == Some(q))
@@ -1079,9 +1091,12 @@ fn bind_scalar(
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
             if op == "[]" {
-                let Type::Array(element) = a.ty else {
-                    return Err(SqlError::new("42804", "cannot subscript a non-array type")
-                        .at(expr.position));
+                let element = match a.ty {
+                    Type::Array(element) => element,
+                    ty => super::discovery::vector_element(ty).ok_or_else(|| {
+                        SqlError::new("42804", "cannot subscript a non-array type")
+                            .at(expr.position)
+                    })?,
                 };
                 let index = child(b)?;
                 if !matches!(index.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
@@ -1400,10 +1415,26 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Exists(slot, keys) => {
+            let types = context
+                .membership_types
+                .get(*slot)
+                .filter(|types| types.len() == keys.len())
+                .ok_or_else(|| SqlError::new("0A000", "EXISTS outside its SELECT"))?;
+            let probes = keys
+                .iter()
+                .zip(types)
+                .map(|(key, ty)| {
+                    super::engine::membership::bind(child(key)?, *ty, context, key.position)
+                })
+                .collect::<Result<_>>()?;
+            (Kind::Exists(*slot, probes), Type::Bool, "exists".into())
+        }
         ExprKind::ScalarSelect(slot) => {
             let ty = *context
                 .membership_types
                 .get(*slot)
+                .and_then(|types| types.first())
                 .ok_or_else(|| SqlError::new("0A000", "scalar subquery outside its scope"))?;
             (Kind::ScalarSelect(*slot), ty, "?column?".into())
         }
@@ -1412,6 +1443,7 @@ fn bind_scalar(
             let ty = *context
                 .membership_types
                 .get(*slot)
+                .and_then(|types| types.first())
                 .ok_or_else(|| SqlError::new("0A000", "subquery outside its SELECT"))?;
             let needle = super::engine::membership::bind(needle, ty, context, expr.position)?;
             (
@@ -1753,8 +1785,12 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::ParseIdent | Function::Repeat | Function::Format)) =
-                named(name)
+            if let Some(
+                function @ (Function::ParseIdent
+                | Function::Repeat
+                | Function::Format
+                | Function::ToChar),
+            ) = named(name)
             {
                 let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::identifiers::bind(function, name, args, expr.position);
@@ -1906,6 +1942,14 @@ fn bind_scalar(
                     },
                     label: name.clone(),
                 });
+            }
+            if matches!(named(name), Some(Function::Gcd | Function::Lcm)) {
+                let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
+            }
+            if let Some(function @ (Function::SizePretty | Function::SizeBytes)) = named(name) {
+                let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::dbsize::bind(function, name, inputs, expr.position, context);
             }
             if named(name) == Some(Function::Abs) {
                 let invalid =
@@ -2291,6 +2335,16 @@ fn evaluate_scalar(
                 .row_number
                 .ok_or_else(|| SqlError::new("XX000", "missing row number"))?,
         ),
+        Kind::Exists(slot, probes) => {
+            let keys = probes
+                .iter()
+                .map(|p| evaluate(p, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing EXISTS scope"))?
+                .exists(*slot, &keys, parameters, context)?
+        }
         Kind::ScalarSelect(slot) => context
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
@@ -2344,6 +2398,9 @@ fn evaluate_scalar(
             *explicit,
             context,
         )?,
+        Kind::Size(function, inner) => {
+            super::dbsize::evaluate(*function, evaluate(inner, row, parameters, context)?)?
+        }
         Kind::Abs(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(value) => {
@@ -2435,13 +2492,18 @@ fn evaluate_scalar(
                             _ => Value::Null,
                         }
                     }
+                    (Value::Scalar(kind, text), Value::Integer(index))
+                        if super::discovery::vector_element(Type::Scalar(kind)).is_some() =>
+                    {
+                        super::discovery::vector_at(&text, index)?
+                    }
                     _ => return Err(SqlError::new("XX000", "invalid array subscript")),
                 },
                 "||" if expr.ty == Type::Text => {
                     super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
                 }
                 "||" => super::tsvector::search::concat(a, evaluate(b, row, parameters, context)?)?,
-                "-" | "*" | "<<" | ">>"
+                "-" | "*" | "<<" | ">>" | "gcd" | "lcm"
                     if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) =>
                 {
                     super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?

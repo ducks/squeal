@@ -82,11 +82,14 @@ pub(super) fn bind(
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
     let result = match (function, args.len()) {
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
-        (Function::Repeat, 2) | (Function::Format, 1..=64) => Type::Text,
+        (Function::ToChar, 2) | (Function::Repeat, 2) | (Function::Format, 1..=64) => Type::Text,
         _ => return Err(invalid()),
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
+            (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
+            (Function::ToChar, 0) => return Err(invalid()),
+            (Function::ToChar, 1) => Type::Text,
             (_, 0) => Type::Text,
             (Function::ParseIdent, 1) => Type::Bool,
             (Function::Repeat, 1) => Type::Int4,
@@ -156,6 +159,7 @@ pub(super) fn evaluate(
         (_, args) if args.contains(&Value::Null) => Ok(Value::Null),
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
+        (Function::ToChar, [Value::Integer(n), Value::Text(mask)]) => integer_format(*n, mask),
         (Function::Repeat, [Value::Text(text), Value::Integer(count)]) => {
             let count = (*count).max(0) as usize;
             if text.len().saturating_mul(count) > MAX_BYTES {
@@ -185,4 +189,36 @@ pub(super) fn concat(left: Value, right: Value) -> Result<Value> {
             "invalid text concatenation operands",
         )),
     }
+}
+
+fn integer_format(n: i64, mask: &str) -> Result<Value> {
+    if mask.is_empty() {
+        return Ok(Value::Text(String::new()));
+    }
+    let (whole, scale) = mask.split_once(['V', 'v']).unwrap_or((mask, ""));
+    if whole.is_empty() || !whole.bytes().chain(scale.bytes()).all(|b| b == b'9') {
+        return Err(SqlError::new("0A000", "unsupported integer format"));
+    }
+    let width = whole.len() + scale.len();
+    if width >= MAX_BYTES {
+        return Err(limit());
+    }
+    // PostgreSQL converts the multiplier to int4 before multiplying, even for zero.
+    let overflow = || SqlError::new("22003", "integer out of range");
+    let factor = 10_i32
+        .checked_pow(scale.len() as u32)
+        .ok_or_else(overflow)?;
+    let value = i32::try_from(n)
+        .ok()
+        .and_then(|v| v.checked_mul(factor))
+        .ok_or_else(overflow)?;
+    let mut digits = value.unsigned_abs().to_string();
+    if digits.len() > width {
+        digits = "#".repeat(width);
+    }
+    let sign = if value < 0 { '-' } else { ' ' };
+    Ok(Value::Text(format!(
+        "{}{sign}{digits}",
+        " ".repeat(width - digits.len())
+    )))
 }

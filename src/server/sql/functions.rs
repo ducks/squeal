@@ -28,8 +28,13 @@ pub enum Function {
     ParseIdent = 1268,
     Repeat = 1622,
     Format = 3539,
+    ToChar = 1773,
     Masklen = 697,
     Abs = 1397,
+    SizePretty = 2288,
+    SizeBytes = 3334,
+    Gcd = 5044,
+    Lcm = 5046,
     Lower = 870,
     Upper = 871,
     Md5 = 2311,
@@ -134,6 +139,7 @@ pub enum Function {
     InetIn = 910,
     JsonIn = 321,
     JsonbIn = 3806,
+    JsonPathIn = 4001,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -173,8 +179,13 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("parse_ident", Function::ParseIdent),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
+    ("to_char", Function::ToChar),
     ("masklen", Function::Masklen),
     ("abs", Function::Abs),
+    ("pg_size_pretty", Function::SizePretty),
+    ("pg_size_bytes", Function::SizeBytes),
+    ("gcd", Function::Gcd),
+    ("lcm", Function::Lcm),
     ("lower", Function::Lower),
     ("upper", Function::Upper),
     ("md5", Function::Md5),
@@ -279,6 +290,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("inet_in", Function::InetIn),
     ("json_in", Function::JsonIn),
     ("jsonb_in", Function::JsonbIn),
+    ("jsonpath_in", Function::JsonPathIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
@@ -340,6 +352,7 @@ impl Function {
             Self::InetIn => Type::Inet,
             Self::JsonIn => Type::Json,
             Self::JsonbIn => Type::Jsonb,
+            Self::JsonPathIn => super::jsonpath::TYPE,
             _ => return None,
         })
     }
@@ -390,6 +403,9 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
     match oid {
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
+        3166 => return Some("pg_size_pretty"),
+        5045 => return Some("gcd"),
+        5047 => return Some("lcm"),
         3922 => return Some("int4range_subdiff"),
         3923 => return Some("int8range_subdiff"),
         3924 => return Some("numrange_subdiff"),
@@ -572,11 +588,14 @@ mod tests {
                 | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
+                Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
                 Function::Encode | Function::Substr | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::RegexpReplace => format!("SELECT {name}(NULL,NULL,NULL,NULL)"),
+                Function::Gcd | Function::Lcm => format!("SELECT {name}(NULL,1)"),
+                Function::SizePretty => format!("SELECT {name}(NULL::int8)"),
                 Function::Abs => format!("SELECT {name}(-2)"),
                 Function::Masklen => format!("SELECT {name}('::1/64'::inet)"),
                 Function::Upper => format!("SELECT {name}('azé雪')"),

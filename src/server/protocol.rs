@@ -297,6 +297,7 @@ async fn send_reply(
     context: sql::EvaluationContext<'_>,
     name: &str,
     session: &mut sql::Session,
+    finish_batch: bool,
 ) -> Result<()> {
     match reply {
         extended::Reply::Complete(tag) => send(stream, tag, &[]).await,
@@ -362,6 +363,11 @@ async fn send_reply(
                 }
                 send(stream, b'D', &row).await?;
             }
+            if finish_batch && failure.is_none() {
+                if let Err(error) = session.finish_batch().await {
+                    return sql_error(stream, error, name).await;
+                }
+            }
             match failure {
                 Some(error) => sql_error(stream, error, name).await,
                 None => send(stream, b'C', format!("{}\0", output.tag).as_bytes()).await,
@@ -391,24 +397,92 @@ async fn query(
     } else {
         encoding::convert(raw, name).map(std::borrow::Cow::Owned)
     };
-    let text = match &input {
-        Ok(text) => text.as_ref(),
+    let statements = match input
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|text| session.simple_statements(text))
+    {
+        Ok(statements) => statements,
         Err(failure) => {
             session.fail();
-            sql_error(stream, failure.clone(), name).await?;
+            sql_error(stream, failure, name).await?;
             report_settings(stream, session).await?;
             return ready(stream, session, idle).await;
         }
     };
+    if statements.is_empty() {
+        send(stream, b'I', &[]).await?;
+    }
+    let count = statements.len();
+    for (index, (offset, text)) in statements.into_iter().enumerate() {
+        if let Err(error) = session.begin_simple_command().await {
+            session.fail();
+            sql_error(stream, error, session.client_encoding()).await?;
+            break;
+        }
+        simple_statement(
+            stream,
+            text,
+            offset,
+            index + 1 == count,
+            session,
+            copy_directory.clone(),
+        )
+        .await?;
+        session.finish_statement();
+        if !session.in_batch() {
+            break;
+        }
+    }
+    report_settings(stream, session).await?;
+    ready(stream, session, idle).await
+}
+
+async fn simple_statement(
+    stream: &mut TcpStream,
+    text: &str,
+    offset: usize,
+    last: bool,
+    session: &mut sql::Session,
+    copy_directory: Arc<Directories>,
+) -> Result<()> {
+    let name = session.client_encoding();
     let prior_context = session.evaluation_context();
     let result = if let Some(export) = session.copy_export(text).await {
         let result = match export {
-            Ok((path, bytes, output)) => copy_directory
-                .save(path, bytes)
-                .await
-                .map(|_| (output, None, None)),
+            Ok(mut export) => {
+                let written = if let Some(path) = export.path.take() {
+                    match export.file_data() {
+                        Ok(bytes) => copy_directory.save(path, bytes).await,
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    let mut response = vec![0];
+                    response.extend_from_slice(&(export.width() as i16).to_be_bytes());
+                    response.resize(3 + 2 * export.width(), 0);
+                    send(stream, b'H', &response).await?;
+                    loop {
+                        match export.next_frame() {
+                            Ok(Some(row)) => send(stream, b'd', &row).await?,
+                            Ok(None) => {
+                                send(stream, b'c', &[]).await?;
+                                break Ok(());
+                            }
+                            Err(error) => break Err(error),
+                        }
+                    }
+                };
+                match written {
+                    Ok(()) => session
+                        .sync_copy()
+                        .await
+                        .map(|_| (export.command(), None, None)),
+                    Err(error) => Err(error),
+                }
+            }
             Err(error) => Err(error),
         };
+        session.finish_statement();
         if result.is_err() {
             session.fail();
         }
@@ -459,18 +533,21 @@ async fn query(
                     output,
                     formats,
                     notice,
-                    failure,
+                    failure: failure.map(|error| error.offset(offset)),
                 },
                 context,
                 name,
                 session,
+                last && session.in_batch(),
             )
             .await?;
         }
-        Err(failure) => sql_error(stream, failure, name).await?,
+        Err(failure) => {
+            session.fail();
+            sql_error(stream, failure.offset(offset), name).await?;
+        }
     }
-    report_settings(stream, session).await?;
-    ready(stream, session, idle).await
+    Ok(())
 }
 
 async fn ready(
@@ -669,7 +746,7 @@ pub async fn session(
                         } else {
                             session.evaluation_context()
                         };
-                        send_reply(&mut stream, reply, context, name, &mut session).await?
+                        send_reply(&mut stream, reply, context, name, &mut session, false).await?
                     }
                     Err(failure) => {
                         extended.fail(&mut session);

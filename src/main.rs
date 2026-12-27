@@ -203,6 +203,10 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "psql_pipeline" => {
             "standalone: creates its own tables and exercises psql pipeline boundaries"
         }
+        "dbsize" => "standalone: size formatting and parsing over literal input and VALUES",
+        "jsonpath_encoding" => "standalone: UTF8 JSONPath literals without relation dependencies",
+        "sanity_check" => "standalone: checks catalog invariants with no prerequisite user objects",
+        "copyselect" => "standalone: creates the tables, view and data used by COPY queries",
         "numa" => "standalone: queries the built-in NUMA capability and allocations view",
         "oid" => {
             "standalone: creates and drops OID_TBL and validates literal OID and oidvector inputs"

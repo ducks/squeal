@@ -156,3 +156,16 @@ fn widening_join_keys_allow_safe_residuals_but_not_narrowing() {
         assert_eq!(run(&sql).err().unwrap().code, "54000");
     }
 }
+
+#[test]
+fn large_catalog_join_filters_keys_without_expanding_the_cartesian_product() {
+    let mut catalog = Catalog::default();
+    let mut run = |sql: &str| crate::sql::run(sql, &mut catalog);
+    for i in 0..100 {
+        run(&format!("CREATE TABLE sample{i} (n int, label text)")).unwrap();
+    }
+    for filter in ["attname='n'", "'n'=attname", "attname='n'::name"] {
+        let output = run(&format!("SELECT relname FROM pg_class c JOIN pg_attribute a ON (a.attrelid = c.oid AND {filter}) WHERE relname ~ '^sample'")).unwrap();
+        assert_eq!(output.rows.len(), 100);
+    }
+}

@@ -119,3 +119,11 @@ unsupported. In the Nix shell, `python3 tests/catalog_vectors.py` matched
 96 observations on each WAL layout including restart. Running
 `python3 tests/type_discovery.py` verified 96 built-in type records and
 their routine metadata. Both are included in `make test-type-discovery`.
+
+## Catalog vector subscripts
+
+The first member of an int2vector or oidvector has index zero. Reading
+a negative or out-of-range index yields NULL, as does a NULL index or
+vector. An int2vector subscript returns smallint and an oidvector
+subscript returns oid. For example, indkey[0] in pg_index identifies
+the first indexed column. Slice 085 covers single-element reads only.

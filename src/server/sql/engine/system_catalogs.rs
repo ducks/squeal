@@ -27,7 +27,23 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                     .and_then(|t| t.estimated_rows)
                     .map_or(-1.0, |n| n as f32),
             )),
-            catalog.namespaces.acls.relation(oid),
+            if kind == b'i' {
+                Value::Null
+            } else {
+                catalog.namespaces.acls.relation(oid)
+            },
+            // No user relation has a PostgreSQL heap file. Zero denotes a
+            // storage-less view or a mapped PostgreSQL bootstrap catalog.
+            if kind == b'v'
+                || matches!(
+                    oid,
+                    1213 | 1247 | 1249 | 1255 | 1259 | 1260 | 2697 | 2703 | 2690 | 2662 | 2677
+                )
+            {
+                Value::Integer(0)
+            } else {
+                Value::Null
+            },
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -42,6 +58,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
         )
     });
+    let indexes = super::super::regclass::OID_INDEXES
+        .iter()
+        .map(|&(_, name, oid)| row(name, oid, 11, b'i'));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.tables.contains_key(name) {
             b'r'
@@ -81,9 +100,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("reltablespace", Type::Oid),
                 ("reltuples", Type::Float4),
                 ("relacl", Type::AclArray),
+                ("relfilenode", Type::Oid),
             ],
         ),
-        rows: builtins.chain(public).collect::<Vec<_>>().into(),
+        rows: builtins
+            .chain(indexes)
+            .chain(public)
+            .collect::<Vec<_>>()
+            .into(),
     }
 }
 
@@ -597,7 +621,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 114);
+        assert_eq!(types.rows.len(), 116);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -653,8 +677,8 @@ mod tests {
                 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083,
                 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1560, 1561, 1562, 1563, 1700,
                 2205, 2275, 2276, 2277, 2283, 2950, 2951, 3500, 3614, 3615, 3643, 3645, 3802, 3807,
-                3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927,
-                12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
+                3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927, 4072,
+                4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -677,7 +701,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            97
+            99
         );
         assert_eq!(
             types

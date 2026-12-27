@@ -31,3 +31,10 @@ files, expected table in 25, unsupported trailing clauses or multiple
 statements in 24 and an unknown setting in 13. Aborted transactions
 appeared in 72 files. The four unqualified matches were char, varchar,
 int2 and collate.icu.utf8.
+
+The [2858451 run](../evidence/milestones/089-upstream-sanity.json) had
+203 mismatches. The first added error was “expected table” in 25 files,
+an unknown type in 23, unsupported trailing clauses or multiple statements
+in 21, an unsupported function signature in 14 and an unknown setting in
+13. In 72 files a transaction error also suppressed later commands.
+The int4 output now matches alongside the four earlier unqualified files.

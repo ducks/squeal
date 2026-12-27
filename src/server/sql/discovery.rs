@@ -4,7 +4,7 @@ macro_rules! scalar_types {
     ($($kind:ident, $name:literal, $display:literal, $oid:literal, $elem:literal, $array:literal, $size:literal;)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
         pub enum Kind { $($kind,)+ }
-        pub const KINDS: [Kind; 18] = [$(Kind::$kind,)+];
+        pub const KINDS: [Kind; 19] = [$(Kind::$kind,)+];
         impl Kind {
             pub fn name(self)-> &'static str { match self { $(Self::$kind => $name,)+ } }
             pub fn display_name(self)-> &'static str { match self { $(Self::$kind => $display,)+ } }
@@ -36,6 +36,7 @@ scalar_types! {
     Bpchar, "bpchar", "character", 1042, 0, 1014, -1;
     Time, "time", "time without time zone", 1083, 0, 1183, 8;
     Interval, "interval", "interval", 1186, 0, 1187, 16;
+    JsonPath, "jsonpath", "jsonpath", 4072, 0, 4073, -1;
 }
 
 impl Kind {
@@ -49,6 +50,7 @@ impl Kind {
         let canonical = match self {
             Self::Int2Vector | Self::OidVector => catalog_vector(self, text)?,
             Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod)?,
+            Self::JsonPath => super::jsonpath::parse(text)?,
             Self::Tid => return super::tid::input(text),
             Self::Macaddr8 => super::mac::input8(text)?,
             Self::Cidr | Self::Macaddr | Self::Money => super::address_money::parse(self, text)?,
@@ -90,13 +92,23 @@ pub(super) fn vector_element(ty: Type) -> Option<super::array::Element> {
 
 // Stored vector text is canonical decimal input with at most 10,000 elements.
 pub(super) fn vector_values(text: &str) -> Result<Vec<Value>> {
+    text.split_ascii_whitespace().map(vector_item).collect()
+}
+
+fn vector_item(item: &str) -> Result<Value> {
+    item.parse::<i64>()
+        .map(Value::Integer)
+        .map_err(|_| SqlError::new("XX000", "invalid catalog vector element"))
+}
+
+pub(super) fn vector_at(text: &str, index: i64) -> Result<Value> {
+    // int2vector and oidvector have a fixed lower bound of zero.
+    let Ok(index) = usize::try_from(index) else {
+        return Ok(Value::Null);
+    };
     text.split_ascii_whitespace()
-        .map(|item| {
-            item.parse::<i64>()
-                .map(Value::Integer)
-                .map_err(|_| SqlError::new("XX000", "invalid catalog vector element"))
-        })
-        .collect()
+        .nth(index)
+        .map_or(Ok(Value::Null), vector_item)
 }
 
 fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {

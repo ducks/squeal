@@ -12,7 +12,9 @@ mod current_timestamp_tests;
 mod defaults;
 mod delete;
 mod index_definition;
+mod join_using;
 mod mutation;
+mod series;
 pub(super) mod subscripts;
 mod update;
 pub(super) use mutation::Mutation;
@@ -353,8 +355,8 @@ pub(super) fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(..) | Source::Subscripts(..) => {}
-            Source::Join(left, right, _, _) => {
+            Source::Function(..) | Source::Series(..) | Source::Subscripts(..) => {}
+            Source::Join(left, right, _, _) | Source::Using(left, right, ..) => {
                 sources(left, names, depth + 1)?;
                 sources(right, names, depth + 1)?;
             }
@@ -862,6 +864,7 @@ impl Catalog {
                 .record_validation(&table.columns, &table.not_null, &table.checks);
         }
         self.validate_relation_state()?;
+        let _ = self.default_ids()?;
         foreign_key::validate_metadata(self)?;
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
@@ -954,6 +957,20 @@ fn table<'a>(catalog: &'a Catalog, name: &RelationName) -> Result<&'a Table> {
 }
 
 fn table_with_path<'a>(
+    catalog: &'a Catalog,
+    name: &RelationName,
+    path: super::SearchPath,
+) -> Result<&'a Table> {
+    let table = lookup_table(catalog, name, path)?;
+    if name.catalog_visible() {
+        if let Some((index, _)) = super::regclass::oid_index(&name.name) {
+            column_catalogs::oid_key(table, index)?;
+        }
+    }
+    Ok(table)
+}
+
+fn lookup_table<'a>(
     catalog: &'a Catalog,
     name: &RelationName,
     path: super::SearchPath,
@@ -1631,6 +1648,15 @@ pub(super) fn execute_with_notices(
             } else {
                 (rows::Rows::default(), "CREATE TABLE".into())
             };
+            if !defaults.is_empty() {
+                let mut ids = catalog.default_ids()?;
+                for default in defaults.values_mut().filter(|d| !d.is_null_constant()) {
+                    default.oid = Some(
+                        ids.next()
+                            .ok_or_else(|| limit("default OID space exhausted"))?,
+                    );
+                }
+            }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
@@ -1876,6 +1902,7 @@ enum SourceKind<'a> {
     Working,
     NumaAllocations,
     InputErrorInfo(Box<[Bound; 2]>),
+    Series(Vec<Bound>),
     Join(
         Box<SourcePlan<'a>>,
         Box<SourcePlan<'a>>,
@@ -1903,11 +1930,32 @@ fn bind_source<'a>(
     depth: usize,
     context: BindingContext,
 ) -> Result<SourcePlan<'a>> {
+    let (plan, visible) = bind_source_columns(
+        source, catalog, qualifiers, aliases, originals, depth, context,
+    )?;
+    if visible.len() != plan.columns.len() {
+        return Err(SqlError::new(
+            "0A000",
+            "JOIN USING requires a SELECT source",
+        ));
+    }
+    Ok(plan)
+}
+
+fn bind_source_columns<'a>(
+    source: Source,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    aliases: &mut BTreeMap<String, String>,
+    originals: &mut BTreeSet<String>,
+    depth: usize,
+    context: BindingContext,
+) -> Result<(SourcePlan<'a>, Vec<usize>)> {
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
     }
     let only = matches!(&source, Source::Only(..));
-    match source {
+    let plan = match source {
         Source::Recursive(query, labels, qualifier) => {
             add_qualifier(qualifiers, &qualifier)?;
             recursive::prepare(*query, labels, qualifier, catalog, context)
@@ -1994,6 +2042,10 @@ fn bind_source<'a>(
                 kind,
             })
         }
+        Source::Series(alias, args) => {
+            add_qualifier(qualifiers, &alias)?;
+            series::plan(alias, args, context)
+        }
         Source::Subscripts(..) => Err(SqlError::new(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
@@ -2023,9 +2075,14 @@ fn bind_source<'a>(
                 ])),
             })
         }
-        Source::Join(left, right, on, join_type) => {
+        Source::Join(..) | Source::Using(..) => {
+            let (left, right, on, keys, join_type) = match source {
+                Source::Join(a, b, on, kind) => (a, b, Some(on), Vec::new(), kind),
+                Source::Using(a, b, keys, kind) => (a, b, None, keys, kind),
+                _ => unreachable!(),
+            };
             let inaccessible = qualifiers.clone();
-            let left = bind_source(
+            let (left, mut visible) = bind_source_columns(
                 *left,
                 catalog,
                 qualifiers,
@@ -2034,7 +2091,7 @@ fn bind_source<'a>(
                 depth + 1,
                 context,
             )?;
-            let right = bind_source(
+            let (right, right_visible) = bind_source_columns(
                 *right,
                 catalog,
                 qualifiers,
@@ -2048,13 +2105,33 @@ fn bind_source<'a>(
             }
             let mut columns = left.columns.clone();
             columns.extend(right.columns.clone());
-            let on = bind::join_condition(&on, &columns, &inaccessible, aliases, context)?;
-            Ok(SourcePlan {
-                columns,
-                kind: SourceKind::Join(Box::new(left), Box::new(right), on, join_type),
-            })
+            let split = visible.len();
+            visible.extend(right_visible.into_iter().map(|i| i + left.columns.len()));
+            let on = if let Some(expr) = on {
+                bind::join_condition(
+                    &expr,
+                    &columns,
+                    &inaccessible,
+                    aliases,
+                    BindingContext {
+                        visible_columns: Some(&visible),
+                        ..context
+                    },
+                )?
+            } else {
+                join_using::bind(&keys, &columns, &mut visible, split, context)?
+            };
+            return Ok((
+                SourcePlan {
+                    columns,
+                    kind: SourceKind::Join(Box::new(left), Box::new(right), on, join_type),
+                },
+                visible,
+            ));
         }
-    }
+    }?;
+    let visible = (0..plan.columns.len()).collect();
+    Ok((plan, visible))
 }
 
 fn integer_column(expr: &Bound) -> Option<usize> {
@@ -2155,7 +2232,8 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     }
     // Skipping candidates must never suppress an error or change volatile evaluation.
     let safe_operand = |expr: &Bound| {
-        integer_column(expr).is_some() || matches!(expr.kind, Kind::Literal(Value::Integer(_)))
+        integer_column(expr).is_some()
+            || matches!(expr.kind, Kind::Literal(Value::Integer(_) | Value::Text(_)))
     };
     for (first, other) in [(a, b), (b, a)] {
         if let Some((l, r)) = equality_pair(first, width) {
@@ -2170,7 +2248,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
                     && safe_operand(x)
                     && safe_operand(y)
                     && x.ty == y.ty
-                    && matches!(x.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
+                    && matches!(
+                        x.ty,
+                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid | Type::Text | Type::Name
+                    )
                 {
                     return Some((JoinProbe::Direct(JoinKey(l, None)), JoinKey(r, None)));
                 }
@@ -2336,6 +2417,7 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
+        SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
                 text_argument(&args[0], parameters, context)?,
@@ -2544,16 +2626,42 @@ fn prepare_select_arm<'a>(
                 correlations.insert(slot, outer);
             }
         }
+        let exists_keys = query.exists_keys;
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
         let width = if correlations.contains_key(&slot) {
             2
         } else {
             1
         };
-        if inner.projections.len() != width {
+        if let Some(keys) = exists_keys {
+            // Bind all targets for diagnostics, but EXISTS never evaluates their values.
+            if keys > 0 && !inner.aggregates.is_empty() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "correlated aggregate EXISTS is not supported",
+                ));
+            }
+            if inner.distinct && inner.offset.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "DISTINCT EXISTS with OFFSET is not supported",
+                ));
+            }
+            inner.order.clear();
+            inner.distinct = false;
+            inner.projections = inner.projections.split_off(inner.projections.len() - keys);
+            if inner.filter.as_ref().is_some_and(bind::volatile)
+                || inner.projections.iter().any(bind::volatile)
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "volatile EXISTS predicates are not supported",
+                ));
+            }
+        } else if inner.projections.len() != width {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
-        types.push(inner.projections[0].ty);
+        types.push(inner.projections.iter().map(|p| p.ty).collect());
         inner.relations = Default::default();
         memberships.push(inner);
     }
@@ -2566,8 +2674,9 @@ fn prepare_select_arm<'a>(
     let mut aliases = BTreeMap::new();
     let mut originals = BTreeSet::new();
     let mut plans = Vec::new();
+    let mut visible = Vec::new();
     for source in select.sources {
-        let plan = bind_source(
+        let (plan, indices) = bind_source_columns(
             source,
             catalog,
             &mut qualifiers,
@@ -2579,9 +2688,14 @@ fn prepare_select_arm<'a>(
         if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("cross join column limit exceeded"));
         }
+        visible.extend(indices.into_iter().map(|i| i + columns.len()));
         columns.extend(plan.columns.clone());
         plans.push(plan);
     }
+    let binding = BindingContext {
+        visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
+        ..binding
+    };
     let bind_filter = || {
         select
             .filter
@@ -2630,7 +2744,7 @@ fn prepare_select_arm<'a>(
                 )?;
                 projections.push(Bound {
                     kind: Kind::GroupedSelect(Box::new(key), slot),
-                    ty: types[slot],
+                    ty: types[slot][0],
                     label: alias.unwrap_or_else(|| memberships[slot].projections[0].label.clone()),
                 });
             }
@@ -2643,7 +2757,7 @@ fn prepare_select_arm<'a>(
                     binding,
                     correlations[&slot].position,
                 )?;
-                let element = super::array::Element::from_type(types[slot])
+                let element = super::array::Element::from_type(types[slot][0])
                     .ok_or_else(|| SqlError::new("0A000", "unsupported ARRAY subquery element"))?;
                 projections.push(Bound {
                     kind: Kind::ArraySelect(Box::new(key), slot, element),
@@ -2653,11 +2767,16 @@ fn prepare_select_arm<'a>(
             }
             Item::Star(qualifier) => {
                 let start = projections.len();
-                for (index, column) in columns.iter().enumerate().filter(|(_, c)| {
-                    qualifier
-                        .as_ref()
-                        .is_none_or(|q| c.qualifier.as_ref() == Some(q))
-                }) {
+                let indices: Vec<_> = match qualifier {
+                    Some(q) => columns
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| (c.qualifier.as_ref() == Some(&q)).then_some(i))
+                        .collect(),
+                    None => visible.clone(),
+                };
+                for index in indices {
+                    let column = &columns[index];
                     projections.push(Bound {
                         kind: Kind::Column(index),
                         ty: column.ty,
@@ -2927,6 +3046,11 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
+        SourceKind::Series(args) => {
+            for arg in args {
+                super::inference::finish(arg)?;
+            }
+        }
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
                 super::inference::finish(arg)?;
