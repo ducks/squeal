@@ -75,6 +75,7 @@ pub enum Kind {
     Case(Vec<(Bound, Bound)>, Box<Bound>, Option<Box<Bound>>),
     In(Box<super::in_list::Plan>),
     Row(Vec<Bound>),
+    Field(Box<Bound>, usize),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
     ArraySelect(Box<Bound>, usize, super::array::Element),
@@ -150,6 +151,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Field(e, _)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -242,6 +244,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Field(e, _)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -327,6 +330,15 @@ pub fn coerce_mode_with_context(
     explicit: bool,
     context: BindingContext,
 ) -> Result<Bound> {
+    if expr.ty == Type::Unknown && target != Type::Unknown && matches!(expr.kind, Kind::Field(..)) {
+        return Err(SqlError::new(
+            "XX000",
+            format!(
+                "failed to find conversion function from unknown to {}",
+                target.display_name()
+            ),
+        ));
+    }
     super::column_functions::validate_cast(expr.ty, target)?;
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
@@ -647,6 +659,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
+        | ExprKind::Field(inner, _)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
@@ -819,6 +832,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Column(..)
         | ExprKind::Call(..)
         | ExprKind::RoutineCall(..)
+        | ExprKind::Field(..)
         | ExprKind::Row(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
@@ -985,7 +999,8 @@ fn bind_depth(
             } else {
                 child(inner)?
             };
-            let original_unknown = input.ty == Type::Unknown;
+            let original_unknown =
+                input.ty == Type::Unknown && !matches!(input.kind, Kind::Field(..));
             let label = if preserves_label(inner) {
                 input.label.clone()
             } else {
@@ -1341,6 +1356,9 @@ fn bind_depth(
                 expr.position,
                 context,
             );
+        }
+        ExprKind::Field(inner, name) => {
+            return super::record::bind_field(child(inner)?, name, expr.position);
         }
         ExprKind::Row(args) => {
             super::record::check_width(args.len())?;
@@ -2129,6 +2147,16 @@ pub fn evaluate(
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
             .scalar(*slot, parameters, context)?,
+        Kind::Field(inner, index) => match evaluate(inner, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Record(record) => record
+                .field(*index)
+                .filter(|(ty, _)| *ty == expr.ty)
+                .ok_or_else(|| SqlError::new("XX000", "record field descriptor mismatch"))?
+                .1
+                .clone(),
+            _ => return Err(SqlError::new("XX000", "expected record value")),
+        },
         Kind::Row(fields) => super::record::evaluate(fields, row, parameters, context)?,
         Kind::JsonBuildObject(fields) => super::json::object(fields, row, parameters, context)?,
         Kind::GroupedSelect(key, slot) => {

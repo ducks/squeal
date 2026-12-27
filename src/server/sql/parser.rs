@@ -34,6 +34,7 @@ pub enum ExprKind {
     Call(String, Vec<Expr>),
     RoutineCall(RelationName, Vec<Expr>),
     Row(Vec<Expr>),
+    Field(Box<Expr>, String),
     Coalesce(Vec<Expr>),
     NullIf(Vec<Expr>),
     MinMax(bool, Vec<Expr>),
@@ -1152,8 +1153,26 @@ impl Parser<'_> {
                 ExprKind::ScalarSelect(slot)
             }
             TokenKind::Symbol(s) if s == "(" => {
-                let e = self.expr(0)?;
+                let mut e = self.expr(0)?;
                 self.expect(")")?;
+                if self.is(".") {
+                    let position = e.position;
+                    let mut count = 0;
+                    while self.eat(".") {
+                        count += 1;
+                        if count > 64 {
+                            return Err(SqlError::new(
+                                "54000",
+                                "expression nesting limit exceeded",
+                            ));
+                        }
+                        e = Expr {
+                            kind: ExprKind::Field(Box::new(e), self.identifier()?),
+                            position,
+                        };
+                    }
+                    return Ok(e);
+                }
                 e.kind
             }
             TokenKind::Word(s)
@@ -1309,7 +1328,11 @@ impl Parser<'_> {
 
     fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
         if s == "row" {
-            return Ok(ExprKind::Row(self.arguments()?));
+            let fields = self.arguments()?;
+            if self.is(".") {
+                return Err(self.fail("syntax error at or near \".\""));
+            }
+            return Ok(ExprKind::Row(fields));
         }
         Ok(match s.as_str() {
             "normalize" => {
@@ -4383,6 +4406,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_expression(inner, enums)
         }
         ExprKind::ExtractEpoch(inner)
+        | ExprKind::Field(inner, _)
         | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)

@@ -16,6 +16,7 @@ fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>)
     match &mut expr.kind {
         ExprKind::Cast(e, ..)
         | ExprKind::ExtractEpoch(e)
+        | ExprKind::Field(e, _)
         | ExprKind::BitNot(e)
         | ExprKind::UnaryPlus(e)
         | ExprKind::UnaryMinus(e)

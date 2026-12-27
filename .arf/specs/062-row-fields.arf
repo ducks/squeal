@@ -1,0 +1,15 @@
+what = "Select anonymous ROW fields by their one-based SQL names."
+why = "SQL expressions need the type, modifier and value of a selected field, including typed NULLs."
+how = "Parse field selection on parenthesized expressions, bind canonical fN names against ROW descriptors and verify the descriptor at evaluation."
+backup = "Bound indirection and reject missing attributes and scalar inputs with precise diagnostics."
+[context]
+id = "062-row-fields"
+status = "complete"
+branch = "feature/row-fields"
+depends_on = ["057-row-values"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c","src/backend/parser/parse_func.c","src/backend/parser/parse_coerce.c","src/backend/executor/execExprInterp.c","src/test/regress/sql/rowtypes.sql"]
+acceptance = ["Match typed NULLs, field labels, modifiers, nested records and prepared text and binary projections.", "Compare error codes, messages and positions for invalid field names, scalar inputs and chained selections."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/row_fields.py && python3 tests/row_values.py"]
+evidence = ["docs/ROW-FIELDS.md"]
