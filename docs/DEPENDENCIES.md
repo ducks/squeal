@@ -3,7 +3,7 @@
 Target: PostgreSQL 18.7, `src/test/regress/parallel_schedule` from the pinned archive.
 
 The runner records each test's schedule stage and conservative prerequisite list.
-Except for the independently verified boolean and comments tests, prerequisites include every
+Files outside the [standalone audit](COMPATIBILITY-REPORTING.md) require every
 previous stage. This preserves all upstream ordering constraints without claiming
 that those are minimal dependencies. Tests within a stage may execute together.
 
@@ -30,9 +30,13 @@ built-in types/operators. It passed unchanged in a fresh database without
 Fresh reference and Squeal runs passed, with negative controls rejecting modified
 expectations. See [the audit](COMMENTS-AUDIT.md) for the client/server scope.
 
-Both tests now pass against Squeal; the other 233 tests have no recorded
-qualified Squeal compatibility pass. Direct C-module,
-collation, XML and logical-replication requirements receive additional labels.
+The [current results](STATUS.md) distinguish exact output matches from
+qualified passes. For example, `int2` and `int4` read tables created by
+`test_setup`. A matching transcript alone cannot qualify them while the
+four C function declarations still fail. The runner records the specific
+reason for each independent file in `dependency_audit`.
+
+Direct C-module, collation, XML and logical-replication requirements receive additional labels.
 These labels document known blockers, not an exhaustive feature taxonomy. No test
 is removed from the 235-test denominator. Engine support and minimal prerequisites
 must be revised as later slices implement real semantics.

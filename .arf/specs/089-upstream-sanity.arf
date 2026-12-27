@@ -5,7 +5,7 @@ backup = "Withhold credit for setup-dependent integer matches while setup fails.
 
 [context]
 id = "089-upstream-sanity"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-sanity"
 depends_on = ["082-exists","083-catalog-oid-indexes","085-catalog-subscripts","086-copy-stdout","087-join-using","088-simple-batch","090-integer-gcd-lcm","091-integer-format","092-jsonpath-encoding","093-dbsize","095-integer-series","096-join-conjunction"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/sanity_check.sql","src/test/regress/sql/copyselect.sql","src/test/regress/sql/int4.sql","src/test/regress/sql/dbsize.sql","src/test/regress/sql/jsonpath_encoding.sql"]
 acceptance = ["Compare both fresh and shared schedule results with PostgreSQL."]
 validation = ["make lint test test-upstream-sql test-sql", "make test-standalone-reference test-standalone test-setup test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/089-upstream-sanity.json"]
