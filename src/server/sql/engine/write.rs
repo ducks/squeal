@@ -748,7 +748,7 @@ impl PreparedInsert {
                     vec![],
                 );
                 super::super::parser::validate_enum_references(&stmt, catalog.enum_types())?;
-                let update = Mutation::prepare(stmt, catalog, None, context.into())?;
+                let update = Mutation::prepare_conflict(stmt, catalog, context.into())?;
                 Some((key, nulls_equal, update))
             }
             _ => None,
@@ -794,7 +794,7 @@ impl PreparedInsert {
                     key.iter()
                         .all(|&i| (*nulls_equal || row[i] != Value::Null) && row[i] == old[i])
                 }) {
-                    return update.execute_matching(catalog, values, context, Some(i));
+                    return update.execute_matching(catalog, values, context, Some((i, row)));
                 }
             }
             if let Err(error) = keys.insert(&row) {
