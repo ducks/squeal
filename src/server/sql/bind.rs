@@ -28,6 +28,7 @@ pub enum Kind {
     Column(usize),
     Cast(Box<Bound>, bool),
     Abs(Box<Bound>),
+    Size(super::functions::Function, Box<Bound>),
     UnaryPlus(Box<Bound>),
     UnaryMinus(Box<Bound>),
     Not(Box<Bound>),
@@ -165,6 +166,7 @@ pub(super) fn validate_enum_references(
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Size(_, e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -262,6 +264,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Upper(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
+        | Kind::Size(_, e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -1944,6 +1947,10 @@ fn bind_scalar(
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
             }
+            if let Some(function @ (Function::SizePretty | Function::SizeBytes)) = named(name) {
+                let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::dbsize::bind(function, name, inputs, expr.position, context);
+            }
             if named(name) == Some(Function::Abs) {
                 let invalid =
                     || SqlError::new("42883", "abs requires a numeric argument").at(expr.position);
@@ -2391,6 +2398,9 @@ fn evaluate_scalar(
             *explicit,
             context,
         )?,
+        Kind::Size(function, inner) => {
+            super::dbsize::evaluate(*function, evaluate(inner, row, parameters, context)?)?
+        }
         Kind::Abs(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(value) => {

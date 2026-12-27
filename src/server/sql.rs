@@ -15,6 +15,7 @@ mod column_functions;
 pub(crate) mod copy_input;
 mod cstring;
 pub(crate) mod date;
+mod dbsize;
 mod decimal;
 pub(crate) mod discovery;
 pub(crate) mod domains;

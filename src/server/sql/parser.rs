@@ -1671,12 +1671,12 @@ impl Parser<'_> {
     }
 
     fn integer(s: &str) -> Result<ExprKind> {
-        let value = s.parse::<i64>().map_err(|_| {
-            SqlError::new(
-                "22003",
-                "integer literal is outside the supported int8 range",
-            )
-        })?;
+        let Ok(value) = s.parse::<i64>() else {
+            return Ok(ExprKind::Literal(
+                Value::Numeric(super::numeric::input(s)?),
+                Type::Numeric,
+            ));
+        };
         Ok(ExprKind::Literal(
             Value::Integer(value),
             if i32::try_from(value).is_ok() {

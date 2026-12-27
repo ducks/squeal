@@ -1,0 +1,16 @@
+what = "Format bigint and numeric byte counts and parse sizes into bigint"
+why = "The pinned dbsize regression checks unit boundaries, fractional values, signed extremes and diagnostics."
+how = "Share numeric prefix scanning, scaled decimal division and checked integer conversion across the size functions and numeric casts."
+backup = "Keep the finite numeric storage bounds and reject invalid sizes or unsupported overloads."
+
+[context]
+id = "093-dbsize"
+status = "complete"
+branch = "feature/dbsize"
+depends_on = ["081-derived-values", "011b170-numeric-product"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/dbsize.sql", "src/backend/utils/adt/dbsize.c"]
+acceptance = ["Compare typed results and diagnostics against PostgreSQL and run the unchanged dbsize regression."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/dbsize.py"]
+evidence = ["docs/DBSIZE.md"]
