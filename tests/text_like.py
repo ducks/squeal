@@ -1,4 +1,4 @@
-"""Compare UTF-8 LIKE expressions and partial uniqueness with PostgreSQL 18.7."""
+"""Compare UTF-8 LIKE and ILIKE expressions and partial uniqueness with PostgreSQL 18.7."""
 import json
 import tempfile
 from contextlib import closing
@@ -42,7 +42,7 @@ def observe(port, restart=False):
         ]:
             sql(f"SELECT '{text}' LIKE '{pattern}'", code)
 
-        texts = ['', 'a', 'aaab', 'aβb', 'a\u0301', '雪𐐀', 'a_b', 'a%b', 'a\\b', 'a\nb']
+        texts = ['', 'a', 'aaab', 'aβb', 'ABC', 'Äb', 'AβB', 'a\u0301', '雪𐐀', 'a_b', 'a%b', 'a\\b', 'a\nb']
         patterns = ['', '%', '_', '__', 'a_', '%b', '_%_', 'a%b', '%%%a%%_b', 'a%a%b',
                     r'a\_b', r'a\%b', r'a\\b', r'%\β_', r'\a%', '雪_', '%雪%']
         sql('CREATE TABLE probes (pos int, value varchar(16), pattern text)')
@@ -51,17 +51,40 @@ def observe(port, restart=False):
             f"({i},'{text}','{pattern}')" for i, (text, pattern) in enumerate(cases)))
         sql('SELECT pos,value ~~ pattern,value LIKE pattern,value NOT LIKE pattern FROM probes ORDER BY pos')
 
-        for binary in [False, True]:
-            assert error_code(client.parse('SELECT $1 LIKE $2')) is None
-            events = client.describe('S')
-            assert events[0]['parameter_oids'] == [25, 25], events
-            fmt = [int(binary)]
-            events += client.bind(['é雪'.encode(), b'_%'], fmt, fmt)
-            events += client.describe('P')
-            events += client.execute()
-            assert error_code(events) is None, events
-            results.append(('protocol', frames(events)))
-            client.sync()
+        sql("SELECT NULL ILIKE '%', 'a' ILIKE NULL, NULL NOT ILIKE NULL, 'x' ILIKE 'X'")
+        sql("SELECT NOT 'A' ILIKE 'a', 'É' NOT ILIKE 'é' IS TRUE, true = 'abc' ILIKE 'A%'")
+        sql(r"SELECT 'A_b' ILIKE 'a\_B', 'a%b' NOT ILIKE 'A\%B', 'Ä雪' ILIKE 'Ä_'")
+        sql("SELECT 'a' ILIKE '%' LIKE '%'", '42601')
+        sql("SELECT 2 ILIKE '2'", '42883')
+        sql("SELECT 'Axy' ILIKE 'a\\'", '22025')
+        sql('SELECT pos,value ILIKE pattern,value NOT ILIKE pattern FROM probes ORDER BY pos')
+        sql('CREATE TABLE user_fields (id int, name text, searchable boolean)')
+        sql('CREATE TABLE user_custom_fields (user_id int, name varchar, value text)')
+        sql("INSERT INTO user_fields VALUES (1,'Interests',true),(2,'Private',false)")
+        sql("INSERT INTO user_custom_fields VALUES (1,'user_field_1','Garden plants'),"
+            "(2,'user_field_1','Forestry'),(3,'user_field_2','Gardening'),"
+            "(4,'user_field_1','kitchen GARDEN'),(5,'user_field_1',NULL)")
+        fields = """SELECT user_custom_fields.user_id, user_fields.name, user_custom_fields.value
+                    FROM user_custom_fields INNER JOIN user_fields
+                    ON user_fields.id = REPLACE(user_custom_fields.name, 'user_field_', '')::INTEGER
+                    AND user_fields.searchable IS TRUE WHERE user_id IN (NULL)
+                    AND user_custom_fields.name LIKE 'user_field_%'
+                    AND user_custom_fields.value ILIKE '%garden%'"""
+        sql(fields)
+        sql(fields.replace('(NULL)', '(1,2,3,4,5)') + ' ORDER BY user_id')
+        for operator in ['LIKE', 'ILIKE', 'NOT ILIKE']:
+            for binary in [False, True]:
+                assert error_code(client.parse(f'SELECT $1 {operator} $2')) is None
+                events = client.describe('S')
+                assert events[0]['parameter_oids'] == [25, 25], events
+                fmt = [int(binary)]
+                args = ['é雪'.encode(), b'_%'] if operator == 'LIKE' else ['é雪ABC'.encode(), b'_%aBc']
+                events += client.bind(args, fmt, fmt)
+                events += client.describe('P')
+                events += client.execute()
+                assert error_code(events) is None, events
+                results.append(('protocol', frames(events)))
+                client.sync()
 
         sql('CREATE TABLE fields (topic_id int, name varchar(64))')
         sql("INSERT INTO fields VALUES (1,'other'),(1,'other'),(1,'slack_thread_id_a'),(1,NULL)")

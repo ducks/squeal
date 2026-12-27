@@ -1,0 +1,16 @@
+what = "Match case-insensitive text patterns with ILIKE and NOT ILIKE"
+why = "The signed-in search queries searchable custom field values with ILIKE while filtering field names with LIKE."
+how = "Parse both keywords at LIKE precedence, fold ASCII letters for the reference C locale and reuse the UTF-8 wildcard matcher."
+backup = "Keep custom escapes, collations, operator spellings and ILIKE index predicates outside this slice."
+
+[context]
+id = "011b167-search-ilike"
+status = "complete"
+branch = "feature/search-ilike"
+depends_on = ["011b110-text-like", "011b160-search-fields"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/utils/adt/like.c", "src/backend/utils/adt/like_match.c"]
+acceptance = ["Compare mixed-case field matches, NULLs, UTF-8 wildcards, escapes, errors and prepared parameter inference including negated patterns."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/text_like.py", "python3 tests/search_fields.py"]
+evidence = ["docs/TEXT-LIKE.md"]

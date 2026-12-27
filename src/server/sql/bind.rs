@@ -984,7 +984,7 @@ fn bind_depth(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~~" | "~") {
+            } else if matches!(op.as_str(), "~~" | "~~*" | "~") {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
@@ -1869,9 +1869,14 @@ pub fn evaluate(
                         ));
                     }
                 },
-                "~~" => match (a, evaluate(b, row, parameters, context)?) {
+                "~~" | "~~*" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
-                    (Value::Text(text), Value::Text(pattern)) => {
+                    (Value::Text(mut text), Value::Text(mut pattern)) => {
+                        // PostgreSQL's C locale folds only ASCII letters.
+                        if op == "~~*" {
+                            text.make_ascii_lowercase();
+                            pattern.make_ascii_lowercase();
+                        }
                         Value::Bool(super::text_like::matches(&text, &pattern)?)
                     }
                     _ => return Err(SqlError::new("XX000", "invalid LIKE operands")),
