@@ -522,6 +522,20 @@ impl Parser<'_> {
         Ok((ty, label))
     }
     fn named_datatype(&self, schema: Option<&str>, name: &str, quoted: bool) -> Result<Type> {
+        if schema == Some("information_schema") {
+            for domain in super::domains::ALL {
+                if domain.name() == name {
+                    return Ok(Type::Domain(domain));
+                }
+                if domain.array_name() == name {
+                    return Ok(Type::Array(super::array::Element::Domain(domain)));
+                }
+            }
+            return Err(SqlError::new(
+                "42704",
+                format!("type information_schema.{name} does not exist"),
+            ));
+        }
         if name == "vector" && self.search_path.public_visible(schema) {
             if let Some(installation) = self
                 .enums

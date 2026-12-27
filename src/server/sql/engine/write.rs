@@ -288,7 +288,13 @@ fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound
     table.defaults.get(&index).map_or_else(
         || {
             Ok(Bound {
-                kind: Kind::Literal(Value::Null),
+                kind: if table.columns[index].ty
+                    == Type::Domain(super::super::domains::Domain::TimeStamp)
+                {
+                    Kind::TransactionTimestamp(Some(2))
+                } else {
+                    Kind::Literal(Value::Null)
+                },
                 ty: table.columns[index].ty,
                 label: "?column?".into(),
             })
@@ -298,8 +304,8 @@ fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound
 }
 
 pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usize) -> Result<()> {
-    let target = column.ty;
-    if bound.ty != target
+    let target = column.ty.domain_base();
+    if bound.ty.domain_base() != target
         && bound.ty != Type::Unknown
         && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
         && !matches!((bound.ty, target), (Type::Text, Type::Char))

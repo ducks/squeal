@@ -234,6 +234,29 @@ pub fn coerce_mode_with_context(
     explicit: bool,
     context: BindingContext,
 ) -> Result<Bound> {
+    if expr.ty != target
+        && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
+    {
+        let base = expr.ty.domain_base();
+        let source = if base != expr.ty {
+            Bound {
+                ty: base,
+                label: expr.label.clone(),
+                kind: Kind::Cast(Box::new(expr), false),
+            }
+        } else {
+            expr
+        };
+        let inner = coerce_mode_with_context(source, target.domain_base(), explicit, context)?;
+        if matches!(target, Type::Domain(_)) {
+            return Ok(Bound {
+                label: inner.label.clone(),
+                ty: target,
+                kind: Kind::Cast(Box::new(inner), explicit),
+            });
+        }
+        return Ok(inner);
+    }
     if matches!(expr.ty, Type::Timestamptz(_)) || matches!(target, Type::Timestamptz(_)) {
         validate_timestamp_cast(expr.ty, target)?;
         if expr.ty == target {
@@ -1217,6 +1240,7 @@ fn bind_depth(
                 named(name),
                 Some(
                     Function::NumericIn
+                        | Function::DomainIn
                         | Function::TimeIn
                         | Function::IntervalIn
                         | Function::BpcharIn
@@ -1270,7 +1294,9 @@ fn bind_depth(
                     } else {
                         Kind::StringInput(values)
                     },
-                    ty: if let Some(ty @ Type::Scalar(_)) =
+                    ty: if named(name) == Some(Function::DomainIn) {
+                        Type::Any
+                    } else if let Some(ty @ Type::Scalar(_)) =
                         named(name).and_then(Function::input_type)
                     {
                         ty
@@ -1648,7 +1674,9 @@ pub fn evaluate(
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            if values.contains(&Value::Null) {
+            if expr.ty == Type::Any {
+                super::domains::input(&values, context)?
+            } else if values.contains(&Value::Null) {
                 Value::Null
             } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
                 values.as_slice()

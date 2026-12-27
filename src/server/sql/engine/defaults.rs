@@ -98,7 +98,12 @@ fn supported_type(ty: Type) -> bool {
     ty.valid_numeric_modifier()
         && !matches!(
             ty,
-            Type::Unknown | Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum
+            Type::Unknown
+                | Type::Cstring
+                | Type::AnyArray
+                | Type::AnyRange
+                | Type::Any
+                | Type::AnyEnum
         )
         && !matches!(ty, Type::Varchar(Some(n)) if n == 0 || n > super::super::varchar::MAX_LENGTH)
         && !matches!(ty, Type::Array(super::super::array::Element::Varchar(Some(n))) if n == 0 || n > super::super::varchar::MAX_LENGTH)

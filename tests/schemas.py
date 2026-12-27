@@ -34,6 +34,7 @@ def qualify():
                         "SELECT nspname::text FROM pg_namespace WHERE nspname = 'committed'"]:
                 check(sql)
             check('CREATE SCHEMA archive', '42P06')
+            check('CREATE SCHEMA information_schema', '42P06')
             check('CREATE SCHEMA public', '42P06')
             check('CREATE SCHEMA pg_reserved', '42939')
             check("SELECT 'pg_namespace'::regclass::text")
@@ -71,7 +72,7 @@ def qualify():
                 client = NamedClient(server.port)
                 after = query(client, "SELECT oid, nspname::text FROM pg_namespace ORDER BY nspname")
                 assert error_code(after) is None and rows(before) == rows(after), (before, after)
-                assert [r[1] for r in rows(after)] == ['committed', 'durable', 'pg_catalog', 'public'], after
+                assert [r[1] for r in rows(after)] == ['committed', 'durable', 'information_schema', 'pg_catalog', 'public'], after
                 assert error_code(query(client, 'CREATE SCHEMA later')) is None
                 later = query(client, "SELECT oid FROM pg_namespace WHERE nspname = 'later'")
                 assert int(rows(later)[0][0]) > max(int(r[0]) for r in rows(after)), later

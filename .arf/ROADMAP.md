@@ -13,12 +13,11 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active queue toward read-only Discourse
 
-011b116 adds [catalog vectors](../docs/TYPE-DISCOVERY.md) and their arrays.
-
-011b115 [scalar discovery](../docs/TYPE-DISCOVERY.md) covers all 38 named
-types and 92 built-in type records. Four strict comparisons still differ.
-Five information_schema domains, their arrays, dynamic arrays, int2vector,
-oidvector and the wider input routine inventory remain open.
+011b115 through 011b117 [type discovery](../docs/TYPE-DISCOVERY.md) cover
+all 38 named types, two catalog vectors and five information_schema domains.
+The pinned reference verifies 107 type records. Discovery with live type IDs
+finds 55 of 58 element names. Arrays of hstore and restored enums and the
+wider input routine inventory remain open. Four strict comparisons differ.
 
 011b114 [type discovery](../docs/TYPE-DISCOVERY.md) verifies 64 built-in types and their input routines against PostgreSQL. All six ranges are present. Four captured inventories still differ.
 

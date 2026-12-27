@@ -157,6 +157,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             ));
         }
         match (ty, value) {
+            (Type::Domain(_), v) if super::engine::stored_value_valid(v, *ty) => {}
             (Type::Array(element), Value::Array(value)) => {
                 if !super::array::valid(value, *element) {
                     return Err(SqlError::new("22P03", "invalid array parameter"));

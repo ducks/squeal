@@ -125,6 +125,36 @@ def probe(server):
     return results
 
 
+def live_elements(server):
+    # Follow the adapter's dependencies on a separate connection. The pinned
+    # element query embeds the source server's database-specific identities.
+    discovery = {line: (sql, rows) for line, sql, rows, _, _ in connection()
+                 if line in (55, 102, 124)}
+    with closing(server.client()) as client:
+        def execute(sql):
+            client.sendall(packet(b'Q', sql.encode() + b'\0'))
+            events = until_ready(client)
+            if any(tag == b'E' for tag, _ in events):
+                raise AssertionError(f'live discovery failed for {sql}')
+            return [body for tag, body in events if tag == b'D']
+
+        ids = []
+        for line in (55, 102):
+            for body in execute(discovery[line][0]):
+                size, = struct.unpack_from('!i', body, 2)
+                ids.append(int(body[6:6 + size]))
+        sql, reference = discovery[124]
+        prefix, separator, _ = sql.partition('t.typelem IN (')
+        if not separator or not ids:
+            raise ValueError('missing element discovery inputs')
+        rows = execute(prefix + separator + ','.join(map(str, ids)) + ')')
+        expected = Counter({name: counts.total() for name, counts in type_inventory(reference).items()})
+        actual = Counter({name: counts.total() for name, counts in type_inventory(rows).items()})
+        return dict(input_ids=len(ids), actual_rows=len(rows), reference_rows=len(reference),
+                    missing_names=sorted((expected - actual).elements()),
+                    unexpected_names=sorted((actual - expected).elements()))
+
+
 def verify_counts(server, tables):
     with closing(server.client()) as client:
         for table in tables:
@@ -159,6 +189,7 @@ def main():
         try:
             verify_counts(server, data['tables'])
             results = probe(server)
+            elements = live_elements(server) if len(results) == 25 and not any(r["sqlstate"] for r in results) else None
             adapter = None
             if args.active_record:
                 adapter = json.loads(subprocess.check_output(
@@ -169,6 +200,7 @@ def main():
     differences = [r for r in results if not (r['rows_match'] and r['tags_match'])]
     print(json.dumps(dict(trace_sha256=TRACE, dump_sha256=DUMP, tables=data['table_count'],
                           rows=data['row_count'], queries=len(results), differences=differences, adapter=adapter,
+                          live_element_names=elements,
                           binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest()), indent=2))
     if len(results) != 25 or any(r['sqlstate'] for r in results):
         raise SystemExit('boot connection incomplete')

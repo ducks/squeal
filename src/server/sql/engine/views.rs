@@ -318,6 +318,7 @@ impl Catalog {
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange
+                            | Type::Any
                             | Type::AnyEnum
                     )
                 {

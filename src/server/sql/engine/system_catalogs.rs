@@ -146,7 +146,10 @@ fn type_catalog() -> Table {
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
-                    Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum => b'p',
+                    Type::Domain(_) => b'd',
+                    Type::Any | Type::Cstring | Type::AnyArray | Type::AnyRange | Type::AnyEnum => {
+                        b'p'
+                    }
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
@@ -200,7 +203,11 @@ fn type_catalog() -> Table {
                     }),
                     Value::Procedure(input as u32),
                     Value::Byte(kind),
-                    Value::Integer(0),
+                    Value::Integer(if let Type::Domain(d) = ty {
+                        d.base().oid() as i64
+                    } else {
+                        0
+                    }),
                 ]
             })
             .collect::<Vec<_>>()
@@ -398,7 +405,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 96);
+        assert_eq!(types.rows.len(), 107);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -419,7 +426,16 @@ mod tests {
                 b','
             };
             assert_eq!(row[3], Value::Byte(delimiter));
-            assert_eq!(row[6], Value::Integer(0));
+            assert_eq!(
+                row[6],
+                Value::Integer(match oid {
+                    12437 => 23,
+                    12440 | 12450 => 1043,
+                    12442 => 19,
+                    12448 => 1184,
+                    _ => 0,
+                })
+            );
             let element = match oid {
                 600 | 628 => 701,
                 601 | 603 => 600,
@@ -443,9 +459,10 @@ mod tests {
                 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 790, 791, 829, 869, 1000, 1001,
                 1002, 1003, 1005, 1006, 1007, 1009, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020,
                 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183,
-                1184, 1185, 1186, 1187, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275, 2277, 2950,
-                2951, 3500, 3614, 3643, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910,
-                3911, 3912, 3913, 3926, 3927
+                1184, 1185, 1186, 1187, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275, 2276, 2277,
+                2950, 2951, 3500, 3614, 3643, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909,
+                3910, 3911, 3912, 3913, 3926, 3927, 12436, 12437, 12439, 12440, 12441, 12442,
+                12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -468,7 +485,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            86
+            91
         );
         assert_eq!(
             types
@@ -476,7 +493,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'p'))
                 .count(),
-            4
+            5
         );
         let jsonb = types
             .rows

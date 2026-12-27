@@ -146,6 +146,8 @@ pub enum Type {
     AnyArray,
     AnyRange,
     AnyEnum,
+    Any,
+    Domain(super::domains::Domain),
     Enum(u32),
     Hstore(u32),
     Int4Range,
@@ -200,7 +202,10 @@ impl Type {
             return Ok(Self::Range(kind));
         }
         if name.starts_with('_') {
-            if let Some(element) = super::array::Element::ALL.iter().find(|e| e.name() == name) {
+            if let Some(element) = super::array::Element::ALL
+                .iter()
+                .find(|e| !matches!(e, super::array::Element::Domain(_)) && e.name() == name)
+            {
                 return Ok(Self::Array(*element));
             }
         }
@@ -244,6 +249,8 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Any => "any",
+            Self::Domain(d) => d.name(),
             Self::Scalar(k) => k.name(),
             Self::Array(element) => element.name(),
             Self::AnyArray => "anyarray",
@@ -285,6 +292,8 @@ impl Type {
     }
     pub fn display_name(self) -> &'static str {
         match self {
+            Self::Any => "any",
+            Self::Domain(d) => d.name(),
             Self::Scalar(k) => k.display_name(),
             Self::Array(element) => element.display_name(),
             Self::AnyArray => "anyarray",
@@ -327,6 +336,8 @@ impl Type {
     }
     pub fn oid(self) -> i32 {
         match self {
+            Self::Any => 2276,
+            Self::Domain(d) => d as i32,
             Self::Scalar(k) => k.oid(),
             Self::Array(element) => element.oid(),
             Self::AnyArray => 2277,
@@ -366,8 +377,17 @@ impl Type {
             Self::Text | Self::Unknown => 25,
         }
     }
+    pub fn domain_base(self) -> Self {
+        if let Self::Domain(d) = self {
+            d.base()
+        } else {
+            self
+        }
+    }
     pub fn size(self) -> i16 {
         match self {
+            Self::Any => 4,
+            Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
@@ -595,6 +615,19 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if target == Type::Any {
+        return if value == Value::Null {
+            Ok(value)
+        } else {
+            Err(SqlError::new("0A000", "cannot accept a value of type any"))
+        };
+    }
+    let source = source.domain_base();
+    if let Type::Domain(domain) = target {
+        let value = cast_context(value, source, domain.base(), explicit, context)?;
+        domain.check(&value)?;
+        return Ok(value);
+    }
     if matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)) {
         super::discovery::validate_cast(source, target)?;
         return match (value, target) {

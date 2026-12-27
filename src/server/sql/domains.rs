@@ -1,0 +1,99 @@
+use super::types::*;
+
+// The local namespace and type identities follow the pinned initdb build.
+// Other installations assign different OIDs to information_schema objects.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[repr(i32)]
+pub enum Domain {
+    CardinalNumber = 12437,
+    CharacterData = 12440,
+    SqlIdentifier = 12442,
+    TimeStamp = 12448,
+    YesOrNo = 12450,
+}
+use Domain::*;
+pub const ALL: [Domain; 5] = [
+    CardinalNumber,
+    CharacterData,
+    SqlIdentifier,
+    TimeStamp,
+    YesOrNo,
+];
+
+impl Domain {
+    pub fn name(self) -> &'static str {
+        match self {
+            CardinalNumber => "cardinal_number",
+            CharacterData => "character_data",
+            SqlIdentifier => "sql_identifier",
+            TimeStamp => "time_stamp",
+            YesOrNo => "yes_or_no",
+        }
+    }
+    pub fn array_name(self) -> &'static str {
+        match self {
+            CardinalNumber => "_cardinal_number",
+            CharacterData => "_character_data",
+            SqlIdentifier => "_sql_identifier",
+            TimeStamp => "_time_stamp",
+            YesOrNo => "_yes_or_no",
+        }
+    }
+    pub fn array_display_name(self) -> &'static str {
+        match self {
+            CardinalNumber => "information_schema.cardinal_number[]",
+            CharacterData => "information_schema.character_data[]",
+            SqlIdentifier => "information_schema.sql_identifier[]",
+            TimeStamp => "information_schema.time_stamp[]",
+            YesOrNo => "information_schema.yes_or_no[]",
+        }
+    }
+    pub fn base(self) -> Type {
+        match self {
+            CardinalNumber => Type::Int4,
+            CharacterData => Type::Varchar(None),
+            SqlIdentifier => Type::Name,
+            TimeStamp => Type::Timestamptz(Some(2)),
+            YesOrNo => Type::Varchar(Some(3)),
+        }
+    }
+    pub fn check(self, value: &Value) -> Result<()> {
+        let constraint = match (self, value) {
+            (CardinalNumber, Value::Integer(n)) if *n < 0 => "cardinal_number_domain_check",
+            (YesOrNo, Value::Text(s)) if !matches!(s.as_str(), "YES" | "NO") => "yes_or_no_check",
+            _ => return Ok(()),
+        };
+        let mut error = SqlError::new(
+            "23514",
+            format!(
+                "value for domain information_schema.{} violates check constraint \"{constraint}\"",
+                self.name()
+            ),
+        );
+        error.constraint = Some(constraint.into());
+        Err(error)
+    }
+}
+
+pub fn input(values: &[Value], context: EvaluationContext) -> Result<Value> {
+    let [value, Value::Integer(oid), _] = values else {
+        return Err(SqlError::new("42804", "missing domain type"));
+    };
+    let domain = ALL
+        .into_iter()
+        .find(|d| *d as i64 == *oid)
+        .ok_or_else(|| SqlError::new("42804", "type is not a domain"))?;
+    let result = cast_context(
+        value.clone(),
+        Type::Unknown,
+        Type::Domain(domain),
+        false,
+        context,
+    )?;
+    if result == Value::Null {
+        return Ok(result);
+    }
+    Err(SqlError::new("0A000", "cannot display a value of type any"))
+}

@@ -14,6 +14,7 @@ mod cstring;
 pub(crate) mod date;
 mod decimal;
 pub(crate) mod discovery;
+pub(crate) mod domains;
 mod engine;
 pub(crate) mod enums;
 #[cfg(test)]
@@ -92,8 +93,18 @@ pub use settings::Settings;
 pub use transaction::{Database, Session};
 pub use types::{BindingContext, EvaluationContext, SqlError, Type, Value};
 
-pub fn decode_text_value(value: &str, ty: Type) -> Result<Value, SqlError> {
-    types::cast(Value::Text(value.to_owned()), Type::Unknown, ty)
+pub fn decode_text_value(
+    value: &str,
+    ty: Type,
+    context: EvaluationContext,
+) -> Result<Value, SqlError> {
+    types::cast_context(
+        Value::Text(value.to_owned()),
+        Type::Unknown,
+        ty,
+        false,
+        context,
+    )
 }
 
 #[cfg(test)]
