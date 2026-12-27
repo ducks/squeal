@@ -38,3 +38,16 @@ an unknown type in 23, unsupported trailing clauses or multiple statements
 in 21, an unsupported function signature in 14 and an unknown setting in
 13. In 72 files a transaction error also suppressed later commands.
 The int4 output now matches alongside the four earlier unqualified files.
+
+The [24e1894 run](../evidence/milestones/099-upstream-time.json) qualified
+28 of 235 files. Of the other 207 files, 202 differed and five matched
+without qualifying. The first added error was “expected table” in 25 files,
+an unknown type in 22, unsupported trailing clauses or multiple statements
+in 21, an unsupported function signature in 14 and an unknown setting in
+13. Aborted transactions appeared in 72 files.
+
+The pg_lsn transcript illustrates the difference between statement
+coverage and a whole-file pass. All 100 DISTINCT rows matched, but the
+one EXPLAIN query produced an error instead of a query plan. That single
+difference disqualifies the file. The same scoring rule applies to error
+positions, field labels and row order.

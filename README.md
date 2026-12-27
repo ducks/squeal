@@ -199,7 +199,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 
 | Check | Recorded result |
 | --- | --- |
-| Complete, unchanged upstream regression files | [**27/235**](evidence/milestones/089-upstream-sanity.json) `boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `async`, `dbsize`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa` |
+| Complete, unchanged upstream regression files | [**28/235**](evidence/milestones/099-upstream-time.json) `boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `async`, `dbsize`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,086 statements matched PostgreSQL |
 | Rust / Python unit tests | 423 / 24 passed |

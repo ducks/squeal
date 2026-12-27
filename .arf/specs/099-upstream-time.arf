@@ -5,7 +5,7 @@ backup = "Keep the pg_lsn mismatch visible while EXPLAIN remains unsupported."
 
 [context]
 id = "099-upstream-time"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-time"
 depends_on = ["089-upstream-sanity","094-pg-lsn","095-integer-series","097-time-input","098-time-extract"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/time.sql","src/test/regress/sql/pg_lsn.sql"]
 acceptance = ["Match every line of the time regression in fresh and shared databases."]
 validation = ["make lint test test-upstream-sql test-sql","make test-standalone-reference test-standalone test-setup test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/099-upstream-time.json"]
