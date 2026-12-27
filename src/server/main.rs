@@ -1,4 +1,5 @@
 mod commit_profile;
+mod copy_directory;
 mod fault;
 mod protocol;
 mod sql;
@@ -20,6 +21,7 @@ async fn main() -> Result<()> {
     let mut address: SocketAddr = "127.0.0.1:55432".parse()?;
     let mut names = BTreeSet::from(["postgres".to_string()]);
     let mut data_dir = None;
+    let mut copy_directory = None;
     let mut checkpoint_every = 16;
     let mut preallocate = true;
     while let Some(arg) = args.next() {
@@ -54,13 +56,19 @@ async fn main() -> Result<()> {
                     .parse::<u64>()?;
                 ensure!(checkpoint_every > 0, "checkpoint interval must be positive");
             }
+            "--copy-from-dir" => {
+                ensure!(copy_directory.is_none(), "duplicate --copy-from-dir");
+                copy_directory = Some(Arc::new(copy_directory::CopyDirectory::open(
+                    &args.next().context("missing COPY directory")?,
+                )?));
+            }
             "--data-dir" => {
                 data_dir = Some(std::path::PathBuf::from(
                     args.next().context("missing data directory")?,
                 ))
             }
             _ => anyhow::bail!(
-                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--database NAME] [--checkpoint-every N] [--wal-layout preallocated|append]"
+                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--copy-from-dir ABSOLUTE_PATH] [--database NAME] [--checkpoint-every N] [--wal-layout preallocated|append]"
             ),
         }
     }
@@ -112,9 +120,10 @@ async fn main() -> Result<()> {
                 let (stream, _) = result?;
                 if let Ok(permit) = permits.clone().try_acquire_owned() {
                     let databases = databases.clone();
+                    let copy_directory=copy_directory.clone();
                     sessions.spawn(async move {
                         let _permit = permit;
-                        if let Err(error) = protocol::session(stream, databases).await {
+                        if let Err(error) = protocol::session(stream, databases, copy_directory).await {
                             eprintln!("session closed: {error:#}");
                         }
                     });

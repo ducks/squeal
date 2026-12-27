@@ -96,7 +96,9 @@ impl Database {
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
         let new_relation = match &statement {
-            Statement::Create(name, _, _) => Some((name.name.clone(), false)),
+            Statement::Create(name, _, _) | Statement::CreateAs(name, ..) => {
+                Some((name.name.clone(), false))
+            }
             Statement::CreateView(name, ..) if !working.has_view(&name.name) => {
                 Some((name.name.clone(), false))
             }
@@ -889,7 +891,7 @@ impl Session {
         &mut self,
         sql: &str,
     ) -> Result<Option<super::copy_input::CopyInput>, SqlError> {
-        let Ok(Statement::CopyFrom(name, columns)) = parser::parse(sql) else {
+        let Ok(Statement::CopyFrom(name, columns, path)) = parser::parse(sql) else {
             return Ok(None);
         };
         if matches!(self.ownership, Ownership::Implicit(_)) {
@@ -918,7 +920,7 @@ impl Session {
             Ok(plan)
         })
         .await
-        .map(|plan| Some(super::copy_input::CopyInput::new(plan)))
+        .map(|plan| Some(super::copy_input::CopyInput::new(plan, path)))
     }
 
     pub async fn finish_copy(
@@ -1210,6 +1212,7 @@ impl Session {
             Statement::Vacuum(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
+                | Statement::CreateAs(..)
                 | Statement::CreateView(..)
                 | Statement::DropView(..)
                 | Statement::CommentView(..)

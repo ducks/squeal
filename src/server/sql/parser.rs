@@ -211,6 +211,7 @@ pub enum Statement {
     Empty,
     Select(Select),
     Create(RelationName, Vec<ColumnDefinition>, Vec<(String, String)>),
+    CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
     AddForeignKey(
@@ -250,7 +251,7 @@ pub enum Statement {
     ),
     Drop(RelationName),
     DropSequence(RelationName),
-    CopyFrom(RelationName, Option<Vec<String>>),
+    CopyFrom(RelationName, Option<Vec<String>>, Option<String>),
 }
 
 // The outer option marks NOT NULL; its inner option holds an explicit name.
@@ -1015,6 +1016,81 @@ impl Parser<'_> {
         result
     }
 
+    fn quoted_expression(&mut self, s: String) -> Result<ExprKind> {
+        Ok(
+            if matches!(
+                self.tokens.get(self.cursor).map(|t| &t.kind),
+                Some(TokenKind::String(_))
+            ) {
+                let ty = self.named_datatype(None, &s, true)?;
+                let value = self.expr(11)?;
+                ExprKind::Cast(Box::new(value), ty, None, Some(s))
+            } else if self.eat("(") {
+                self.function_call(s)?
+            } else if self.eat(".") {
+                self.qualified_expression(s)?
+            } else {
+                ExprKind::Column(None, s)
+            },
+        )
+    }
+
+    fn timestamp_expression(&mut self, position: usize) -> Result<ExprKind> {
+        let precision = if self.eat("(") {
+            let Some(Token {
+                kind: TokenKind::Number(number),
+                ..
+            }) = self.tokens.get(self.cursor)
+            else {
+                return Err(self.fail("expected integer timestamp precision"));
+            };
+            let precision = number
+                .parse::<u8>()
+                .ok()
+                .filter(|n| *n <= 6)
+                .ok_or_else(|| {
+                    SqlError::new("0A000", "CURRENT_TIMESTAMP precision supports 0 through 6")
+                        .at(position)
+                })?;
+            self.cursor += 1;
+            self.expect(")")?;
+            Some(precision)
+        } else {
+            None
+        };
+        Ok(ExprKind::CurrentTimestamp(precision))
+    }
+
+    fn signed_expression(&mut self, s: &str) -> Result<ExprKind> {
+        Ok(
+            // Bare negative constants must include the int8 minimum. A
+            // following cast belongs to the operand instead of the sign.
+            if s == "-"
+                && matches!(
+                    self.tokens.get(self.cursor).map(|t| &t.kind),
+                    Some(TokenKind::Number(_))
+                )
+                && !matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind), Some(TokenKind::Symbol(op)) if op == "::")
+            {
+                let TokenKind::Number(number) = &self.tokens[self.cursor].kind else {
+                    unreachable!()
+                };
+                let literal = Self::integer(&format!("-{number}"))?;
+                self.cursor += 1;
+                literal
+            } else {
+                let inner = self.expr(10)?;
+                if s == "+" {
+                    ExprKind::UnaryPlus(Box::new(inner))
+                } else if let ExprKind::Literal(Value::Integer(number), _) = inner.kind {
+                    Self::integer(&(-(number as i128)).to_string())?
+                } else {
+                    ExprKind::UnaryMinus(Box::new(inner))
+                }
+            },
+        )
+    }
+
     fn expression_atom(&mut self) -> Result<Expr> {
         let token = self
             .tokens
@@ -1024,22 +1100,7 @@ impl Parser<'_> {
         self.cursor += 1;
         let position = token.position;
         let kind = match token.kind {
-            TokenKind::Quoted(s) => {
-                if matches!(
-                    self.tokens.get(self.cursor).map(|t| &t.kind),
-                    Some(TokenKind::String(_))
-                ) {
-                    let ty = self.named_datatype(None, &s, true)?;
-                    let value = self.expr(11)?;
-                    ExprKind::Cast(Box::new(value), ty, None, Some(s))
-                } else if self.eat("(") {
-                    self.function_call(s)?
-                } else if self.eat(".") {
-                    self.qualified_expression(s)?
-                } else {
-                    ExprKind::Column(None, s)
-                }
-            }
+            TokenKind::Quoted(s) => self.quoted_expression(s)?,
             TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
             TokenKind::Number(s) => Self::integer(&s)?,
             TokenKind::Decimal(s) => {
@@ -1047,33 +1108,7 @@ impl Parser<'_> {
             }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
-            TokenKind::Symbol(s) if s == "-" || s == "+" => {
-                // Bare negative constants must include the int8 minimum. A
-                // following cast belongs to the operand instead of the sign.
-                if s == "-"
-                    && matches!(
-                        self.tokens.get(self.cursor).map(|t| &t.kind),
-                        Some(TokenKind::Number(_))
-                    )
-                    && !matches!(self.tokens.get(self.cursor + 1).map(|t| &t.kind), Some(TokenKind::Symbol(op)) if op == "::")
-                {
-                    let TokenKind::Number(number) = &self.tokens[self.cursor].kind else {
-                        unreachable!()
-                    };
-                    let literal = Self::integer(&format!("-{number}"))?;
-                    self.cursor += 1;
-                    literal
-                } else {
-                    let inner = self.expr(10)?;
-                    if s == "+" {
-                        ExprKind::UnaryPlus(Box::new(inner))
-                    } else if let ExprKind::Literal(Value::Integer(number), _) = inner.kind {
-                        Self::integer(&(-(number as i128)).to_string())?
-                    } else {
-                        ExprKind::UnaryMinus(Box::new(inner))
-                    }
-                }
-            }
+            TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
             TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
                 let query = self.nested_select()?;
                 self.expect(")")?;
@@ -1116,33 +1151,7 @@ impl Parser<'_> {
                 ExprKind::Array(self.array_elements(0)?, None)
             }
             TokenKind::Word(s) if s == "current_timestamp" => {
-                let precision = if self.eat("(") {
-                    let Some(Token {
-                        kind: TokenKind::Number(number),
-                        ..
-                    }) = self.tokens.get(self.cursor)
-                    else {
-                        return Err(self.fail("expected integer timestamp precision"));
-                    };
-                    let precision =
-                        number
-                            .parse::<u8>()
-                            .ok()
-                            .filter(|n| *n <= 6)
-                            .ok_or_else(|| {
-                                SqlError::new(
-                                    "0A000",
-                                    "CURRENT_TIMESTAMP precision supports 0 through 6",
-                                )
-                                .at(position)
-                            })?;
-                    self.cursor += 1;
-                    self.expect(")")?;
-                    Some(precision)
-                } else {
-                    None
-                };
-                ExprKind::CurrentTimestamp(precision)
+                self.timestamp_expression(position)?
             }
             TokenKind::Word(s) if s == "case" => {
                 let test = if self.is("when") {
@@ -3125,6 +3134,49 @@ impl Parser<'_> {
                 }
                 name.schema = Some("pg_temp".into());
             }
+            // A CTAS column list gives names without data types.
+            let mut aliases = Vec::new();
+            if self.is("(")
+                && matches!(self.tokens.get(self.cursor + 2).map(|t| &t.kind),
+                Some(TokenKind::Symbol(s)) if s == "," || s == ")")
+            {
+                self.cursor += 1;
+                loop {
+                    aliases.push(self.identifier()?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            if !aliases.is_empty() || self.is("as") {
+                if name.schema.as_deref() == Some("pg_temp") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "temporary CREATE TABLE AS is not supported",
+                    ));
+                }
+                self.expect("as")?;
+                let wrapped = self.eat("(");
+                self.expect("select")?;
+                let query = self.select()?;
+                if wrapped {
+                    self.expect(")")?;
+                }
+                let with_data = if self.eat("with") {
+                    let data = !self.eat("no");
+                    self.expect("data")?;
+                    data
+                } else {
+                    true
+                };
+                return Ok(Statement::CreateAs(
+                    name,
+                    aliases,
+                    Box::new(query),
+                    with_data,
+                ));
+            }
             self.expect("(")?;
             let mut columns = Vec::new();
             let mut checks = Vec::new();
@@ -3329,10 +3381,17 @@ impl Parser<'_> {
                 None
             };
             self.expect("from")?;
-            if !self.eat("stdin") {
-                return Err(SqlError::new("0A000", "only COPY FROM STDIN is supported"));
-            }
-            return Ok(Statement::CopyFrom(name, columns));
+            let path = if self.eat("stdin") {
+                None
+            } else if let Some(TokenKind::String(path)) =
+                self.tokens.get(self.cursor).map(|t| &t.kind)
+            {
+                self.cursor += 1;
+                Some(path.clone())
+            } else {
+                return Err(SqlError::new("0A000", "COPY requires STDIN or a file path"));
+            };
+            return Ok(Statement::CopyFrom(name, columns, path));
         }
         if self.eat("update") {
             let name = self.relation_name()?;
@@ -3820,7 +3879,7 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
-        Statement::InsertSelect(_, _, select, _, _) => {
+        Statement::CreateAs(_, _, select, _) | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
         Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
@@ -3891,7 +3950,7 @@ pub(super) fn validate_enum_references(
         | Statement::Vacuum(..)
         | Statement::Analyze(_)
         | Statement::Do(_)
-        | Statement::CopyFrom(_, _) => Ok(()),
+        | Statement::CopyFrom(..) => Ok(()),
     }
 }
 
