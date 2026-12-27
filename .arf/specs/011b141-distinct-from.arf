@@ -1,0 +1,16 @@
+what = "Compare nullable expressions using IS DISTINCT FROM and IS NOT DISTINCT FROM"
+why = "The suggested topics filter compares category topic IDs after an outer join."
+how = "Use the ordinary comparison coercions and equality rules for two values, handle typed NULLs explicitly and reduce bare NULL comparisons to null tests."
+backup = "Keep the existing scalar operator domain and reject incomparable non-NULL operands."
+
+[context]
+id = "011b141-distinct-from"
+status = "complete"
+branch = "feature/distinct-from"
+depends_on = ["011b140-recursive-cte"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_expr.c", "src/backend/executor/execExprInterp.c"]
+acceptance = ["Check both predicates against PostgreSQL on NULLs, incompatible types, mixed widths, joins and prepared statements."]
+validation = ["cargo build --bin squeal && python3 tests/distinct_from.py", "make lint test"]
+evidence = ["docs/DISTINCT-FROM.md"]
