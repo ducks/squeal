@@ -21,7 +21,8 @@ and prepared binary output.
 Using the [development setup](TAG-VISIBILITY.md), GET /latest.json
 returned 200 with topic IDs 5, 10 and 8. GET /t/5.json passed the count
 and maximum queries. It returned 500 with a syntax error in the next
-query, which computes post ages.
+query, which computes post ages. The [interval epoch slice](INTERVAL-EPOCH.md)
+subsequently fixed this query.
 
 ```sql
 SELECT "posts"."id",

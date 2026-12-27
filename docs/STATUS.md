@@ -8,7 +8,9 @@ matched 41 observations per WAL layout. The development Rack request for
 GET /latest.json returned HTTP 200 with topic IDs 5, 10 and 8.
 011b136 [COUNT](COUNT.md) handles the filtered post count for /t/5.json.
 011b137 [integer MAX](INTEGER-MAX.md) returns the last visible post number.
-The next failing query computes post ages with EXTRACT(EPOCH FROM ...).
+011b138 [post ages](INTERVAL-EPOCH.md) and 011b139
+[random ordering](RANDOM-ORDER.md) let the request reach the recursive
+subcategory lookup. WITH RECURSIVE is still unsupported.
 
 011b128 through 011b132 [tag counts](TAG-COUNTS.md) cover UNION,
 UNION ALL, GROUP BY and integer SUM. Populated tag queries matched

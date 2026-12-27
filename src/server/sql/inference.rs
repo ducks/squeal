@@ -240,6 +240,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         }
         Kind::Nextval(_)
         | Kind::TransactionTimestamp(_)
+        | Kind::Random
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::Literal(_)

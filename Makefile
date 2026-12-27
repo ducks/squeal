@@ -374,3 +374,10 @@ test-tag-visibility:
 	python3 tests/in_subqueries.py
 	python3 tests/derived_tables.py
 	python3 tests/tag_visibility.py
+
+.PHONY: test-topic-queries
+test-topic-queries:
+	cargo build --bin squeal
+	python3 tests/sum.py
+	python3 tests/epoch_interval.py
+	python3 tests/random_order.py

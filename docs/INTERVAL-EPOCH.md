@@ -25,3 +25,4 @@ can fail before RowDescription while Squeal evaluates during execution.
 With the [restored development forum](TAG-VISIBILITY.md), GET /latest.json
 returned 200. GET /t/5.json passed the post age query and reached a suggested
 topics query that required ORDER BY RANDOM().
+The [random ordering slice](RANDOM-ORDER.md) subsequently handled that query.

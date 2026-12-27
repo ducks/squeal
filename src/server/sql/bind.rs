@@ -19,6 +19,7 @@ pub struct Bound {
 pub enum Kind {
     TransactionTimestamp(Option<u8>),
     RandomUuid(super::functions::Function),
+    Random,
     Nextval(u64),
     InferredParameter(super::inference::Parameter),
     Parameter(usize),
@@ -182,7 +183,7 @@ pub(super) fn validate_enum_references(
 // them first. OFFSET still consumes evaluated rows.
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
-        Kind::RandomUuid(_) => true,
+        Kind::Random | Kind::RandomUuid(_) => true,
         Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
@@ -1237,6 +1238,19 @@ fn bind_depth(
                         .into(),
                 });
             }
+            if super::functions::named(name) == Some(super::functions::Function::Random) {
+                if !args.is_empty() {
+                    return Err(
+                        SqlError::new("0A000", "only zero-argument random() is supported")
+                            .at(expr.position),
+                    );
+                }
+                return Ok(Bound {
+                    kind: Kind::Random,
+                    ty: Type::Float8,
+                    label: name.clone(),
+                });
+            }
             if super::functions::named(name) == Some(super::functions::Function::Now) {
                 if !args.is_empty() {
                     return Err(
@@ -1506,6 +1520,7 @@ pub fn evaluate(
     context: EvaluationContext,
 ) -> Result<Value> {
     let result = match &expr.kind {
+        Kind::Random => super::functions::random()?,
         Kind::RandomUuid(_) => Value::Uuid(super::uuid::random()?),
         Kind::TransactionTimestamp(precision) => {
             let value = context.transaction_timestamp.ok_or_else(|| {
