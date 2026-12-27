@@ -534,6 +534,15 @@ mod tests {
                 }
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized
+                | Function::TidEq
+                | Function::TidNe
+                | Function::TidLt
+                | Function::TidGt
+                | Function::TidLe
+                | Function::TidGe
+                | Function::BtTidCmp
+                | Function::TidLarger
+                | Function::TidSmaller
                 | Function::ConvertFrom
                 | Function::Point
                 | Function::CircleDistance
