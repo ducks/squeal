@@ -1,0 +1,16 @@
+what = "Fold ASCII case in lower(text) expressions"
+why = "The Discourse HTML preloader sorts available themes by lower(name)."
+how = "Bind one text-compatible argument, return text and fold ASCII uppercase letters to match the C locale used for lower index keys."
+backup = "Use the existing text coercions and reject unsupported types. Other collations and range accessors remain unsupported."
+
+[context]
+id = "011b146-text-lower"
+status = "complete"
+branch = "feature/text-lower"
+depends_on = ["011b145-union-arm-limits"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_proc.dat", "src/backend/utils/adt/oracle_compat.c"]
+acceptance = ["Compare NULLs, UTF-8, varchar, parameter binding and filtered theme ordering to PostgreSQL."]
+validation = ["cargo build --bin squeal && python3 tests/lower_text.py && python3 tests/lower_ordinary.py", "make lint test"]
+evidence = ["docs/LOWER-ORDINARY-KEYS.md"]

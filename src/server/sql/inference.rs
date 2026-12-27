@@ -263,6 +263,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
