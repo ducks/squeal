@@ -121,11 +121,12 @@ impl Database {
             && working.enum_types().unaccent.is_none();
         let new_trigram = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="pg_trgm")
             && working.enum_types().pg_trgm.is_none();
-        let new_enum = if let Statement::CreateEnum(name, _) = &statement {
-            Some(name.name.clone())
-        } else {
-            None
-        };
+        let new_user_type =
+            if let Statement::CreateEnum(name, _) | Statement::CreateRange(name, _) = &statement {
+                Some(name.name.clone())
+            } else {
+                None
+            };
         let new_function = if let Statement::CreateFunction(name, _, _) = &statement {
             let schema = working.function_schema(name, context.search_path)?;
             working
@@ -174,11 +175,11 @@ impl Database {
             self.publish(reserved)?;
             working.remap_hstore(&ids)?;
         }
-        if let Some(name) = new_enum {
+        if let Some(name) = new_user_type {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
             self.publish(reserved)?;
-            working.remap_enum_oid(&name, oid)?;
+            working.remap_user_type_oid(&name, oid)?;
         }
         if let Some((name, sequence)) = new_relation {
             let mut reserved = self.catalog.clone();
@@ -1226,6 +1227,7 @@ impl Session {
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
                 | Statement::CreateEnum(..)
+                | Statement::CreateRange(..)
                 | Statement::AlterDefault(..)
                 | Statement::AddForeignKey(..)
                 | Statement::AddPrimaryKey(..)

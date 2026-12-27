@@ -128,6 +128,7 @@ pub(super) fn validate_enum_references(
     }
     if matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
+        || matches!(expr.ty,Type::Range(k) if !k.registered(registry))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
         || matches!(&expr.kind,Kind::Literal(Value::Enum(value)) if !super::enums::valid_value(value,registry))
     {
@@ -2358,7 +2359,8 @@ pub fn evaluate(
             {
                 if let Some(kind) = super::ranges::KINDS
                     .into_iter()
-                    .find(|kind| *kind as i64 == *oid)
+                    .find(|kind| i64::from(kind.oid()) == *oid)
+                    .or_else(|| context.enums?.range(u32::try_from(*oid).ok()?))
                 {
                     return kind.input(text, context);
                 }

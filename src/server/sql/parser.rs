@@ -234,6 +234,7 @@ pub enum Statement {
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
+    CreateRange(RelationName, super::ranges::Definition),
     Mutation(
         RelationName,
         Option<Vec<(String, Expr)>>,
@@ -666,10 +667,12 @@ impl Parser<'_> {
         let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Enum(_) => match &self.tokens[self.cursor - 1].kind {
-                TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
-                _ => unreachable!("enum datatype ends with its identifier"),
-            },
+            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..)) => {
+                match &self.tokens[self.cursor - 1].kind {
+                    TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
+                    _ => unreachable!("user datatype ends with its identifier"),
+                }
+            }
             Type::Array(element) if !internal_name => element.ty().name().into(),
             _ => ty.name().into(),
         };
@@ -745,7 +748,10 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
-            return Ok(Type::Enum(oid));
+            return Ok(self
+                .enums
+                .and_then(|r| r.range(oid))
+                .map_or(Type::Enum(oid), Type::Range));
         }
         let name = schema.map_or_else(|| name.to_owned(), |schema| format!("{schema}.{name}"));
         Err(SqlError::new(
@@ -844,10 +850,14 @@ impl Parser<'_> {
                 _ => unreachable!("checked dimensioned type"),
             });
         }
-        if matches!(ty, Type::Enum(_)) && self.is("(") {
+        if matches!(
+            ty,
+            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..))
+        ) && self.is("(")
+        {
             return Err(SqlError::new(
                 "0A000",
-                "enum type modifiers are not supported",
+                "user type modifiers are not supported",
             ));
         }
         if ty == Type::Numeric && self.eat("(") {
@@ -1265,7 +1275,11 @@ impl Parser<'_> {
                 {
                     let ty = self.named_datatype(None, &s, false)?;
                     let value = self.expr(11)?;
-                    let label = matches!(ty, Type::Enum(_)).then_some(s);
+                    let label = matches!(
+                        ty,
+                        Type::Enum(_) | Type::Range(super::ranges::Kind::User(..))
+                    )
+                    .then_some(s);
                     ExprKind::Cast(Box::new(value), ty, None, label)
                 } else if self.eat(".") {
                     self.qualified_expression(s)?
@@ -3089,10 +3103,13 @@ impl Parser<'_> {
             if self.eat("type") {
                 let name = self.relation_name()?;
                 self.expect("as")?;
+                if self.eat("range") {
+                    return Ok(Statement::CreateRange(name, self.range_definition()?));
+                }
                 if !self.eat("enum") {
                     return Err(SqlError::new(
                         "0A000",
-                        "only CREATE TYPE AS ENUM is supported",
+                        "expected CREATE TYPE AS ENUM or RANGE",
                     ));
                 }
                 self.expect("(")?;
@@ -3682,6 +3699,71 @@ impl Parser<'_> {
         Ok(options)
     }
 
+    fn range_definition(&mut self) -> Result<super::ranges::Definition> {
+        use super::ranges::Definition;
+        self.expect("(")?;
+        let mut subtype = None;
+        let mut diff = None;
+        let mut collation = None;
+        loop {
+            let key = self.identifier()?;
+            self.expect("=")?;
+            let duplicate = match key.as_str() {
+                "subtype" => subtype.replace(self.datatype()?).is_some(),
+                "subtype_diff" => diff.replace(self.relation_name()?).is_some(),
+                "collation" => collation.replace(self.relation_name()?).is_some(),
+                "canonical" | "subtype_opclass" | "multirange_type_name" => {
+                    return Err(SqlError::new("0A000", "unsupported range attribute"));
+                }
+                _ => {
+                    return Err(SqlError::new(
+                        "42601",
+                        format!("type attribute \"{key}\" not recognized"),
+                    ));
+                }
+            };
+            if duplicate {
+                return Err(SqlError::new("42601", "conflicting or redundant options"));
+            }
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        match subtype {
+            None => Err(SqlError::new(
+                "42601",
+                "type attribute \"subtype\" is required",
+            )),
+            Some(Type::Float8) if collation.is_some() => Err(SqlError::new(
+                "42809",
+                "range collation specified but subtype does not support collation",
+            )),
+            Some(Type::Float8) if diff.is_none() => Ok(Definition::Float8),
+            Some(Type::Float8)
+                if diff
+                    .as_ref()
+                    .is_some_and(|name| name.catalog_visible() && name.name == "float8mi") =>
+            {
+                Ok(Definition::Float8Diff)
+            }
+            Some(Type::Float8 | Type::Text) if diff.is_some() => Err(SqlError::new(
+                "42883",
+                "unsupported subtype difference function",
+            )),
+            Some(Type::Text)
+                if collation
+                    .as_ref()
+                    .is_some_and(|name| name.catalog_visible() && name.name == "C") =>
+            {
+                Ok(Definition::TextC)
+            }
+            _ => Err(SqlError::new(
+                "0A000",
+                "expected float8 or C-collated text range subtype",
+            )),
+        }
+    }
     fn relation_name(&mut self) -> Result<RelationName> {
         let first = self.identifier()?;
         let name = if self.eat(".") {
@@ -3978,6 +4060,7 @@ pub(super) fn validate_enum_references(
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
+        | Statement::CreateRange(..)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
@@ -4043,6 +4126,9 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
                 format!("hstore type with OID {oid} does not exist"),
             ));
         }
+    }
+    if matches!(ty, Type::Range(kind) if !kind.registered(enums)) {
+        return Err(SqlError::new("42704", "range type does not exist"));
     }
     if let Type::Enum(oid) = ty {
         if enums.definition(oid).is_none() {

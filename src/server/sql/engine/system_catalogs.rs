@@ -109,16 +109,34 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 defaults: Default::default(),
                 columns: columns(
                     "pg_range",
-                    &[("rngtypid", Type::Oid), ("rngsubtype", Type::Oid)],
+                    &[
+                        ("rngtypid", Type::Oid),
+                        ("rngsubtype", Type::Oid),
+                        ("rngcollation", Type::Oid),
+                        ("rngsubdiff", Type::Regproc),
+                    ],
                 ),
                 rows: std::iter::once((3904, 23))
                     .chain(
                         super::super::ranges::KINDS
                             .into_iter()
-                            .map(|kind| (kind as i32, kind.subtype().oid())),
+                            .map(|kind| (kind.oid(), kind.subtype().oid())),
                     )
                     .map(|(oid, subtype)| {
-                        vec![Value::Integer(oid.into()), Value::Integer(subtype.into())]
+                        range_row(
+                            oid as u32,
+                            subtype,
+                            0,
+                            match oid {
+                                3904 => 3922,
+                                3906 => 3924,
+                                3908 => 3929,
+                                3910 => 3930,
+                                3912 => 3925,
+                                3926 => 3923,
+                                _ => unreachable!(),
+                            },
+                        )
                     })
                     .collect::<Vec<_>>()
                     .into(),
@@ -337,6 +355,32 @@ fn type_catalog() -> Table {
     }
 }
 
+fn range_row(oid: u32, subtype: i32, collation: u32, diff: u32) -> Vec<Value> {
+    vec![
+        Value::Integer(oid.into()),
+        Value::Integer(subtype.into()),
+        Value::Integer(collation.into()),
+        Value::Procedure(diff),
+    ]
+}
+
+pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
+    use super::super::ranges::Definition;
+    let mut ranges = table("pg_range").unwrap().clone();
+    let mut rows = ranges.rows.to_vec();
+    for (&oid, definition) in &registry.definitions {
+        if let Some(range) = definition.range {
+            let (subtype, collation, diff) = match range {
+                Definition::Float8 => (Type::Float8, 0, 0),
+                Definition::Float8Diff => (Type::Float8, 0, 219),
+                Definition::TextC => (Type::Text, C_COLLATION, 0),
+            };
+            rows.push(range_row(oid, subtype.oid(), collation, diff));
+        }
+    }
+    ranges.rows = rows.into();
+    ranges
+}
 pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
@@ -364,7 +408,11 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        add(oid, &definition.name, 3506, b'e');
+        if definition.range.is_some() {
+            add(oid, &definition.name, 3834, b'r');
+        } else {
+            add(oid, &definition.name, 3506, b'e');
+        }
     }
     if let Some(hstore) = &registry.hstore {
         add(
@@ -630,16 +678,20 @@ mod tests {
         assert_eq!(
             ranges.rows.as_ref(),
             &[
-                vec![Value::Integer(3904), Value::Integer(23)],
-                vec![Value::Integer(3906), Value::Integer(1700)],
-                vec![Value::Integer(3908), Value::Integer(1114)],
-                vec![Value::Integer(3910), Value::Integer(1184)],
-                vec![Value::Integer(3912), Value::Integer(1082)],
-                vec![Value::Integer(3926), Value::Integer(20)]
+                range_row(3904, 23, 0, 3922),
+                range_row(3906, 1700, 0, 3924),
+                range_row(3908, 1114, 0, 3929),
+                range_row(3910, 1184, 0, 3930),
+                range_row(3912, 1082, 0, 3925),
+                range_row(3926, 20, 0, 3923)
             ]
         );
-        assert_eq!(ranges.columns.len(), 2);
-        assert!(ranges.columns.iter().all(|column| column.ty == Type::Oid));
+        assert_eq!(ranges.columns.len(), 4);
+        assert!(
+            ranges.columns[..3]
+                .iter()
+                .all(|column| column.ty == Type::Oid)
+        );
         assert!(is_reserved("pg_type"));
         assert!(is_reserved("pg_range"));
         assert!(!is_reserved("PG_TYPE"));

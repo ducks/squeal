@@ -384,7 +384,7 @@ impl Type {
             Self::AnyEnum => 3500,
             Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
-            Self::Range(kind) => kind as i32,
+            Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
             Self::Halfvec(identity) => identity.oid as i32,
             Self::Vector(identity) => identity.oid as i32,

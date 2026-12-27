@@ -114,12 +114,42 @@ fn builtins_describe_real_types_without_becoming_stored_tables() {
     assert_eq!(
         run("SELECT * FROM pg_range", &mut catalog).unwrap().rows,
         vec![
-            vec![Value::Integer(3904), Value::Integer(23)],
-            vec![Value::Integer(3906), Value::Integer(1700)],
-            vec![Value::Integer(3908), Value::Integer(1114)],
-            vec![Value::Integer(3910), Value::Integer(1184)],
-            vec![Value::Integer(3912), Value::Integer(1082)],
-            vec![Value::Integer(3926), Value::Integer(20)]
+            vec![
+                Value::Integer(3904),
+                Value::Integer(23),
+                Value::Integer(0),
+                Value::Procedure(3922)
+            ],
+            vec![
+                Value::Integer(3906),
+                Value::Integer(1700),
+                Value::Integer(0),
+                Value::Procedure(3924)
+            ],
+            vec![
+                Value::Integer(3908),
+                Value::Integer(1114),
+                Value::Integer(0),
+                Value::Procedure(3929)
+            ],
+            vec![
+                Value::Integer(3910),
+                Value::Integer(1184),
+                Value::Integer(0),
+                Value::Procedure(3930)
+            ],
+            vec![
+                Value::Integer(3912),
+                Value::Integer(1082),
+                Value::Integer(0),
+                Value::Procedure(3925)
+            ],
+            vec![
+                Value::Integer(3926),
+                Value::Integer(20),
+                Value::Integer(0),
+                Value::Procedure(3923)
+            ]
         ]
     );
     assert!(catalog.tables.is_empty());

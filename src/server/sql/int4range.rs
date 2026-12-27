@@ -1,7 +1,7 @@
 use super::types::*;
 use std::cmp::Ordering;
 
-const MAX_INPUT: usize = 64 * 1024;
+pub(super) const MAX_INPUT: usize = 64 * 1024;
 const EMPTY: u8 = 1;
 const LOWER_INCLUSIVE: u8 = 2;
 const UPPER_INCLUSIVE: u8 = 4;

@@ -1,0 +1,15 @@
+what = "Create persistent float8 and C-collated text range types"
+why = "PostgreSQL test_setup creates user range types whose identities, subtype metadata and input functions must remain usable in later sessions."
+how = "Allocate transactional user type identities in the existing registry. Bind each identity to validated range options, reuse range codecs and publish pg_type and pg_range rows."
+backup = "Reject other subtypes, unsupported options, arrays of user ranges and custom canonicalizers."
+[context]
+id = "044-user-ranges"
+status = "complete"
+branch = "feature/user-ranges"
+depends_on = ["011b36-int4range-values", "011b37-enum-types"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/backend/utils/adt/rangetypes.c","src/include/catalog/pg_range.dat","src/include/catalog/pg_proc.dat","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Compare type creation, errors, metadata, scalar text and binary I/O and durable row recovery on both WAL layouts against the pinned server."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/user_ranges.py", "python3 tests/discovery_ranges.py", "python3 tests/enum_storage.py"]
+evidence = ["docs/USER-RANGES.md"]
