@@ -37,6 +37,7 @@ pub enum Kind {
     CharLength(Box<Bound>),
     PathFunction(super::functions::Function, Box<Bound>),
     CircleFunction(super::functions::Function, Box<Bound>),
+    MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     Md5(Box<Bound>),
@@ -141,6 +142,7 @@ pub(super) fn validate_enum_references(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
@@ -224,6 +226,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
@@ -622,6 +625,7 @@ fn variable_position(expr: &Expr) -> Option<usize> {
         ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
+        | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
@@ -759,6 +763,9 @@ fn bind_depth(
                 Type::Numeric,
                 "extract".into(),
             )
+        }
+        ExprKind::BitNot(inner) => {
+            return super::mac::bind_unary(None, child(inner)?, "?column?", expr.position);
         }
         ExprKind::UnaryPlus(inner) | ExprKind::UnaryMinus(inner) => {
             let negative = matches!(expr.kind, ExprKind::UnaryMinus(_));
@@ -972,8 +979,12 @@ fn bind_depth(
                     label: "?column?".into(),
                 });
             }
-            if matches!(op.as_str(), "@@" | "|") {
-                return super::tsvector::matching::binary(op, a, child(b_expr)?, expr.position);
+            if matches!(op.as_str(), "@@" | "|" | "&") {
+                let b = child(b_expr)?;
+                if op != "@@" && (a.ty.is_mac() || b.ty.is_mac()) {
+                    return super::mac::bind_binary(op, a, b, expr.position);
+                }
+                return super::tsvector::matching::binary(op, a, b, expr.position);
             }
             if op == "->>" {
                 b = child(b_expr)?;
@@ -1452,6 +1463,18 @@ fn bind_depth(
                 ));
             }
             use super::functions::{Function, named};
+            if let Some(
+                function @ (Function::MacTrunc
+                | Function::MacSet7
+                | Function::MacNot
+                | Function::Mac8Not),
+            ) = named(name)
+            {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new("42883", "expected a MAC address").at(expr.position));
+                };
+                return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
+            }
             if named(name) == Some(Function::CurrentSchemas) {
                 let invalid = || {
                     SqlError::new("42883", "current_schemas requires one boolean argument")
@@ -1994,6 +2017,9 @@ pub fn evaluate(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "&" | "|" if types.0.is_mac() => {
+                    super::mac::binary(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 "@@" | "|" => super::tsvector::matching::evaluate(
                     op,
                     a,
@@ -2366,6 +2392,9 @@ pub fn evaluate(
         },
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
+        }
+        Kind::MacFunction(function, input) => {
+            super::mac::unary(*function, evaluate(input, row, parameters, context)?)?
         }
         Kind::CircleFunction(function, input) => super::geometry::circle::property(
             *function,

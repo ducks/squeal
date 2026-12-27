@@ -279,7 +279,7 @@ impl Catalog {
             for idx in &table.gin_indexes {
                 add(
                     &idx.name,
-                    "gin",
+                    if idx.hash { "hash" } else { "gin" },
                     false,
                     vec![column(idx.column)],
                     vec![column(idx.column).into()],

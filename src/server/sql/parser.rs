@@ -23,6 +23,7 @@ pub enum ExprKind {
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     ExtractEpoch(Box<Expr>),
     UnaryPlus(Box<Expr>),
+    BitNot(Box<Expr>),
     UnaryMinus(Box<Expr>),
     Not(Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
@@ -106,6 +107,7 @@ pub struct IndexOrder {
 pub enum IndexKind {
     Brin,
     Gin,
+    Hash,
     Ordinary {
         predicate: Option<String>,
         order: Vec<IndexOrder>,
@@ -959,6 +961,7 @@ impl Parser<'_> {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => {
                 // Bare negative constants must include the int8 minimum. A
                 // following cast belongs to the operand instead of the sign.
@@ -1287,7 +1290,7 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "|", "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
+                "<@", "<->", "&", "|", "||", "~~", "~", "<<=", "+", "-", "/", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1301,7 +1304,7 @@ impl Parser<'_> {
                 "^" => 9,
                 "or" => 1,
                 "and" => 2,
-                "<->" | "->" | "->>" | "?" | "@@" | "|" | "@>" | "<@" | "||" | "~~" | "~"
+                "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
                 | "<<=" => 6,
                 _ => 4,
             };
@@ -2367,9 +2370,10 @@ impl Parser<'_> {
                 };
                 let non_btree = match method.as_str() {
                     "btree" => None,
+                    "hash" if !unique => Some(IndexKind::Hash),
                     "gin" if !unique => Some(IndexKind::Gin),
                     "brin" if !unique => Some(IndexKind::Brin),
-                    "brin" | "gin" => {
+                    "hash" | "brin" | "gin" => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("{method} does not support unique indexes"),
@@ -3645,6 +3649,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             validate_enum_expression(inner, enums)
         }
         ExprKind::ExtractEpoch(inner)
+        | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)

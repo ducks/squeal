@@ -7,6 +7,7 @@ struct Word(String);
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 enum Key {
     Integer(i64),
+    Hash(u32),
     // A thin pointer keeps existing array postings at their original size.
     Lexeme(Box<Word>),
     NullElement,
@@ -38,16 +39,28 @@ type Posting = (Key, usize);
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    // Keep legacy GIN postings byte compatible when the method is absent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) hash: bool,
     postings: Vec<Posting>,
 }
 
 impl Definition {
-    pub(super) fn build(name: String, columns: &[usize], table: &Table) -> Result<Self> {
+    pub(super) fn build(
+        name: String,
+        columns: &[usize],
+        table: &Table,
+        hash: bool,
+    ) -> Result<Self> {
         let &[column] = columns else {
-            return Err(SqlError::new("0A000", "GIN requires one supported column"));
+            return Err(SqlError::new(
+                "0A000",
+                "posting index requires one supported column",
+            ));
         };
         let mut index = Self {
             name,
+            hash,
             column,
             postings: Vec::new(),
         };
@@ -59,9 +72,19 @@ impl Definition {
 
     fn check_column(&self, table: &Table) -> Result<()> {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
-            return Err(limit("invalid stored GIN index name"));
+            return Err(limit("invalid stored posting index name"));
         }
-        match table.columns.get(self.column).map(|c| c.ty) {
+        let ty = table.columns.get(self.column).map(|c| c.ty);
+        if self.hash {
+            if ty.is_some_and(Type::is_mac) {
+                return Ok(());
+            }
+            return Err(SqlError::new(
+                "0A000",
+                "hash indexes require a MAC address column",
+            ));
+        }
+        match ty {
             Some(Type::TsVector | Type::Array(Element::Int4 | Element::Int8)) => Ok(()),
             Some(Type::Int2 | Type::Int4 | Type::Int8) => Err(SqlError::new(
                 "42704",
@@ -89,7 +112,7 @@ impl Definition {
         self.check_column(table)?;
         let mut budget = MAX_BYTES;
         if self.postings != extract(self.column, &table.rows, 0, &mut budget)? {
-            return Err(limit("invalid stored GIN postings"));
+            return Err(limit("invalid stored GIN or hash postings"));
         }
         Ok(())
     }
@@ -99,13 +122,13 @@ impl Definition {
         let mut seen = vec![false; previous + appended];
         anyhow::ensure!(
             self.postings.windows(2).all(|p| p[0] < p[1]),
-            "invalid GIN posting order"
+            "invalid GIN or hash posting order"
         );
         for &(_, row) in &self.postings {
-            anyhow::ensure!(row < seen.len(), "invalid GIN row position");
+            anyhow::ensure!(row < seen.len(), "invalid GIN or hash row position");
             seen[row] = true;
         }
-        anyhow::ensure!(seen.into_iter().all(|v| v), "missing GIN row");
+        anyhow::ensure!(seen.into_iter().all(|v| v), "missing GIN or hash row");
         self.postings.retain_mut(|(_, row)| {
             if *row < previous {
                 return false;
@@ -128,12 +151,20 @@ fn extract(
         let mut push = |key: Key| -> Result<()> {
             *available = available
                 .checked_sub(key.bytes())
-                .ok_or_else(|| limit("GIN posting memory limit exceeded"))?;
+                .ok_or_else(|| limit("index posting memory limit exceeded"))?;
             postings.push((key, position + offset));
             Ok(())
         };
         match row.get(column) {
             Some(Value::Null) => push(Key::NullItem)?,
+            Some(Value::Scalar(kind, text)) if Type::Scalar(*kind).is_mac() => {
+                // Fixed FNV-1a buckets are stable across processes and WAL replay.
+                // Retain every row position, including duplicates and collisions.
+                let hash = text.bytes().fold(2166136261u32, |h, b| {
+                    (h ^ u32::from(b)).wrapping_mul(16777619)
+                });
+                push(Key::Hash(hash))?;
+            }
             Some(Value::TsVector(vector)) => {
                 // Canonical vectors already contain one entry per distinct lexeme.
                 let words = vector.lexemes();
@@ -158,7 +189,7 @@ fn extract(
                     push(key)?;
                 }
             }
-            _ => return Err(limit("invalid GIN row")),
+            _ => return Err(limit("invalid posting row")),
         }
     }
     postings.sort_unstable();
@@ -261,4 +292,36 @@ fn gin_tsvector_extracts_distinct_lexemes_and_charges_utf8_bytes() {
     assert_eq!(table.gin_indexes[0].postings, before);
     append(table, &rows, bytes).unwrap();
     assert_eq!(table.gin_indexes[0].postings.len(), before.len() + 2);
+}
+
+#[test]
+fn mac_hash_preserves_duplicates_and_rejects_corrupt_buckets() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE devices (addr macaddr8)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO devices VALUES ('aabbccddeeff'),(NULL)",
+        &mut catalog,
+    )
+    .unwrap();
+    run("CREATE INDEX ON devices USING hash (addr)", &mut catalog).unwrap();
+    run(
+        "INSERT INTO devices VALUES ('aa:bb:cc:ff:fe:dd:ee:ff')",
+        &mut catalog,
+    )
+    .unwrap();
+    let index = &mut catalog.tables.get_mut("devices").unwrap().gin_indexes[0];
+    let Key::Hash(bucket) = index.postings[0].0 else {
+        panic!("expected MAC hash")
+    };
+    assert_eq!(
+        index.postings,
+        [
+            (Key::Hash(bucket), 0),
+            (Key::Hash(bucket), 2),
+            (Key::NullItem, 1)
+        ]
+    );
+    index.postings[0].0 = Key::Hash(!bucket);
+    assert!(catalog.validate().is_err());
 }

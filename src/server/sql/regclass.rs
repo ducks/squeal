@@ -283,6 +283,7 @@ fn resolve_expr_collect(
             }
         }
         ExprKind::ExtractEpoch(inner)
+        | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::UnaryMinus(inner)
         | ExprKind::Not(inner)
