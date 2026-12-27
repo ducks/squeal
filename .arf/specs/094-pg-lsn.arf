@@ -1,0 +1,16 @@
+what = "Store, compare and calculate PostgreSQL log sequence numbers."
+why = "Upstream pg_lsn.sql exercises full-width LSNs, exact offsets and generated values."
+how = "Parse two bounded hexadecimal words into a u64, encode in network order and expose the scalar and array through pg_type. Use i128 for differences and rounded decimal adjustments. Represent numeric NaN separately and propagate it until the relevant operation rejects it."
+backup = "Reject malformed hex, negative and overflowing results. Preserve SQLSTATE and source locations for invalid inserts. Keep EXPLAIN outside this type implementation."
+
+[context]
+id = "094-pg-lsn"
+status = "complete"
+branch = "feature/pg-lsn"
+depends_on = ["011b170-numeric-product"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/pg_lsn.c", "src/backend/utils/adt/numeric.c", "src/include/catalog/pg_type.dat", "src/include/catalog/pg_proc.dat", "src/test/regress/sql/pg_lsn.sql", "src/test/regress/expected/pg_lsn.out"]
+acceptance = ["Compare scalar and array output, text and binary parameters, unsigned extrema and ordering, malformed input, NaN and fractional offsets. Restart both durable layouts."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/pg_lsn.py", "python3 tests/sql_differential.py --numeric-only", "python3 tests/numeric_storage.py", "python3 tests/numeric_product.py"]
+evidence = ["docs/PG-LSN.md"]

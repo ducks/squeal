@@ -883,6 +883,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Integer(_), Type::Int8)
         | (Value::Float4(_), Type::Float4)
         | (Value::Float8(_), Type::Float8)
+        | (Value::PgLsn(_), Type::PgLsn)
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,

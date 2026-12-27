@@ -240,6 +240,7 @@ pub enum Type {
     NumericModified { precision: u16, scale: i16 },
     TsVector,
     TsQuery,
+    PgLsn,
     Uuid,
     Oid,
     Regproc,
@@ -303,6 +304,7 @@ impl Type {
             "numeric" | "decimal" => Ok(Self::Numeric),
             "tsvector" => Ok(Self::TsVector),
             "tsquery" => Ok(Self::TsQuery),
+            "pg_lsn" => Ok(Self::PgLsn),
             "uuid" => Ok(Self::Uuid),
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
@@ -354,6 +356,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
@@ -402,6 +405,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
@@ -455,6 +459,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => 1700,
             Self::TsVector => 3614,
             Self::TsQuery => 3615,
+            Self::PgLsn => 3220,
             Self::Uuid => 2950,
             Self::Oid => 26,
             Self::Regproc => 24,
@@ -495,7 +500,9 @@ impl Type {
             | Self::Date
             | Self::Enum(_)
             | Self::AnyEnum => 4,
-            Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => 8,
+            Self::PgLsn | Self::Int8 | Self::Float8 | Self::Timestamp(_) | Self::Timestamptz(_) => {
+                8
+            }
             Self::Name => 64,
             Self::Uuid => 16,
             Self::Cstring => -2,
@@ -599,6 +606,7 @@ pub enum Value {
     Numeric(super::numeric::Numeric),
     TsVector(super::tsvector::TsVector),
     TsQuery(super::tsquery::TsQuery),
+    PgLsn(u64),
     Uuid(super::uuid::Uuid),
     Halfvec(super::halfvec::HalfVec),
     Vector(super::vector::DenseVector),
@@ -632,6 +640,7 @@ impl Value {
             Self::Numeric(v) => Some(v.output()),
             Self::TsVector(v) => Some(v.output()),
             Self::TsQuery(v) => Some(v.output()),
+            Self::PgLsn(v) => Some(super::lsn::output(*v)),
             Self::Uuid(v) => Some(v.output()),
             Self::Halfvec(v) => Some(v.output()),
             Self::Vector(v) => Some(v.output()),
@@ -827,6 +836,9 @@ pub fn cast_context(
     if source.is_bits() || target.is_bits() {
         return super::bits::cast(value, source, target, explicit, context);
     }
+    if source == Type::PgLsn || target == Type::PgLsn {
+        return super::lsn::cast(value, source, target, explicit, context);
+    }
     if source == Type::Uuid || target == Type::Uuid {
         return super::uuid::cast(value, source, target, explicit, context);
     }
@@ -973,6 +985,7 @@ pub fn cast_context(
                 Value::Numeric(value) => value.output(),
                 Value::TsVector(value) => value.output(),
                 Value::TsQuery(value) => value.output(),
+                Value::PgLsn(value) => super::lsn::output(value),
                 Value::Uuid(value) => value.output(),
                 Value::Halfvec(value) => value.output(),
                 Value::Vector(value) => value.output(),
