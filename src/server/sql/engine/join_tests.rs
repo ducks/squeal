@@ -127,3 +127,32 @@ fn membership_join_probes_preserve_order_duplicates_and_bounds() {
         "54000"
     );
 }
+
+#[test]
+fn widening_join_keys_allow_safe_residuals_but_not_narrowing() {
+    let mut catalog = Catalog::default();
+    let mut run = |sql: &str| crate::sql::run(sql, &mut catalog);
+    run("CREATE TABLE facts (id bigint, amount int)").unwrap();
+    run("CREATE TABLE labels (id int, n smallint)").unwrap();
+    let values = (0..100)
+        .map(|i| format!("({i},{i})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    run(&format!(
+        "INSERT INTO facts VALUES {values},(2147483648,1),(NULL,1)"
+    ))
+    .unwrap();
+    run(&format!("INSERT INTO labels VALUES {values},(2,2)")).unwrap();
+    for condition in ["f.id=l.id AND f.amount>0", "0<f.amount AND l.n=f.id"] {
+        let sql = format!("SELECT f.id FROM facts f JOIN labels l ON {condition} ORDER BY f.id");
+        let rows = run(&sql).unwrap().rows;
+        assert_eq!(rows.len(), 100);
+        assert_eq!(rows[1], rows[2]);
+    }
+    let sql = "SELECT f.id FROM facts f LEFT JOIN labels l ON f.id=l.id AND f.amount>0 WHERE l.id IS NULL";
+    assert_eq!(run(sql).unwrap().rows.len(), 3);
+    for condition in ["f.id::int=l.id", "f.id=l.id AND f.id::int>0"] {
+        let sql = format!("SELECT f.id FROM facts f JOIN labels l ON {condition}");
+        assert_eq!(run(&sql).err().unwrap().code, "54000");
+    }
+}

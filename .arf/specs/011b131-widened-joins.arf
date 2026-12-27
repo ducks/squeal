@@ -1,0 +1,16 @@
+what = "Keep bounded equality joins available for widened integer keys"
+why = "The Discourse tag query joins bigint category_tag_stats.tag_id to integer tags.id with an additional positive topic count filter."
+how = "Recognize lossless widening of direct integer columns, allow safe integer column and constant comparisons as residuals, and recheck matching candidates."
+backup = "Keep unsafe narrowing, volatile expressions and costly products on the existing bounded path."
+
+[context]
+id = "011b131-widened-joins"
+status = "complete"
+branch = "feature/widened-joins"
+depends_on = ["011b126-vector-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeHashjoin.c", "src/backend/utils/adt/int8.c"]
+acceptance = ["Check matching, duplicate and unmatched rows across widths and prove narrowing expressions retain the work limit."]
+validation = ["make lint test"]
+evidence = ["docs/JOINS.md"]

@@ -1604,6 +1604,24 @@ fn bind_source<'a>(
     }
 }
 
+fn integer_column(expr: &Bound) -> Option<usize> {
+    let column = match &expr.kind {
+        Kind::Cast(inner, _)
+            if matches!(
+                (inner.ty, expr.ty),
+                (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
+            ) =>
+        {
+            inner.as_ref()
+        }
+        _ => expr,
+    };
+    match column.kind {
+        Kind::Column(index) => Some(index),
+        _ => None,
+    }
+}
+
 // For large plain equality joins, probe only matching keys. Preserve input
 // order inside each bucket, including duplicate keys, and never match NULL.
 fn equality_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
@@ -1616,10 +1634,8 @@ fn equality_pair(on: &Bound, width: usize) -> Option<(usize, usize)> {
     {
         return None;
     }
-    let (Kind::Column(x), Kind::Column(y)) = (&a.kind, &b.kind) else {
-        return None;
-    };
-    let (l, r) = if x < y { (*x, *y) } else { (*y, *x) };
+    let (x, y) = (integer_column(a)?, integer_column(b)?);
+    let (l, r) = if x < y { (x, y) } else { (y, x) };
     if l >= width || r < width {
         return None;
     }
@@ -1684,8 +1700,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if op != "and" {
         return None;
     }
-    // Restrict residuals to plain column comparisons. Skipping candidates
-    // must never suppress an error or change volatile expression evaluation.
+    // Skipping candidates must never suppress an error or change volatile evaluation.
+    let safe_operand = |expr: &Bound| {
+        integer_column(expr).is_some() || matches!(expr.kind, Kind::Literal(Value::Integer(_)))
+    };
     for (first, other) in [(a, b), (b, a)] {
         if let Some((l, r)) = equality_pair(first, width) {
             if let Some((x, y)) = equality_pair(other, width) {
@@ -1696,8 +1714,8 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
             }
             if let Kind::Binary(op, x, y) = &other.kind {
                 if matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
-                    && matches!(x.kind, Kind::Column(_))
-                    && matches!(y.kind, Kind::Column(_))
+                    && safe_operand(x)
+                    && safe_operand(y)
                     && x.ty == y.ty
                     && matches!(x.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
                 {
