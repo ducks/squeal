@@ -1,4 +1,4 @@
-"""XML mode setting contract; XML operations remain unsupported."""
+"""XML mode setting contract and native XML input checks."""
 import json
 import tempfile
 from pathlib import Path
@@ -10,7 +10,7 @@ from transaction_timeout_reference import reference
 
 
 def qualify():
-    report = {'comparisons': [], 'unsupported_xml': [], 'upstream_pass_credit': 0}
+    report = {'comparisons': [], 'native_xml': [], 'upstream_pass_credit': 0}
     with tempfile.TemporaryDirectory(dir=ROOT / '.cache') as temporary:
         base = Path(temporary)
         pg = reference(base)
@@ -55,8 +55,12 @@ def qualify():
             for value in ['content', 'document']:
                 compare('SET xmloption = ' + value)
                 result = query(clients[1], "SELECT '<a/>'::xml")
-                assert error_code(result) in ('0A000', '42704'), result
-                report['unsupported_xml'].append({'value': value, 'events': result})
+                # The pinned PostgreSQL build lacks libxml. Exercise native input separately.
+                assert error_code(result) is None, result
+                assert [e['value_hex'] for e in result if e['tag'] == 'D'] == [[b'<a/>'.hex()]]
+                assert error_code(query(clients[1], "SELECT '<a>'::xml")) == '2200N'
+                assert error_code(query(clients[1], "SELECT '<!DOCTYPE a><a/>'::xml")) == '0A000'
+                report['native_xml'].append({'value': value, 'events': result})
                 compare('SELECT 1')
             for port in (pg.port, sq.port):
                 other = Client(port)
