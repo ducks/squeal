@@ -260,7 +260,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
                 }
             }
         }
-        Kind::InSelect(e, ..)
+        Kind::ArraySelect(e, ..)
+        | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)

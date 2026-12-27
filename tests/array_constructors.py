@@ -80,8 +80,8 @@ def qualify():
                         conversations.append(events)
                     assert normalized(conversations[0]) == normalized(conversations[1]), (sql, conversations)
                     report['prepared'] += 1
-            for sql in ['SELECT ARRAY[true,false]', 'SELECT ARRAY(SELECT 1)']:
-                assert error_code(query(clients[1], sql)) == '0A000'
+            compare('SELECT ARRAY[true,false]')
+            assert error_code(query(clients[1], 'SELECT ARRAY(SELECT 1)')) == '0A000'
             for sql, values in [
                 ('SELECT ARRAY[$1::int[],$2::int[]]', (('{' + ','.join(['1'] * 6000) + '}').encode(),) * 2),
                 ('SELECT ARRAY[' + ','.join(['$1'] * 80) + ']', (b'x' * (512 * 1024),)),

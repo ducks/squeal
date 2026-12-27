@@ -1,0 +1,16 @@
+what = "Collect matching child values in correlated ARRAY projections"
+why = "Private message tracking needs the list of groups allowed to read each topic."
+how = "Bind a qualified equality against the outer key, then group the inner scan in execution-local storage."
+backup = "Reject other correlation shapes and bound memory and rows with the subquery limits."
+
+[context]
+id = "011b152-pm-array"
+status = "complete"
+branch = "feature/pm-array"
+depends_on = ["011b151-discourse-reply"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeSubplan.c", "src/backend/utils/adt/arrayfuncs.c"]
+acceptance = ["Match empty groups, duplicates, null elements, typed binary results and repeated prepared queries against the reference."]
+validation = ["python3 tests/correlated_arrays.py", "make lint test"]
+evidence = ["docs/CORRELATED-ARRAYS.md"]

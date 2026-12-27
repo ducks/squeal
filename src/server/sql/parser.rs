@@ -43,6 +43,8 @@ pub enum ExprKind {
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Item {
+    #[serde(skip)]
+    ArraySelect(usize, Option<String>, usize),
     Star(Option<String>),
     Expr(Expr, Option<String>),
 }
@@ -1744,7 +1746,22 @@ impl Parser<'_> {
         }
         let mut items = Vec::new();
         loop {
-            if self.eat("*") {
+            if self.is("array")
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| matches!(&token.kind, TokenKind::Symbol(op) if op == "("))
+            {
+                let position = self.tokens[self.cursor].position;
+                self.cursor += 2;
+                self.expect("select")?;
+                let query = self.nested_select()?;
+                self.expect(")")?;
+                let alias = self.optional_relation_alias()?;
+                let plans = self.memberships.as_mut().unwrap();
+                items.push(Item::ArraySelect(plans.len(), alias, position));
+                plans.push(query);
+            } else if self.eat("*") {
                 items.push(Item::Star(None));
             } else if self
                 .tokens

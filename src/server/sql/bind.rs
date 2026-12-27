@@ -57,6 +57,7 @@ pub enum Kind {
     MinMax(bool, Vec<Bound>),
     Case(Vec<(Bound, Bound)>, Box<Bound>),
     In(Box<super::in_list::Plan>),
+    ArraySelect(Box<Bound>, usize, super::array::Element),
     ScalarSelect(usize),
     InSelect(Box<Bound>, usize, bool),
     ScalarArray(Box<super::scalar_array::Plan>),
@@ -121,7 +122,8 @@ pub(super) fn validate_enum_references(
     }
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
-        Kind::InSelect(e, ..)
+        Kind::ArraySelect(e, ..)
+        | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -189,7 +191,8 @@ pub(super) fn validate_enum_references(
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random | Kind::RandomUuid(_) => true,
-        Kind::InSelect(e, ..)
+        Kind::ArraySelect(e, ..)
+        | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -1644,6 +1647,13 @@ pub fn evaluate(
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
             .scalar(*slot, parameters, context)?,
+        Kind::ArraySelect(key, slot, element) => {
+            let key = evaluate(key, row, parameters, context)?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+                .array(*slot, key, *element, parameters, context)?
+        }
         Kind::InSelect(needle, slot, negate) => {
             let value = evaluate(needle, row, parameters, context)?;
             context

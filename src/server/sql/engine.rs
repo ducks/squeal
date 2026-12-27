@@ -2166,9 +2166,17 @@ fn prepare_select_arm<'a>(
     binding.routines = Some(&catalog.routines);
     let mut memberships = Vec::new();
     let mut types = Vec::new();
-    for query in select.memberships {
+    let mut correlations = BTreeMap::new();
+    for (slot, mut query) in select.memberships.into_iter().enumerate() {
+        let array = select
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::ArraySelect(i, ..) if *i == slot));
+        if array {
+            correlations.insert(slot, membership::decorrelate(&mut query)?);
+        }
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
-        if inner.projections.len() != 1 {
+        if inner.projections.len() != if array { 2 } else { 1 } {
             return Err(SqlError::new("42601", "subquery has too many columns"));
         }
         types.push(inner.projections[0].ty);
@@ -2218,6 +2226,23 @@ fn prepare_select_arm<'a>(
     let mut projections: Vec<Bound> = Vec::new();
     for item in select.items {
         match item {
+            Item::ArraySelect(slot, alias, _) => {
+                let key =
+                    bind::bind_with_aliases(&correlations[&slot], &columns, &aliases, binding)?;
+                let key = membership::bind(
+                    key,
+                    memberships[slot].projections[1].ty,
+                    binding,
+                    correlations[&slot].position,
+                )?;
+                let element = super::array::Element::from_type(types[slot])
+                    .ok_or_else(|| SqlError::new("0A000", "unsupported ARRAY subquery element"))?;
+                projections.push(Bound {
+                    kind: Kind::ArraySelect(Box::new(key), slot, element),
+                    ty: Type::Array(element),
+                    label: alias.unwrap_or_else(|| "array".into()),
+                });
+            }
             Item::Star(qualifier) => {
                 let start = projections.len();
                 for (index, column) in columns.iter().enumerate().filter(|(_, c)| {

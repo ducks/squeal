@@ -39,6 +39,7 @@ pub(super) fn prepare<'a>(
             .map_while(|item| match item {
                 Item::Expr(expr, _) => Some(expr.position),
                 Item::Star(_) => None,
+                Item::ArraySelect(_, _, position) => Some(*position),
             })
             .collect::<Vec<_>>()
     };

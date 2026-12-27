@@ -591,7 +591,8 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
                 }
             }
         }
-        Kind::InSelect(e, ..)
+        Kind::ArraySelect(e, ..)
+        | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
@@ -687,7 +688,8 @@ fn rewrite(
                 }
             }
         }
-        Kind::InSelect(e, ..)
+        Kind::ArraySelect(e, ..)
+        | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)

@@ -199,7 +199,7 @@ impl StoredQuery {
                         }
                     }
                 }
-                Item::Expr(expr, alias) => items.push(Item::Expr(expr, alias)),
+                Item::Expr(..) | Item::ArraySelect(..) => items.push(item),
             }
         }
         query.items = items;

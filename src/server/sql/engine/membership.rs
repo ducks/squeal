@@ -1,8 +1,65 @@
+use super::super::{
+    array::{self, Array, Dimension, Element},
+    parser::ExprKind,
+};
 use super::*;
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
+
+// Turn a single equality correlation into a two-column scan. The second
+// column groups values by key once per execution, in inner scan order.
+pub(super) fn decorrelate(query: &mut Select) -> Result<Expr> {
+    let unsupported = || {
+        SqlError::new(
+            "0A000",
+            "ARRAY subquery requires one column and a qualified equality correlation",
+        )
+    };
+    let [Source::Table(name, alias)] = query.sources.as_slice() else {
+        return Err(unsupported());
+    };
+    if query.distinct
+        || !query.unions.is_empty()
+        || !query.memberships.is_empty()
+        || !query.group_by.is_empty()
+        || !query.order.is_empty()
+        || query.offset.is_some()
+        || query.limit.is_some()
+        || !matches!(
+            query.items.as_slice(),
+            [Item::Expr(
+                Expr {
+                    kind: ExprKind::Column(..),
+                    ..
+                },
+                _
+            )]
+        )
+    {
+        return Err(unsupported());
+    }
+    let qualifier = alias.as_ref().unwrap_or(&name.name);
+    let ExprKind::Binary(op, left, right) = query.filter.take().ok_or_else(unsupported)?.kind
+    else {
+        return Err(unsupported());
+    };
+    let (ExprKind::Column(Some(a), _), ExprKind::Column(Some(b), _)) = (&left.kind, &right.kind)
+    else {
+        return Err(unsupported());
+    };
+    if op != "=" || a == b || (a != qualifier && b != qualifier) {
+        return Err(unsupported());
+    }
+    let (inner, outer) = if a == qualifier {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    query.items.push(Item::Expr(*inner, None));
+    Ok(*outer)
+}
 
 pub(in super::super) fn bind(
     needle: Bound,
@@ -50,7 +107,9 @@ pub(in super::super) fn bind(
 
 // Bound plans can execute repeatedly with different parameter values. Only the
 // current execution owns these sets. Short-circuited predicates never scan them.
+type ArrayGroups = BTreeMap<Value, Vec<Value>>;
 pub(crate) struct Inputs<'a> {
+    arrays: Vec<OnceLock<Result<ArrayGroups>>>,
     plans: &'a [PreparedSelect<'a>],
     scalars: Vec<OnceLock<Result<Value>>>,
     sets: Vec<OnceLock<Result<BTreeSet<Value>>>>,
@@ -73,10 +132,76 @@ impl<'a> Inputs<'a> {
         }
         Self {
             plans,
+            arrays: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             scalars: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             sets: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             bytes,
         }
+    }
+
+    pub(in super::super) fn array(
+        &self,
+        slot: usize,
+        key: Value,
+        element: Element,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let cell = self
+            .arrays
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid ARRAY subquery slot"))?;
+        let groups = cell
+            .get_or_init(|| {
+                let mut groups = ArrayGroups::new();
+                let mut count = 0;
+                self.plans[slot].visit_rows(parameters, context, &mut |row| {
+                    count += 1;
+                    if count > MAX_ROWS {
+                        return Err(limit("ARRAY subquery row limit exceeded"));
+                    }
+                    let [value, group] = row else {
+                        return Err(SqlError::new("XX000", "invalid ARRAY subquery row"));
+                    };
+                    if group != &Value::Null {
+                        let bytes =
+                            group.bytes() + value.bytes() + std::mem::size_of::<(Value, Value)>();
+                        if self
+                            .bytes
+                            .as_ref()
+                            .unwrap()
+                            .fetch_add(bytes, Ordering::Relaxed)
+                            + bytes
+                            > MAX_BYTES
+                        {
+                            return Err(limit("ARRAY subquery memory limit exceeded"));
+                        }
+                        groups.entry(group.clone()).or_default().push(value.clone());
+                    }
+                    Ok(true)
+                })?;
+                Ok(groups)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let values = groups.get(&key).cloned().unwrap_or_default();
+        let dimensions = if values.is_empty() {
+            vec![]
+        } else {
+            vec![Dimension {
+                lower: 1,
+                length: values.len(),
+            }]
+        };
+        let result = Array {
+            element,
+            dimensions,
+            values,
+        };
+        if !array::valid(&result, element) {
+            return Err(limit("ARRAY subquery output exceeds native limits"));
+        }
+        Ok(Value::Array(Box::new(result)))
     }
 
     pub(in super::super) fn scalar(
