@@ -189,7 +189,12 @@ pub enum Statement {
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CreateEnum(RelationName, Vec<String>),
-    Insert(RelationName, Option<Vec<String>>, Vec<Vec<Expr>>),
+    Insert(
+        RelationName,
+        Option<Vec<String>>,
+        Vec<Vec<Expr>>,
+        Vec<String>,
+    ),
     Drop(RelationName),
     DropSequence(RelationName),
     CopyFrom(RelationName, Option<Vec<String>>),
@@ -1798,6 +1803,22 @@ impl Parser<'_> {
         ))
     }
 
+    fn returning(&mut self) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+        if self.eat("returning") {
+            loop {
+                if names.len() >= 128 {
+                    return Err(SqlError::new("54000", "RETURNING column limit exceeded"));
+                }
+                names.push(self.identifier()?);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        Ok(names)
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("alter") {
             if self.is("type") {
@@ -2645,7 +2666,12 @@ impl Parser<'_> {
                 }
                 self.cursor += 1;
                 self.expect("values")?;
-                return Ok(Statement::Insert(name, columns, vec![vec![]]));
+                return Ok(Statement::Insert(
+                    name,
+                    columns,
+                    vec![vec![]],
+                    self.returning()?,
+                ));
             }
             self.expect("values")?;
             let mut rows = Vec::new();
@@ -2667,7 +2693,7 @@ impl Parser<'_> {
                     break;
                 }
             }
-            return Ok(Statement::Insert(name, columns, rows));
+            return Ok(Statement::Insert(name, columns, rows, self.returning()?));
         }
         if self.eat("drop") {
             if self.eat("trigger") {
@@ -3040,7 +3066,7 @@ pub(super) fn validate_enum_references(
             }
             Ok(())
         }
-        Statement::Insert(_, _, rows) => {
+        Statement::Insert(_, _, rows, _) => {
             for expression in rows.iter().flatten() {
                 validate_enum_expression(expression, enums)?;
             }

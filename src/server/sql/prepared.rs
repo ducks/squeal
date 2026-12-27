@@ -130,10 +130,11 @@ impl PreparedStatement {
                     },
                 })
             }
-            Statement::Insert(name, columns, inputs) => {
+            Statement::Insert(name, columns, inputs, returning) => {
                 let plan = engine::prepare_insert_with_inferred_parameters_with_context(
                     name, columns, inputs, catalog, initial, binding,
-                )?;
+                )?
+                .with_returning(&returning)?;
                 Ok(Self {
                     parameter_types: plan.parameter_types().to_vec(),
                     columns: plan.describe(),

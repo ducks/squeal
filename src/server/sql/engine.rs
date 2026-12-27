@@ -1470,8 +1470,9 @@ pub fn execute_with_context(
             }
             Ok(Output::command("DROP SEQUENCE"))
         }
-        Statement::Insert(name, columns, inputs) => {
+        Statement::Insert(name, columns, inputs, returning) => {
             prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?
+                .with_returning(&returning)?
                 .execute_with_context(catalog, &[], context)
         }
         Statement::Select(select) => {
