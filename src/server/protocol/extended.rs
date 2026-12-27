@@ -271,6 +271,18 @@ fn decode_with_relations(
         (Type::Array(element), _) => {
             Ok(Value::Array(Box::new(sql::array::decode(bytes, element)?)))
         }
+        (sql::jsonpath::TYPE, _) => {
+            let Some((&version, payload)) = bytes.split_first() else {
+                return Err(SqlError::new("08P01", "insufficient data left in message"));
+            };
+            if version != 1 {
+                return Err(SqlError::new(
+                    "XX000",
+                    format!("unsupported jsonpath version number: {version}"),
+                ));
+            }
+            sql::decode_text_value(text(payload)?, ty, context)
+        }
         (sql::tid::TYPE, _) => sql::tid::decode(bytes),
         (Type::Domain(_) | Type::Any | Type::Scalar(_), _) => {
             Err(SqlError::new("0A000", "binary scalar input is unsupported"))
@@ -395,6 +407,12 @@ pub(super) fn encode(
     }
     Ok(match (value, ty) {
         (Value::Tid(b, o), sql::tid::TYPE) => Some(sql::tid::binary(*b, *o)),
+        (Value::Scalar(sql::discovery::Kind::JsonPath, path), sql::jsonpath::TYPE) => {
+            let mut bytes = Vec::with_capacity(path.len() + 1);
+            bytes.push(1);
+            bytes.extend_from_slice(path.as_bytes());
+            Some(bytes)
+        }
         (Value::Scalar(..), _) => {
             return Err(SqlError::new(
                 "0A000",
@@ -994,7 +1012,10 @@ impl State {
                 for (index, (column, format)) in
                     output.columns.iter().zip(&portal.formats).enumerate()
                 {
-                    if *format != 1 || output.rows.is_empty() || column.ty == sql::tid::TYPE {
+                    if *format != 1
+                        || output.rows.is_empty()
+                        || matches!(column.ty, sql::tid::TYPE | sql::jsonpath::TYPE)
+                    {
                         continue;
                     }
                     if matches!(column.ty, Type::Domain(_) | Type::Scalar(_) | Type::Array(sql::array::Element::Scalar(_) | sql::array::Element::Domain(_)))

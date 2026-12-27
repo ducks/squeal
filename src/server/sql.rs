@@ -45,6 +45,7 @@ mod integer;
 pub(crate) mod json;
 pub(crate) mod jsonb;
 mod jsonb_cast;
+pub(crate) mod jsonpath;
 mod keywords;
 mod mac;
 mod minmax;

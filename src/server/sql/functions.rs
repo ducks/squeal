@@ -137,6 +137,7 @@ pub enum Function {
     InetIn = 910,
     JsonIn = 321,
     JsonbIn = 3806,
+    JsonPathIn = 4001,
     BoolEq = 60,
     BoolNe = 84,
     InputIsValid = 6210,
@@ -285,6 +286,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("inet_in", Function::InetIn),
     ("json_in", Function::JsonIn),
     ("jsonb_in", Function::JsonbIn),
+    ("jsonpath_in", Function::JsonPathIn),
     ("booleq", Function::BoolEq),
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
@@ -346,6 +348,7 @@ impl Function {
             Self::InetIn => Type::Inet,
             Self::JsonIn => Type::Json,
             Self::JsonbIn => Type::Jsonb,
+            Self::JsonPathIn => super::jsonpath::TYPE,
             _ => return None,
         })
     }
