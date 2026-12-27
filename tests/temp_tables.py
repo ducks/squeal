@@ -56,6 +56,7 @@ def observe(port, native=False):
         check(a, "SELECT * FROM shared ORDER BY v")
         check(b, "SELECT * FROM shared")
         check(b, "CREATE TEMP TABLE session_only (v int)")
+        check(b, "VACUUM session_only")
         check(a, "SELECT * FROM session_only", "42P01")
         if native:
             for sql in ["SELECT * FROM shared, public.shared AS persistent",
