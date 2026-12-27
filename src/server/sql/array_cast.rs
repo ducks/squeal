@@ -1,6 +1,10 @@
 use super::types::*;
 
 pub fn require_concrete(ty: Type) -> Result<()> {
+    // Canonical fixed-width hexadecimal MAC text has unsigned byte order.
+    if ty.is_mac() {
+        return Ok(());
+    }
     if matches!(
         ty,
         Type::Domain(_)

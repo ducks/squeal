@@ -9,6 +9,12 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     CurrentSchemas = 1403,
+    NumaAvailable = 4099,
+    ShmemAllocationsNuma = 4100,
+    UnicodeVersion = 4549,
+    UnicodeAssigned = 6105,
+    Normalize = 4350,
+    IsNormalized = 4351,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
     Position = 849,
@@ -88,6 +94,11 @@ pub enum Function {
     CircleIn = 1450,
     MoneyIn = 886,
     MacaddrIn = 436,
+    Macaddr8In = 4110,
+    MacTrunc = 753,
+    MacSet7 = 4125,
+    MacNot = 3144,
+    Mac8Not = 4120,
     BpcharIn = 1044,
     TimeIn = 1143,
     IntervalIn = 1160,
@@ -117,6 +128,15 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("current_schemas", Function::CurrentSchemas),
+    ("pg_numa_available", Function::NumaAvailable),
+    (
+        "pg_get_shmem_allocations_numa",
+        Function::ShmemAllocationsNuma,
+    ),
+    ("unicode_version", Function::UnicodeVersion),
+    ("unicode_assigned", Function::UnicodeAssigned),
+    ("normalize", Function::Normalize),
+    ("is_normalized", Function::IsNormalized),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
     ("position", Function::Position),
@@ -196,6 +216,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("circle_in", Function::CircleIn),
     ("cash_in", Function::MoneyIn),
     ("macaddr_in", Function::MacaddrIn),
+    ("macaddr8_in", Function::Macaddr8In),
+    ("macaddr8_set7bit", Function::MacSet7),
+    ("macaddr_not", Function::MacNot),
+    ("macaddr8_not", Function::Mac8Not),
+    ("trunc", Function::MacTrunc),
     ("bpcharin", Function::BpcharIn),
     ("time_in", Function::TimeIn),
     ("interval_in", Function::IntervalIn),
@@ -253,6 +278,7 @@ impl Function {
             Self::CidrIn => Type::Scalar(super::discovery::Kind::Cidr),
             Self::CircleIn => Type::Scalar(super::discovery::Kind::Circle),
             Self::MoneyIn => Type::Scalar(super::discovery::Kind::Money),
+            Self::Macaddr8In => Type::Scalar(super::discovery::Kind::Macaddr8),
             Self::MacaddrIn => Type::Scalar(super::discovery::Kind::Macaddr),
             Self::BpcharIn => Type::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeIn => Type::Scalar(super::discovery::Kind::Time),
@@ -300,6 +326,9 @@ pub fn named(name: &str) -> Option<Function> {
 }
 
 pub fn name_for_oid(oid: u32) -> Option<&'static str> {
+    if oid == 4112 {
+        return Some("trunc");
+    }
     // The bytea overload shares the text function's binder and evaluator.
     if oid == 2321 {
         return Some("md5");
@@ -405,11 +434,25 @@ mod tests {
                 );
                 continue;
             }
+            if *function == Function::ShmemAllocationsNuma {
+                assert_eq!(
+                    run(&format!("SELECT * FROM {name}()"), &mut catalog)
+                        .err()
+                        .unwrap()
+                        .code,
+                    "XX000"
+                );
+                continue;
+            }
             let sql = match function {
+                Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
-                Function::DatabaseEncoding => format!("SELECT {name}()"),
+                Function::UnicodeVersion | Function::NumaAvailable | Function::DatabaseEncoding => {
+                    format!("SELECT {name}()")
+                }
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
-                Function::ConvertFrom
+                Function::IsNormalized
+                | Function::ConvertFrom
                 | Function::Point
                 | Function::CircleDistance
                 | Function::CircleEq
@@ -463,6 +506,8 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::NumaAvailable => vec![Value::Bool(false)],
+                Function::UnicodeVersion => vec![Value::Text("16.0".into())],
                 Function::DatabaseEncoding => vec![Value::Text("UTF8".into())],
                 Function::Masklen => vec![Value::Integer(64)],
                 Function::Lower => vec![Value::Text("azÉ雪".into())],

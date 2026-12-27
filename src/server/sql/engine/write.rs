@@ -308,6 +308,8 @@ fn prepare_bound(
                                         | Scalar::Line
                                         | Scalar::Lseg
                                         | Scalar::Circle
+                                        | Scalar::Macaddr
+                                        | Scalar::Macaddr8
                                 )
                                 | Type::Timestamp(_)
                                 | Type::Timestamptz(_)
@@ -410,7 +412,10 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
     let target = column.ty.domain_base();
     if bound.ty.domain_base() != target
         && bound.ty != Type::Unknown
-        && !matches!(target, Type::Text | Type::Varchar(_) | Type::Name)
+        && !matches!(
+            target,
+            Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Name
+        )
         && !matches!((bound.ty, target), (Type::Text, Type::Char))
         && !matches!(
             (bound.ty.numeric_base(), target.numeric_base()),
@@ -938,6 +943,7 @@ pub(crate) struct PreparedUtility {
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
     if let Statement::Create(name, _, _)
+    | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
     | Statement::AlterDefault(name, _, _)
@@ -967,6 +973,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         };
     match statement {
         Statement::Create(..)
+        | Statement::CreateAs(..)
         | Statement::CreateView(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)

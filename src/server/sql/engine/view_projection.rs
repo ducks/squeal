@@ -130,7 +130,10 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
     fn volatile_source(source: &SourcePlan<'_>) -> bool {
         match &source.kind {
             SourceKind::View(inner) => volatile_plan(inner),
-            SourceKind::Working | SourceKind::Recursive(_) | SourceKind::Derived(..) => true,
+            SourceKind::NumaAllocations
+            | SourceKind::Working
+            | SourceKind::Recursive(_)
+            | SourceKind::Derived(..) => true,
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
@@ -623,6 +626,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
@@ -653,6 +657,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::IndexDefinition(args)
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
+        | Kind::Unicode(_, args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
@@ -737,6 +742,7 @@ fn rewrite(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
@@ -767,6 +773,7 @@ fn rewrite(
         | Kind::IndexDefinition(args)
         | Kind::Identifier(_, args)
         | Kind::Rank(args)
+        | Kind::Unicode(_, args)
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)

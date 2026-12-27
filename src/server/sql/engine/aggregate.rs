@@ -23,6 +23,28 @@ pub(super) fn bind_aggregate(
     context: BindingContext,
     plans: &mut Vec<Plan>,
 ) -> Result<Option<Bound>> {
+    if let ExprKind::Binary(op, left, right) = &expr.kind {
+        if !matches!(op.as_str(), "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=") {
+            return Ok(None);
+        }
+        let a = bind_aggregate(left, columns, aliases, context, plans)?;
+        let b = bind_aggregate(right, columns, aliases, context, plans)?;
+        if a.is_none() && b.is_none() {
+            return Ok(None);
+        }
+        let operand = |bound: Option<Bound>, input| match bound {
+            Some(total) => Ok(total),
+            None => bind::bind_with_aliases(input, columns, aliases, context),
+        };
+        return bind::comparison(
+            op,
+            operand(a, left)?,
+            operand(b, right)?,
+            expr.position,
+            context,
+        )
+        .map(Some);
+    }
     if let ExprKind::MinMax(_, args) | ExprKind::Coalesce(args) = &expr.kind {
         if !args.iter().any(|e| matches!(&e.kind,ExprKind::Call(name,_) if matches!(name.as_str(),"min"|"max"|"sum"|"count"|"bool_or"))) {
             return Ok(None);

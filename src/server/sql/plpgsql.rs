@@ -86,6 +86,7 @@ pub(super) fn validate_condition(expr: &Expr, depth: usize) -> Result<()> {
         ExprKind::Literal(_, ty) if scalar(*ty) => Ok(()),
         ExprKind::Column(Some(qualifier), _) if qualifier == "new" => Ok(()),
         ExprKind::UnaryMinus(inner)
+        | ExprKind::BitNot(inner)
         | ExprKind::UnaryPlus(inner)
         | ExprKind::Not(inner)
         | ExprKind::Is(inner, ..) => child(inner),

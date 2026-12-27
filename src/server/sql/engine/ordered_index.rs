@@ -188,21 +188,23 @@ impl Definition {
                     "lower index keys require text or varchar",
                 ));
             }
-            if !matches!(
-                key.ty,
-                Type::Int2
-                    | Type::Int4
-                    | Type::Int8
-                    | Type::Float4
-                    | Type::Float8
-                    | Type::Bool
-                    | Type::Text
-                    | Type::Varchar(_)
-                    | Type::Date
-                    | Type::Timestamp(_)
-                    | Type::Timestamptz(_)
-                    | Type::Inet
-            ) {
+            if !key.ty.is_mac()
+                && !matches!(
+                    key.ty,
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Float4
+                        | Type::Float8
+                        | Type::Bool
+                        | Type::Text
+                        | Type::Varchar(_)
+                        | Type::Date
+                        | Type::Timestamp(_)
+                        | Type::Timestamptz(_)
+                        | Type::Inet
+                )
+            {
                 return Err(SqlError::new(
                     "0A000",
                     "unsupported ordinary btree column type",

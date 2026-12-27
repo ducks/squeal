@@ -1,0 +1,16 @@
+what = "Normalize UTF8 text and classify Unicode assignments with PostgreSQL 18.7 data versions."
+why = "The unicode regression file exercises Unicode escape strings, canonical and compatibility normalization, assignment and Hangul composition."
+how = "Pin normalization and property tables to Unicode 16.0, bind strict builtins, and lower normalization syntax and bounded literal VALUES tables to existing SQL plans."
+backup = "Reject unsupported collations, heterogeneous VALUES columns and normalization beyond the size limit explicitly."
+
+[context]
+id = "032-upstream-unicode"
+status = "complete"
+depends_on = ["024-euc-kr", "011b128-union"]
+branch = "feature/upstream-unicode"
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parser.c", "src/backend/utils/adt/varlena.c", "src/common/unicode_norm.c", "src/include/common/unicode_version.h", "src/test/regress/sql/unicode.sql", "src/test/regress/expected/unicode.out"]
+acceptance = ["Compare all four forms, Unicode escapes, category boundaries, NULLs and prepared metadata with PostgreSQL and match the original unicode file through pg_regress."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/unicode_sql.py"]
+evidence = ["docs/UNICODE.md"]

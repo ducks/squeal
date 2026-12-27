@@ -257,6 +257,7 @@ struct Table {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     brin_indexes: Vec<brin::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // Both GIN and hash postings use the original serialized field name.
     gin_indexes: Vec<gin_array::Definition>,
     #[serde(default)]
     primary_key: Option<primary_key::Definition>,
@@ -344,6 +345,13 @@ pub(super) fn collect_query_sources<'a>(
 }
 
 impl Catalog {
+    pub(super) fn tables_empty(&self) -> bool {
+        self.tables.is_empty()
+    }
+    pub(super) fn contains_table(&self, name: &str) -> bool {
+        self.tables.contains_key(name)
+    }
+
     #[cfg(test)]
     pub(super) fn snapshot_for_select(
         &self,
@@ -819,6 +827,9 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
                     .is_ok_and(|rounded| rounded == *value)
         }
         (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
+            !s.contains('\0') && s.chars().count() == width as usize
+        }
         (Value::Text(text), Type::Varchar(length)) => super::varchar::valid(text, length),
         (Value::Text(text), Type::Name) => text.len() < 64 && !text.contains('\0'),
         (Value::Inet(value), Type::Inet) => value.valid(),
@@ -1021,8 +1032,7 @@ pub fn execute_with_context(
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
-        Statement::Create(..)
-            | Statement::Drop(..)
+        Statement::Drop(..)
             | Statement::CreateSequence(..)
             | Statement::DropSequence(..)
             | Statement::CreateIndex(..)
@@ -1036,7 +1046,7 @@ pub fn execute_with_context(
         catalog.class_catalog.take();
         catalog.column_catalogs = Default::default();
     }
-    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
+    if matches!(&statement, Statement::Create(name, ..) | Statement::CreateAs(name, ..) | Statement::CreateSequence(name, ..) | Statement::CreateEnum(name, ..)
         if name.schema.is_none() && context.search_path == super::SearchPath::Empty)
     {
         return Err(SqlError::new(
@@ -1120,6 +1130,22 @@ pub fn execute_with_context(
             "0A000",
             "transaction control requires a session",
         )),
+        Statement::Vacuum(target) => {
+            if let Some(name) = target {
+                require_writable(&name)?;
+                table_with_path(catalog, &name, context.search_path)?;
+                let target = catalog
+                    .tables
+                    .get_mut(&name.name)
+                    .ok_or_else(|| SqlError::new("0A000", "VACUUM requires a stored table"))?;
+                target.rows.compact();
+            } else {
+                for table in catalog.tables.values_mut() {
+                    table.rows.compact();
+                }
+            }
+            Ok(Output::command("VACUUM"))
+        }
         Statement::Do(_) => Err(SqlError::new("0A000", "anonymous blocks require a session")),
         Statement::Empty => Ok(Output::command("")),
         Statement::AddForeignKey(child, name, column, parent, target, action) => foreign_key::add(
@@ -1147,7 +1173,34 @@ pub fn execute_with_context(
         Statement::AlterSequenceOwner(name, owner) => {
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
-        Statement::Create(name, definitions, check_definitions) => {
+        statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let (name, definitions, check_definitions, source) = match statement {
+                Statement::Create(name, definitions, checks) => (name, definitions, checks, None),
+                Statement::CreateAs(name, aliases, select, data) => {
+                    let plan = prepare_select_with_parameters_with_context(
+                        *select,
+                        catalog,
+                        &[],
+                        context.into(),
+                    )?;
+                    if aliases.len() > plan.projections.len() {
+                        return Err(SqlError::new(
+                            "42601",
+                            "too many column names were specified",
+                        ));
+                    }
+                    let mut aliases = aliases.into_iter();
+                    let definitions = plan
+                        .describe()
+                        .into_iter()
+                        .map(|column| {
+                            (aliases.next().unwrap_or(column.name), column.ty, None, None)
+                        })
+                        .collect();
+                    (name, definitions, Vec::new(), Some((plan, data)))
+                }
+                _ => unreachable!(),
+            };
             require_writable(&name)?;
             let name = name.name;
             if name.is_empty() || definitions.iter().any(|(n, _, _, _)| n.is_empty()) {
@@ -1320,6 +1373,38 @@ pub fn execute_with_context(
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
+            // Build the complete row set before reserving an OID or publishing a table.
+            let (rows, tag) = if let Some((plan, data)) = source {
+                let mut values = Vec::new();
+                if data {
+                    let context = context.with_relations(&plan.relations);
+                    plan.validate_execution(&[], context)?;
+                    plan.visit_rows(&[], context, &mut |row| {
+                        if values.len() == MAX_ROWS {
+                            return Err(limit("CREATE TABLE AS row limit exceeded"));
+                        }
+                        for value in row {
+                            bytes = bytes
+                                .checked_add(value.bytes())
+                                .filter(|n| *n <= MAX_BYTES)
+                                .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
+                        }
+                        values.push(row.to_vec());
+                        Ok(true)
+                    })?;
+                }
+                let tag = if data {
+                    format!("SELECT {}", values.len())
+                } else {
+                    "CREATE TABLE AS".into()
+                };
+                (rows::Rows::from(values), tag)
+            } else {
+                (rows::Rows::default(), "CREATE TABLE".into())
+            };
+            // Reading the source can repopulate the metadata caches.
+            catalog.class_catalog.take();
+            catalog.column_catalogs = Default::default();
             let oid = catalog.reserve_relation_oid()?;
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
@@ -1334,14 +1419,14 @@ pub fn execute_with_context(
                     gin_indexes: Vec::new(),
                     checks,
                     columns,
-                    rows: rows::Rows::default(),
+                    rows,
                     not_null,
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
                     defaults,
                 },
             );
-            Ok(Output::command("CREATE TABLE"))
+            Ok(Output::command(tag))
         }
         Statement::Drop(name) => {
             require_writable_with_path(&name, context.search_path, "table")?;
@@ -1548,6 +1633,7 @@ enum SourceKind<'a> {
     Derived(Box<PreparedSelect<'a>>, bool),
     Recursive(Box<recursive::Plan<'a>>),
     Working,
+    NumaAllocations,
     InputErrorInfo(Box<[Bound; 2]>),
     Join(
         Box<SourcePlan<'a>>,
@@ -1612,24 +1698,30 @@ fn bind_source<'a>(
             })
         }
         Source::Table(name, alias) => {
-            let (columns, kind) = if let Some(definition) = catalog
-                .views
-                .get(&name.name)
-                .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
-            {
-                let query = view_query::StoredQuery::decode(definition.as_bytes())?;
-                let plan = query.prepare(catalog, context)?;
-                (plan.describe(), SourceKind::View(Box::new(plan)))
-            } else {
-                let table = table_with_path(catalog, &name, context.search_path)?;
-                (
-                    table.columns.clone(),
-                    SourceKind::Table(
-                        &table.rows,
-                        table.primary_key.as_ref().map(|key| key.columns.as_slice()),
-                    ),
-                )
-            };
+            let (columns, kind) =
+                if name.catalog_visible() && name.name == super::regclass::NUMA_VIEW {
+                    (
+                        system_catalogs::numa_columns(&name.name),
+                        SourceKind::NumaAllocations,
+                    )
+                } else if let Some(definition) = catalog
+                    .views
+                    .get(&name.name)
+                    .filter(|_| context.search_path.public_visible(name.schema.as_deref()))
+                {
+                    let query = view_query::StoredQuery::decode(definition.as_bytes())?;
+                    let plan = query.prepare(catalog, context)?;
+                    (plan.describe(), SourceKind::View(Box::new(plan)))
+                } else {
+                    let table = table_with_path(catalog, &name, context.search_path)?;
+                    (
+                        table.columns.clone(),
+                        SourceKind::Table(
+                            &table.rows,
+                            table.primary_key.as_ref().map(|key| key.columns.as_slice()),
+                        ),
+                    )
+                };
             let name = name.name;
             if !originals.insert(name.clone()) {
                 aliases.remove(&name);
@@ -1985,6 +2077,10 @@ fn source_rows(
         SourceKind::View(_) => Err(SqlError::new(
             "0A000",
             "view source requires a stopping scan",
+        )),
+        SourceKind::NumaAllocations => Err(SqlError::new(
+            "XX000",
+            "libnuma initialization failed or NUMA is not supported on this platform",
         )),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
@@ -2514,7 +2610,7 @@ fn finish_nested_inference(plan: &mut PreparedSelect<'_>) -> Result<()> {
 
 fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
     match &mut source.kind {
-        SourceKind::Working | SourceKind::Table(..) => {}
+        SourceKind::NumaAllocations | SourceKind::Working | SourceKind::Table(..) => {}
         SourceKind::Recursive(plan) => {
             finish_nested_inference(&mut plan.seed)?;
             finish_nested_inference(&mut plan.step)?;

@@ -100,7 +100,7 @@ pub(super) fn create(
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
         IndexKind::Unique { .. } => columns.len(),
-        IndexKind::Gin | IndexKind::Brin => 0,
+        IndexKind::Gin | IndexKind::Hash | IndexKind::Brin => 0,
     };
     for column in columns.iter().take(btree_keys) {
         if target
@@ -125,9 +125,12 @@ pub(super) fn create(
         IndexKind::Brin => owner
             .brin_indexes
             .push(brin::Definition::build(name, &columns, target)?),
-        IndexKind::Gin => owner
-            .gin_indexes
-            .push(gin_array::Definition::build(name, &columns, target)?),
+        IndexKind::Gin | IndexKind::Hash => owner.gin_indexes.push(gin_array::Definition::build(
+            name,
+            &columns,
+            target,
+            matches!(kind, IndexKind::Hash),
+        )?),
         IndexKind::Unique {
             lower_keys,
             md5_keys,

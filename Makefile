@@ -338,6 +338,15 @@ test-upstream-sql:
 	python3 tests/geometry_circles.py
 	python3 tests/parse_ident.py
 	python3 tests/synchronous_commit.py
+	python3 tests/mac_addresses.py
+	python3 tests/numa.py
+	python3 tests/unicode_sql.py
+	python3 tests/sql_character.py
+	python3 tests/temp_tables.py
+	python3 tests/vacuum.py
+	python3 tests/create_table_as.py
+	python3 tests/copy_directory.py
+	python3 tests/sum.py
 
 test-upstream:
 	cargo build

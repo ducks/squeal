@@ -45,6 +45,7 @@ pub(crate) mod json;
 pub(crate) mod jsonb;
 mod jsonb_cast;
 mod keywords;
+mod mac;
 mod minmax;
 mod nullif;
 pub(crate) mod numeric;
@@ -123,6 +124,7 @@ pub fn run(query: &str, catalog: &mut Catalog) -> Result<Output, SqlError> {
 
 mod unaccent;
 mod unaccent_functions;
+mod unicode;
 
 pub(crate) mod vector;
 mod vector_cast;

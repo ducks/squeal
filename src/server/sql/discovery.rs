@@ -4,7 +4,7 @@ macro_rules! scalar_types {
     ($($kind:ident, $name:literal, $display:literal, $oid:literal, $elem:literal, $array:literal, $size:literal;)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
         pub enum Kind { $($kind,)+ }
-        pub const KINDS: [Kind; 16] = [$(Kind::$kind,)+];
+        pub const KINDS: [Kind; 17] = [$(Kind::$kind,)+];
         impl Kind {
             pub fn name(self)-> &'static str { match self { $(Self::$kind => $name,)+ } }
             pub fn display_name(self)-> &'static str { match self { $(Self::$kind => $display,)+ } }
@@ -29,6 +29,7 @@ scalar_types! {
     Line, "line", "line", 628, 701, 629, 24;
     Cidr, "cidr", "cidr", 650, 0, 651, -1;
     Circle, "circle", "circle", 718, 0, 719, 24;
+    Macaddr8, "macaddr8", "macaddr8", 774, 0, 775, 8;
     Money, "money", "money", 790, 0, 791, 8;
     Macaddr, "macaddr", "macaddr", 829, 0, 1040, 6;
     Bpchar, "bpchar", "character", 1042, 0, 1014, -1;
@@ -47,18 +48,14 @@ impl Kind {
         let canonical = match self {
             Self::Int2Vector | Self::OidVector => catalog_vector(self, text)?,
             Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod)?,
+            Self::Macaddr8 => super::mac::input8(text)?,
             Self::Cidr | Self::Macaddr | Self::Money => super::address_money::parse(self, text)?,
             Self::Bpchar if typmod >= 4 => {
                 let width = (typmod - 4) as u32;
                 if width > 1024 * 1024 {
                     return Err(SqlError::new("54000", "character width limit exceeded"));
                 }
-                let mut value = super::varchar::input(text.into(), Some(width), false)?;
-                value.extend(std::iter::repeat_n(
-                    ' ',
-                    width as usize - value.chars().count(),
-                ));
-                value
+                return super::varchar::character(text.into(), width, false);
             }
             Self::Bpchar => text.into(),
             Self::Xml => {
@@ -147,8 +144,14 @@ fn catalog_vector(kind: Kind, mut input: &str) -> Result<String> {
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if target.base_type() == Type::Scalar(Kind::Bpchar)
+        && source.base_type() == Type::Scalar(Kind::Bpchar)
+    {
+        return Ok(());
+    }
     if (matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)))
         && source != target
+        && !(source.is_mac() && target.is_mac())
         && !matches!(
             (source, target),
             (

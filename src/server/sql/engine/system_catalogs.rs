@@ -14,9 +14,18 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Byte(kind),
         ]
     };
-    let builtins = super::super::regclass::CATALOGS
-        .iter()
-        .map(|&(name, oid)| row(name, oid, 11, b'r'));
+    let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
+        row(
+            name,
+            oid,
+            11,
+            if name == super::super::regclass::NUMA_VIEW {
+                b'v'
+            } else {
+                b'r'
+            },
+        )
+    });
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.tables.contains_key(name) {
             b'r'
@@ -105,6 +114,17 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
     }
 }
 
+pub(super) fn numa_columns(relation: &str) -> Vec<Column> {
+    columns(
+        relation,
+        &[
+            ("name", Type::Text),
+            ("numa_node", Type::Int4),
+            ("size", Type::Int8),
+        ],
+    )
+}
+
 fn columns(relation: &str, definitions: &[(&str, Type)]) -> Vec<Column> {
     definitions
         .iter()
@@ -123,7 +143,9 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
-        Type::Text | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => DEFAULT_COLLATION,
+        Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => {
+            DEFAULT_COLLATION
+        }
         // information_schema explicitly uses C even for its varchar domains.
         Type::Name
         | Type::Domain(Domain::CharacterData | Domain::SqlIdentifier | Domain::YesOrNo) => {
@@ -232,6 +254,7 @@ fn type_catalog() -> Table {
                     | Type::PgNodeTree
                     | Type::Json
                     | Type::Jsonb
+                    | Type::Character(_)
                     | Type::Scalar(_)
                     | Type::Bit(_)
                     | Type::Varbit(_)
@@ -477,7 +500,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 109);
+        assert_eq!(types.rows.len(), 111);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -528,13 +551,13 @@ mod tests {
             seen,
             [
                 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 30, 114, 142, 143, 199, 600, 601, 602,
-                603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 790, 791, 829, 869, 1000, 1001,
-                1002, 1003, 1005, 1006, 1007, 1009, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020,
-                1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183,
-                1184, 1185, 1186, 1187, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275, 2276, 2277,
-                2950, 2951, 3500, 3614, 3615, 3643, 3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907,
-                3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927, 12436, 12437, 12439, 12440, 12441,
-                12442, 12447, 12448, 12449, 12450
+                603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775, 790, 791, 829, 869,
+                1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1013, 1014, 1015, 1016, 1017, 1018,
+                1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083, 1114, 1115,
+                1182, 1183, 1184, 1185, 1186, 1187, 1231, 1560, 1561, 1562, 1563, 1700, 2205, 2275,
+                2276, 2277, 2950, 2951, 3500, 3614, 3615, 3643, 3645, 3802, 3807, 3831, 3904, 3905,
+                3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927, 12436, 12437, 12439,
+                12440, 12441, 12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -557,7 +580,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            93
+            95
         );
         assert_eq!(
             types

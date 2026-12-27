@@ -13,13 +13,19 @@ nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-standalone-refer
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core'
 ```
 
-Omit the override when .cache/reference is clean. At 914f612 both standalone
-batches passed all 10. The schedule completed with pg_regress exit 1,
-224 mismatches and 11 raw matches. The ICU collation test
-exited early because ICU collations were absent. Its raw match remains blocked.
-Setup now accepts synchronous_commit and first fails at GRANT.
-The [milestone](../evidence/milestones/033-upstream-audit-geometry.json) records the
-revision, selections, checksums and status counts.
+Omit the override when .cache/reference is clean. At 323d5e8 both standalone
+batches passed all 14. The schedule completed with pg_regress exit 1,
+218 mismatches and 17 raw matches. ICU exited early. The char and varchar
+files matched but depend on failed test_setup. NUMA exercised the
+unsupported-platform allocation error. The [milestone](../evidence/milestones/037-upstream-platform.json)
+records revision, selections, checksums and status counts.
+
+A separate debug parser nesting check overflowed at that revision. The
+expression parser split in 92dffde corrected it. At 6690b98 the nesting check,
+lint, 436 Rust tests, 24 Python tests and the focused upstream SQL suite passed.
+The runner now grants the disposable Squeal server read access to the
+verified src/test/regress/data directory for full schedules only. Shared
+fixture imports increase execution time significantly on debug builds.
 
 ## Report fields
 
@@ -41,7 +47,8 @@ Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
 The standalone audit in `src/main.rs` covers
-`boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `comments`, `euc_kr`. These use built-ins and literal expressions or
+`boolean`, `name`, `oid`, `md5`, `lseg`, `line`, `path`, `circle`, `macaddr`,
+`macaddr8`, `comments`, `unicode`, `euc_kr`, and `numa`. These use built-ins and literal expressions or
 tables they create themselves. The encoding test requires the runner's UTF8
 database. The standalone batch passes the selected names to pg_regress in
 schedule order in one fresh database. Use an individual name as the profile

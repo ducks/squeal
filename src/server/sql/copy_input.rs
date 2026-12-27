@@ -1,18 +1,20 @@
 use super::{SqlError, engine};
 
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROWS: usize = 10000;
 type Rows = Vec<Vec<Option<String>>>;
 
 pub struct CopyInput {
     pub(super) plan: engine::PreparedInsert,
+    pub path: Option<String>,
     data: Vec<u8>,
 }
 
 impl CopyInput {
-    pub(super) fn new(plan: engine::PreparedInsert) -> Self {
+    pub(super) fn new(plan: engine::PreparedInsert, path: Option<String>) -> Self {
         Self {
             plan,
+            path,
             data: Vec::new(),
         }
     }
@@ -213,7 +215,7 @@ mod tests {
         super::super::run("CREATE TABLE copy_bounds (value text)", &mut catalog).unwrap();
         let name = super::super::relation::RelationName::new(None, "copy_bounds".into());
         let plan = engine::prepare_insert(name, None, vec![], &catalog, &[]).unwrap();
-        let mut input = CopyInput::new(plan);
+        let mut input = CopyInput::new(plan, None);
         input.push(&vec![b'a'; MAX_BYTES]).unwrap();
         assert_eq!(input.push(b"x").unwrap_err().code, "54000");
         assert_eq!(input.data.len(), MAX_BYTES);

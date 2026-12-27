@@ -1,0 +1,15 @@
+what = "Isolate temporary tables in session-local transactional catalogs"
+why = "The varchar and char regressions temporarily shadow test_setup tables and expect their original rows after DROP."
+how = "Resolve table references before execution. Clone private catalog state at transaction and savepoint boundaries and publish only persistent changes to storage."
+backup = "Reject mixed-catalog statements, prepared operations on temporary tables, temporary indexes and COPY."
+[context]
+id = "036-temp-tables"
+status = "complete"
+branch = "feature/temp-tables"
+depends_on = ["031-upstream-macaddr"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c","src/backend/commands/tablecmds.c","src/test/regress/sql/test_setup.sql","src/test/regress/sql/varchar.sql","src/test/regress/sql/char.sql"]
+acceptance = ["Run two client sessions against both engines, exercise rollback, savepoints, public qualification and cleanup, and verify absence of private rows in both WAL layouts."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/temp_tables.py"]
+evidence = ["docs/TEMP-TABLES.md"]

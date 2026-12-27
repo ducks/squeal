@@ -26,6 +26,13 @@ struct RowSchema {
 }
 
 impl Rows {
+    pub(super) fn compact(&mut self) {
+        // DELETE rebuilds live rows eagerly. Avoid copying a pinned portal snapshot.
+        if let Some(data) = Arc::get_mut(&mut self.0) {
+            data.values.shrink_to_fit();
+        }
+    }
+
     pub(super) fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -191,6 +198,22 @@ impl<'de> serde::Deserialize<'de> for Rows {
 mod tests {
     use super::*;
     use crate::sql::{Catalog, run};
+
+    #[test]
+    fn compact_reclaims_spare_capacity_without_replacing_snapshots() {
+        let mut values = Vec::with_capacity(128);
+        values.push(vec![Value::Integer(42)]);
+        let mut rows = Rows::from(values);
+        let size = rows.encoded_len().unwrap();
+        let pinned = rows.clone();
+        rows.compact();
+        assert!(rows.shares_storage(&pinned));
+        drop(pinned);
+        rows.compact();
+        assert_eq!(rows.0.values.capacity(), 1);
+        assert_eq!(rows.encoded_len().unwrap(), size);
+        assert_eq!(rows[0], [Value::Integer(42)]);
+    }
 
     #[test]
     fn incremental_encoded_lengths_match_full_serialization_across_appends_and_forks() {

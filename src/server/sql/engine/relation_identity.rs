@@ -71,7 +71,11 @@ impl Catalog {
             if let Some(oid) = super::super::regclass::catalog_oid(&name.name) {
                 return Ok(RelationIdentity {
                     oid,
-                    kind: RelationKind::Table,
+                    kind: if name.name == super::super::regclass::NUMA_VIEW {
+                        RelationKind::View
+                    } else {
+                        RelationKind::Table
+                    },
                 });
             }
         }

@@ -1,0 +1,16 @@
+what = "Create permanent tables from a SELECT and retain typed results across restarts."
+why = "PostgreSQL test_setup populates onek2 and tenk2 from tables loaded with COPY."
+how = "Derive column definitions from the bound source, check the existing table limits and buffer rows before allocating or publishing the new relation."
+backup = "Reject temporary targets and unsupported source syntax. Abort on any source error without installing a partial table."
+
+[context]
+id = "038-setup-ctas"
+status = "complete"
+branch = "feature/setup-ctas"
+depends_on = ["011b8-copy-text-input", "011b155-insert-select-source"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/commands/createas.c", "src/test/regress/sql/test_setup.sql", "src/test/regress/data/onek.data", "src/test/regress/data/tenk.data"]
+acceptance = ["Compare the original setup copies, result metadata, completion tags, blank tables and atomic source errors to PostgreSQL. Verify durable results and rollback after restart."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/create_table_as.py"]
+evidence = ["docs/CREATE-TABLE-AS.md"]

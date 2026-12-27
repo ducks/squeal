@@ -1,0 +1,16 @@
+what = "Compare aggregate outputs using the regular SQL comparison binder"
+why = "The NUMA regression and grouped queries compare computed counts with thresholds."
+how = "Bind aggregate operands to their result slots and validate nested grouping-key references."
+backup = "Keep invalid aggregate placement and nested calls rejected."
+
+[context]
+id = "041-aggregate-comparisons"
+status = "complete"
+branch = "feature/aggregate-comparisons"
+depends_on = ["035-numa-catalog"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_agg.c","src/test/regress/sql/numa.sql"]
+acceptance = ["Compare grouped and empty inputs, operand order, mixed widths, ungrouped columns and scan failures."]
+validation = ["cargo build --bin squeal && python3 tests/sum.py && python3 tests/numa.py"]
+evidence = ["docs/NUMA.md"]

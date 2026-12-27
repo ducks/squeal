@@ -1,0 +1,16 @@
+what = "Store and compare fixed-width SQL character values independently from the one-byte catalog type."
+why = "Shared CHAR_TBL uses character(4), and char.sql exercises both SQL characters and quoted internal bytes."
+how = "Carry the declared width with bpchar OID 1042, enforce character counts on assignment and cast, and retain padded values through storage and text output."
+backup = "Reject invalid widths and overlong assignments, and validate persisted widths and data."
+
+[context]
+id = "034-sql-character"
+status = "complete"
+branch = "feature/sql-character"
+depends_on = ["011b115-scalar-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varchar.c","src/backend/parser/gram.y","src/test/regress/sql/test_setup.sql","src/test/regress/sql/char.sql"]
+acceptance = ["Compare multibyte padding, cast truncation, SQLSTATE 22001, typmods, parameters, comparisons and restart readback against the reference.", "Check CHAR_TBL creation and population in unchanged test_setup.sql."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/sql_character.py", "python3 tests/discovery_scalar_arrays.py"]
+evidence = ["docs/SQL-CHARACTER.md"]

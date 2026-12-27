@@ -1,5 +1,6 @@
 mod extended;
 mod idle;
+use crate::copy_directory::CopyDirectory;
 use crate::sql;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
@@ -320,6 +321,7 @@ async fn query(
     data: &[u8],
     session: &mut sql::Session,
     idle: &mut idle::Timer,
+    copy_directory: Option<Arc<CopyDirectory>>,
 ) -> Result<()> {
     ensure!(data.last() == Some(&0), "query missing terminator");
     ensure!(
@@ -337,9 +339,27 @@ async fn query(
     };
     let prior_context = session.evaluation_context();
     let result = match session.start_copy(text).await {
-        Ok(Some(input)) => receive_copy(stream, session, input)
-            .await?
-            .map(|(output, notice)| (output, notice, None)),
+        Ok(Some(mut input)) => {
+            if let Some(path) = input.path.take() {
+                match CopyDirectory::load(copy_directory, path)
+                    .await
+                    .and_then(|data| input.push(&data))
+                {
+                    Ok(()) => session
+                        .finish_copy(input)
+                        .await
+                        .map(|output| (output, None, None)),
+                    Err(error) => {
+                        session.fail();
+                        Err(error)
+                    }
+                }
+            } else {
+                receive_copy(stream, session, input)
+                    .await?
+                    .map(|(output, notice)| (output, notice, None))
+            }
+        }
         Ok(None) => session.query_partial(text).await,
         Err(failure) => Err(failure),
     };
@@ -431,7 +451,11 @@ async fn receive_copy(
     }
 }
 
-pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) -> Result<()> {
+pub async fn session(
+    mut stream: TcpStream,
+    databases: Arc<crate::Databases>,
+    copy_directory: Option<Arc<CopyDirectory>>,
+) -> Result<()> {
     stream.set_nodelay(true)?;
     let Some((catalog, settings)) = startup(&mut stream, &databases).await? else {
         return Ok(());
@@ -488,7 +512,14 @@ pub async fn session(mut stream: TcpStream, databases: Arc<crate::Databases>) ->
             (b'X', data) if data.is_empty() => return Ok(()),
             (b'Q', data) => {
                 extended.simple_query();
-                query(&mut stream, &data, &mut session, &mut idle).await?;
+                query(
+                    &mut stream,
+                    &data,
+                    &mut session,
+                    &mut idle,
+                    copy_directory.clone(),
+                )
+                .await?;
                 extended.reap(&mut session);
                 if session.status() == b'I' {
                     extended.clear_portal();

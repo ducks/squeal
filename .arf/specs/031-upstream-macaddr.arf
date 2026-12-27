@@ -1,0 +1,16 @@
+what = "Support both widths of MAC addresses and their B-tree and hash indexes"
+why = "The unchanged MAC regressions need native ordering, byte operators, conversions, input diagnostics and index creation."
+how = "Canonicalize six and eight bytes in network order, reuse native ordered keys and maintain persistent per-row hash postings."
+backup = "Limit hash indexes to one nonunique MAC column. Keep scan execution and exclude binary address codecs."
+
+[context]
+id = "031-upstream-macaddr"
+status = "complete"
+branch = "feature/upstream-macaddr"
+depends_on = ["027-upstream-circle"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/mac.c","src/backend/utils/adt/mac8.c","src/include/catalog/pg_proc.dat","src/include/catalog/pg_type.dat","src/test/regress/sql/macaddr.sql","src/test/regress/sql/macaddr8.sql"]
+acceptance = ["Compare address conversions, operators and index definitions against PostgreSQL and verify recovery. Run unchanged macaddr.sql and macaddr8.sql with pg_regress."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/mac_addresses.py"]
+evidence = ["docs/MAC-ADDRESSES.md"]
