@@ -3,6 +3,7 @@ use std::cmp::Ordering;
 
 const MAX_BYTES: usize = 64 * 1024;
 const MAX_TERMS: usize = 256;
+const MAX_DISTANCE: u16 = 16384;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -13,6 +14,8 @@ pub struct Term {
     pub word: String,
     pub prefix: bool,
     pub weights: u8,
+    // Distance from the previous operand. The first term and AND use None.
+    pub distance: Option<u16>,
 }
 
 impl TryFrom<String> for TsQuery {
@@ -37,7 +40,19 @@ fn capacity() -> SqlError {
 }
 
 fn unsupported() -> SqlError {
-    SqlError::new("0A000", "only flat tsquery conjunctions are supported")
+    SqlError::new(
+        "0A000",
+        "only flat tsquery conjunctions or phrase chains are supported",
+    )
+}
+
+fn distance_error() -> SqlError {
+    SqlError::new(
+        "22023",
+        format!(
+            "distance in phrase operator must be an integer value between zero and {MAX_DISTANCE} inclusive"
+        ),
+    )
 }
 
 pub fn input(original: &str) -> Result<TsQuery> {
@@ -50,6 +65,7 @@ pub fn input(original: &str) -> Result<TsQuery> {
     }
     let mut terms = Vec::new();
     let mut chars = original.chars().peekable();
+    let mut distance = None;
     loop {
         while chars.next_if(|c| c.is_ascii_whitespace()).is_some() {}
         match chars.peek() {
@@ -102,6 +118,7 @@ pub fn input(original: &str) -> Result<TsQuery> {
             word,
             prefix: false,
             weights: 0,
+            distance,
         };
         if chars.next_if_eq(&':').is_some() {
             while let Some(c) = chars.next_if(|c| matches!(c, '*' | 'a'..='d' | 'A'..='D')) {
@@ -114,17 +131,54 @@ pub fn input(original: &str) -> Result<TsQuery> {
         }
         terms.push(term);
         while chars.next_if(|c| c.is_ascii_whitespace()).is_some() {}
-        match chars.next() {
+        distance = match chars.next() {
             None => break,
-            Some('&') => {}
-            Some('|' | '<' | '(' | ')') => return Err(unsupported()),
+            Some('&') => None,
+            Some('<') => {
+                let gap = if chars.next_if_eq(&'-').is_some() {
+                    1
+                } else {
+                    if !chars.peek().is_some_and(char::is_ascii_digit) {
+                        return Err(syntax());
+                    }
+                    let mut gap = 0u32;
+                    while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+                        gap = gap * 10 + u32::from(digit as u8 - b'0');
+                        if gap > u32::from(MAX_DISTANCE) {
+                            return Err(distance_error());
+                        }
+                    }
+                    gap as u16
+                };
+                chars.next_if_eq(&'>').ok_or_else(syntax)?;
+                Some(gap)
+            }
+            Some('|' | '(' | ')') => return Err(unsupported()),
             _ => return Err(syntax()),
-        }
+        };
     }
     checked(terms)
 }
 
-fn checked(terms: Vec<Term>) -> Result<TsQuery> {
+pub(super) fn checked(terms: Vec<Term>) -> Result<TsQuery> {
+    if terms.len() > MAX_TERMS {
+        return Err(capacity());
+    }
+    let phrase = terms.get(1).is_some_and(|term| term.distance.is_some());
+    for (i, term) in terms.iter().enumerate() {
+        if term.distance.is_some() != (i != 0 && phrase) {
+            return Err(unsupported());
+        }
+        if term.distance.is_some_and(|d| d > MAX_DISTANCE) {
+            return Err(distance_error());
+        }
+        if term.word.len() > 2047 {
+            return Err(capacity());
+        }
+        if term.word.is_empty() || term.word.contains('\0') || term.weights > 15 {
+            return Err(SqlError::new("XX000", "invalid tsquery operand"));
+        }
+    }
     let query = TsQuery(terms);
     if query.output().len() > MAX_BYTES {
         return Err(capacity());
@@ -137,7 +191,11 @@ impl TsQuery {
         let mut out = String::new();
         for term in &self.0 {
             if !out.is_empty() {
-                out.push_str(" & ");
+                match term.distance {
+                    None => out.push_str(" & "),
+                    Some(1) => out.push_str(" <-> "),
+                    Some(n) => out.push_str(&format!(" <{n}> ")),
+                }
             }
             out.push('\'');
             out.push_str(&term.word.replace('\\', "\\\\").replace('\'', "''"));
@@ -175,7 +233,10 @@ impl TsQuery {
         let count = (self.0.len() as u32 * 2).saturating_sub(1);
         let mut out = count.to_be_bytes().to_vec();
         for (i, term) in self.0.iter().enumerate().rev() {
-            if i != 0 {
+            if let Some(n) = term.distance {
+                out.extend([2, 4]);
+                out.extend(n.to_be_bytes());
+            } else if i != 0 {
                 out.extend([2, 2]);
             }
             out.extend([1, term.weights, term.prefix as u8]);
@@ -198,9 +259,23 @@ pub fn from_binary(bytes: &[u8]) -> Result<TsQuery> {
     }
     let mut terms = Vec::new();
     for i in (0..count.div_ceil(2)).rev() {
-        if i != 0 {
+        let distance = if i == 0 {
+            None
+        } else if let Some(rest) = data.strip_prefix(&[2, 4]) {
+            let (n, rest) = rest.split_first_chunk::<2>().ok_or_else(invalid)?;
+            let n = u16::from_be_bytes(*n);
+            if n > MAX_DISTANCE {
+                return Err(SqlError::new(
+                    "XX000",
+                    format!("invalid tsquery: invalid phrase distance {n}"),
+                ));
+            }
+            data = rest;
+            Some(n)
+        } else {
             data = data.strip_prefix(&[2, 2]).ok_or_else(unsupported)?;
-        }
+            None
+        };
         let (&[1, weights, prefix], rest) = data.split_first_chunk::<3>().ok_or_else(invalid)?
         else {
             return Err(unsupported());
@@ -215,6 +290,7 @@ pub fn from_binary(bytes: &[u8]) -> Result<TsQuery> {
             word: word.into(),
             weights,
             prefix: prefix != 0,
+            distance,
         });
         data = &rest[end + 1..];
     }
@@ -249,12 +325,22 @@ impl Ord for TsQuery {
             .then_with(|| size(self).cmp(&size(other)))
             .then_with(|| {
                 for (a, b) in self.0.iter().rev().zip(other.0.iter().rev()) {
-                    let order = key(a).cmp(&key(b)).then_with(|| a.word.cmp(&b.word));
+                    let order = b
+                        .distance
+                        .is_some()
+                        .cmp(&a.distance.is_some())
+                        .then_with(|| key(a).cmp(&key(b)))
+                        .then_with(|| a.word.cmp(&b.word));
                     if order != Ordering::Equal {
                         return order;
                     }
                 }
-                Ordering::Equal
+                // Distances compare when unwinding the left-associated tree.
+                other
+                    .0
+                    .iter()
+                    .map(|t| t.distance)
+                    .cmp(self.0.iter().map(|t| t.distance))
             })
     }
 }
@@ -270,8 +356,8 @@ impl PartialEq for TsQuery {
         // SQL comparison ignores prefix and weight modifiers.
         self.0
             .iter()
-            .map(|t| &t.word)
-            .eq(other.0.iter().map(|t| &t.word))
+            .map(|t| (&t.word, t.distance))
+            .eq(other.0.iter().map(|t| (&t.word, t.distance)))
     }
 }
 impl Eq for TsQuery {}

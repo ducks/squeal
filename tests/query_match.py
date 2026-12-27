@@ -38,10 +38,30 @@ def observe(port):
         check("SELECT id FROM docs WHERE data @@ 'garden' ORDER BY id")
         term = r"REGEXP_REPLACE(TO_TSQUERY('english', '''garden'':*ABCD')::text, '<->|<\d+>', '&', 'g')::tsquery"
         check(f"SELECT id, ts_rank_cd(data,{term},0|32) AS score FROM docs WHERE data @@ {term} ORDER BY score DESC, id")
+        for words in ('two words', 'the small gardens', 'small and large gardens',
+                      'growing a small synthetic community garden', 'the a an',
+                      '"community garden"', 'garden garden', 'basil and the shade'):
+            for config in ('english', 'simple'):
+                check(f"SELECT to_tsquery('{config}', '''{words}'':*AB')")
+        for phrase in ('garden <-> gardener', 'gar:* <-> gar:*D', 'garden:A <3> garden:B',
+                       'garden <0> garden', 'garden <3> garden <4> basil',
+                       'garden <3> garden <3> basil', 'garden <-> bare', 'bare <-> garden',
+                       'basil <-> garden', 'garden:* <3> basil:C', 'garden <7> basil'):
+            check(f"SELECT id, data @@ '{phrase}'::tsquery FROM docs ORDER BY id")
+        for phrase in ('garden <-> the <-> shade', 'the <-> garden', 'garden <2> the <3> basil'):
+            check(f"SELECT to_tsquery('english','{phrase}')")
+        for doc in ('small garden', 'garden small', 'small green garden', 'small and gardens',
+                    'small green gardens grow', 'growing small gardens', 'small small gardens'):
+            for words in ('small garden', 'small and garden', 'small garden grow', 'small small'):
+                check(f"SELECT to_tsvector('english','{doc}') @@ to_tsquery('english', '''{words}'':*')")
+        for words in ('garden basil', 'basil garden', '"garden basil"'):
+            rewritten = term.replace("garden", words)
+            check(f"SELECT id, ts_rank_cd(data,{rewritten},32) AS score FROM docs "
+                  f"WHERE data @@ {rewritten} ORDER BY score DESC, id")
         stmt = "SELECT id FROM docs WHERE data @@ to_tsquery('simple',$1) ORDER BY id"
         record('parse', client.named_parse(stmt, 'search'))
         record('describe', client.named_describe('search'))
-        for term in (b'gar:*', b'flower', b'basil:C'):
+        for term in (b'gar:*', b'flower', b'basil:C', b"'garden gardener'", b'garden <7> basil'):
             record('bind', client.named_bind('search', values=(term,)))
             record('execute', client.named_execute())
             client.sync()
@@ -60,7 +80,9 @@ def main():
         try:
             actual = observe(server.port)
             with closing(NamedClient(server.port)) as client:
-                for sql in ["SELECT to_tsquery('english','''two words''')",
+                for sql in ["SELECT to_tsquery('english','''two words'' & test')",
+                            "SELECT to_tsquery('english','garden & ''the shade''')",
+                            "SELECT ts_rank_cd('a:1 b:2'::tsvector, 'a <-> b'::tsquery, 0)",
                             "SELECT to_tsquery('german','wort')"]:
                     assert error_code(query(client, sql)) == '0A000', sql
         finally:

@@ -99,17 +99,21 @@ fn checked(vector: TsVector) -> Result<TsVector> {
     Ok(vector)
 }
 
-pub(super) fn vector(config: &str, text: &str) -> Result<TsVector> {
-    let english = match config.to_ascii_lowercase().as_str() {
-        "english" | "pg_catalog.english" => true,
-        "simple" | "pg_catalog.simple" => false,
-        _ => {
-            return Err(SqlError::new(
-                "0A000",
-                "unsupported text search configuration",
-            ));
-        }
-    };
+pub(super) fn is_english(config: &str) -> Result<bool> {
+    match config.to_ascii_lowercase().as_str() {
+        "english" | "pg_catalog.english" => Ok(true),
+        "simple" | "pg_catalog.simple" => Ok(false),
+        _ => Err(SqlError::new(
+            "0A000",
+            "unsupported text search configuration",
+        )),
+    }
+}
+
+pub(super) fn tokens(
+    english: bool,
+    text: &str,
+) -> Result<impl Iterator<Item = Result<Option<String>>> + '_> {
     if text.len() > MAX_INPUT {
         return Err(capacity());
     }
@@ -124,25 +128,33 @@ pub(super) fn vector(config: &str, text: &str) -> Result<TsVector> {
     {
         return Err(SqlError::new(
             "0A000",
-            "to_tsvector requires plain ASCII words and numbers",
+            "text search requires plain ASCII words and numbers",
         ));
     }
-    let mut entries = BTreeMap::<String, Vec<(u16, u8)>>::new();
-    for (index, token) in text
+    Ok(text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
-        .enumerate()
-    {
-        if token.len() > 2047 {
-            return Err(capacity());
-        }
-        let mut word = token.to_ascii_lowercase();
-        if english && word.bytes().all(|c| c.is_ascii_alphabetic()) {
-            if ENGLISH_STOPS.contains(word.as_str()) {
-                continue;
+        .map(move |token| {
+            if token.len() > 2047 {
+                return Err(capacity());
             }
-            word = ENGLISH.stem(&word).into_owned();
-        }
+            let mut word = token.to_ascii_lowercase();
+            if english && word.bytes().all(|c| c.is_ascii_alphabetic()) {
+                if ENGLISH_STOPS.contains(word.as_str()) {
+                    return Ok(None);
+                }
+                word = ENGLISH.stem(&word).into_owned();
+            }
+            Ok(Some(word))
+        }))
+}
+
+fn vector(config: &str, text: &str) -> Result<TsVector> {
+    let mut entries = BTreeMap::<String, Vec<(u16, u8)>>::new();
+    for (index, word) in tokens(is_english(config)?, text)?.enumerate() {
+        let Some(word) = word? else {
+            continue;
+        };
         // Stop words leave gaps. to_tsany.c keeps one fewer position than
         // the tsvector input and concatenation paths.
         let pos = (index + 1).min(16383) as u16;

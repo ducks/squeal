@@ -38,6 +38,6 @@ PYTHONPATH=tests python3 evidence/runs/20261227-query-match/topic_probe.py
 
 The signed-in search for garden returned posts 12 and 11 from topics
 10 and 9, in that order. The [browser probe](DISCOURSE-REPLY.md) also
-searches for shade in a new reply and checks the rendered result. The checks cover the default single-term
-ranking. Custom ranking weights, phrase queries and arbitrary window
-definitions remain outside this slice.
+searches for shade in a new reply and checks a rendered
+[quoted phrase](DISCOURSE-PHRASES.md). Custom ranking weights and
+arbitrary window definitions remain unsupported.

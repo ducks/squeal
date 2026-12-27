@@ -1,0 +1,16 @@
+what = "Rank flat conjunctions of weighted search terms using cover density"
+why = "Discourse converts a multiword query to a conjunction before ordering search results."
+how = "Track each operand's latest positioned hit and score the minimal intervals that cover every operand."
+backup = "Leave phrase ranking and custom weights out of scope."
+
+[context]
+id = "011b173-multi-rank"
+status = "complete"
+branch = "feature/multi-rank"
+depends_on = ["011b165-query-rank", "011b166-query-match"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tsrank.c"]
+acceptance = ["Compare overlapping covers, repeated queries, prefixes, weight filters, shared positions, normalization and prepared binary results against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/query_rank.py && python3 tests/query_match.py"]
+evidence = ["docs/QUERY-RANK.md"]

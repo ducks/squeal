@@ -1,0 +1,16 @@
+what = "Store and transfer tsquery chains of phrase operators"
+why = "Discourse converts normalized phrases to conjunctions via the text representation of tsquery."
+how = "Track the distance before each operand, encode the left-associated query tree and compare distances in tree order."
+backup = "Reject mixed conjunction and phrase chains, grouping and unsupported operators explicitly."
+
+[context]
+id = "011b172-query-phrase"
+status = "complete"
+branch = "feature/query-phrase"
+depends_on = ["011b163-query-type", "011b164-query-regex"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tsquery.c", "src/backend/utils/adt/tsquery_op.c", "src/backend/utils/adt/tsquery_util.c", "src/include/tsearch/ts_type.h"]
+acceptance = ["Verify phrase distances, ordering, equality, canonical output, text conversion to AND, binary transport and restart on both WAL layouts."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/query_type.py"]
+evidence = ["docs/QUERY-TYPE.md"]

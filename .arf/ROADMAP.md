@@ -13,6 +13,9 @@ See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work
 
+011b172 through 011b174 cover [multi-word and quoted search](../docs/DISCOURSE-PHRASES.md)
+and check phrase distances after restart.
+
 011b168 through 011b171 verify [ranked topic search](../docs/TOPIC-RANKING.md)
 with simple CASE, row numbering and weighted scores.
 

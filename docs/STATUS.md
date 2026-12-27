@@ -2,13 +2,17 @@
 
 Updated 2026-12-27 UTC.
 
+011b172 through 011b174 add [multi-word and quoted search](DISCOURSE-PHRASES.md).
+The signed-in probe distinguishes an unordered match from an exact
+phrase and opens the matching reply.
+
 011b168 through 011b171 add [grouped topic search](TOPIC-RANKING.md).
 The signed-in topic endpoint ranks two garden topics and returns the
 new reply when searching its body for shade.
 
 011b163 through 011b167 add [text search predicates and ranking](QUERY-MATCH.md).
 Prefix and weight filters work for flat conjunctions. Cover density
-ranking supports a single operand.
+ranking now supports multiple terms.
 
 011b158 through 011b162 verify [signed-in tags and indexing](DISCOURSE-REPLY.md#signed-in-tags-and-indexing).
 The browser sees the basil tag. The member and reply search rows survive

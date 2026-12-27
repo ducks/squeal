@@ -2,30 +2,83 @@ use super::*;
 use crate::sql::{
     bind::{Bound, Kind, coerce},
     float4::Float4,
-    tsquery::{self, TsQuery},
+    tsquery::{self, Term, TsQuery},
 };
 
 pub(super) fn normalize(config: &str, text: &str) -> Result<TsQuery> {
     let query = tsquery::input(text)?;
-    // A quoted group of words expands to a phrase, not a conjunction.
-    if query.0.is_empty() {
-        super::search::vector(config, "")?;
-    }
+    let english = super::search::is_english(config)?;
+    let conjunction = query.0.get(1).is_some_and(|term| term.distance.is_none());
     let mut terms = Vec::new();
-    for mut term in query.0 {
-        if !term.word.bytes().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(SqlError::new(
-                "0A000",
-                "expected individual ASCII search words",
-            ));
-        }
-        let mut vector = super::search::vector(config, &term.word)?;
-        if let Some(entry) = vector.0.pop() {
-            term.word = entry.word;
-            terms.push(term);
+    let mut gap = 0u16;
+    for term in query.0 {
+        // A quoted group expands to a phrase. Count the original positions,
+        // including stop words, before dropping unindexed tokens.
+        for (i, word) in super::search::tokens(english, &term.word)?.enumerate() {
+            if conjunction && i > 0 {
+                return Err(SqlError::new(
+                    "0A000",
+                    "multiword operands inside conjunctions are unsupported",
+                ));
+            }
+            let distance = if i == 0 { term.distance } else { Some(1) };
+            gap = gap
+                .checked_add(distance.unwrap_or(0))
+                .ok_or_else(|| SqlError::new("54001", "phrase distance limit exceeded"))?;
+            let Some(word) = word? else {
+                continue;
+            };
+            let distance = (!terms.is_empty() && distance.is_some()).then_some(gap);
+            terms.push(Term {
+                word,
+                distance,
+                ..term
+            });
+            gap = 0;
         }
     }
-    Ok(TsQuery(terms))
+    tsquery::checked(terms)
+}
+
+fn matches(vector: &TsVector, query: &TsQuery) -> bool {
+    let phrase = query.0.iter().any(|term| term.distance.is_some());
+    let mut ends = std::collections::BTreeSet::new();
+    for term in &query.0 {
+        let mut entries = vector.0.iter().filter(|entry| {
+            entry.word == term.word || (term.prefix && entry.word.starts_with(&term.word))
+        });
+        let accepts = |weight: u8| term.weights == 0 || term.weights & (1 << weight) != 0;
+        if !phrase {
+            if !entries.any(|entry| {
+                entry.positions.is_empty()
+                    || entry.positions.iter().any(|&(_, weight)| accepts(weight))
+            }) {
+                return false;
+            }
+            continue;
+        }
+        // Retain each possible end of the phrase so far. Stripped entries
+        // have no positional evidence, even when the word itself matches.
+        let mut next = std::collections::BTreeSet::new();
+        for entry in entries {
+            for &(position, weight) in &entry.positions {
+                if accepts(weight)
+                    && term.distance.is_none_or(|gap| {
+                        position
+                            .checked_sub(gap)
+                            .is_some_and(|prev| ends.contains(&prev))
+                    })
+                {
+                    next.insert(position);
+                }
+            }
+        }
+        if next.is_empty() {
+            return false;
+        }
+        ends = next;
+    }
+    !query.0.is_empty()
 }
 
 pub(in crate::sql) fn binary(op: &str, a: Bound, b: Bound, position: usize) -> Result<Bound> {
@@ -62,22 +115,7 @@ pub(in crate::sql) fn evaluate(op: &str, left: Value, right: Value) -> Result<Va
         ("|", Value::Integer(a), Value::Integer(b)) => Ok(Value::Integer(a | b)),
         ("@@", Value::TsVector(vector), Value::TsQuery(query))
         | ("@@", Value::TsQuery(query), Value::TsVector(vector)) => {
-            let matched = !query.0.is_empty()
-                && query.0.iter().all(|term| {
-                    vector.0.iter().any(|entry| {
-                        (if term.prefix {
-                            entry.word.starts_with(&term.word)
-                        } else {
-                            entry.word == term.word
-                        }) && (term.weights == 0
-                            || entry.positions.is_empty()
-                            || entry
-                                .positions
-                                .iter()
-                                .any(|(_, weight)| term.weights & (1 << weight) != 0))
-                    })
-                });
-            Ok(Value::Bool(matched))
+            Ok(Value::Bool(matches(&vector, &query)))
         }
         _ => Err(SqlError::new("XX000", "invalid search or bitwise operands")),
     }
@@ -119,5 +157,8 @@ pub(in crate::sql) fn rank_value(values: &[Value]) -> Result<Value> {
     else {
         return Err(SqlError::new("XX000", "invalid ts_rank_cd arguments"));
     };
+    if query.0.iter().any(|t| t.distance.is_some()) {
+        return Err(SqlError::new("0A000", "phrase ranking is unsupported"));
+    }
     super::rank::rank(vector, query, *flags as i32).map(|v| Value::Float4(Float4::new(v)))
 }
