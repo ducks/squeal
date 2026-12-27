@@ -8,6 +8,7 @@ pub enum Function {
     CurrentSchemas = 1403,
     CharLength = 1381,
     TextLeft = 3060,
+    ArrayPosition = 3277,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
     NumericIn = 1701,
@@ -76,6 +77,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("current_schemas", Function::CurrentSchemas),
     ("char_length", Function::CharLength),
     ("left", Function::TextLeft),
+    ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
     ("numeric_in", Function::NumericIn),
@@ -297,7 +299,10 @@ mod tests {
                 continue;
             }
             let sql = match function {
-                Function::FormatType | Function::ColDescription | Function::PgGetExpr => {
+                Function::ArrayPosition
+                | Function::FormatType
+                | Function::ColDescription
+                | Function::PgGetExpr => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::CharLength => format!("SELECT {name}('aé雪')"),

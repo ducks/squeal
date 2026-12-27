@@ -568,6 +568,7 @@ fn referenced_columns(expression: &Bound, used: &mut BTreeSet<usize>) {
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::ColumnFunction(_, a, b)
+        | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
             referenced_columns(a, used);
@@ -657,6 +658,7 @@ fn rewrite(
         Kind::Binary(_, a, b)
         | Kind::Valid(a, b)
         | Kind::ColumnFunction(_, a, b)
+        | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
             child(a)?;
