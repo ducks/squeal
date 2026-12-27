@@ -1,4 +1,4 @@
-"""Compare COUNT and integer SUM rows, result types and wire behavior with PostgreSQL."""
+"""Compare COUNT, integer MAX and SUM rows, result types and wire behavior with PostgreSQL."""
 from contextlib import closing
 from pathlib import Path
 import tempfile
@@ -78,8 +78,20 @@ def observe(port, native=False):
               '"posts"."topic_id" = 5 AND "posts"."post_type" IN (1, 2, 3) AND (post_number <= 1)')
         sql = 'SELECT count(*), count(topic_count) FROM stats WHERE id > $1'
         results.append((sql, _conversation(client, sql, 23, b'2', 0, 1)))
+        check('SELECT MAX("posts"."post_number") FROM "posts" WHERE "posts"."deleted_at" IS NULL '
+              'AND "posts"."topic_id" = 5 AND "posts"."post_type" IN (1, 2, 3)')
+        check('SELECT max(small_count), max(topic_count), pg_catalog.max(big_count) FROM stats')
+        check('SELECT max(small_count), count(*), sum(small_count) FROM stats WHERE id > 2')
+        check('SELECT max(big_count) FROM stats WHERE id > 4')
+        check('SELECT max(big_count) FROM stats WHERE id = 3')
+        check('SELECT max(id), count(*), sum(id) FROM tags GROUP BY id ORDER BY max(id) DESC')
+        check('SELECT max(count(*)) FROM stats', '42803')
+        check('SELECT id FROM stats WHERE max(id) > 1', '42803')
+        sql = 'SELECT max($1::bigint) FROM stats'
+        results.append((sql, _conversation(client, sql, 0, b'-9223372036854775808', 0, 1)))
         if native:
             for sql in ['SELECT sum(1.5::numeric)', 'SELECT sum(1::float8)',
+                        'SELECT max(1::numeric)',
                         'CREATE VIEW counts AS SELECT count(*) FROM stats',
                         'CREATE VIEW totals AS SELECT sum(topic_count) FROM stats']:
                 assert error_code(query(client, sql)) == '0A000', sql
@@ -101,7 +113,7 @@ def main():
             server.kill()
         for left, right in zip(expected, actual, strict=True):
             assert left == right, (left, right)
-        print(len(expected), 'SUM and COUNT comparisons matched PostgreSQL')
+        print(len(expected), 'SUM, COUNT and MAX comparisons matched PostgreSQL')
 
 
 if __name__ == '__main__':

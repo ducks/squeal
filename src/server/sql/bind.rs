@@ -1130,7 +1130,7 @@ fn bind_depth(
                 format!("function {} does not exist", name),
             ));
         }
-        ExprKind::Call(name, _) if name == "sum" || name == "count" => {
+        ExprKind::Call(name, _) if matches!(name.as_str(), "sum" | "count" | "max") => {
             return Err(SqlError::new(
                 "42803",
                 format!("aggregate {name} is not allowed in this context"),

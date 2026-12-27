@@ -18,6 +18,8 @@ uncorrelated IN and NOT IN subqueries and derived tables. The full query
 matched 41 observations per WAL layout. The development Rack request for
 GET /latest.json returned HTTP 200 with topic IDs 5, 10 and 8.
 011b136 [COUNT](../docs/COUNT.md) handles the filtered post count for /t/5.json.
+011b137 [integer MAX](../docs/INTEGER-MAX.md) returns the last visible post number.
+The next failing query computes post ages with EXTRACT(EPOCH FROM ...).
 
 011b128 through 011b132 [tag counts](../docs/TAG-COUNTS.md) cover UNION,
 UNION ALL, GROUP BY and integer SUM. Populated tag queries matched

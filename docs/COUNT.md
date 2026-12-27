@@ -22,3 +22,4 @@ the application's post count with deleted, out-of-range and hidden rows.
 Using the [development setup](TAG-VISIBILITY.md), the latest list still
 returned HTTP 200. A Rack GET of /t/5.json passed the post count and
 then failed at MAX(posts.post_number) with SQLSTATE 42883.
+The following [integer MAX slice](INTEGER-MAX.md) fixed this query.
