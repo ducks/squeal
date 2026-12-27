@@ -35,6 +35,19 @@ def observe(port, restarted=False):
             check(parents)
             return results
 
+        check('CREATE TABLE sessions (id int, owner_id int, age int)')
+        check('INSERT INTO sessions VALUES (1,2,10),(2,2,11),(3,2,12),(4,3,13)')
+        check('DELETE FROM sessions WHERE (sessions.id) IN '
+              '(SELECT sessions.id FROM sessions WHERE owner_id=2 ORDER BY age DESC OFFSET 2) RETURNING id')
+        check('UPDATE sessions SET age=age+5 WHERE id NOT IN (SELECT id FROM sessions WHERE owner_id=2) RETURNING id')
+        check('DELETE FROM sessions WHERE id IN (SELECT id,age FROM sessions)', '42601')
+        sql = 'DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE owner_id=$1 ORDER BY age LIMIT 1) RETURNING id'
+        check('parse_nested', events=client.named_parse(sql, 'nested'))
+        for owner in (b'2', b'2', b'3'):
+            check('bind_nested', events=client.named_bind('nested', values=(owner,)))
+            check('execute_nested', events=client.named_execute())
+            client.sync()
+        check('SELECT * FROM sessions ORDER BY id')
         check('CREATE TABLE parent (id integer, label text)')
         check('ALTER TABLE parent ADD PRIMARY KEY (id)')
         check('CREATE UNIQUE INDEX parent_label ON parent (label)')

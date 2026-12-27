@@ -107,7 +107,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
     fn volatile_source(source: &SourcePlan<'_>) -> bool {
         match &source.kind {
             SourceKind::View(inner) => volatile_plan(inner),
-            SourceKind::Working | SourceKind::Recursive(_) | SourceKind::Derived(_) => true,
+            SourceKind::Working | SourceKind::Recursive(_) | SourceKind::Derived(..) => true,
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
@@ -577,6 +577,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
+        | Kind::ScalarSelect(_)
         | Kind::Literal(_) => {}
         Kind::ScalarArray(plan) => {
             referenced_columns(&plan.left, used);
@@ -595,6 +596,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Masklen(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)
@@ -668,6 +670,7 @@ fn rewrite(
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
         | Kind::InferredParameter(_)
+        | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
         Kind::ScalarArray(plan) => {
@@ -689,6 +692,7 @@ fn rewrite(
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e)
+        | Kind::Masklen(e)
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::UnaryPlus(e)

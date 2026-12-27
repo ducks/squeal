@@ -303,7 +303,7 @@ fn source(
 ) -> Result<()> {
     match source {
         Source::Table(..) | Source::Working(_) => {}
-        Source::Derived(query, _) | Source::Recursive(query, ..) => {
+        Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }
         Source::Function(_, args) => {

@@ -318,7 +318,7 @@ fn collect_query_sources<'a>(
                 names.insert(name);
             }
             Source::Working(_) => {}
-            Source::Recursive(query, ..) | Source::Derived(query, _) => {
+            Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
             Source::Function(..) => {}
@@ -1104,9 +1104,16 @@ pub fn execute_with_context(
             catalog.create_enum(name, labels)?;
             Ok(Output::command("CREATE TYPE"))
         }
-        Statement::Begin | Statement::Commit | Statement::Rollback | Statement::Setting(_) => Err(
-            SqlError::new("0A000", "transaction control requires a session"),
-        ),
+        Statement::Savepoint(_)
+        | Statement::Release(_)
+        | Statement::RollbackTo(_)
+        | Statement::Begin
+        | Statement::Commit
+        | Statement::Rollback
+        | Statement::Setting(_) => Err(SqlError::new(
+            "0A000",
+            "transaction control requires a session",
+        )),
         Statement::Empty => Ok(Output::command("")),
         Statement::AddForeignKey(child, name, column, parent, target, action) => foreign_key::add(
             catalog,
@@ -1481,9 +1488,10 @@ pub fn execute_with_context(
                 context,
             )
         }
-        Statement::Insert(name, columns, inputs, returning) => {
+        Statement::Insert(name, columns, inputs, returning, conflict) => {
             prepare_insert_with_context(name, columns, inputs, catalog, &[], context.into())?
                 .with_returning(&returning)?
+                .with_conflict(conflict)
                 .execute_with_context(catalog, &[], context)
         }
         Statement::Select(select) => {
@@ -1525,7 +1533,7 @@ struct SourcePlan<'a> {
 enum SourceKind<'a> {
     Table(&'a [Vec<Value>], Option<&'a [usize]>),
     View(Box<PreparedSelect<'a>>),
-    Derived(Box<PreparedSelect<'a>>),
+    Derived(Box<PreparedSelect<'a>>, bool),
     Recursive(Box<recursive::Plan<'a>>),
     Working,
     InputErrorInfo(Box<[Bound; 2]>),
@@ -1575,7 +1583,7 @@ fn bind_source<'a>(
                 kind: SourceKind::Working,
             })
         }
-        Source::Derived(query, alias) => {
+        Source::Derived(query, alias, scalar) => {
             if let Some(name) = &alias {
                 add_qualifier(qualifiers, name)?;
             }
@@ -1588,7 +1596,7 @@ fn bind_source<'a>(
             plan.relations = Default::default();
             Ok(SourcePlan {
                 columns,
-                kind: SourceKind::Derived(Box::new(plan)),
+                kind: SourceKind::Derived(Box::new(plan), scalar),
             })
         }
         Source::Table(name, alias) => {
@@ -1938,15 +1946,24 @@ fn source_rows(
             .working_rows
             .ok_or_else(|| SqlError::new("XX000", "missing recursive input"))?
             .to_vec()),
-        SourceKind::Derived(inner) => {
+        SourceKind::Derived(inner, scalar) => {
             let mut rows = Vec::new();
             inner.visit_rows(parameters, context, &mut |row| {
+                if *scalar && !rows.is_empty() {
+                    return Err(SqlError::new(
+                        "21000",
+                        "more than one row returned by a subquery used as an expression",
+                    ));
+                }
                 if rows.len() == MAX_ROWS {
                     return Err(limit("derived row limit exceeded"));
                 }
                 rows.push(row.to_vec());
                 Ok(true)
             })?;
+            if *scalar && rows.is_empty() {
+                rows.push(vec![Value::Null; plan.columns.len()]);
+            }
             Ok(rows)
         }
         SourceKind::View(_) => Err(SqlError::new(
@@ -2231,7 +2248,7 @@ fn prepare_select_arm<'a>(
             }
         }
     }
-    if projections.len() > 128 {
+    if projections.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("projection column limit exceeded"));
     }
     if inference.is_some() {
@@ -2417,7 +2434,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
             finish_nested_inference(&mut plan.step)?;
         }
         SourceKind::View(_) => {}
-        SourceKind::Derived(inner) => finish_nested_inference(inner)?,
+        SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
         SourceKind::InputErrorInfo(args) => {
             for arg in args.iter_mut() {
                 super::inference::finish(arg)?;

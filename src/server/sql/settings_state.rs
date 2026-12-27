@@ -1,11 +1,13 @@
 use super::settings::{Settings, SettingsCommand};
 use super::{Column, Output, SqlError, Type, Value};
 
+#[derive(Clone)]
 struct Frame {
     before: Settings,
     commit: Settings,
 }
 
+#[derive(Clone)]
 pub(super) struct SettingsState {
     current: Settings,
     defaults: Settings,
@@ -30,6 +32,11 @@ impl SettingsState {
             defaults,
             frame: None,
         }
+    }
+
+    pub fn restore(&mut self, saved: &Self) {
+        self.current.clone_from(&saved.current);
+        self.frame.clone_from(&saved.frame);
     }
 
     pub fn begin(&mut self) {

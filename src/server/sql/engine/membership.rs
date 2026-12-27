@@ -52,6 +52,7 @@ pub(in super::super) fn bind(
 // current execution owns these sets. Short-circuited predicates never scan them.
 pub(crate) struct Inputs<'a> {
     plans: &'a [PreparedSelect<'a>],
+    scalars: Vec<OnceLock<Result<Value>>>,
     sets: Vec<OnceLock<Result<BTreeSet<Value>>>>,
     bytes: Option<Arc<AtomicUsize>>,
 }
@@ -72,9 +73,47 @@ impl<'a> Inputs<'a> {
         }
         Self {
             plans,
+            scalars: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             sets: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             bytes,
         }
+    }
+
+    pub(in super::super) fn scalar(
+        &self,
+        slot: usize,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let cell = self
+            .scalars
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid scalar subquery slot"))?;
+        cell.get_or_init(|| {
+            let mut value = None;
+            self.plans[slot].visit_rows(parameters, context, &mut |row| {
+                if value.is_some() {
+                    return Err(SqlError::new(
+                        "21000",
+                        "more than one row returned by a subquery used as an expression",
+                    ));
+                }
+                if self
+                    .bytes
+                    .as_ref()
+                    .unwrap()
+                    .fetch_add(row[0].bytes(), Ordering::Relaxed)
+                    + row[0].bytes()
+                    > MAX_BYTES
+                {
+                    return Err(limit("scalar subquery memory limit exceeded"));
+                }
+                value = Some(row[0].clone());
+                Ok(true)
+            })?;
+            Ok(value.unwrap_or(Value::Null))
+        })
+        .clone()
     }
 
     pub(in super::super) fn test(

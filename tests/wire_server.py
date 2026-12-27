@@ -118,7 +118,7 @@ class WireTest(unittest.TestCase):
         sock.sendall(packet(b'Q', b'SAVEPOINT unsupported\0'))
         errors = until_ready(sock)
         self.assertEqual(errors[0][0], b'E')
-        self.assertIn(b'C0A000\0', errors[0][1])
+        self.assertIn(b'C25P01\0', errors[0][1])
         sock.sendall(packet(b'Q', b'SELECT 42\0'))
         result = until_ready(sock)
         self.assertEqual([tag for tag, _ in result], [b'T', b'D', b'C', b'Z'])

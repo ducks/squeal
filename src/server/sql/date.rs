@@ -41,6 +41,13 @@ pub fn input(original: &str) -> Result<i32> {
             text = prefix.trim_end_matches(space);
         }
     }
+    if let Some(at) = text.find(|c| space(c) || c == 'T' || c == 't') {
+        let time = text[at + 1..].trim_matches(space);
+        if time.contains(':') {
+            super::timestamp::parse_time(Some(time), syntax, field)?;
+            text = &text[..at];
+        }
+    }
     let parts: Vec<_> = text.split('-').collect();
     if parts.len() != 3 || parts[0].len() < 4 || text.contains(space) {
         return Err(SqlError::new(
@@ -178,11 +185,15 @@ mod tests {
         assert_eq!(from_timestamp(-DAY - 1), -2);
         assert_eq!(to_timestamp(END - 1).unwrap_err().code, "22008");
         assert_eq!(to_timestamp(i32::MAX).unwrap(), i64::MAX);
+        assert_eq!(
+            input("2026-12-05 12:00:00").unwrap(),
+            input("2026-12-05").unwrap()
+        );
         for text in [
             "today",
             "2026/12/05",
             "December 5, 2026",
-            "2026-12-05 12:00:00",
+            "2026-12-05 12:00:00 UTC",
         ] {
             assert_eq!(input(text).unwrap_err().code, "0A000");
         }

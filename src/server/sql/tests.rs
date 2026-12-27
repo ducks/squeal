@@ -149,8 +149,8 @@ fn order_output_binding_reports_sqlstates_before_execution() {
         assert_eq!(error.code, code);
         assert!(error.position.is_some());
     }
-    let expressions = (0..129).map(|_| "1").collect::<Vec<_>>().join(",");
-    let error = run(&format!("SELECT {expressions} ORDER BY 129"), &mut catalog)
+    let expressions = (0..513).map(|_| "1").collect::<Vec<_>>().join(",");
+    let error = run(&format!("SELECT {expressions} ORDER BY 513"), &mut catalog)
         .err()
         .unwrap();
     assert_eq!(error.code, "54000");

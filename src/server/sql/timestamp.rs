@@ -104,6 +104,23 @@ pub fn input(original: &str) -> Result<i64> {
     if day > days[(month - 1) as usize] {
         return Err(field());
     }
+    let micros = parse_time(time, syntax, field)?;
+    let julian = date_to_julian(year, month, day);
+    let value = (julian - EPOCH_JULIAN)
+        .checked_mul(DAY)
+        .and_then(|days| days.checked_add(micros))
+        .ok_or_else(range)?;
+    if !(MIN_TIMESTAMP..END_TIMESTAMP).contains(&value) {
+        return Err(range());
+    }
+    Ok(value)
+}
+
+pub(super) fn parse_time(
+    time: Option<&str>,
+    syntax: impl Fn() -> SqlError,
+    field: impl Fn() -> SqlError,
+) -> Result<i64> {
     let mut micros = 0;
     if let Some(time) = time {
         if time.is_empty() {
@@ -158,15 +175,7 @@ pub fn input(original: &str) -> Result<i64> {
             return Err(field());
         }
     }
-    let julian = date_to_julian(year, month, day);
-    let value = (julian - EPOCH_JULIAN)
-        .checked_mul(DAY)
-        .and_then(|days| days.checked_add(micros))
-        .ok_or_else(range)?;
-    if !(MIN_TIMESTAMP..END_TIMESTAMP).contains(&value) {
-        return Err(range());
-    }
-    Ok(value)
+    Ok(micros)
 }
 
 pub fn round(value: i64, precision: Option<u8>) -> Result<i64> {

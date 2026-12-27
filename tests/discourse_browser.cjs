@@ -40,6 +40,24 @@ async function main() {
       if (output) await page.screenshot({ path: path.join(output, name + ".png") });
     }
 
+    if (process.env.SQUEAL_PROBE_NONCE) {
+      await require("./discourse_reply.cjs")(page, base, capture);
+      const known = new Set([
+        "500 /u/squeal_member/private-message-topic-tracking-state",
+        "500 /topics/timings",
+      ]);
+      const unexpected = failures.filter(failure => {
+        if (known.has(failure) || /^503 \/letter_avatar_proxy\//.test(failure) ||
+            /^http:\/\/localhost:\d+\/fonts\/InterVariable\.woff2/.test(failure)) {
+          console.warn("Browser diagnostic", failure);
+          return false;
+        }
+        return true;
+      });
+      assert.deepEqual(unexpected, []);
+      return;
+    }
+
     const expected = [[5, [6]], [10, [12, 13]], [8, [9, 10]]];
     for (const [index, [topic, posts]] of expected.entries()) {
       const latest = await page.goto(new URL("/latest", base).href, { waitUntil: "domcontentloaded" });

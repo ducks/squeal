@@ -102,6 +102,13 @@ fn wide_join_limits_remain_independent_of_projection_and_row_budgets() {
         assert!(run(&sql, &mut catalog).unwrap().rows.is_empty());
         assert_eq!(
             run(&format!("SELECT * FROM {sources}"), &mut catalog)
+                .unwrap()
+                .columns
+                .len(),
+            512
+        );
+        assert_eq!(
+            run(&format!("SELECT *,1 FROM {sources}"), &mut catalog)
                 .err()
                 .unwrap()
                 .code,

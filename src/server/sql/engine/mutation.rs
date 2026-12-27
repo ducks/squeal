@@ -11,6 +11,8 @@ pub(crate) struct Mutation {
     returning: Vec<usize>,
     pub(in super::super) parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
+    queries: Vec<(Select, Type)>,
+    binding: BindingContext<'static>,
 }
 
 impl Mutation {
@@ -20,7 +22,8 @@ impl Mutation {
         initial: Option<&[Type]>,
         binding: BindingContext,
     ) -> Result<Self> {
-        let Statement::Mutation(mut target, assignments, filter, returning) = statement else {
+        let Statement::Mutation(mut target, assignments, filter, returning, queries) = statement
+        else {
             unreachable!("expected UPDATE or DELETE")
         };
         require_writable_with_path(&target, binding.search_path, "relation")?;
@@ -34,13 +37,39 @@ impl Mutation {
         let (names, expressions): (Vec<_>, Vec<_>) =
             assignments.unwrap_or_default().into_iter().unzip();
         let mut inputs = [expressions, filter.into_iter().collect()];
-        let regclass_targets =
+        let mut regclass_targets =
             regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
         let inference = if let Some(initial) = initial {
             Some(inference::attach_rows(&mut inputs, initial)?)
         } else {
             parameters::resolve_rows(&mut inputs, &[])?;
             None
+        };
+        let mut nested = Vec::new();
+        let mut types = Vec::new();
+        for mut query in queries {
+            regclass_targets.extend(regclass::resolve_select(
+                &mut query,
+                &catalog.relation_names(),
+                binding.search_path,
+            )?);
+            let mut syntax = query.clone();
+            if let Some(ctx) = &inference {
+                inference::attach_select(&mut syntax, ctx)?;
+            } else {
+                parameters::resolve(&mut syntax, &[])?;
+            }
+            let plan =
+                prepare_select_bound(syntax, catalog, initial.unwrap_or_default(), None, binding)?;
+            let [field] = plan.projections.as_slice() else {
+                return Err(SqlError::new("42601", "subquery has too many columns"));
+            };
+            types.push(field.ty);
+            nested.push((query, field.ty));
+        }
+        let binding = BindingContext {
+            membership_types: &types,
+            ..binding
         };
         let [values, predicates] = inputs;
         let mut assignments = if deleting {
@@ -90,6 +119,8 @@ impl Mutation {
             returning,
             parameter_types,
             regclass_targets,
+            queries: nested,
+            binding: binding.without_enums(),
         })
     }
 
@@ -134,10 +165,39 @@ impl Mutation {
         values: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
+        self.execute_matching(catalog, values, context, None)
+    }
+
+    pub(super) fn execute_matching(
+        &self,
+        catalog: &mut Catalog,
+        values: &[Value],
+        context: EvaluationContext,
+        only: Option<usize>,
+    ) -> Result<Output> {
         self.validate_schema(catalog)?;
         parameters::validate(&self.parameter_types, values)?;
         let relations = catalog.relation_names();
         let context = context.with_relations(&relations);
+        let mut plans = Vec::new();
+        for (query, ty) in &self.queries {
+            let mut syntax = query.clone();
+            parameters::resolve(&mut syntax, &self.parameter_types)?;
+            let plan =
+                prepare_select_bound(syntax, catalog, &self.parameter_types, None, self.binding)?;
+            if plan.projections.len() != 1 || plan.projections[0].ty != *ty {
+                return Err(SqlError::new(
+                    "0A000",
+                    "prepared subquery result type changed",
+                ));
+            }
+            plans.push(plan);
+        }
+        let inputs = membership::Inputs::new(&plans, None);
+        let context = EvaluationContext {
+            memberships: Some(&inputs),
+            ..context
+        };
         let target = table(catalog, &self.target)?;
         let name = &self.target.name;
         let checks = checks::compile(&target.checks, &target.columns)?;
@@ -152,11 +212,12 @@ impl Mutation {
             .as_ref()
             .map(|_| write::UniqueKeys::new(target))
             .transpose()?;
-        for old in &target.rows {
-            let matched = match &self.filter {
-                Some(expr) => bind::evaluate(expr, old, values, context)? == Value::Bool(true),
-                None => true,
-            };
+        for (position, old) in target.rows.iter().enumerate() {
+            let matched = only.is_none_or(|i| i == position)
+                && match &self.filter {
+                    Some(expr) => bind::evaluate(expr, old, values, context)? == Value::Bool(true),
+                    None => true,
+                };
             let mut changed = matched;
             let mut replacement = None;
             if let (true, Some(assignments)) = (matched, &self.assignments) {
@@ -205,10 +266,15 @@ impl Mutation {
             rows.push(replacement.unwrap_or_else(|| old.clone()));
         }
         drop(keys);
+        drop(plans);
         output.relations = relations;
         let deleting = self.assignments.is_none();
         let command = if deleting { "DELETE" } else { "UPDATE" };
-        output.tag = format!("{command} {count}");
+        output.tag = if only.is_some() {
+            format!("INSERT 0 {count}")
+        } else {
+            format!("{command} {count}")
+        };
         if count > 0 {
             delete::check_references(catalog, name, &rows, deleting)?;
             let mut candidate = catalog.clone();

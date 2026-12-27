@@ -43,7 +43,7 @@ impl PreparedStatement {
     pub fn is_transaction_exit(&self) -> bool {
         matches!(
             self.plan,
-            Plan::Utility(Statement::Commit | Statement::Rollback)
+            Plan::Utility(Statement::Commit | Statement::Rollback | Statement::RollbackTo(_))
         )
     }
 
@@ -139,7 +139,13 @@ impl PreparedStatement {
                     plan: Plan::Mutation(plan),
                 })
             }
-            Statement::Insert(name, columns, inputs, returning) => {
+            Statement::Insert(name, columns, inputs, returning, conflict) => {
+                if conflict.is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "prepared ON CONFLICT is not supported",
+                    ));
+                }
                 let plan = engine::prepare_insert_with_inferred_parameters_with_context(
                     name, columns, inputs, catalog, initial, binding,
                 )?
