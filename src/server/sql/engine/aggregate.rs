@@ -1,9 +1,12 @@
 use super::*;
+use crate::sql::array::{Array, Dimension, Element};
 use crate::sql::parser::{Expr, ExprKind};
 
 #[derive(PartialEq)]
 enum Operation {
     Count,
+    DistinctCount,
+    Collect(Element, Option<Box<Bound>>, bool, bool),
     BoolOr,
     JsonAgg,
     StringAgg(String),
@@ -19,6 +22,15 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    pub(super) fn arguments(&mut self) -> impl Iterator<Item = &mut Bound> {
+        let key = if let Operation::Collect(_, key, ..) = &mut self.operation {
+            key.as_deref_mut()
+        } else {
+            None
+        };
+        self.argument.iter_mut().chain(key)
+    }
+
     pub(super) fn counts_rows(&self) -> bool {
         self.operation == Operation::Count && self.argument.is_none()
     }
@@ -174,6 +186,34 @@ pub(super) fn bind_aggregate(
             }
             (Operation::Average, Some(input))
         }
+        ("\0distinct_count", [arg]) => {
+            let input = bind_arg(arg)?;
+            ordered_scalar(input.ty)?;
+            (Operation::DistinctCount, Some(input))
+        }
+        ("array_agg", [arg])
+        | (
+            "\0array_asc_last" | "\0array_asc_first" | "\0array_desc_last" | "\0array_desc_first",
+            [arg, _],
+        ) => {
+            let value = bind_arg(arg)?;
+            ordered_scalar(value.ty)?;
+            let elem = Element::from_type(value.ty)
+                .ok_or_else(|| SqlError::new("0A000", "unsupported array aggregate input"))?;
+            let key = args.get(1).map(bind_arg).transpose()?;
+            if let Some(k) = &key {
+                ordered_scalar(k.ty)?;
+            }
+            (
+                Operation::Collect(
+                    elem,
+                    key.map(Box::new),
+                    name.contains("_desc_"),
+                    name.ends_with("_first"),
+                ),
+                Some(value),
+            )
+        }
         ("count", []) => (Operation::Count, None),
         ("count", [arg]) => (Operation::Count, Some(bind_arg(arg)?)),
         ("json_agg", [arg]) => {
@@ -254,15 +294,22 @@ pub(super) fn bind_aggregate(
         _ => return Ok(None),
     };
     let output = match operation {
-        Operation::Count => Type::Int8,
+        Operation::Count | Operation::DistinctCount => Type::Int8,
+        Operation::Collect(elem, ..) => Type::Array(elem),
         Operation::BoolOr => Type::Bool,
         Operation::JsonAgg => Type::Json,
         Operation::StringAgg(_) => Type::Text,
         Operation::Average => Type::Numeric,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
+    let label = match operation {
+        Operation::Collect(..) => "array_agg".into(),
+        Operation::DistinctCount => "count".into(),
+        _ => name.clone(),
+    };
     let index = if let Some(index) = plans.iter().position(|p| {
         p.operation == operation
+            && !matches!(&operation,Operation::Collect(_,Some(k),..) if bind::volatile(k))
             && p.argument == argument
             && !argument.as_ref().is_some_and(bind::volatile)
     }) {
@@ -280,13 +327,35 @@ pub(super) fn bind_aggregate(
     Ok(Some(Bound {
         kind: Kind::Column(columns.len() + index),
         ty: output,
-        label: name.clone(),
+        label,
     }))
+}
+
+fn ordered_scalar(ty: Type) -> Result<()> {
+    if matches!(
+        ty,
+        Type::Uuid
+            | Type::Int2
+            | Type::Int4
+            | Type::Int8
+            | Type::Text
+            | Type::Bool
+            | Type::Date
+            | Type::Timestamp(_)
+            | Type::Timestamptz(_)
+    ) {
+        Ok(())
+    } else {
+        Err(SqlError::new("0A000", "unsupported ordered aggregate type"))
+    }
 }
 
 #[derive(Default)]
 pub(super) struct State {
     totals: Vec<Option<i128>>,
+    retained: usize,
+    distinct: BTreeMap<usize, BTreeSet<Value>>,
+    arrays: BTreeMap<usize, Vec<(Value, Value)>>,
     extrema: BTreeMap<usize, Value>,
     strings: BTreeMap<usize, String>,
     counts: BTreeMap<usize, i64>,
@@ -294,7 +363,8 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn bytes(&self) -> usize {
-        std::mem::size_of_val(self.totals.as_slice())
+        self.retained
+            + std::mem::size_of_val(self.totals.as_slice())
             + self.extrema.len() * (std::mem::size_of::<Value>() + 64)
             + self.counts.len() * 80
             + self
@@ -324,7 +394,30 @@ impl State {
                     output.push_str(if output.is_empty() { "[" } else { ", " });
                     super::super::json::append(output, value)?;
                 }
+                (Operation::Collect(_, key, ..), Some(value)) => {
+                    let values = self.arrays.entry(index).or_default();
+                    if values.len() >= 10000 {
+                        return Err(limit("array aggregate element limit exceeded"));
+                    }
+                    let key = key
+                        .as_ref()
+                        .map(|k| bind::evaluate(k, row, parameters, context))
+                        .transpose()?
+                        .unwrap_or(Value::Null);
+                    self.retained = write::budget(
+                        self.retained,
+                        key.bytes() + value.bytes() + 2 * std::mem::size_of::<(Value, Value)>(),
+                    )?;
+                    values.push((key, value));
+                }
                 (_, Some(Value::Null)) => {}
+                (Operation::DistinctCount, Some(value)) => {
+                    let charge = value.bytes() + std::mem::size_of::<Value>() + 64;
+                    if self.distinct.entry(index).or_default().insert(value) {
+                        self.retained = write::budget(self.retained, charge)?;
+                        *total = Some(total.unwrap_or(0) + 1);
+                    }
+                }
                 (Operation::StringAgg(separator), Some(Value::Text(text))) => {
                     let seen = self.strings.contains_key(&index);
                     let output = self.strings.entry(index).or_default();
@@ -402,7 +495,38 @@ impl State {
                 None if matches!(plan.operation, Operation::StringAgg(_)) => {
                     self.strings.remove(&i).map_or(Value::Null, Value::Text)
                 }
-                None if plan.operation == Operation::Count => Value::Integer(0),
+                None if matches!(plan.operation, Operation::Count | Operation::DistinctCount) => {
+                    Value::Integer(0)
+                }
+                None if matches!(plan.operation, Operation::Collect(..)) => {
+                    let Operation::Collect(element, ref key, desc, first) = plan.operation else {
+                        unreachable!()
+                    };
+                    if let Some(mut items) = self.arrays.remove(&i) {
+                        if key.is_some() {
+                            items.sort_by(|(a, _), (b, _)| {
+                                let nulls = (*a == Value::Null).cmp(&(*b == Value::Null));
+                                if !nulls.is_eq() {
+                                    if first { nulls.reverse() } else { nulls }
+                                } else if desc {
+                                    b.cmp(a)
+                                } else {
+                                    a.cmp(b)
+                                }
+                            });
+                        }
+                        Value::Array(Box::new(Array {
+                            element,
+                            dimensions: vec![Dimension {
+                                length: items.len(),
+                                lower: 1,
+                            }],
+                            values: items.into_iter().map(|(_, v)| v).collect(),
+                        }))
+                    } else {
+                        Value::Null
+                    }
+                }
                 Some(n) if plan.operation == Operation::Average => Value::Numeric(
                     crate::sql::numeric::input(&n.to_string())?.divide_integer(self.counts[&i])?,
                 ),

@@ -1982,7 +1982,44 @@ impl Parser<'_> {
     }
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
+        // These internal names contain NUL and cannot be SQL identifiers.
+        if name == "array_agg" {
+            let value = self.expr(0)?;
+            if self.eat("order") {
+                self.expect("by")?;
+                let key = self.expr(0)?;
+                let desc = self.eat("desc");
+                if !desc {
+                    self.eat("asc");
+                }
+                let first = if self.eat("nulls") {
+                    if self.eat("first") {
+                        true
+                    } else {
+                        self.expect("last")?;
+                        false
+                    }
+                } else {
+                    desc
+                };
+                self.expect(")")?;
+                let mode = match (desc, first) {
+                    (false, false) => "\0array_asc_last",
+                    (false, true) => "\0array_asc_first",
+                    (true, false) => "\0array_desc_last",
+                    (true, true) => "\0array_desc_first",
+                };
+                return Ok(ExprKind::Call(mode.into(), vec![value, key]));
+            }
+            self.expect(")")?;
+            return Ok(ExprKind::Call(name, vec![value]));
+        }
         if name == "count" {
+            if self.eat("distinct") {
+                let value = self.expr(0)?;
+                self.expect(")")?;
+                return Ok(ExprKind::Call("\0distinct_count".into(), vec![value]));
+            }
             // Reserve the zero-argument aggregate for COUNT(*).
             if self.eat("*") {
                 self.expect(")")?;

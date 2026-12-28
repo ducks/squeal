@@ -303,14 +303,18 @@ enum Nulls {
 impl Keys {
     pub(super) fn primary(definition: &Definition, table: &Table) -> Result<Self> {
         let mut keys = Self::new(definition.columns.clone(), table.columns.len())?;
-        let columns = definition
+        keys.describe(&definition.name, table);
+        Ok(keys)
+    }
+
+    pub(super) fn describe(&mut self, name: &str, table: &Table) {
+        let columns = self
             .columns
             .iter()
-            .map(|i| table.columns[*i].name.as_str())
+            .map(|(i, _)| table.columns[*i].name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        keys.constraint = Some((definition.name.clone(), columns));
-        Ok(keys)
+        self.constraint = Some((name.to_owned(), columns));
     }
 
     pub(super) fn new(columns: Vec<usize>, width: usize) -> Result<Self> {

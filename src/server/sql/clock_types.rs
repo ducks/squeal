@@ -321,6 +321,55 @@ pub(super) fn scale(left: Value, right: Value) -> Result<Value> {
     }
 }
 
+pub(super) fn shift(
+    mut value: i64,
+    interval: &str,
+    zone: super::timezone::TimeZone,
+) -> Result<i64> {
+    use super::timestamp::{date_to_julian, julian_to_date};
+    const EPOCH: i64 = 2_451_545;
+    let range = || SqlError::new("22008", "timestamp out of range");
+    if interval.ends_with("infinity") {
+        let infinite = if interval.starts_with('-') {
+            i64::MIN
+        } else {
+            i64::MAX
+        };
+        if value == !infinite {
+            return Err(range());
+        }
+        return Ok(infinite);
+    }
+    if matches!(value, i64::MIN | i64::MAX) {
+        return Ok(value);
+    }
+    let shift = Interval::read(interval)?;
+    // Apply calendar months and days separately in session time, then elapsed time.
+    for months in [true, false] {
+        if (if months { shift.months } else { shift.days }) == 0 {
+            continue;
+        }
+        let local = value
+            .checked_add(i64::from(zone.offset(value)?.0) * 1_000_000)
+            .ok_or_else(range)?;
+        let days = local.div_euclid(DAY as i64);
+        let shifted = if months {
+            let (year, month, day) = julian_to_date(days + EPOCH);
+            let n = year * 12 + month - 1 + i64::try_from(shift.months).map_err(|_| range())?;
+            let year = n.div_euclid(12);
+            let month = n.rem_euclid(12) + 1;
+            let first = date_to_julian(year, month, 1);
+            let last = date_to_julian(year, month + 1, 1) - 1;
+            i128::from((first + day - 1).min(last) - EPOCH)
+        } else {
+            i128::from(days) + shift.days
+        };
+        let micros = shifted * DAY + i128::from(local).rem_euclid(DAY);
+        value = zone.local_to_utc(i64::try_from(micros).map_err(|_| range())?)?;
+    }
+    i64::try_from(i128::from(value) + shift.micros).map_err(|_| range())
+}
+
 pub(super) fn subtract(left: Value, right: Value, context: EvaluationContext) -> Result<Value> {
     let (a, b) = match (left, right) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
@@ -394,9 +443,18 @@ pub(super) fn epoch(input: Value) -> Result<Value> {
     ))?))
 }
 
-pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value> {
+pub(super) fn time_part(
+    unit: Value,
+    input: Value,
+    float: bool,
+    zone: super::timezone::TimeZone,
+) -> Result<Value> {
     let (field, micros, offset) = match (unit, input) {
         (Value::Null, _) | (_, Value::Null) => return Ok(Value::Null),
+        (Value::Text(field), Value::Timestamptz(v)) => {
+            let local = super::timestamptz::to_timestamp(v, zone)?;
+            return super::date::part(&field, super::date::from_timestamp(local), float);
+        }
         (Value::Text(field), Value::Date(v)) => return super::date::part(&field, v, float),
         (Value::Text(field), Value::Scalar(Kind::Time, text)) => {
             (field, clock(&text, false)?, None)

@@ -52,6 +52,9 @@ pub enum Function {
     ArrayPosition = 3277,
     GenRandomUuid = 3432,
     UuidV4 = 6428,
+    UuidV7 = 6429,
+    UuidExtractTimestamp = 6342,
+    UuidExtractVersion = 6343,
     NumericIn = 1701,
     SetWeight = 3624,
     TsRankCd = 3709,
@@ -218,6 +221,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("array_position", Function::ArrayPosition),
     ("gen_random_uuid", Function::GenRandomUuid),
     ("uuidv4", Function::UuidV4),
+    ("uuidv7", Function::UuidV7),
+    ("uuid_extract_timestamp", Function::UuidExtractTimestamp),
+    ("uuid_extract_version", Function::UuidExtractVersion),
     ("numeric_in", Function::NumericIn),
     ("setweight", Function::SetWeight),
     ("to_tsquery", Function::ToTsQuery),
@@ -434,6 +440,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        6430 => return Some("uuidv7"),
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
         3166 => return Some("pg_size_pretty"),
@@ -565,7 +572,10 @@ mod tests {
                 );
                 continue;
             }
-            if matches!(function, Function::GenRandomUuid | Function::UuidV4) {
+            if matches!(
+                function,
+                Function::GenRandomUuid | Function::UuidV4 | Function::UuidV7
+            ) {
                 let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
                 assert!(
                     matches!(result.rows.as_slice(),[row] if matches!(row.as_slice(),[Value::Uuid(_)]))

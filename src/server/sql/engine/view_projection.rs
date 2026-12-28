@@ -455,11 +455,7 @@ fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result
         .chain(plan.filter.iter_mut())
         .chain(plan.group_by.iter_mut())
         .chain(plan.having.iter_mut())
-        .chain(
-            plan.aggregates
-                .iter_mut()
-                .filter_map(|plan| plan.argument.as_mut()),
-        )
+        .chain(plan.aggregates.iter_mut().flat_map(|plan| plan.arguments()))
     {
         rewrite(expression, None, 0, visited)?;
     }
@@ -683,6 +679,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
+        | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -818,6 +815,7 @@ fn rewrite(
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
+        | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)

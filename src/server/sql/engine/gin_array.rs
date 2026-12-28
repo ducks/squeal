@@ -90,6 +90,7 @@ impl Definition {
                     ty,
                     Some(
                         Type::Enum(_)
+                            | Type::Uuid
                             | Type::Int2
                             | Type::Int4
                             | Type::Int8

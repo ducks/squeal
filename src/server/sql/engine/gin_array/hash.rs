@@ -32,6 +32,7 @@ pub(in crate::sql::engine) fn resolve(
         "name_ops" => ty == Type::Name,
         "float4_ops" => ty == Type::Float4,
         "float8_ops" => ty == Type::Float8,
+        "uuid_ops" => ty == Type::Uuid,
         "enum_ops" => matches!(ty, Type::Enum(_)),
         "macaddr_ops" | "macaddr8_ops" => ty.is_mac() && name.name == format!("{}_ops", ty.name()),
         _ => return Err(missing()),
@@ -62,6 +63,7 @@ fn bytes(value: &[u8]) -> Key {
 
 pub(super) fn key(value: &Value) -> Option<Key> {
     Some(match value {
+        Value::Uuid(v) => bytes(v.as_bytes()),
         Value::Enum(v) => enum_hash(v),
         Value::Scalar(kind, text) if Type::Scalar(*kind).is_mac() => bytes(text.as_bytes()),
         Value::Text(s) => bytes(s.as_bytes()),

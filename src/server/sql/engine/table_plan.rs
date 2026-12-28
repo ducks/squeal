@@ -20,6 +20,7 @@ enum Scalar<'a> {
     Min,
     Integer(i64),
     Enum(&'a crate::sql::enums::EnumValue),
+    Uuid(&'a crate::sql::uuid::Uuid),
     Hash(&'a Value),
     Null,
 }
@@ -58,6 +59,7 @@ fn scalar(value: &Value) -> Scalar<'_> {
     match value {
         Value::Integer(n) => Scalar::Integer(*n),
         Value::Enum(e) => Scalar::Enum(e),
+        Value::Uuid(v) => Scalar::Uuid(v),
         Value::Null => Scalar::Null,
         _ => unreachable!("validated index key"),
     }
@@ -79,7 +81,7 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
         }
         return Some(((Scalar::Hash(value), false), (Scalar::Hash(value), true)));
     }
-    if !matches!(value, Value::Integer(_) | Value::Enum(_)) {
+    if !matches!(value, Value::Integer(_) | Value::Enum(_) | Value::Uuid(_)) {
         return None;
     }
     let n = scalar(value);
@@ -142,7 +144,8 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
             matches!(
                 table.columns[index.column].ty,
                 Type::Int2 | Type::Int4 | Type::Int8
-            )
+            ) || (matches!(index.access, Access::Ordinary(_))
+                && table.columns[index.column].ty == Type::Uuid)
         })
         .chain(enums)
         .chain(hashes)
