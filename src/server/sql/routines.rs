@@ -590,10 +590,13 @@ impl Signature {
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.result == Type::Void && self.plpgsql {
             if parser::function::empty_block(body)? {
-                return Ok(Bound {
-                    ty: Type::Void,
-                    kind: Kind::Literal(Value::Text(String::new())),
-                    label: String::new(),
+                return Ok(ScalarProgram {
+                    notice: None,
+                    value: Bound {
+                        ty: Type::Void,
+                        kind: Kind::Literal(Value::Text(String::new())),
+                        label: String::new(),
+                    },
                 });
             }
             let (expr, message, code, notice) = parser::function::perform_handler(body, enums)?;
