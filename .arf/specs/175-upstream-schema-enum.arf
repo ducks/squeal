@@ -4,7 +4,7 @@ how = "Audit local prerequisites and rerun the unmodified standalone, setup and 
 backup = "Retain all dependency failures and exclude early exits."
 [context]
 id = "175-upstream-schema-enum"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-schema-enum"
 depends_on = ["152-upstream-hash-types","162-create-cast","164-enum-lifecycle","169-schema-elements","171-inline-foreign-keys","172-enum-functions","173-unqualified-exists","174-enum-domains","176-posting-validation","177-node-tree-storage"]
 spec = ".arf/SPEC.md"
@@ -12,4 +12,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/enum.sql","src/test/regress/sql/create_schema.sql","src/test/regress/sql/create_cast.sql","src/test/regress/sql/float4.sql"]
 acceptance = ["Track exact matches and qualifying dependencies for all 235 scheduled scripts."]
 validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/175-upstream-schema-enum.json"]

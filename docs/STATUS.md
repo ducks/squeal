@@ -2,11 +2,19 @@
 
 Updated 2026-12-28 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/146-upstream-cursors-maintenance.json)
-at cb9b55e qualified **46/235**. Both engines passed 40 standalone files. Setup passed.
-The ICU test took its skip
-path and receives no credit. [Reproduction](COMPATIBILITY-REPORTING.md).
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/175-upstream-schema-enum.json)
+at 0953452 qualified **60/235**. All 30 scripts from the
+[previous baseline](../evidence/milestones/123-upstream-scan-settings.json)
+still pass. Both engines matched all 51 standalone scripts. Setup passed
+and qualified eight more scripts. ICU skipped and DISTINCT ON remains
+blocked by prerequisites. [Reproduction](COMPATIBILITY-REPORTING.md).
 
+The [56-pass milestone](../evidence/milestones/152-upstream-hash-types.json)
+added hash indexes, scalar types, advisory locks and operator links.
+The final four passes cover schema creation, user casts, real arithmetic
+and enum behavior. See [schema elements](SCHEMA-ELEMENTS.md),
+[casts](CREATE-CAST.md), [real arithmetic](FLOAT4-ARITHMETIC.md) and
+[enum domains](ENUM-DOMAINS.md) for scope and limits.
 
 Slices 118 through 123 add [scan preferences](PLANNER-SETTINGS.md),
 [row comparisons](ROW-COMPARISONS.md), the [constraint catalog](CONSTRAINT-CATALOG.md),
@@ -802,11 +810,11 @@ bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
 ownership remain covered by the existing driver and protocol checks.
 Portal suspension, broader catalog/schema support and constant-folding/error-phase
 differences remain separate work. See .arf/ROADMAP.md for the application gates.
-The latest verified whole-test score is 46/235.
+The latest verified whole-test score is 60/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **46/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `int2`, `int4`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `delete`, `init_privs`, `security_label`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `bitmapops`, `json_encoding`, `jsonpath_encoding`, `numa`, `compression_pglz`, `event_trigger_login`.
+- Squeal: **60/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `bit`, `uuid`, `enum`, `money`, `pg_lsn`, `md5`, `point`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `init_privs`, `security_label`, `drop_operator`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `bitmapops`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL

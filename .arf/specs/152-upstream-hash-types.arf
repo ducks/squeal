@@ -5,7 +5,7 @@ backup = "Keep unverified dependencies and early exits blocked."
 
 [context]
 id = "152-upstream-hash-types"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-hash-types"
 depends_on = ["146-upstream-cursors-maintenance","150-hash-scan-integration","149-uuid-functions","148-money-operators","147-alter-not-null","140-select-distinct-on","154-int8-regression","156-advisory-locks","159-publication-catalogs","157-psql-policies","158-text-regression","160-point-regression","165-operator-links","167-values-cte"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/hash_index.sql","src/test/regress/sql/test_setup.sql"]
 acceptance = ["Verify all scripts and record qualified passes on the clean merged revision."]
 validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/152-upstream-hash-types.json"]
