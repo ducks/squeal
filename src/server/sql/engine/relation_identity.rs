@@ -217,7 +217,7 @@ impl Catalog {
                 .sum::<usize>();
         if bytes
             .checked_add(additional)
-            .is_none_or(|bytes| bytes > MAX_BYTES)
+            .is_none_or(|bytes| bytes > MAX_CATALOG_BYTES)
         {
             return Err(limit(
                 "stored catalog exceeds memory budget after relation identity migration",

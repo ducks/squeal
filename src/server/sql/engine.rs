@@ -106,6 +106,7 @@ const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
 const MAX_TABLE_ROWS: usize = 100_000;
+const MAX_CATALOG_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -689,6 +690,14 @@ impl Catalog {
 }
 
 impl Catalog {
+    fn bounded_metadata_bytes(&self) -> Result<usize> {
+        let size = self.metadata_bytes();
+        if size > MAX_BYTES {
+            return Err(limit("stored catalog exceeds memory budget"));
+        }
+        Ok(size)
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.validate_local()?;
         for (name, table) in &self.tables {
@@ -783,6 +792,9 @@ impl Catalog {
             {
                 return Err(limit("invalid stored table shape"));
             }
+            if table.rows.bytes() > MAX_BYTES {
+                return Err(limit("stored catalog exceeds memory budget"));
+            }
             table.validate_not_null_names()?;
             triggers::validate(self, table)?;
             if let Some(key) = &table.primary_key {
@@ -839,7 +851,7 @@ impl Catalog {
             }
             for (index, default) in &table.defaults {
                 bytes += default.bytes();
-                if bytes > MAX_BYTES {
+                if bytes > MAX_CATALOG_BYTES {
                     return Err(limit("stored catalog exceeds memory budget"));
                 }
                 if default
@@ -876,7 +888,7 @@ impl Catalog {
             {
                 bytes = bytes
                     .checked_add(table.rows.bytes())
-                    .filter(|bytes| *bytes <= MAX_BYTES)
+                    .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                     .ok_or_else(|| limit("stored catalog exceeds memory budget"))?;
                 continue;
             }
@@ -898,7 +910,7 @@ impl Catalog {
                         return Err(limit("stored value does not match column type"));
                     }
                     bytes += value.bytes();
-                    if bytes > MAX_BYTES {
+                    if bytes > MAX_CATALOG_BYTES {
                         return Err(limit("stored catalog exceeds memory budget"));
                     }
                 }
@@ -912,7 +924,7 @@ impl Catalog {
         foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
         let _ = self.default_ids()?;
-        if bytes > MAX_BYTES {
+        if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
         }
         Ok(())
@@ -1596,7 +1608,7 @@ pub(super) fn execute_with_notices(
             let mut used_names = catalog.constraint_names();
             used_names.extend(check_definitions.iter().map(|(name, _)| name.clone()));
             let mut defaults = BTreeMap::new();
-            let mut bytes = catalog.metadata_bytes()
+            let mut bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
@@ -1618,7 +1630,7 @@ pub(super) fn execute_with_notices(
                     .sum::<usize>();
             bytes = bytes
                 .checked_add(relation_identity::entry_bytes(&name) + inheritance::bytes(&parents))
-                .filter(|bytes| *bytes <= MAX_BYTES)
+                .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
                 if matches!(
@@ -1655,7 +1667,7 @@ pub(super) fn execute_with_notices(
                     )?;
                     bytes = bytes
                         .checked_add(not_null::name_bytes(&constraint))
-                        .filter(|bytes| *bytes <= MAX_BYTES)
+                        .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                         .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                     not_null.insert(columns.len());
                     not_null_names.insert(columns.len(), constraint);
@@ -1667,7 +1679,7 @@ pub(super) fn execute_with_notices(
                 };
                 bytes = bytes
                     .checked_add(not_null::column_bytes(&column))
-                    .filter(|n| *n <= MAX_BYTES)
+                    .filter(|n| *n <= MAX_CATALOG_BYTES)
                     .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                 let mode = generation.remove(&column.name);
                 let default = default
@@ -1694,7 +1706,7 @@ pub(super) fn execute_with_notices(
                     }
                     bytes = bytes
                         .checked_add(value.bytes())
-                        .filter(|n| *n <= MAX_BYTES)
+                        .filter(|n| *n <= MAX_CATALOG_BYTES)
                         .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                     defaults.insert(columns.len(), value);
                 }
@@ -1743,12 +1755,13 @@ pub(super) fn execute_with_notices(
             checks::compile(&checks, &columns)?;
             if bytes
                 .checked_add(checks::bytes(&checks))
-                .is_none_or(|bytes| bytes > MAX_BYTES)
+                .is_none_or(|bytes| bytes > MAX_CATALOG_BYTES)
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
             // Build the complete row set before reserving an OID or publishing a table.
             let (rows, tag) = if let Some((plan, data)) = source {
+                let initial_bytes = bytes;
                 let mut values = Vec::new();
                 if data {
                     let context = context.with_relations(&plan.relations);
@@ -1767,7 +1780,9 @@ pub(super) fn execute_with_notices(
                             }
                             bytes = bytes
                                 .checked_add(value.bytes())
-                                .filter(|n| *n <= MAX_BYTES)
+                                .filter(|n| {
+                                    *n <= MAX_CATALOG_BYTES && *n - initial_bytes <= MAX_BYTES
+                                })
                                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                         }
                         values.push(row.to_vec());
@@ -1878,7 +1893,7 @@ pub(super) fn execute_with_notices(
             {
                 return Err(limit("catalog capacity exceeded"));
             }
-            let bytes = catalog.metadata_bytes()
+            let bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
@@ -1902,7 +1917,7 @@ pub(super) fn execute_with_notices(
                 .checked_add(
                     definition.bytes(&name.name) + relation_identity::entry_bytes(&name.name),
                 )
-                .is_none_or(|total| total > MAX_BYTES)
+                .is_none_or(|total| total > MAX_CATALOG_BYTES)
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
