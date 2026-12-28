@@ -30,6 +30,8 @@ pub struct Definition {
 pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) comparisons: BTreeMap<u32, Comparison>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) operators: BTreeMap<u32, super::operator::Operator>,
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -43,6 +45,7 @@ impl PartialEq for Registry {
         self.version == other.version
             && self.definitions == other.definitions
             && self.comparisons == other.comparisons
+            && self.operators == other.operators
             && self.equalities == other.equalities
     }
 }
@@ -54,6 +57,7 @@ impl Default for Registry {
             version: 1,
             definitions: BTreeMap::new(),
             comparisons: BTreeMap::new(),
+            operators: BTreeMap::new(),
             equalities: BTreeMap::new(),
             programs: OnceLock::new(),
         }
@@ -83,7 +87,7 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        1024 + self.comparisons.len() * 512
+        1024 + (self.comparisons.len() + self.operators.len()) * 512
             + self
                 .definitions
                 .values()
@@ -104,6 +108,7 @@ impl Registry {
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
         }
+        super::operator::validate(self)?;
         let mut operators = BTreeSet::new();
         if self.comparisons.len() > 128 {
             return Err(SqlError::new("54000", "too many comparison operators"));
@@ -193,8 +198,15 @@ impl Registry {
                         "unsupported scalar PL/pgSQL signature",
                     ));
                 }
+                if sql.args.iter().any(|a| a.1 == Type::Internal)
+                    && !super::operator::support(definition)
+                {
+                    return Err(SqlError::new("0A000", "unsupported internal argument"));
+                }
                 if sql.internal {
-                    super::base::internal(&definition.body, sql)?;
+                    if !super::operator::support(definition) {
+                        super::base::internal(&definition.body, sql)?;
+                    }
                 } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
                 } else if sql.polymorphic() {
@@ -307,6 +319,8 @@ fn supported(ty: Type) -> bool {
         Type::Base(_)
             | Type::Array(super::array::Element::Int4)
             | Type::Bool
+            | Type::Float4
+            | Type::Float8
             | Type::Int2
             | Type::Int4
             | Type::Int8

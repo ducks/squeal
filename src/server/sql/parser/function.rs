@@ -33,7 +33,14 @@ impl Parser<'_> {
                 } else {
                     None
                 };
-                args.push((name, self.datatype()?));
+                args.push((
+                    name,
+                    if self.eat("internal") {
+                        Type::Internal
+                    } else {
+                        self.datatype()?
+                    },
+                ));
                 if self.eat(")") {
                     break;
                 }
@@ -125,7 +132,10 @@ impl Parser<'_> {
         if let Some(language) = language.as_deref() {
             if let Some(builtin) = body.as_ref().filter(|b| {
                 language == "internal"
-                    && !matches!(b.as_str(), "textout" | "int4out")
+                    && !matches!(
+                        b.as_str(),
+                        "textout" | "int4out" | "contsel" | "contjoinsel"
+                    )
                     && crate::sql::functions::named(b).is_none()
             }) {
                 return Err(SqlError::new(
@@ -186,7 +196,9 @@ impl Parser<'_> {
             source: body.ok_or_else(|| self.fail("no function body specified"))?,
             sql,
         };
-        if language.as_deref() == Some("internal") {
+        if language.as_deref() == Some("internal")
+            && !matches!(body.source.as_str(), "contsel" | "contjoinsel")
+        {
             if replace {
                 return Err(SqlError::new(
                     "0A000",

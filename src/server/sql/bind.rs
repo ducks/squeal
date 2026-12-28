@@ -1456,6 +1456,31 @@ fn bind_scalar(
         ),
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
+            if let Some(registry) = context
+                .routines
+                .filter(|_| op.starts_with("public.") || context.search_path.public_visible(None))
+            {
+                let name = op.strip_prefix("public.").unwrap_or(op);
+                if registry
+                    .operators
+                    .values()
+                    .any(|o| o.name == name && o.code != 0)
+                {
+                    let args = vec![a, child(b)?];
+                    let mut call = super::routines::bind_call(
+                        name,
+                        registry
+                            .operators
+                            .values()
+                            .filter(|o| o.name == name && o.code != 0)
+                            .map(|o| (o.code, &registry.definitions[&o.code])),
+                        args,
+                        context,
+                    )?;
+                    call.label = "?column?".into();
+                    return Ok(call);
+                }
+            }
             if op == "[]" && a.ty == super::geometry::spatial::POINT {
                 return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
             }

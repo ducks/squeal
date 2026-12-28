@@ -293,6 +293,7 @@ pub enum Type {
     PgNodeTree,
     Cstring,
     Void,
+    Internal,
     Unknown,
 }
 impl Type {
@@ -419,6 +420,7 @@ impl Type {
             Self::Cstring => "cstring",
             Self::Record => "record",
             Self::Void => "void",
+            Self::Internal => "internal",
             Self::Character(_) => "bpchar",
             Self::TimeModified(_) => "time",
             Self::Timetz(_) => "timetz",
@@ -486,6 +488,7 @@ impl Type {
             Self::Cstring => "cstring",
             Self::Record => "record",
             Self::Void => "void",
+            Self::Internal => "internal",
         }
     }
     pub fn oid(self) -> i32 {
@@ -537,6 +540,7 @@ impl Type {
             Self::Cstring => 2275,
             Self::Record => 2249,
             Self::Void => 2278,
+            Self::Internal => 2281,
             Self::Character(_) => 1042,
             Self::TimeModified(_) => 1083,
             Self::Timetz(_) => 1266,
@@ -556,6 +560,7 @@ impl Type {
     pub fn size(self) -> i16 {
         match self {
             Self::Any | Self::AnyElement | Self::Void => 4,
+            Self::Internal => 8,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::TimeModified(_) => 8,

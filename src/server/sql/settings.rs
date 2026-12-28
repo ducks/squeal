@@ -83,6 +83,7 @@ impl Default for ScanSettings {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    pub(super) authorization: Option<(String, u32)>,
     pub(super) role: Option<(String, u32)>,
     scans: ScanSettings,
     synchronous_commit: String,
@@ -112,6 +113,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             scans: ScanSettings::default(),
+            authorization: None,
             role: None,
             synchronous_commit: "on".into(),
             default_tablespace: String::new(),
@@ -180,7 +182,12 @@ impl Settings {
         super::types::EvaluationContext {
             backend_pid: 0,
             resolver: None,
-            role_oid: self.role.as_ref().map(|r| r.1).filter(|oid| *oid != 10),
+            role_oid: self
+                .role
+                .as_ref()
+                .or(self.authorization.as_ref())
+                .map(|r| r.1)
+                .filter(|oid| *oid != 10),
             search_path: if matches!(self.search_path.as_str(), "" | "\"\"") {
                 super::SearchPath::Empty
             } else {
@@ -720,7 +727,12 @@ impl Settings {
             let (_, value) = defaults.get(name)?;
             self.assign(name, &value)
         } else {
-            *self = defaults.clone();
+            // RESET ALL leaves both the session identity and SET ROLE intact.
+            *self = Self {
+                role: self.role.clone(),
+                authorization: self.authorization.clone(),
+                ..defaults.clone()
+            };
             Ok(())
         }
     }

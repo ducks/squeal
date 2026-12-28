@@ -1,8 +1,10 @@
 use super::*;
+use crate::sql::operator::{Action, Command, Options};
 
 #[derive(Clone, Debug)]
 pub enum Administration {
     Schema(Box<SchemaCommand>),
+    Operator(Box<Command>),
     Comparison(String, Option<(String, Option<String>, Option<String>)>),
     DomainEquality(Type, Option<RelationName>),
     CreateRole { name: String, options: RoleOptions },
@@ -34,7 +36,7 @@ impl Administration {
 }
 
 impl Parser<'_> {
-    fn operator_name(&mut self) -> Result<String> {
+    pub(super) fn operator_name(&mut self) -> Result<String> {
         let mut name = String::new();
         let mut next = None;
         while let Some(Token {
@@ -56,33 +58,98 @@ impl Parser<'_> {
         }
         Ok(name)
     }
+    fn operator_option(&mut self, opts: &mut Options, key: &str) -> Result<()> {
+        let flag = matches!(key, "hashes" | "merges");
+        let value = self.eat("=");
+        if !flag && !value {
+            return Err(self.fail("operator option requires a value"));
+        }
+        match key {
+            "commutator" if opts.commutator.is_none() => {
+                opts.commutator = Some(self.operator_name()?)
+            }
+            "negator" if opts.negator.is_none() => opts.negator = Some(self.operator_name()?),
+            "hashes" | "merges" => {
+                let slot = if key == "hashes" {
+                    &mut opts.hashes
+                } else {
+                    &mut opts.merges
+                };
+                let v = if !value || self.eat("true") {
+                    true
+                } else {
+                    self.expect("false")?;
+                    false
+                };
+                if slot.replace(v).is_some() {
+                    return Err(self.fail("repeated operator option"));
+                }
+            }
+            "restrict" if opts.restrict.is_none() => opts.restrict = Some(self.identifier()?),
+            "join" if opts.join.is_none() => opts.join = Some(self.identifier()?),
+            _ => {
+                return Err(SqlError::new(
+                    "42601",
+                    format!("operator attribute \"{key}\" not recognized"),
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn alter_operator(&mut self) -> Result<Statement> {
+        let name = self.operator_name()?;
+        self.expect("(")?;
+        let left = self.datatype()?;
+        self.expect(",")?;
+        let right = self.datatype()?;
+        self.expect(")")?;
+        self.expect("set")?;
+        self.expect("(")?;
+        let mut opts = Options::default();
+        loop {
+            let key = self.identifier()?;
+            self.operator_option(&mut opts, &key)?;
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(Administration::Operator(Box::new(Command {
+            name,
+            args: [left, right],
+            action: Action::Alter(opts),
+        }))
+        .statement())
+    }
     pub(super) fn domain_equality(&mut self, create: bool) -> Result<Statement> {
         let symbol = self.operator_name()?;
-        let (mut commutator, mut negator) = (None, None);
+        let mut opts = Options::default();
         self.expect("(")?;
         let (left, right, function) = if create {
             let (mut left, mut right, mut function) = (None, None, None);
             loop {
                 let key = self.identifier()?;
-                self.expect("=")?;
                 match key.as_str() {
-                    "commutator" if commutator.is_none() => {
-                        commutator = Some(self.operator_name()?)
+                    "leftarg" if left.is_none() => {
+                        self.expect("=")?;
+                        left = Some(self.datatype()?)
                     }
-                    "negator" if negator.is_none() => negator = Some(self.operator_name()?),
-                    "leftarg" if left.is_none() => left = Some(self.datatype()?),
-                    "rightarg" if right.is_none() => right = Some(self.datatype()?),
-                    "procedure" | "function" if function.is_none() => {
+                    "rightarg" if right.is_none() => {
+                        self.expect("=")?;
+                        right = Some(self.datatype()?)
+                    }
+                    "function" | "procedure" if function.is_none() => {
+                        self.expect("=")?;
                         function = Some(self.relation_name()?)
                     }
-                    _ => return Err(self.fail("unsupported or repeated operator option")),
+                    _ => self.operator_option(&mut opts, &key)?,
                 }
                 if !self.eat(",") {
                     break;
                 }
             }
             let (Some(left), Some(right), Some(function)) = (left, right, function) else {
-                return Err(self.fail("incomplete equality operator"));
+                return Err(self.fail("incomplete binary operator"));
             };
             (left, right, Some(function))
         } else {
@@ -91,6 +158,39 @@ impl Parser<'_> {
             (left, self.datatype()?, None)
         };
         self.expect(")")?;
+        if [left, right].iter().all(|t| {
+            matches!(
+                t,
+                Type::Bool | Type::Float4 | Type::Float8 | Type::Int4 | Type::Text
+            )
+        }) {
+            let action = if let Some(f) = function {
+                if f.schema.as_deref().is_some_and(|n| n != "public") {
+                    return Err(self.fail("expected public function"));
+                }
+                Action::Create(f.name, opts)
+            } else {
+                Action::Drop
+            };
+            return Ok(Administration::Operator(Box::new(Command {
+                name: symbol,
+                args: [left, right],
+                action,
+            }))
+            .statement());
+        }
+        if opts.hashes.is_some()
+            || opts.merges.is_some()
+            || opts.join.is_some()
+            || opts.restrict.is_some()
+        {
+            return Err(self.fail("unsupported operator attributes"));
+        }
+        let Options {
+            commutator,
+            negator,
+            ..
+        } = opts;
         if left == Type::Int8 && right == Type::Int8 {
             if function
                 .as_ref()

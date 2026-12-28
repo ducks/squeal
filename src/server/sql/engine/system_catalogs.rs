@@ -546,6 +546,7 @@ fn type_catalog() -> Table {
                     Type::Domain(_) => b'd',
                     Type::Any
                     | Type::Record
+                    | Type::Internal
                     | Type::Void
                     | Type::Cstring
                     | Type::AnyArray

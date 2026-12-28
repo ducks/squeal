@@ -181,6 +181,12 @@ impl Catalog {
             ));
         }
         if user != self.namespaces.acls.owner() || !self.effective_role(role)?.1 {
+            if let Operator(op) = &cmd {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("must be owner of operator {}", op.name),
+                ));
+            }
             return Err(SqlError::new(
                 "0A000",
                 "administration requires the bootstrap user",
@@ -191,6 +197,12 @@ impl Catalog {
         let tag = match cmd {
             Schema(command) => {
                 candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
+            }
+            Operator(op) => {
+                if !path.public_visible(None) {
+                    return Err(SqlError::new("0A000", "public schema required"));
+                }
+                candidate.operator(*op)?
             }
             Comparison(name, definition) => {
                 if !path.public_visible(None) {
