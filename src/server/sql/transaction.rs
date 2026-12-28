@@ -277,9 +277,12 @@ struct Transaction {
 }
 
 impl Transaction {
-    fn commit(self, endpoint: &notify::Endpoint) -> Result<Option<Box<Catalog>>, SqlError> {
+    fn commit(mut self, endpoint: &notify::Endpoint) -> Result<Option<Box<Catalog>>, SqlError> {
         let mut db = self.committed;
         db.available()?;
+        if let Some(temp) = &mut self.temporary {
+            temp.finish_temporary()?;
+        }
         let pending = if self.notifications.is_empty() {
             None
         } else {
@@ -650,6 +653,11 @@ impl Session {
         let mut failure = None;
         let result = async {
             statement.validate_parameters(values)?;
+            if !matches!(statement.plan, super::prepared::Plan::Utility(_))
+                && self.switched_role().is_some()
+            {
+                return Err(temporary::outside_role_scope());
+            }
             match &statement.plan {
                 super::prepared::Plan::Utility(syntax) => {
                     if !matches!(
@@ -1094,6 +1102,10 @@ impl Session {
             self.fail();
             return Err(Self::unsynchronized_query());
         }
+        if self.switched_role().is_some() {
+            self.fail();
+            return Err(temporary::outside_role_scope());
+        }
         if self.is_temporary(&name) {
             self.fail();
             return Err(temporary::unsupported());
@@ -1217,6 +1229,7 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
+        self.validate_role_scope(&statement)?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
@@ -1315,6 +1328,9 @@ impl Session {
                 self.sync().await?;
             }
             return Ok((Output::command(tag), None));
+        }
+        if matches!(statement, Statement::Analyze(None)) && self.has_temporary_tables() {
+            self.execute_temporary(Statement::Analyze(None)).await?;
         }
         if self.uses_temporary(&mut statement)? {
             return self
@@ -1438,11 +1454,45 @@ impl Session {
                 }
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
-            let result = self.settings.execute(command, in_block)?;
+            let result = if self.role_setting(&command).await? {
+                (
+                    Output::command(
+                        if matches!(command, super::settings::SettingsCommand::Reset { .. }) {
+                            "RESET"
+                        } else {
+                            "SET"
+                        },
+                    ),
+                    None,
+                )
+            } else {
+                self.settings.execute(command, in_block)?
+            };
             if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
                 tx.executed = true;
             }
             return Ok(result);
+        }
+        if let Statement::Administration(super::parser::Administration::DropRole(name, _), _) =
+            &statement
+        {
+            if let Some(local) = self.local_catalog() {
+                let id = match &self.ownership {
+                    Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                        tx.working.resolve_role(&self.user, name)
+                    }
+                    Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name),
+                    Ownership::FailedExplicit => return Err(Self::aborted()),
+                };
+                if id.is_ok_and(|id| local.temp_owned_by(id)) {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    ));
+                }
+            }
         }
         if let Statement::GrantSelect(_, _, _, user) | Statement::Administration(_, user) =
             &mut statement
@@ -1503,23 +1553,27 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows = |select, catalog: &Catalog, failure: &mut Option<SqlError>| {
-            let plan = engine::prepare_select_with_parameters_with_context(
-                select,
-                catalog,
-                &[],
-                context.into(),
-            )?;
-            let (output, error) = plan.execute_partial(&[], context);
-            *failure = error;
-            Ok::<_, SqlError>(output)
-        };
+        let select_rows =
+            |select, catalog: &Catalog, local: Option<&Catalog>, failure: &mut Option<SqlError>| {
+                let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+                let catalog = combined.as_ref().unwrap_or(catalog);
+                let plan = engine::prepare_select_with_parameters_with_context(
+                    select,
+                    catalog,
+                    &[],
+                    context.into(),
+                )?;
+                let (output, error) = plan.execute_partial(&[], context);
+                *failure = error;
+                Ok::<_, SqlError>(output)
+            };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
                 notice = notice_for(&tx.working);
                 if let Statement::Select(select) = statement {
-                    let output = select_rows(select, &tx.working, failure)?;
+                    let output =
+                        select_rows(select, &tx.working, tx.temporary.as_deref(), failure)?;
                     tx.executed = true;
                     return Ok((output, notice));
                 }
@@ -1551,7 +1605,10 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 notice = notice_for(&catalog.catalog);
                 if let Statement::Select(select) = statement {
-                    return Ok((select_rows(select, &catalog.catalog, failure)?, notice));
+                    return Ok((
+                        select_rows(select, &catalog.catalog, self.temporary.as_deref(), failure)?,
+                        notice,
+                    ));
                 }
                 if write {
                     let mut working = catalog.catalog.clone();

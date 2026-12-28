@@ -1,0 +1,102 @@
+use super::*;
+
+#[derive(Clone, Default)]
+pub(super) struct Temporary {
+    pub(super) namespace: u32,
+    pub(super) names: BTreeMap<String, u32>,
+    pub(super) owners: BTreeMap<u32, u32>,
+    pub(super) had_children: BTreeSet<u32>,
+    delete_rows: BTreeSet<u32>,
+}
+
+impl Catalog {
+    pub(in crate::sql) fn start_temporary(&mut self, public: &Catalog) -> Result<()> {
+        self.merge_relation_allocator(public);
+        if self.temporary.is_none() {
+            self.temporary = Some(Box::new(Temporary {
+                namespace: self.reserve_relation_oid()?,
+                ..Default::default()
+            }));
+        }
+        Ok(())
+    }
+
+    pub(super) fn relation_owner(&self, oid: u32) -> u32 {
+        self.temporary
+            .as_ref()
+            .and_then(|temp| temp.owners.get(&oid))
+            .copied()
+            .unwrap_or_else(|| self.namespaces.acls.owner_id(oid))
+    }
+
+    pub(in crate::sql) fn owns_temporary(&self, role: u32, name: &str) -> bool {
+        self.relation_oids
+            .get(name)
+            .is_some_and(|id| self.relation_owner(*id) == role)
+    }
+    pub(in crate::sql) fn temp_owned_by(&self, owner: u32) -> bool {
+        self.temporary
+            .as_ref()
+            .is_some_and(|t| t.owners.values().any(|id| *id == owner))
+    }
+
+    pub(in crate::sql) fn update_temporary(&mut self, owner: u32, delete: Option<&str>) {
+        let state = self.temporary.as_mut().expect("session catalog");
+        let live = self
+            .relation_oids
+            .values()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        state.names.clone_from(&self.relation_oids);
+        state.owners.retain(|oid, _| live.contains(oid));
+        state.delete_rows.retain(|oid| live.contains(oid));
+        state.had_children.retain(|oid| live.contains(oid));
+        for &oid in &live {
+            state.owners.entry(oid).or_insert(owner);
+        }
+        for t in self.tables.values() {
+            for p in &t.parents {
+                state.had_children.insert(self.relation_oids[p]);
+            }
+        }
+        if let Some(name) = delete {
+            state.delete_rows.insert(self.relation_oids[name]);
+        }
+        self.class_catalog.take();
+    }
+
+    pub(super) fn refresh_subclasses(&mut self, target: Option<&RelationName>, role: Option<u32>) {
+        if let Some(state) = &mut self.temporary {
+            state.had_children.retain(|oid| {
+                role.is_some_and(|id| state.owners.get(oid) != Some(&id))
+                    || target.is_some_and(|t| self.relation_oids.get(&t.name) != Some(oid))
+            });
+        }
+    }
+
+    pub(in crate::sql) fn finish_temporary(&mut self) -> Result<()> {
+        if let Some(state) = &self.temporary {
+            for (name, t) in &mut self.tables {
+                if state.delete_rows.contains(&self.relation_oids[name]) {
+                    t.rows = Default::default();
+                    t.rebuild_indexes()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Keep session data out of the committed catalog. Only pg_class rows
+    // and the regclass name map are required for metadata queries.
+    pub(in crate::sql) fn with_temporary_classes(&self, local: &Catalog) -> Self {
+        let mut view = self.clone();
+        let mut class = system_catalogs::classes(self);
+        let extras = system_catalogs::classes(local);
+        let mut rows = class.rows.to_vec();
+        rows.extend(extras.rows.iter().filter(|row|matches!(row.first(),Some(Value::Integer(oid)) if *oid>=relation_identity::FIRST_USER_OID as i64)).cloned());
+        class.rows = rows.into();
+        view.class_catalog = std::sync::OnceLock::from(Box::new(class));
+        view.temporary = local.temporary.clone();
+        view
+    }
+}

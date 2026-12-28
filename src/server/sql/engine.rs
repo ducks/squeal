@@ -77,6 +77,7 @@ mod sequence_ownership;
 pub(super) mod serial;
 mod system_catalogs;
 mod tablespaces;
+mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
@@ -116,6 +117,8 @@ pub struct Catalog {
     column_catalogs: column_catalogs::ColumnCatalogs,
     #[serde(skip)]
     class_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    temporary: Option<Box<temporary::Temporary>>,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(default, skip_serializing_if = "tablespaces::Spaces::empty")]
@@ -162,6 +165,7 @@ impl Default for Catalog {
             routines: Default::default(),
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
+            temporary: None,
             routine_catalog: Default::default(),
             spaces: Default::default(),
             namespaces: Default::default(),
@@ -254,6 +258,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             routines: stored.routines,
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
+            temporary: None,
             routine_catalog: Default::default(),
             spaces: stored.spaces,
             namespaces: stored.namespaces,
@@ -756,7 +761,7 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || table.columns.is_empty()
+                || (table.columns.is_empty() && self.temporary.is_none())
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_ROWS
                 || table.estimated_rows.is_some_and(|rows| rows > MAX_ROWS)
@@ -1409,7 +1414,20 @@ pub(super) fn execute_with_notices(
                 require_writable_with_path(name, context.search_path, "relation")?;
                 table_with_path(catalog, name, context.search_path)?;
             }
+            catalog.refresh_subclasses(target.as_ref(), context.role_oid);
             for (name, table) in &mut catalog.tables {
+                let oid = catalog.relation_oids[name];
+                if context.role_oid.is_some_and(|role| {
+                    catalog
+                        .temporary
+                        .as_ref()
+                        .and_then(|t| t.owners.get(&oid))
+                        .copied()
+                        .unwrap_or_else(|| catalog.namespaces.acls.owner_id(oid))
+                        != role
+                }) {
+                    continue;
+                }
                 if target.as_ref().is_some_and(|t| &t.name != name) {
                     continue;
                 }
@@ -1567,7 +1585,7 @@ pub(super) fn execute_with_notices(
                     format!("relation \"{name}\" already exists"),
                 ));
             }
-            if definitions.is_empty() {
+            if definitions.is_empty() && catalog.temporary.is_none() {
                 return Err(SqlError::new(
                     "0A000",
                     "zero-column tables are not supported",

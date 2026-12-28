@@ -25,6 +25,11 @@ impl Catalog {
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         super::super::regclass::RelationNames {
             indexes: self.index_definitions(),
+            temporary: self
+                .temporary
+                .as_ref()
+                .map(|state| state.names.clone())
+                .unwrap_or_default(),
             names: self.relation_oids.clone(),
             schema_grants: self.namespaces.grants(),
             comments: self.relation_comments.clone(),

@@ -80,6 +80,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) temporary: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -187,6 +188,11 @@ pub fn input_with_path(
             "relation names require an explicit catalog-bound regclass cast",
         ));
     };
+    if matches!(name.schema.as_deref(), None | Some("pg_temp")) {
+        if let Some(&oid) = relations.temporary.get(&name.name) {
+            return Ok(oid);
+        }
+    }
     if path.public_visible(name.schema.as_deref()) {
         if let Some(oid) = relations.names.get(&name.name) {
             return Ok(*oid);
@@ -237,6 +243,10 @@ pub fn output_with_path(
     }
     if let Some(name) = catalog_name(oid) {
         return name.into();
+    }
+    if let Some((name, _)) = relations.and_then(|r| r.temporary.iter().find(|(_, id)| **id == oid))
+    {
+        return quote(name);
     }
     relations
         .and_then(|relations| relations.names.iter().find(|(_, id)| **id == oid))
@@ -496,7 +506,12 @@ pub(crate) fn resolve_rows(
 
 pub(crate) fn validate_targets(targets: &[u32], relations: &RelationNames) -> Result<()> {
     if targets.iter().any(|oid| {
-        catalog_name(*oid).is_none() && !relations.names.values().any(|value| value == oid)
+        catalog_name(*oid).is_none()
+            && !relations
+                .names
+                .values()
+                .chain(relations.temporary.values())
+                .any(|value| value == oid)
     }) {
         return Err(SqlError::new(
             "0A000",

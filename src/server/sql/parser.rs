@@ -235,6 +235,7 @@ pub struct CreateOptions {
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
+    pub delete_on_commit: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -3194,6 +3195,24 @@ impl Parser<'_> {
             } else {
                 self.identifier()?
             };
+            if !time_zone && name == "role" {
+                if local {
+                    return Err(SqlError::new("0A000", "SET LOCAL ROLE is not supported"));
+                }
+                if !self.eat("to") {
+                    self.eat("=");
+                }
+                let value = if self.eat("none") || self.eat("default") {
+                    None
+                } else {
+                    Some(self.setting_value(false)?)
+                };
+                return Ok(Statement::Setting(super::settings::SettingsCommand::Set {
+                    local,
+                    name,
+                    value,
+                }));
+            }
             if !time_zone && !self.eat("to") {
                 self.expect("=")?;
             }
@@ -4101,12 +4120,6 @@ impl Parser<'_> {
                 self.expect(",")?;
             }
             if self.eat("inherits") {
-                if name.schema.as_deref() == Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "temporary inheritance is not supported",
-                    ));
-                }
                 self.expect("(")?;
                 loop {
                     options.parents.push(self.relation_name()?);
@@ -4115,6 +4128,22 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
+            }
+            if self.eat("on") {
+                self.expect("commit")?;
+                if name.schema.as_deref() != Some("pg_temp") {
+                    return Err(SqlError::new(
+                        "42P16",
+                        "ON COMMIT can only be used on temporary tables",
+                    ));
+                }
+                options.delete_on_commit = if self.eat("delete") {
+                    true
+                } else {
+                    self.expect("preserve")?;
+                    false
+                };
+                self.expect("rows")?;
             }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)

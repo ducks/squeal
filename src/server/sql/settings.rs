@@ -38,6 +38,7 @@ impl Default for ScanSettings {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    pub(super) role: Option<(String, u32)>,
     scans: ScanSettings,
     synchronous_commit: String,
     default_tablespace: String,
@@ -63,6 +64,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             scans: ScanSettings::default(),
+            role: None,
             synchronous_commit: "on".into(),
             default_tablespace: String::new(),
             xmloption: "content".into(),
@@ -125,6 +127,7 @@ impl Settings {
     }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
+            role_oid: self.role.as_ref().map(|r| r.1).filter(|oid| *oid != 10),
             search_path: if matches!(self.search_path.as_str(), "" | "\"\"") {
                 super::SearchPath::Empty
             } else {

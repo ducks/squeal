@@ -72,7 +72,11 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(method),
             Value::Integer(0), // No separate TOAST relations.
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
-            Value::Byte(b'p'),
+            Value::Byte(if namespace != 11 && catalog.temporary.is_some() {
+                b't'
+            } else {
+                b'p'
+            }),
             Value::Integer(table.map_or(0, |t| t.checks.len() as i64)),
             Value::Bool(kind == b'v'),
             Value::Bool(
@@ -81,13 +85,20 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             ),
             Value::Bool(false), // Row security is unavailable.
             Value::Bool(false),
-            Value::Byte(if kind == b'r' && namespace == 2200 {
+            Value::Byte(if kind == b'r' && namespace != 11 {
                 b'd'
             } else {
                 b'n'
             }),
             Value::Bool(false), // No declarative partitions.
-            Value::Integer(catalog.namespaces.acls.owner_id(oid).into()),
+            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Bool(
+                catalog.has_children(name)
+                    || catalog
+                        .temporary
+                        .as_ref()
+                        .is_some_and(|t| t.had_children.contains(&oid)),
+            ),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -115,7 +126,15 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         } else {
             b'i'
         };
-        row(name, oid, 2200, kind)
+        row(
+            name,
+            oid,
+            catalog
+                .temporary
+                .as_ref()
+                .map_or(2200, |t| i64::from(t.namespace)),
+            kind,
+        )
     });
     Table {
         tablespace: None,
@@ -159,6 +178,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relreplident", Type::Char),
                 ("relispartition", Type::Bool),
                 ("relowner", Type::Oid),
+                ("relhassubclass", Type::Bool),
             ],
         ),
         rows: builtins

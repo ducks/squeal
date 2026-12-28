@@ -57,11 +57,12 @@ def observe(port, native=False):
         check(b, "SELECT * FROM shared")
         check(b, "CREATE TEMP TABLE session_only (v int)")
         check(b, "VACUUM session_only")
+        check(b, "CREATE INDEX hidden ON shared (v)")
         check(a, "SELECT * FROM session_only", "42P01")
         if native:
             for sql in ["SELECT * FROM shared, public.shared AS persistent",
                         "CREATE TABLE leaked AS SELECT * FROM shared",
-                        "CREATE INDEX hidden ON shared (v)", "COPY shared FROM STDIN"]:
+                        "COPY shared FROM STDIN"]:
                 assert error_code(query(b, sql)) == "0A000", sql
             assert error_code(b.named_bind("before")) == "0A000"
             b.sync()
