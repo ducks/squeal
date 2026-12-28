@@ -130,6 +130,7 @@ impl Registry {
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
         self.definitions.get(&oid).filter(|d| {
             !self.base.types.contains_key(&oid)
+                && !self.base.composites.contains_key(&oid)
                 && d.range.is_none()
                 && !d.text_domain
                 && !d.varchar_domain
@@ -155,6 +156,7 @@ impl Registry {
     pub fn valid_domain(&self, ty: Type) -> bool {
         match ty {
             Type::Base(id) => self.base.types.contains_key(&id),
+            Type::Composite(id) => self.base.composites.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
                 | super::domains::Domain::UserVarchar(oid)

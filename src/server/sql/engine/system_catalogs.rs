@@ -79,7 +79,16 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            Value::Integer(0), // No typed tables.
+            Value::Integer(
+                catalog
+                    .enum_types()
+                    .base
+                    .tables
+                    .get(name)
+                    .copied()
+                    .unwrap_or_default()
+                    .into(),
+            ),
             Value::Integer(method),
             Value::Integer(
                 crate::sql::regclass::bootstrap::TOAST
@@ -548,6 +557,7 @@ fn type_catalog() -> Table {
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
+                    Type::Composite(_) => b'c',
                     Type::Domain(_) => b'd',
                     Type::Any
                     | Type::Record
@@ -694,7 +704,9 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if let Some(def) = registry.base.types.get(&oid) {
+        if registry.base.composites.contains_key(&oid) {
+            add(oid, &definition.name, 2290, b'c');
+        } else if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
         } else if definition.varchar_domain
             || definition.text_domain

@@ -253,6 +253,7 @@ pub enum Type {
     Any,
     Domain(super::domains::Domain),
     Base(u32),
+    Composite(u32),
     Enum(u32),
     Hstore(u32),
     Int4Range,
@@ -386,6 +387,7 @@ impl Type {
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
             Self::Base(_) => "base",
+            Self::Composite(_) => "record",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -446,6 +448,7 @@ impl Type {
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
             Self::Base(_) => "base",
+            Self::Composite(_) => "record",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -506,7 +509,9 @@ impl Type {
             Self::AnyRange => 3831,
             Self::AnyElement => 2283,
             Self::AnyEnum => 3500,
-            Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
+            Self::Composite(oid) | Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => {
+                oid as i32
+            }
             Self::Int4Range => 3904,
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
