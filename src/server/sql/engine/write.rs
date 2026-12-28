@@ -1044,7 +1044,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Drop(names) = &statement {
+    if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
         for name in names {
             require_writable(name)?;
         }
@@ -1105,6 +1105,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
+        | Statement::Truncate(..)
+        | Statement::Checkpoint
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)

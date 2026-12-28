@@ -22,6 +22,7 @@ mod series;
 mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
+mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
 mod delta;
@@ -1378,6 +1379,7 @@ pub(super) fn execute_with_notices(
         | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
+        | Statement::Checkpoint
         | Statement::Setting(_) => Err(SqlError::new(
             "0A000",
             "transaction control requires a session",
@@ -1835,6 +1837,10 @@ pub(super) fn execute_with_notices(
                 }
             }
             Ok(Output::command(tag))
+        }
+        Statement::Truncate(names) => {
+            truncate::execute(catalog, &names, context.search_path)?;
+            Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {
             drop_tables::execute(catalog, &names, context.search_path)?;

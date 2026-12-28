@@ -76,6 +76,19 @@ impl Database {
         }
         Ok(())
     }
+    fn checkpoint(&mut self) -> Result<(), SqlError> {
+        self.available()?;
+        if let Some(store) = &mut self.store {
+            store.force_checkpoint(&self.catalog).map_err(|error| {
+                SqlError::new(
+                    "58030",
+                    format!("checkpoint failed; restart required: {error:#}"),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     fn publish(&mut self, working: Catalog) -> Result<(), SqlError> {
         let mut trace = crate::commit_profile::Trace::new();
         self.available()?;
@@ -1450,7 +1463,12 @@ impl Session {
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
-        if let Statement::Drop(names) = &statement {
+        if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
+            let command = if matches!(statement, Statement::Drop(_)) {
+                "DROP TABLE"
+            } else {
+                "TRUNCATE"
+            };
             self.snapshot_leases
                 .retain(|lease| lease.strong_count() > 0);
             if let Some(name) = names.iter().find(|name| {
@@ -1464,10 +1482,21 @@ impl Session {
                 return Err(SqlError::new(
                     "55006",
                     format!(
-                        "cannot DROP TABLE \"{name}\" because it is being used by active queries in this session"
+                        "cannot {command} \"{name}\" because it is being used by active queries in this session"
                     ),
                 ));
             }
+        }
+        if matches!(statement, Statement::Checkpoint) {
+            match &mut self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    tx.committed.checkpoint()?;
+                    tx.executed = true;
+                }
+                Ownership::Idle => self.lock().await?.checkpoint()?,
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            }
+            return Ok((Output::command("CHECKPOINT"), None));
         }
         if let Statement::Setting(command) = statement {
             match &self.ownership {
@@ -1524,6 +1553,7 @@ impl Session {
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Mutation(..)
                 | Statement::Insert(..)
+                | Statement::Truncate(..)
                 | Statement::Drop(..)
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
