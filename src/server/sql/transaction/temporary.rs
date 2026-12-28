@@ -199,7 +199,7 @@ impl Session {
                     sources.select(self, query);
                 }
             }
-            CreateAs(name, _, query, _) => {
+            CreateAs(name, _, query, ..) => {
                 sources.select(self, query);
                 if name.schema.as_deref() == Some("pg_temp") {
                     if sources.local && sources.persistent {

@@ -323,11 +323,20 @@ pub enum CursorCommand {
 #[derive(Clone, Debug)]
 pub enum Materialize {
     Create(Box<Select>),
-    Refresh,
+    Refresh(bool),
     Drop,
 }
 #[derive(Clone, Debug)]
+pub enum SqlPrepared {
+    Explain(String),
+    Prepare(String, Vec<Type>, Box<Statement>),
+    Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, bool)>),
+    Deallocate(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
     ChangeEnum(RelationName, EnumChange),
@@ -377,7 +386,13 @@ pub enum Statement {
         Vec<(String, String)>,
         Box<CreateOptions>,
     ),
-    CreateAs(RelationName, Vec<String>, Box<Select>, bool),
+    CreateAs(
+        RelationName,
+        Vec<String>,
+        Box<Select>,
+        bool,
+        Vec<(Type, Value)>,
+    ),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
@@ -1027,6 +1042,8 @@ impl Parser<'_> {
         if schema.is_none() && !quoted {
             if name == "bit" && self.eat("varying") {
                 name = "varbit".into();
+            } else if name == "float" {
+                name = "float8".into();
             } else if name == "double" {
                 self.expect("precision")?;
                 name = "float8".into();
@@ -2871,6 +2888,9 @@ impl Parser<'_> {
     }
 
     fn select_arm(&mut self) -> Result<Select> {
+        self.project(None)
+    }
+    fn project(&mut self, into: Option<&mut Option<RelationName>>) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
         let distinct_on = if distinct && self.eat("on") {
@@ -2999,6 +3019,23 @@ impl Parser<'_> {
             }
             if !self.eat(",") {
                 break;
+            }
+        }
+        if let Some(target) = into {
+            if self.eat("into") {
+                let temp = self.eat("temp") || self.eat("temporary");
+                self.eat("table");
+                let mut name = self.relation_name()?;
+                if temp {
+                    if name.schema.is_some() {
+                        return Err(SqlError::new(
+                            "42P16",
+                            "temporary table cannot specify a schema",
+                        ));
+                    }
+                    name.schema = Some("pg_temp".into());
+                }
+                *target = Some(name);
             }
         }
         let mut sources = Vec::new();
@@ -3467,7 +3504,62 @@ impl Parser<'_> {
         Ok((format.unwrap_or(false), encoding))
     }
 
+    fn execution(&mut self) -> Result<(String, Vec<Expr>)> {
+        let name = self.identifier()?;
+        let args = if self.eat("(") {
+            self.arguments()?
+        } else {
+            Vec::new()
+        };
+        Ok((name, args))
+    }
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("prepare") {
+            let name = self.identifier()?;
+            let mut types = Vec::new();
+            if self.eat("(") {
+                loop {
+                    let at = self.tokens.get(self.cursor).map_or(1, |t| t.position);
+                    types.push(if self.eat("unknown") {
+                        Type::Unknown
+                    } else {
+                        self.datatype().map_err(|e| e.at(at))?.base_type()
+                    });
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            self.expect("as")?;
+            if !["select", "insert", "update", "delete", "values", "with"]
+                .iter()
+                .any(|word| self.is(word))
+            {
+                return Err(SqlError::new("0A000", "unsupported SQL prepared statement"));
+            }
+            let stmt = self.statement()?;
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Prepare(
+                name,
+                types,
+                Box::new(stmt),
+            ))));
+        }
+        if self.eat("execute") {
+            let (name, args) = self.execution()?;
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
+                name, args, None,
+            ))));
+        }
+        if self.eat("deallocate") {
+            self.eat("prepare");
+            let name = if self.eat("all") {
+                None
+            } else {
+                Some(self.identifier()?)
+            };
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Deallocate(name))));
+        }
         if self.eat("declare") {
             let name = self.identifier()?;
             self.eat("scroll");
@@ -3949,8 +4041,29 @@ impl Parser<'_> {
                 self.expect("cursor")?;
                 self.expect("for")?;
             }
-            self.expect("select")?;
-            return self.select().map(Statement::Explain);
+            if self.eat("select") {
+                let q = self.project(Some(&mut None))?;
+                return self.select_tail(q).map(Statement::Explain);
+            }
+            if self.is("create") {
+                match self.statement()? {
+                    Statement::CreateAs(_, _, q, ..)
+                    | Statement::Materialized(_, Materialize::Create(q)) => {
+                        return Ok(Statement::Explain(*q));
+                    }
+                    Statement::Prepared(cmd) => {
+                        if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
+                            if args.is_empty() {
+                                return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
+                                    name,
+                                ))));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Err(SqlError::new("0A000", "unsupported EXPLAIN target"));
         }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
@@ -3962,7 +4075,18 @@ impl Parser<'_> {
                 .map(Statement::Select);
         }
         if self.eat("select") {
-            let select = self.select()?;
+            let mut target = None;
+            let q = self.project(Some(&mut target))?;
+            let select = self.select_tail(q)?;
+            if let Some(name) = target {
+                return Ok(Statement::CreateAs(
+                    name,
+                    Vec::new(),
+                    Box::new(select),
+                    true,
+                    Vec::new(),
+                ));
+            }
             if self.eat("for") {
                 self.expect("update")?;
                 if !matches!(
@@ -4641,6 +4765,21 @@ impl Parser<'_> {
                     ));
                 }
                 self.expect("as")?;
+                if self.eat("execute") {
+                    let (id, args) = self.execution()?;
+                    let data = if self.eat("with") {
+                        let data = !self.eat("no");
+                        self.expect("data")?;
+                        data
+                    } else {
+                        true
+                    };
+                    return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
+                        id,
+                        args,
+                        Some((name, aliases, data)),
+                    ))));
+                }
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
                     let values = self.values_query()?;
@@ -4667,6 +4806,7 @@ impl Parser<'_> {
                     aliases,
                     Box::new(query),
                     with_data,
+                    Vec::new(),
                 ));
             }
             self.expect("(")?;
@@ -5196,12 +5336,10 @@ impl Parser<'_> {
         if self.eat("refresh") {
             self.expect("materialized")?;
             self.expect("view")?;
-            if self.is("concurrently") {
-                return Err(SqlError::new("0A000", "concurrent refresh is unsupported"));
-            }
+            let concurrent = self.eat("concurrently");
             return Ok(Statement::Materialized(
                 self.relation_name()?,
-                Materialize::Refresh,
+                Materialize::Refresh(concurrent),
             ));
         }
         if self.eat("drop") {
@@ -6049,7 +6187,7 @@ pub(super) fn validate_enum_references(
 ) -> Result<()> {
     match statement {
         Statement::LockRows(select)
-        | Statement::CreateAs(_, _, select, _)
+        | Statement::CreateAs(_, _, select, ..)
         | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
@@ -6091,6 +6229,7 @@ pub(super) fn validate_enum_references(
         }
         Statement::Setting(_)
         | Statement::Cursor(_)
+        | Statement::Prepared(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)

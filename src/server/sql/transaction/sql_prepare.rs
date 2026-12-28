@@ -1,0 +1,251 @@
+use super::*;
+use crate::sql::{
+    Column, EvaluationContext, PreparedStatement, Type, Value, array, bind, clock,
+    parser::{Expr, Select, SqlPrepared},
+    prepared::Plan,
+    regtype,
+};
+type Result<T> = std::result::Result<T, SqlError>;
+
+pub(super) struct Entry {
+    sql: String,
+    plan: PreparedStatement,
+    time: i64,
+    executions: i64,
+}
+fn types(items: impl Iterator<Item = Type>, context: EvaluationContext) -> Value {
+    let values: Vec<_> = items
+        .map(|t| Value::Text(regtype::output(t.oid() as u32, context)))
+        .collect();
+    let dimensions = if values.is_empty() {
+        vec![]
+    } else {
+        vec![array::Dimension {
+            lower: 1,
+            length: values.len(),
+        }]
+    };
+    Value::Text(array::output(
+        &array::Array {
+            element: array::Element::Text,
+            dimensions,
+            values,
+        },
+        context,
+    ))
+}
+pub(super) fn view(
+    select: &Select,
+    catalog: &Catalog,
+    entries: &BTreeMap<String, Entry>,
+    context: EvaluationContext,
+) -> Result<Option<Catalog>> {
+    let mut sources = Default::default();
+    engine::collect_query_sources(select, &mut sources)?;
+    if !sources
+        .iter()
+        .any(|n| n.catalog_visible() && n.name == "pg_prepared_statements")
+    {
+        return Ok(None);
+    }
+    let relations = catalog.relation_names();
+    let context = context.with_relations(&relations);
+    let rows = entries
+        .iter()
+        .map(|(name, e)| {
+            let params = e.plan.parameter_types();
+            let results = e.plan.describe();
+            let (generic, custom) = if params.is_empty() {
+                (e.executions, 0)
+            } else {
+                (0, e.executions)
+            };
+            vec![
+                Value::Text(name.clone()),
+                Value::Text(e.sql.clone()),
+                Value::Timestamptz(e.time),
+                types(params.iter().copied(), context),
+                if e.plan.returns_rows() {
+                    types(results.iter().map(|c| c.ty), context)
+                } else {
+                    Value::Null
+                },
+                Value::Bool(true),
+                Value::Integer(generic),
+                Value::Integer(custom),
+            ]
+        })
+        .collect();
+    Ok(Some(catalog.with_sql_prepared(rows)))
+}
+
+fn arguments(
+    name: &str,
+    params: &[Type],
+    args: &[Expr],
+    context: EvaluationContext,
+) -> Result<Vec<Value>> {
+    if params.len() != args.len() {
+        return Err(SqlError::new(
+            "42601",
+            format!("wrong number of parameters for prepared statement \"{name}\""),
+        )
+        .detail(format!(
+            "Expected {} parameters but got {}.",
+            params.len(),
+            args.len()
+        )));
+    }
+    params
+        .iter()
+        .zip(args)
+        .enumerate()
+        .map(|(i, (&ty, arg))| {
+            let input = bind::bind_with_context(arg, &[], context.into())?;
+            let column = Column {
+                name: format!("${}", i + 1),
+                qualifier: None,
+                ty,
+            };
+            engine::validate_assignment(&input, &column, arg.position).map_err(|_| {
+                SqlError::new(
+                    "42804",
+                    format!(
+                        "parameter {} of type {} cannot be coerced to the expected type {}",
+                        column.name,
+                        input.ty.display_name(),
+                        ty.display_name()
+                    ),
+                )
+                .at(arg.position)
+                .hint("You will need to rewrite or cast the expression.")
+            })?;
+            let bound = bind::coerce_with_context(input, ty, context.into())?;
+            bind::evaluate(&bound, &[], &[], context)
+        })
+        .collect()
+}
+fn missing(name: &str) -> SqlError {
+    SqlError::new(
+        "26000",
+        format!("prepared statement \"{name}\" does not exist"),
+    )
+}
+
+impl Session {
+    pub(in crate::sql) fn prepared_select(&self, name: &str) -> Result<Select> {
+        let entry = self.prepared.get(name).ok_or_else(|| missing(name))?;
+        let Plan::Select { syntax, .. } = &entry.plan.plan else {
+            return Err(SqlError::new("42809", "prepared statement is not a SELECT"));
+        };
+        Ok(syntax.clone())
+    }
+
+    pub(super) async fn sql_prepared(
+        &mut self,
+        cmd: SqlPrepared,
+        sql: &str,
+    ) -> Result<(Output, Option<SqlError>)> {
+        if self.status() == b'E' {
+            return Err(Self::aborted());
+        }
+        if self.switched_role().is_some() {
+            return Err(temporary::outside_role_scope());
+        }
+        let idle = matches!(self.ownership, Ownership::Idle);
+        let result = match cmd {
+            SqlPrepared::Prepare(name, initial, mut stmt) => {
+                if self.prepared.contains_key(&name) {
+                    return Err(SqlError::new(
+                        "42P05",
+                        format!("prepared statement \"{name}\" already exists"),
+                    ));
+                }
+                if self.prepared.len() >= 128
+                    || sql.len() + self.prepared.values().map(|e| e.sql.len()).sum::<usize>()
+                        > 1024 * 1024
+                {
+                    return Err(SqlError::new(
+                        "54000",
+                        "SQL prepared statement limit exceeded",
+                    ));
+                }
+                if self.uses_temporary(&mut stmt)? {
+                    return Err(temporary::unsupported());
+                }
+                let binding = self.evaluation_context().into();
+                let plan = self
+                    .prepare_extended(|catalog| {
+                        PreparedStatement::prepare_with_context(*stmt, catalog, &initial, binding)
+                    })
+                    .await?;
+                if matches!(plan.plan, Plan::Utility(_)) {
+                    return Err(SqlError::new("0A000", "unsupported SQL prepared utility"));
+                }
+                self.prepared.insert(
+                    name,
+                    Entry {
+                        sql: sql.to_owned(),
+                        plan,
+                        time: clock::MessageTime::now()?.micros(),
+                        executions: 0,
+                    },
+                );
+                (Output::command("PREPARE"), None)
+            }
+            SqlPrepared::Deallocate(name) => {
+                if let Some(name) = name {
+                    self.prepared.remove(&name).ok_or_else(|| missing(&name))?;
+                } else {
+                    self.prepared.clear()
+                }
+                (Output::command("DEALLOCATE"), None)
+            }
+            SqlPrepared::Explain(name) => {
+                let query = self.prepared_select(&name)?;
+                let plan = self.prepared[&name].plan.clone();
+                if !plan.parameter_types().is_empty() {
+                    return Err(SqlError::new(
+                        "42601",
+                        "wrong number of parameters for prepared statement",
+                    ));
+                }
+                self.revalidate_statement(&plan).await?;
+                self.execute_statement(Statement::Explain(query)).await?
+            }
+            SqlPrepared::Execute(name, args, into) => {
+                let plan = self
+                    .prepared
+                    .get(&name)
+                    .ok_or_else(|| missing(&name))?
+                    .plan
+                    .clone();
+                let relations = self.relation_names().await?;
+                let context = self.command_context().with_relations(&relations);
+                let values = arguments(&name, plan.parameter_types(), &args, context)?;
+                let output = if let Some((target, aliases, data)) = into {
+                    let query = self.prepared_select(&name)?;
+                    self.revalidate_statement(&plan).await?;
+                    let parameters = plan.parameter_types().iter().copied().zip(values).collect();
+                    self.execute_statement(Statement::CreateAs(
+                        target,
+                        aliases,
+                        Box::new(query),
+                        data,
+                        parameters,
+                    ))
+                    .await?
+                } else {
+                    self.execute_bound(&plan, &values, None).await?
+                };
+                let entry = self.prepared.get_mut(&name).unwrap();
+                entry.executions = entry.executions.saturating_add(1);
+                output
+            }
+        };
+        if idle {
+            self.sync().await?;
+        }
+        Ok(result)
+    }
+}

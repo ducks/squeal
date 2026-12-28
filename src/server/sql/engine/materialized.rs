@@ -63,9 +63,10 @@ impl Catalog {
         }
         let result = match cmd {
             Materialize::Create(query) => {
-                let definition = StoredQuery::capture((*query).clone(), self, context.into())?;
+                let definition =
+                    StoredQuery::capture_materialized((*query).clone(), self, context.into())?;
                 let out = execute_with_context(
-                    Statement::CreateAs(name, vec![], query, true),
+                    Statement::CreateAs(name, vec![], query, true, Vec::new()),
                     &mut candidate,
                     context,
                 )?;
@@ -76,7 +77,16 @@ impl Catalog {
                 );
                 out
             }
-            Materialize::Refresh => {
+            Materialize::Refresh(concurrent) => {
+                // Readers retain their pre-refresh snapshots while the candidate is rebuilt.
+                if concurrent
+                    && !self.tables[&key]
+                        .unique_indexes
+                        .iter()
+                        .any(|idx| idx.predicate.is_none() && !idx.attributes().contains(&0))
+                {
+                    return Err(SqlError::new("55000",format!("cannot refresh materialized view \"public.{key}\" concurrently")).hint("Create a unique index with no WHERE clause on one or more columns of the materialized view."));
+                }
                 let query = StoredQuery::decode(self.materializations[&key].as_bytes())?;
                 let plan = query.prepare(self, context.into())?;
                 let context = context.with_relations(&plan.relations);

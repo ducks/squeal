@@ -515,7 +515,11 @@ fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound
     )
 }
 
-pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usize) -> Result<()> {
+pub(in crate::sql) fn validate_assignment(
+    bound: &Bound,
+    column: &Column,
+    position: usize,
+) -> Result<()> {
     let target = column.ty.domain_base();
     if bound.ty.domain_base() != target
         && bound.ty != Type::Unknown

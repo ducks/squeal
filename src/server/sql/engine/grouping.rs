@@ -164,6 +164,9 @@ pub(super) fn scan(
     context: EvaluationContext,
     visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
 ) -> Result<()> {
+    if let Some(workers) = parallel_group::workers(plan, context.scans) {
+        return parallel_group::scan(plan, workers, parameters, context, visit);
+    }
     let mut groups = BTreeMap::new();
     let mut bytes = 0;
     // The implicit group of an aggregate query exists even on empty input.
