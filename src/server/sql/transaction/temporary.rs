@@ -373,7 +373,17 @@ impl Session {
             _ => None,
         };
         let output =
-            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
+            match engine::execute_from(statement, &mut working, context, &mut Vec::new(), source) {
+                Ok(output) => output,
+                Err(error) => {
+                    if command.is_some() {
+                        if let Some(base) = slot.as_mut() {
+                            base.restore_headers(&working, idle);
+                        }
+                    }
+                    return Err(error);
+                }
+            };
         if let Some(target) = command {
             working.temp_command(slot.as_deref(), target.as_deref())?
         }

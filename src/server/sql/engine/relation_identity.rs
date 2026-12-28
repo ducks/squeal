@@ -29,7 +29,12 @@ impl Catalog {
         let mut sizes = BTreeMap::new();
         for (name, table) in &self.tables {
             if let Some(&oid) = self.relation_oids.get(name) {
-                sizes.insert(oid, table.rows.bytes());
+                let size = if self.temporary.is_some() {
+                    table.layout().allocated()
+                } else {
+                    table.rows.bytes()
+                };
+                sizes.insert(oid, size);
             }
             for index in &table.ordered_indexes {
                 if let Some(&oid) = self.relation_oids.get(index.name.as_ref()) {

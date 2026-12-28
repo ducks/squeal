@@ -492,6 +492,21 @@ impl Catalog {
     pub(super) fn compact_rows(&mut self, target: Option<&RelationName>) {
         for (name, table) in &mut self.tables {
             if target.is_none_or(|t| &t.name == name) {
+                let truncate = table.options.as_ref().is_none_or(|opts| {
+                    !opts
+                        .main
+                        .iter()
+                        .filter_map(|v| v.strip_prefix("vacuum_truncate="))
+                        .any(|v| {
+                            matches!(
+                                v.to_ascii_lowercase().as_str(),
+                                "false" | "0" | "off" | "no"
+                            )
+                        })
+                });
+                if table.rows.is_empty() && truncate && self.temporary.is_some() {
+                    table.heap = None;
+                }
                 table.rows.compact();
             }
         }

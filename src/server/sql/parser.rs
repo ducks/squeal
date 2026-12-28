@@ -3858,6 +3858,7 @@ impl Parser<'_> {
             if vacuum && self.eat("(") {
                 let mut freeze = false;
                 let mut cleanup = false;
+                let mut disable_skipping = false;
                 loop {
                     if !freeze && self.eat("freeze") {
                         freeze = true;
@@ -3870,6 +3871,9 @@ impl Parser<'_> {
                             ));
                         }
                         parallel = Some(n as u16);
+                    } else if !disable_skipping && self.eat("disable_page_skipping") {
+                        // Native VACUUM already visits every tuple.
+                        disable_skipping = true;
                     } else if !cleanup && self.eat("index_cleanup") {
                         self.expect("on")?;
                         cleanup = true;
