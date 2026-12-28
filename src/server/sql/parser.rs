@@ -265,6 +265,7 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub range_keys: Vec<String>,
     pub references: Vec<Reference>,
     pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
@@ -4823,6 +4824,28 @@ impl Parser<'_> {
                     false
                 };
                 self.expect("rows")?;
+            }
+            if self.eat("partition") {
+                self.expect("by")?;
+                self.expect("range")?;
+                self.expect("(")?;
+                loop {
+                    options.range_keys.push(self.identifier()?);
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                if temporary
+                    || !options.parents.is_empty()
+                    || !options.like.is_empty()
+                    || options.primary.is_some()
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported partitioned table options",
+                    ));
+                }
             }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)

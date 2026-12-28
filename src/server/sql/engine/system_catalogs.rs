@@ -141,6 +141,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.materialized(name) {
             b'm'
+        } else if catalog.partitioned(name) {
+            b'p'
         } else if catalog.tables.contains_key(name) {
             b'r'
         } else if catalog.sequences.contains_key(name) {

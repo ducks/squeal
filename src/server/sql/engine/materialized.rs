@@ -96,6 +96,7 @@ impl Catalog {
                     .get_mut(&key)
                     .ok_or_else(|| limit("missing materialized view"))?;
                 table.rows = rows::Rows::from(values);
+                table.heap = None;
                 table.estimated_rows = None;
                 table.null_counts = None;
                 table.rebuild_indexes()?;
