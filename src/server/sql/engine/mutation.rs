@@ -66,6 +66,7 @@ impl Mutation {
             unreachable!("expected UPDATE or DELETE")
         };
         require_writable_with_path(&target, binding.search_path, "relation")?;
+        catalog.require_ordinary(&target.name)?;
         let table = table_with_path(catalog, &target, binding.search_path)?;
         target.schema = Some("public".into());
         let mut binding = binding.with_enums(catalog.enum_types());

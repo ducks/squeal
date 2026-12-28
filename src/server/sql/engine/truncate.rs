@@ -7,6 +7,7 @@ pub(super) fn execute(
 ) -> Result<()> {
     let mut targets = BTreeSet::new();
     for name in names {
+        catalog.require_ordinary(&name.name)?;
         require_writable_with_path(name, path, "relation")?;
         if catalog.views.contains_key(&name.name) || catalog.sequences.contains_key(&name.name) {
             return Err(SqlError::new(

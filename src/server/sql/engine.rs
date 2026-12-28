@@ -49,6 +49,7 @@ mod hstore_tests;
 mod index;
 mod index_predicate;
 mod inheritance;
+mod materialized;
 mod materialized_select;
 pub(super) mod membership;
 #[cfg(test)]
@@ -130,6 +131,8 @@ pub struct Catalog {
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    materializations: BTreeMap<String, String>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -183,6 +186,7 @@ impl Default for Catalog {
             database_oid: 5,
             events: Default::default(),
             hash_classes: Vec::new(),
+            materializations: BTreeMap::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -223,6 +227,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         struct Stored {
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            materializations: BTreeMap<String, String>,
             #[serde(default)]
             events: login::Events,
             #[serde(default)]
@@ -281,6 +287,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             database_oid: 5,
             events: stored.events,
             hash_classes: stored.hash_classes,
+            materializations: stored.materializations,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -763,6 +770,7 @@ impl Catalog {
         self.validate_comments()?;
         inheritance::validate(self)?;
         self.validate_views()?;
+        self.validate_materializations()?;
         if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
@@ -1352,6 +1360,7 @@ pub(super) fn execute_with_notices(
             catalog.create_view(name, query, columns, replace, context.into())?;
             Ok(Output::command("CREATE VIEW"))
         }
+        Statement::Materialized(name, cmd) => catalog.materialize(name, cmd, context),
         Statement::DropView(name) => {
             catalog.drop_view(name, context.search_path)?;
             Ok(Output::command("DROP VIEW"))
@@ -1976,6 +1985,9 @@ pub(super) fn execute_with_notices(
             Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {
+            for name in &names {
+                catalog.require_ordinary(&name.name)?;
+            }
             drop_tables::execute(catalog, &names, context.search_path)?;
             Ok(Output::command("DROP TABLE"))
         }

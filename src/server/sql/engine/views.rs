@@ -225,7 +225,7 @@ impl Catalog {
 
     pub(super) fn require_no_view_dependents(&self, name: &str) -> Result<()> {
         if let Some(oid) = self.relation_oids.get(name) {
-            for (view, definition) in &self.views {
+            for (view, definition) in self.views.iter().chain(&self.materializations) {
                 // A regclass literal may refer to its own view. Only other objects block DROP.
                 if view == name {
                     continue;

@@ -306,6 +306,12 @@ pub enum CursorCommand {
 }
 
 #[derive(Clone, Debug)]
+pub enum Materialize {
+    Create(Box<Select>),
+    Refresh,
+    Drop,
+}
+#[derive(Clone, Debug)]
 pub enum Statement {
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
@@ -332,6 +338,7 @@ pub enum Statement {
     DropFunction(RelationName, Option<Vec<Type>>),
     CreateView(RelationName, Select, Vec<String>, bool),
     DropView(RelationName),
+    Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
@@ -4304,6 +4311,16 @@ impl Parser<'_> {
                     },
                 ));
             }
+            if !replace && self.eat("materialized") {
+                self.expect("view")?;
+                let name = self.relation_name()?;
+                self.expect("as")?;
+                self.expect("select")?;
+                return Ok(Statement::Materialized(
+                    name,
+                    Materialize::Create(Box::new(self.select()?)),
+                ));
+            }
             if self.eat("view") {
                 let name = self.relation_name()?;
                 let mut columns = Vec::new();
@@ -4985,7 +5002,25 @@ impl Parser<'_> {
                 conflict,
             ));
         }
+        if self.eat("refresh") {
+            self.expect("materialized")?;
+            self.expect("view")?;
+            if self.is("concurrently") {
+                return Err(SqlError::new("0A000", "concurrent refresh is unsupported"));
+            }
+            return Ok(Statement::Materialized(
+                self.relation_name()?,
+                Materialize::Refresh,
+            ));
+        }
         if self.eat("drop") {
+            if self.eat("materialized") {
+                self.expect("view")?;
+                return Ok(Statement::Materialized(
+                    self.relation_name()?,
+                    Materialize::Drop,
+                ));
+            }
             if self.eat("schema") {
                 let name = self.identifier()?;
                 let cascade = self.eat("cascade");
@@ -5877,6 +5912,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
         | Statement::DropTrigger(..)
+        | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::CreateExtension(..)

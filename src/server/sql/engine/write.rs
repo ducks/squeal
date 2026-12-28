@@ -268,6 +268,7 @@ fn prepare_bound(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
+    catalog.require_ordinary(&name.name)?;
     let table = table_with_path(catalog, &name, binding.search_path)?;
     // A prepared write targets the resolved relation, even after a path change.
     if name.schema.is_none() {
@@ -1080,6 +1081,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     if let Statement::Create(name, ..)
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
+    | Statement::Materialized(name, ..)
     | Statement::DropView(name)
     | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
@@ -1111,6 +1113,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         Statement::Create(..)
         | Statement::CreateAs(..)
         | Statement::CreateView(..)
+        | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
