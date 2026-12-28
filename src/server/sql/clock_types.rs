@@ -82,6 +82,14 @@ fn fraction(value: i128) -> String {
         .to_owned()
 }
 
+pub(super) fn hash_micros(kind: Kind, text: &str) -> Result<i64> {
+    if kind == Kind::Time {
+        return Ok(clock(text, false)? as i64);
+    }
+    let i = Interval::read(text)?;
+    Ok(((i.months * 30 + i.days) * DAY + i.micros) as i64)
+}
+
 pub(super) fn format_clock(value: i128) -> String {
     let sign = if value < 0 { "-" } else { "" };
     let us = value.abs();

@@ -2499,6 +2499,14 @@ impl Parser<'_> {
                         {
                             break cast.unwrap_or(&super::geometry::spatial::POINT);
                         }
+                        ExprKind::Call(name, args)
+                            if name == "int4range"
+                                && args.len() == 2
+                                && args.iter().all(|e| matches!(e.kind, ExprKind::Literal(..))) =>
+                        {
+                            break cast.unwrap_or(&Type::Int4Range);
+                        }
+                        ExprKind::Row(_) => break cast.unwrap_or(&Type::Record),
                         _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
                     }
                 };
@@ -2506,6 +2514,13 @@ impl Parser<'_> {
                     types.push(*ty);
                 } else if types[i] == Type::Unknown {
                     types[i] = *ty;
+                } else if matches!(
+                    types[i],
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric
+                ) && matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Numeric)
+                    && (types[i] == Type::Numeric || *ty == Type::Numeric)
+                {
+                    types[i] = Type::Numeric;
                 } else if types[i] != *ty && *ty != Type::Unknown {
                     return Err(SqlError::new(
                         "0A000",
@@ -2541,6 +2556,11 @@ impl Parser<'_> {
                     unreachable!()
                 };
                 if *ty != Type::Unknown && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
+                    || *ty == Type::Numeric
+                        && matches!(
+                            expr.kind,
+                            ExprKind::Literal(_, Type::Int2 | Type::Int4 | Type::Int8)
+                        )
                 {
                     expr.kind = ExprKind::Cast(Box::new(expr.clone()), *ty, None, None);
                 }

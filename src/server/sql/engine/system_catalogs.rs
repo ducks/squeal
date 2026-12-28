@@ -625,6 +625,8 @@ fn type_catalog() -> Table {
                     Type::Base(_) | Type::Collated(_) => b'b',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
+                    Type::Int4MultiRange => b'm',
+                    Type::AclItem => b'b',
                     Type::Bool
                     | Type::RegtypeArray
                     | Type::AclArray

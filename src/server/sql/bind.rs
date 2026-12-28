@@ -71,6 +71,7 @@ pub enum Kind {
     BinaryString(super::functions::Function, Vec<Bound>),
     Zone(super::zone_call::Operation, Vec<Bound>),
     Network(String, Vec<Bound>),
+    HashValue(bool, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -234,6 +235,7 @@ pub(super) fn validate_enum_references(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::HashValue(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -351,6 +353,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::HashValue(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -1453,6 +1456,29 @@ fn bind_scalar(
             } else {
                 child(inner)?
             };
+            if let (Type::Composite(id), Kind::Row(fields)) = (target, &input.kind) {
+                let desc = context
+                    .enums
+                    .and_then(|r| r.base.composites.get(id))
+                    .ok_or_else(|| SqlError::new("42704", "unknown composite type"))?;
+                if fields.len() != desc.len() {
+                    return Err(SqlError::new("42846", "composite field count mismatch"));
+                }
+                let fields = fields
+                    .iter()
+                    .zip(desc)
+                    .map(|(f, (label, ty))| {
+                        let mut value = coerce_mode(f.clone(), *ty, true)?;
+                        value.label = label.clone();
+                        Ok(value)
+                    })
+                    .collect::<Result<_>>()?;
+                return Ok(Bound {
+                    ty: *target,
+                    label: input.label,
+                    kind: Kind::Row(fields),
+                });
+            }
             let original_unknown =
                 input.ty == Type::Unknown && !matches!(input.kind, Kind::Field(..));
             let label = if preserves_label(inner) {
@@ -1510,11 +1536,14 @@ fn bind_scalar(
             }
             if op == "[]" {
                 let element = match a.ty {
-                    Type::Array(element) => element,
-                    ty => super::discovery::vector_element(ty).ok_or_else(|| {
-                        SqlError::new("42804", "cannot subscript a non-array type")
-                            .at(expr.position)
-                    })?,
+                    Type::Array(element) => element.ty(),
+                    Type::AclArray => Type::AclItem,
+                    ty => super::discovery::vector_element(ty)
+                        .ok_or_else(|| {
+                            SqlError::new("42804", "cannot subscript a non-array type")
+                                .at(expr.position)
+                        })?
+                        .ty(),
                 };
                 let index = child(b)?;
                 if !matches!(index.ty, Type::Int2 | Type::Int4 | Type::Unknown) {
@@ -1530,7 +1559,7 @@ fn bind_scalar(
                         Box::new(a),
                         Box::new(coerce(index, Type::Int4)?),
                     ),
-                    ty: element.ty(),
+                    ty: element,
                 });
             }
             let b_expr = b;
@@ -2064,6 +2093,24 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if name == "int4range" && args.len() == 2 {
+                return Ok(Bound {
+                    ty: Type::Int4Range,
+                    label: name.into(),
+                    kind: Kind::Binary(
+                        name.clone(),
+                        Box::new(coerce(child(&args[0])?, Type::Int4)?),
+                        Box::new(coerce(child(&args[1])?, Type::Int4)?),
+                    ),
+                });
+            }
+            if let Some(target) = super::hash_functions::target(name) {
+                return super::hash_functions::bind_call(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    target,
+                );
+            }
             if matches!(
                 name.as_str(),
                 "text"
@@ -3463,6 +3510,9 @@ fn evaluate_scalar(
                 "path_inter" => {
                     super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
                 }
+                "int4range" => {
+                    super::int4range::construct(a, evaluate(b, row, parameters, context)?)?
+                }
                 "+" | "-" | "&" | "|" | "<<" | ">>" | "&&" | ">>="
                     if types.0 == Type::Inet || types.1 == Type::Inet =>
                 {
@@ -3528,6 +3578,20 @@ fn evaluate_scalar(
                 )?,
                 "[]" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (Value::Text(text), Value::Integer(index)) if types.0 == Type::AclArray => {
+                        let array = super::array::input(
+                            &text,
+                            super::array::Element::Text,
+                            false,
+                            context,
+                        )?;
+                        usize::try_from(index)
+                            .ok()
+                            .and_then(|i| i.checked_sub(1))
+                            .and_then(|i| array.values.get(i))
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    }
                     (Value::Array(array), Value::Integer(index)) => {
                         match array.dimensions.as_slice() {
                             [dim] => array
@@ -3871,6 +3935,9 @@ fn evaluate_scalar(
                 *variadic,
                 context,
             )?
+        }
+        Kind::HashValue(trim, args) => {
+            super::hash_functions::evaluate(*trim, args, row, parameters, context)?
         }
         Kind::Network(op, args) => super::network::eval(
             op,
