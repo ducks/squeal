@@ -435,6 +435,7 @@ pub enum Statement {
     CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
+    CatalogOptions(Box<(Expr, Expr)>),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -3597,6 +3598,24 @@ impl Parser<'_> {
         } else {
             self.mutation_returning()?
         };
+        if name.name == "pg_class"
+            && name.catalog_visible()
+            && alias.is_none()
+            && from.is_none()
+            && current.is_none()
+            && returning.is_empty()
+            && self.memberships.as_ref().is_some_and(Vec::is_empty)
+        {
+            if let ([(col, value)], Some(predicate)) = (assignments.as_slice(), &filter) {
+                if col == "reloptions" {
+                    self.memberships.take();
+                    return Ok(Statement::CatalogOptions(Box::new((
+                        value.clone(),
+                        predicate.clone(),
+                    ))));
+                }
+            }
+        }
         Ok(Statement::Mutation(
             name,
             Some(assignments),
@@ -6555,6 +6574,10 @@ pub(super) fn validate_enum_references(
                 validate_enum_expression(expression, enums)?;
             }
             Ok(())
+        }
+        Statement::CatalogOptions(exprs) => {
+            validate_enum_expression(&exprs.0, enums)?;
+            validate_enum_expression(&exprs.1, enums)
         }
         Statement::AlterDefault(_, _, Some(expression)) => {
             validate_enum_expression(expression, enums)

@@ -1204,6 +1204,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::CatalogOptions(..)
         | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)

@@ -116,3 +116,76 @@ pub(super) fn apply(
     catalog.class_catalog.take();
     Ok(())
 }
+
+// Direct catalog DML can carry stale option names. Store them opaquely
+// so RESET can remove parameters unknown to this server.
+pub(super) fn replace(
+    catalog: &mut Catalog,
+    (value, predicate): (Expr, Expr),
+    context: EvaluationContext,
+) -> Result<Output> {
+    if !catalog.effective_role(context.role_oid)?.1 {
+        return Err(SqlError::new(
+            "42501",
+            "permission denied for table pg_class",
+        ));
+    }
+    let classes = system_catalogs::classes(catalog);
+    let relations = catalog.relation_names();
+    let context = context.with_relations(&relations);
+    let mut inputs = [vec![predicate]];
+    crate::sql::regclass::resolve_rows(&mut inputs, &relations, context.search_path)?;
+    let predicate = inputs[0].pop().unwrap();
+    let bound = bind::boolean_expr(bind::bind_with_context(
+        &predicate,
+        &classes.columns,
+        context.into(),
+    )?)?;
+    let assignment = bind::bind_with_context(&value, &[], context.into())?;
+    let input = match bind::evaluate(&assignment, &[], &[], context)? {
+        Value::Text(s) => {
+            crate::sql::array::input(&s, crate::sql::array::Element::Text, false, context)?.values
+        }
+        Value::Array(a) if a.element == crate::sql::array::Element::Text => a.values,
+        Value::Null => vec![],
+        _ => return Err(SqlError::new("42804", "reloptions requires a text array")),
+    };
+    if input.len() > 64 {
+        return Err(limit("too many relation options"));
+    }
+    let values = input
+        .into_iter()
+        .map(|v| match v {
+            Value::Text(s) if s.len() <= 1100 && s.contains('=') => Ok(s),
+            _ => Err(invalid("invalid relation option".to_owned())),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut staged = catalog.clone();
+    let mut count = 0;
+    for row in &classes.rows {
+        if bind::evaluate(&bound, row, &[], context)? != Value::Bool(true) {
+            continue;
+        }
+        let Value::Text(name) = &row[1] else {
+            unreachable!()
+        };
+        let Some(t) = staged
+            .tables
+            .get_mut(name)
+            .filter(|_| row[3] == Value::Byte(b'r') && row[2] == Value::Integer(2200))
+        else {
+            return Err(SqlError::new(
+                "0A000",
+                "catalog updates require ordinary public tables",
+            ));
+        };
+        t.autovacuum_disabled = false;
+        let options = t.options.get_or_insert_with(Default::default);
+        options.main.clone_from(&values);
+        count += 1;
+    }
+    staged.class_catalog.take();
+    staged.validate()?;
+    *catalog = staged;
+    Ok(Output::command(format!("UPDATE {count}")))
+}
