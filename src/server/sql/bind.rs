@@ -3040,6 +3040,14 @@ pub fn evaluate(
         }
         context.sql_depth += 1;
     }
+    // Recursive SQL calls should not retain the scalar operator dispatch frame.
+    if let Kind::SqlCall(call, args) = &expr.kind {
+        let values = args
+            .iter()
+            .map(|arg| evaluate(arg, row, parameters, context))
+            .collect::<Result<Vec<_>>>()?;
+        return call.invoke(&values, context);
+    }
     if let Kind::Row(fields) = &expr.kind {
         return super::record::evaluate(fields, row, parameters, context);
     }
@@ -3532,13 +3540,7 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
         }
-        Kind::SqlCall(call, args) => {
-            let values = args
-                .iter()
-                .map(|arg| evaluate(arg, row, parameters, context))
-                .collect::<Result<Vec<_>>>()?;
-            call.invoke(&values, context)?
-        }
+        Kind::SqlCall(..) => unreachable!("SQL calls handled before scalar evaluation"),
         Kind::UnaccentCall(extension, function, args) => {
             let values = args
                 .iter()
