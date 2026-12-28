@@ -215,6 +215,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "tidrangescan" => "standalone: builds a local heap for tuple range scans",
         "regproc" => "standalone: resolves registered aliases against builtin objects",
         "misc_sanity" => "standalone: checks bootstrap metadata and catalog invariants",
+        "combocid" => "standalone: uses a session-local heap and transaction commands",
+        "spgist" => "standalone: builds its own point, box, text and domain tables",
+        "txid" => "standalone: exercises local transactions and snapshot literals",
         "drop_operator" => "standalone: creates and removes pairs of bigint comparison operators",
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
@@ -282,6 +285,30 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if name == "hash_part" {
         return (
             "requires test_setup: uses tenk1 and its registered hash operator classes",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "prepare" {
+        return (
+            "requires test_setup: queries tenk1 and road with session prepared statements",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "write_parallel" {
+        return (
+            "requires test_setup: builds grouped snapshots from tenk1",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "numerology" {
+        return (
+            "requires test_setup: reads the integer and real fixtures",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "tidscan" {
+        return (
+            "requires test_setup: probes tenk1 and a local heap by tuple address",
             vec!["test_setup".into()],
         );
     }
