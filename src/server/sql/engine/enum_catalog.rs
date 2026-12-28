@@ -223,6 +223,7 @@ impl Catalog {
             .get_mut(&oid)
             .filter(|d| {
                 !registry.base.types.contains_key(&oid)
+                    && !registry.base.composites.contains_key(&oid)
                     && d.range.is_none()
                     && !d.text_domain
                     && !d.varchar_domain

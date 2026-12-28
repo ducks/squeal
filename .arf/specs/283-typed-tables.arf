@@ -1,0 +1,16 @@
+what = "Create permanent typed tables backed by named composite descriptors."
+why = "PostgreSQL tracks a type dependency independently of column defaults and indexes and allows the typed table row to supply SQL function arguments."
+how = "Persist ordered scalar descriptors and the relation to type mapping, stage table constraints through normal CREATE TABLE, bind direct SQL table functions and record fields, and remove dependent objects atomically."
+backup = "Reject nested or oversized descriptors, unsupported SQL function bodies, composite columns and incompatible typed table alterations."
+
+[context]
+id = "283-typed-tables"
+status = "complete"
+branch = "feature/typed-tables"
+depends_on = ["228-whole-row","236-covering-constraints"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/backend/parser/parse_utilcmd.c","src/test/regress/sql/typed_table.sql"]
+acceptance = ["Compare typed table constraints, direct SQL set returns, record field use, cascade and rollback against PostgreSQL and verify recovery."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/typed_tables.py"]
+evidence = ["docs/TYPED-TABLES.md"]

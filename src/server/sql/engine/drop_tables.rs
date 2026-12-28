@@ -69,6 +69,9 @@ pub(super) fn execute(
         catalog.partitions.children.remove(name);
         catalog.partitions.roots.remove(name);
         catalog.range_keys.remove(name);
+        if let Some(e) = &mut catalog.enums {
+            e.base.tables.remove(name);
+        }
         catalog.tables.remove(name);
         if let Some(oid) = catalog.relation_oids.remove(name) {
             catalog.namespaces.acls.remove(oid);

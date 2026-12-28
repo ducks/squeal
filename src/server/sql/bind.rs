@@ -1886,7 +1886,22 @@ fn bind_scalar(
             );
         }
         ExprKind::Field(inner, name) => {
-            return super::record::bind_field(child(inner)?, name, expr.position);
+            let input = child(inner)?;
+            if let Type::Composite(oid) = input.ty {
+                let (i, (_, ty)) = context
+                    .enums
+                    .and_then(|e| e.base.composites.get(&oid))
+                    .and_then(|f| f.iter().enumerate().find(|(_, c)| &c.0 == name))
+                    .ok_or_else(|| {
+                        SqlError::new("42703", format!("unknown composite field {name}"))
+                    })?;
+                return Ok(Bound {
+                    ty: *ty,
+                    kind: Kind::Field(Box::new(input), i + 1),
+                    label: name.clone(),
+                });
+            }
+            return super::record::bind_field(input, name, expr.position);
         }
         ExprKind::Row(_) => unreachable!("rows are bound before scalar dispatch"),
         ExprKind::AtZone(args) => {

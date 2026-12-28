@@ -106,6 +106,7 @@ mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
+mod typed;
 mod union;
 #[cfg(test)]
 mod validation_perf_tests;
@@ -792,6 +793,7 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<()> {
         self.validate_hash_partitions()?;
+        self.validate_typed_tables()?;
         for (name, keys) in &self.range_keys {
             let table = self
                 .tables
@@ -1727,6 +1729,15 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        if definitions
+                            .iter()
+                            .any(|d| matches!(d.1, Type::Composite(_)))
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "composite table columns are not supported",
+                            ));
+                        }
                         hash_ops = options.hash_ops;
                         range_bound = options.range_bound;
                         hash_bound = options.hash_bound;
@@ -2374,6 +2385,63 @@ fn bind_source<'a>(
     Ok(plan)
 }
 
+fn bind_derived<'a>(
+    query: Select,
+    alias: Option<String>,
+    mode: super::parser::DerivedMode,
+    labels: Vec<String>,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    if mode == super::parser::DerivedMode::Lateral {
+        return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+    }
+    let scalar = mode == super::parser::DerivedMode::Scalar;
+    if let Some(name) = &alias {
+        add_qualifier(qualifiers, name)?;
+    }
+    // Bind against the catalog alone, without any columns from siblings.
+    let mut plan = prepare_select_bound(query, catalog, &[], None, context)?;
+    let mut columns = plan.describe();
+    if labels.len() > columns.len() {
+        return Err(SqlError::new(
+            "42P10",
+            format!(
+                "table \"{}\" has {} columns available but {} columns specified",
+                alias.as_deref().unwrap_or_default(),
+                columns.len(),
+                labels.len()
+            ),
+        ));
+    }
+    for (column, label) in columns.iter_mut().zip(labels) {
+        column.name = label;
+    }
+    for column in &mut columns {
+        column.qualifier.clone_from(&alias);
+    }
+    plan.relations = Default::default();
+    Ok(SourcePlan {
+        columns,
+        kind: SourceKind::Derived(Box::new(plan), scalar),
+    })
+}
+
+fn expand_set_source(source: Source, catalog: &Catalog, context: BindingContext) -> Result<Source> {
+    if let Source::Function(name, args) = &source {
+        if args.is_empty() && context.search_path.public_visible(None) {
+            for (_, d) in catalog.routines.named("public", name) {
+                if let Some(sql) = d.sql.as_ref().filter(|s| s.setof) {
+                    let table = sql.set_source(&d.body, catalog.enum_types())?;
+                    return Ok(Source::Table(table, Some(name.clone())));
+                }
+            }
+        }
+    }
+    Ok(source)
+}
+
 fn bind_source_columns<'a>(
     source: Source,
     catalog: &'a Catalog,
@@ -2386,6 +2454,7 @@ fn bind_source_columns<'a>(
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
     }
+    let source = expand_set_source(source, catalog, context)?;
     let only = matches!(&source, Source::Only(..));
     let plan = match source {
         Source::Recursive(query, labels, qualifier) => {
@@ -2404,38 +2473,7 @@ fn bind_source_columns<'a>(
             })
         }
         Source::Derived(query, alias, mode, labels) => {
-            if mode == super::parser::DerivedMode::Lateral {
-                return Err(SqlError::new("0A000", "unsupported LATERAL source"));
-            }
-            let scalar = mode == super::parser::DerivedMode::Scalar;
-            if let Some(name) = &alias {
-                add_qualifier(qualifiers, name)?;
-            }
-            // Bind against the catalog alone, without any columns from siblings.
-            let mut plan = prepare_select_bound(*query, catalog, &[], None, context)?;
-            let mut columns = plan.describe();
-            if labels.len() > columns.len() {
-                return Err(SqlError::new(
-                    "42P10",
-                    format!(
-                        "table \"{}\" has {} columns available but {} columns specified",
-                        alias.as_deref().unwrap_or_default(),
-                        columns.len(),
-                        labels.len()
-                    ),
-                ));
-            }
-            for (column, label) in columns.iter_mut().zip(labels) {
-                column.name = label;
-            }
-            for column in &mut columns {
-                column.qualifier.clone_from(&alias);
-            }
-            plan.relations = Default::default();
-            Ok(SourcePlan {
-                columns,
-                kind: SourceKind::Derived(Box::new(plan), scalar),
-            })
+            bind_derived(*query, alias, mode, labels, catalog, qualifiers, context)
         }
         Source::Table(name, alias) | Source::Only(name, alias) => {
             let (columns, kind) =

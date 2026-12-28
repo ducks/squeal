@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub enum Ddl {
+    Composite(RelationName, Vec<(String, Type)>),
+    Typed(Box<super::parser::typed::Typed>),
     Shell(RelationName),
     Complete(RelationName, RelationName, RelationName, Layout),
     Internal(RelationName, routines::Body, usize),
@@ -58,15 +60,29 @@ pub struct Cast {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub composites: BTreeMap<u32, Vec<(String, Type)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tables: BTreeMap<String, u32>,
     pub types: BTreeMap<u32, Option<Definition>>,
     pub casts: BTreeMap<u32, Cast>,
 }
 impl Registry {
     pub fn empty(&self) -> bool {
-        self.types.is_empty() && self.casts.is_empty()
+        self.types.is_empty()
+            && self.casts.is_empty()
+            && self.composites.is_empty()
+            && self.tables.is_empty()
     }
     pub fn bytes(&self) -> usize {
-        self.types.len() * 160 + self.casts.len() * 256
+        self.types.len() * 160
+            + self.casts.len() * 256
+            + self.tables.len() * 160
+            + self
+                .composites
+                .values()
+                .map(|f| 128 + f.len() * 160)
+                .sum::<usize>()
     }
     pub fn find(&self, from: Type, to: Type) -> Option<(u32, Cast)> {
         self.casts
@@ -93,7 +109,7 @@ impl Registry {
 }
 
 pub fn name(ty: Type, types: &enums::Registry) -> String {
-    if let Type::Base(oid) = ty {
+    if let Type::Base(oid) | Type::Composite(oid) = ty {
         if let Some(d) = types.definitions.get(&oid) {
             return super::regclass::quote(&d.name);
         }

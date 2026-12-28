@@ -13,6 +13,7 @@ pub(super) mod function;
 pub(super) mod login;
 mod table_like;
 mod trigger_body;
+pub(super) mod typed;
 pub(super) use anonymous::execute as execute_anonymous;
 pub(super) use table_like::{Generation, LikeClause};
 
@@ -1036,6 +1037,12 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
+            if self
+                .enums
+                .is_some_and(|r| r.base.composites.contains_key(&oid))
+            {
+                return Ok(Type::Composite(oid));
+            }
             if self.enums.is_some_and(|r| r.base.types.contains_key(&oid)) {
                 return Ok(Type::Base(oid));
             }
@@ -1562,6 +1569,13 @@ impl Parser<'_> {
             TokenKind::Decimal(s) => {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
+            TokenKind::Parameter(index) if self.eat(".") => ExprKind::Field(
+                Box::new(Expr {
+                    kind: ExprKind::Parameter(index, None),
+                    position,
+                }),
+                self.identifier()?,
+            ),
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
             TokenKind::Symbol(s) if s == "@@" => {
                 ExprKind::Call("center".into(), vec![self.expr(7)?])
@@ -3977,6 +3991,7 @@ impl Parser<'_> {
             self.expect("table")?;
             let only = self.eat("only");
             let name = self.relation_name()?;
+            self.typed_alter(&name)?;
             if self.eat("owner") {
                 self.expect("to")?;
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
@@ -4859,6 +4874,9 @@ impl Parser<'_> {
                 if self.eat("range") {
                     return Ok(Statement::CreateRange(name, self.range_definition()?));
                 }
+                if self.is("(") {
+                    return self.composite(name);
+                }
                 if !self.eat("enum") {
                     return Err(SqlError::new(
                         "0A000",
@@ -4909,6 +4927,9 @@ impl Parser<'_> {
                     ));
                 }
                 name.schema = Some("pg_temp".into());
+            }
+            if !temporary && !unlogged && self.eat("of") {
+                return self.typed_table(name, if_not_exists);
             }
             if !temporary && self.eat("partition") {
                 self.expect("of")?;
@@ -5686,7 +5707,10 @@ impl Parser<'_> {
                 if !self.enums.is_some_and(|types| {
                     types
                         .resolve(name.schema.as_deref(), &name.name)
-                        .is_some_and(|id| types.base.types.contains_key(&id))
+                        .is_some_and(|id| {
+                            types.base.types.contains_key(&id)
+                                || types.base.composites.contains_key(&id)
+                        })
                 }) {
                     self.eat("restrict");
                     return Ok(Statement::ChangeEnum(name, EnumChange::Drop));

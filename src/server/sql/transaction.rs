@@ -528,7 +528,13 @@ impl Session {
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let path = self.evaluation_context().search_path;
         if let Ok(statement) = parser::parse_with_path(sql, None, path) {
-            return Ok(statement);
+            // Resolve typed table dependencies before accepting type or column changes.
+            if !matches!(
+                statement,
+                Statement::ChangeEnum(_, parser::EnumChange::Drop) | Statement::ChangeColumn(..)
+            ) {
+                return Ok(statement);
+            }
         }
         let registry = self.enum_registry().await?;
         parser::parse_with_path(sql, Some(&registry), path)
