@@ -22,7 +22,7 @@ pub(super) fn check_references(
             };
             let mut needed = BTreeSet::new();
             for row in children {
-                if let Value::Integer(value) = row[fk.column] {
+                if let Some(value) = foreign_key::key(&row[fk.column])? {
                     needed.insert(value);
                 }
             }
@@ -30,7 +30,7 @@ pub(super) fn check_references(
                 continue;
             }
             for row in after {
-                if let Value::Integer(value) = row[fk.parent_column] {
+                if let Some(value) = foreign_key::key(&row[fk.parent_column])? {
                     needed.remove(&value);
                 }
             }
@@ -39,7 +39,7 @@ pub(super) fn check_references(
                 continue;
             }
             for row in &parent.rows {
-                let Value::Integer(value) = row[fk.parent_column] else {
+                let Some(value) = foreign_key::key(&row[fk.parent_column])? else {
                     continue;
                 };
                 if !needed.contains(&value) {

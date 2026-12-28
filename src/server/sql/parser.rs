@@ -249,8 +249,17 @@ pub struct MutationScope {
     pub returning: Vec<(Expr, Option<String>)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Reference {
+    pub name: Option<String>,
+    pub column: String,
+    pub parent: RelationName,
+    pub target: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub references: Vec<Reference>,
     pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
@@ -4419,16 +4428,39 @@ impl Parser<'_> {
                                 "constraint names must contain 1 to 63 bytes and no zero byte",
                             ));
                         }
-                        if !self.is("not") {
+                        if !self.is("not") && !self.is("references") {
                             return Err(SqlError::new(
                                 "0A000",
-                                "only named NOT NULL column constraints are supported",
+                                "only named NOT NULL and REFERENCES column constraints are supported",
                             ));
                         }
                         Some(value)
                     } else {
                         None
                     };
+                    if self.eat("references") {
+                        if temporary || name.schema.as_deref() == Some("pg_temp") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "temporary foreign keys are not supported",
+                            ));
+                        }
+                        let parent = self.relation_name()?;
+                        let target = if self.eat("(") {
+                            let field = self.identifier()?;
+                            self.expect(")")?;
+                            Some(field)
+                        } else {
+                            None
+                        };
+                        options.references.push(Reference {
+                            name: explicit,
+                            column: column.clone(),
+                            parent,
+                            target,
+                        });
+                        continue;
+                    }
                     if self.eat("generated") {
                         let mode = self.generation()?;
                         if default.is_some()
@@ -4482,6 +4514,7 @@ impl Parser<'_> {
                             && !self.is("null")
                             && !self.is("default")
                             && !self.is("primary")
+                            && !self.is("references")
                             && !self.is("constraint")
                         {
                             return Err(SqlError::new(
