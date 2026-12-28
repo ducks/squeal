@@ -45,6 +45,7 @@ def observe(port, recovery=False):
               "c int GENERATED ALWAYS AS (a * 3) VIRTUAL)")
         check("INSERT INTO derived (a) VALUES (1),(NULL),(4) RETURNING *")
         check("INSERT INTO derived VALUES (2, DEFAULT, DEFAULT)")
+        check("SELECT a,b,c FROM derived WHERE c > 4 ORDER BY c DESC LIMIT 2")
         check("INSERT INTO derived VALUES (3, 5, DEFAULT)", "428C9")
         check("INSERT INTO derived VALUES (3, DEFAULT, 8)", "428C9")
         check("UPDATE derived SET c=1", "428C9")

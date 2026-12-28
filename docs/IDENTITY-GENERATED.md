@@ -33,7 +33,7 @@ python3 tests/table_like.py
 python3 tests/serial_delete.py
 ~~~
 
-The identity and generation suite matched 75 observations in both storage
+The identity and generation suite matched 76 observations in both storage
 layouts, including 14 repeated reads and three writes after restart.
 The LIKE suite matched 62 observations, and serial and alias tests matched
 53 observations per layout.

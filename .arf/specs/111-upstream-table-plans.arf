@@ -1,0 +1,16 @@
+what = "Verify table scans, identity and generated columns, relation discovery and enum operations together."
+why = "Table scans must preserve virtual projections when filters and ordering reference generated values."
+how = "Keep virtual tables on the projection path, compare combined behavior to the pinned server and rerun the upstream schedule."
+backup = "Keep partial script improvements separate from the qualified score."
+
+[context]
+id = "111-upstream-table-plans"
+status = "in_progress"
+branch = "feature/upstream-table-plans"
+depends_on = ["106-identity-generated","108-table-plans","109-qualified-operators","110-relation-details"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/create_table_like.sql","src/test/regress/sql/enum.sql","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare filtered and ordered virtual values. Check unchanged transcripts on the complete PostgreSQL schedule."]
+validation = ["make lint test test-upstream-sql test-sql","make test-standalone-reference test-standalone test-setup test-core-release"]
+evidence = ["docs/REGRESSION-GAPS.md","evidence/milestones/111-upstream-table-plans.json"]

@@ -373,6 +373,8 @@ test-upstream-sql:
 	python3 tests/time_zones.py
 	python3 tests/relation_visibility.py
 	python3 tests/relation_details.py
+	python3 tests/identity_generated.py
+	python3 tests/table_plans.py
 	python3 tests/timetz.py
 	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py
