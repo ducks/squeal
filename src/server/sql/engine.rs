@@ -1770,6 +1770,7 @@ pub(super) fn execute_from(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut explain_data = None;
             let mut hash_ops = Vec::new();
             let mut range_bound = None;
             let mut hash_bound = None;
@@ -1834,7 +1835,40 @@ pub(super) fn execute_from(
                         )?;
                         (name, definitions, checks, None, parents, tablespace)
                     }
-                    Statement::CreateAs(name, aliases, select, data, parameters) => {
+                    Statement::CreateAs(name, aliases, select, options, parameters) => {
+                        let data = options.data;
+                        if name.schema.is_none() && catalog.relation_oids.contains_key(&name.name) {
+                            if options.if_not_exists {
+                                notices.push(SqlError::new(
+                                    "42P07",
+                                    format!("relation \"{}\" already exists, skipping", name.name),
+                                ));
+                                return Ok(if options.explain {
+                                    explain::output(vec![])
+                                } else {
+                                    Output::command("CREATE TABLE AS")
+                                });
+                            }
+                            return Err(SqlError::new(
+                                "42P07",
+                                format!("relation \"{}\" already exists", name.name),
+                            ));
+                        }
+                        if options.explain {
+                            if !matches!(select.sources.as_slice(), [Source::Series(..)])
+                                || select.filter.is_some()
+                                || !select.order.is_empty()
+                                || select.limit.is_some()
+                                || select.distinct
+                                || !select.unions.is_empty()
+                            {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "analyzed CTAS requires a simple series projection",
+                                ));
+                            }
+                            explain_data = Some(data);
+                        }
                         let (types, args): (Vec<_>, Vec<_>) = parameters.into_iter().unzip();
                         let plan = prepare_select_with_parameters_with_context(
                             *select,
@@ -2198,6 +2232,23 @@ pub(super) fn execute_from(
                         .expect("assigned constraint")
                         .local = local_required.contains(&created.columns[i].name);
                 }
+            }
+            if let Some(executed) = explain_data {
+                let mut lines = Vec::new();
+                let stats = |rows: usize| {
+                    if executed {
+                        format!("(actual rows={rows}.00 loops=1)")
+                    } else {
+                        "(never executed)".to_owned()
+                    }
+                };
+                explain::node(
+                    &mut lines,
+                    0,
+                    &format!("ProjectSet {}", stats(created.rows.len())),
+                );
+                explain::node(&mut lines, 1, &format!("Result {}", stats(1)));
+                return Ok(explain::output(lines));
             }
             Ok(Output::command(tag))
         }

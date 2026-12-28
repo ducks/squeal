@@ -361,10 +361,26 @@ pub enum Materialize {
     Drop,
 }
 #[derive(Clone, Debug)]
+pub struct Ctas {
+    pub data: bool,
+    pub if_not_exists: bool,
+    pub explain: bool,
+}
+impl Ctas {
+    pub fn new(data: bool, if_not_exists: bool) -> Self {
+        Self {
+            data,
+            if_not_exists,
+            explain: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum SqlPrepared {
     Explain(String),
     Prepare(String, Vec<Type>, Box<Statement>),
-    Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, bool)>),
+    Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, Ctas)>),
     Deallocate(Option<String>),
 }
 
@@ -432,7 +448,7 @@ pub enum Statement {
         RelationName,
         Vec<String>,
         Box<Select>,
-        bool,
+        Ctas,
         Vec<(Type, Value)>,
     ),
     AlterNotNull(RelationName, String, bool, bool),
@@ -3190,6 +3206,9 @@ impl Parser<'_> {
                 }
                 *target = Some(name);
             }
+        } else if self.eat("into") {
+            self.eat("table");
+            return Err(self.fail("SELECT ... INTO is not allowed here"));
         }
         let mut sources = Vec::new();
         if self.eat("from") {
@@ -4390,6 +4409,24 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
+                if self.is("create")
+                    && options.contains("costs")
+                    && options.contains("timing")
+                    && options.contains("summary")
+                {
+                    let mut statement = self.statement()?;
+                    let ctas = match &mut statement {
+                        Statement::CreateAs(_, _, _, ctas, _) => Some(ctas),
+                        Statement::Prepared(cmd) => match cmd.as_mut() {
+                            SqlPrepared::Execute(_, _, Some((_, _, ctas))) => Some(ctas),
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                    .ok_or_else(|| SqlError::new("0A000", "unsupported EXPLAIN ANALYZE target"))?;
+                    ctas.explain = true;
+                    return Ok(statement);
+                }
                 if options.len() != 4 || !self.eat("update") {
                     return Err(SqlError::new(
                         "0A000",
@@ -4457,7 +4494,7 @@ impl Parser<'_> {
                     name,
                     Vec::new(),
                     Box::new(select),
-                    true,
+                    Ctas::new(true, false),
                     Vec::new(),
                 ));
             }
@@ -5016,9 +5053,14 @@ impl Parser<'_> {
                 }
                 self.expect("as")?;
                 self.expect("select")?;
+                let mut target = None;
+                let query = self.project(Some(&mut target))?;
+                if target.is_some() {
+                    return Err(SqlError::new("0A000", "views must not contain SELECT INTO"));
+                }
                 return Ok(Statement::CreateView(
                     name,
-                    self.select()?,
+                    self.select_tail(query)?,
                     columns,
                     replace,
                 ));
@@ -5245,12 +5287,6 @@ impl Parser<'_> {
                 }
             }
             if !aliases.is_empty() || self.is("as") {
-                if if_not_exists {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "IF NOT EXISTS on CTAS is unsupported",
-                    ));
-                }
                 self.expect("as")?;
                 if self.eat("execute") {
                     let (id, args) = self.execution()?;
@@ -5264,7 +5300,7 @@ impl Parser<'_> {
                     return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
                         id,
                         args,
-                        Some((name, aliases, data)),
+                        Some((name, aliases, Ctas::new(data, if_not_exists))),
                     ))));
                 }
                 let wrapped = self.eat("(");
@@ -5292,7 +5328,7 @@ impl Parser<'_> {
                     name,
                     aliases,
                     Box::new(query),
-                    with_data,
+                    Ctas::new(with_data, if_not_exists),
                     Vec::new(),
                 ));
             }
@@ -6609,8 +6645,10 @@ fn export_query(
         (statement, None, None)
     } else {
         parser.expect("select")?;
-        let select = parser.select()?;
-        if parser.is("into") {
+        let mut target = None;
+        let query = parser.project(Some(&mut target))?;
+        let select = parser.select_tail(query)?;
+        if target.is_some() {
             return Err(SqlError::new(
                 "0A000",
                 "COPY (SELECT INTO) is not supported",
