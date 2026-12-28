@@ -81,6 +81,11 @@ pub(in crate::sql) fn constructor(name: &str, mut args: Vec<Bound>, pos: usize) 
                     label: "?column?".into(),
                 },
             ),
+            "box" if args[0].ty == Type::Unknown => {
+                let mut arg = bind::coerce(args.pop().unwrap(), BOX)?;
+                arg.label = name.into();
+                return Ok(arg);
+            }
             "box" => args.push(Bound {
                 kind: bind::Kind::Literal(Value::Null),
                 ty: Type::Void,

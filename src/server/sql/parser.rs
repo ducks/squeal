@@ -193,6 +193,7 @@ pub enum IndexKind {
         expressions: Vec<(usize, String)>,
     },
     Unique {
+        include: usize,
         classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
         lower_keys: Vec<usize>,
@@ -4570,8 +4571,9 @@ impl Parser<'_> {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));
                 }
                 // Generated names use the complete list. Only key columns have order entries.
+                let key_count = columns.len();
                 if self.eat("include") {
-                    if !ordinary && method != "gist" {
+                    if method != "btree" && method != "gist" {
                         return Err(SqlError::new(
                             "0A000",
                             "INCLUDE requires an ordinary btree or GiST index",
@@ -4650,6 +4652,7 @@ impl Parser<'_> {
                         "access method \"hash\" does not support multicolumn indexes",
                     ));
                 }
+                let include = columns.len() - key_count;
                 return Ok(Statement::CreateIndex(
                     name,
                     table,
@@ -4670,6 +4673,7 @@ impl Parser<'_> {
                         IndexKind::Brin
                     } else if unique {
                         IndexKind::Unique {
+                            include,
                             classes,
                             lower_keys,
                             md5_keys,

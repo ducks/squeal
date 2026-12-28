@@ -243,6 +243,12 @@ impl Catalog {
                     })
                     .collect();
                 let mut suffix = String::new();
+                let mut attrs = keys.clone();
+                if !idx.include.is_empty() {
+                    let payload = idx.include.iter().copied().map(column).collect::<Vec<_>>();
+                    suffix = format!(" INCLUDE ({})", payload.join(", "));
+                    attrs.extend(payload.into_iter().map(IndexKey::from));
+                }
                 if idx.nulls_not_distinct {
                     suffix.push_str(" NULLS NOT DISTINCT");
                 }
@@ -254,8 +260,8 @@ impl Catalog {
                     &idx.name,
                     "btree",
                     true,
-                    keys.iter().map(|k| k.sql.clone()).collect(),
-                    keys,
+                    keys.into_iter().map(|k| k.sql).collect(),
+                    attrs,
                     suffix,
                 );
             }
