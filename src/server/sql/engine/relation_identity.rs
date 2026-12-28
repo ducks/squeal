@@ -127,6 +127,7 @@ impl Catalog {
                 return Ok(RelationIdentity {
                     oid,
                     kind: if name.name == super::super::regclass::NUMA_VIEW
+                        || super::server_views::NAMES.contains(&name.name.as_str())
                         || matches!(name.name.as_str(), "pg_stats" | "pg_roles")
                     {
                         RelationKind::View

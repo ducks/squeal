@@ -1,12 +1,48 @@
 use super::*;
 use crate::sql::parser::CursorCommand;
 
+// Append each tuple into a shared value buffer. A parallel offset buffer
+// supports backward FETCH and variable row widths without per-row allocations.
+#[derive(Default)]
+struct Tuples {
+    values: Vec<Value>,
+    ends: Vec<usize>,
+    payload: usize,
+}
+impl Tuples {
+    fn pack(rows: Vec<Vec<Value>>) -> Self {
+        let mut packed = Self::default();
+        for row in rows {
+            packed.payload += row.iter().map(Value::bytes).sum::<usize>();
+            packed.values.extend(row);
+            packed.ends.push(packed.values.len());
+        }
+        packed
+    }
+    fn get(&self, index: usize) -> Option<&[Value]> {
+        let end = *self.ends.get(index)?;
+        let start = if index == 0 { 0 } else { self.ends[index - 1] };
+        Some(&self.values[start..end])
+    }
+    fn total_bytes(&self) -> usize {
+        self.values.capacity() * size_of::<Value>()
+            + self.ends.capacity() * size_of::<usize>()
+            + self.payload
+    }
+    fn unused_bytes(&self) -> usize {
+        (self.values.capacity() - self.values.len()) * size_of::<Value>()
+            + (self.ends.capacity() - self.ends.len()) * size_of::<usize>()
+    }
+}
+
 struct Cursor {
     hold: bool,
     committed: bool,
     headers: Option<(u32, usize, Vec<usize>)>,
     serial: u64,
     output: Output,
+    tuples: Tuples,
+    sorted: bool,
     bytes: usize,
     // Rows are 1-based. Zero and len + 1 are the two boundaries.
     position: std::sync::Arc<Mutex<usize>>,
@@ -39,8 +75,7 @@ impl Cursors {
             ));
         };
         let Some(crate::sql::types::Value::Tid(b, o)) = cursor
-            .output
-            .rows
+            .tuples
             .get(cursor.position.lock().unwrap().wrapping_sub(1))
             .and_then(|r| r.get(*slot))
         else {
@@ -78,28 +113,20 @@ impl Cursors {
                 if self.entries.len() >= 64 {
                     return Err(SqlError::new("54000", "too many cursors"));
                 }
+                let sorted = !query.order.is_empty();
                 let plan = engine::prepare_select_with_parameters_with_context(
                     *query,
                     catalog,
                     &[],
                     context.into(),
                 )?;
-                let (output, error) = plan.execute_partial(&[], context);
+                let (mut output, error) = plan.execute_partial(&[], context);
                 if let Some(error) = error {
                     return Err(error);
                 }
-                let bytes = output.relations.bytes()
-                    + output.columns.len() * 256
-                    + output
-                        .rows
-                        .iter()
-                        .map(|r| {
-                            24 + r
-                                .iter()
-                                .map(|v| std::mem::size_of_val(v) + v.bytes())
-                                .sum::<usize>()
-                        })
-                        .sum::<usize>();
+                let tuples = Tuples::pack(std::mem::take(&mut output.rows));
+                let bytes =
+                    output.relations.bytes() + output.columns.len() * 256 + tuples.total_bytes();
                 if bytes + self.entries.values().map(|c| c.bytes).sum::<usize>() > 32 * 1024 * 1024
                 {
                     return Err(SqlError::new("54000", "cursor storage limit exceeded"));
@@ -113,6 +140,8 @@ impl Cursors {
                         headers: plan.cursor_headers(catalog),
                         serial: self.serial,
                         output,
+                        tuples,
+                        sorted,
                         bytes,
                         position: Default::default(),
                     },
@@ -128,7 +157,7 @@ impl Cursors {
             } => {
                 let cursor = self.entries.get_mut(&name).ok_or_else(|| missing(&name))?;
                 let output = &cursor.output;
-                let len = output.rows.len();
+                let len = cursor.tuples.ends.len();
                 let mut position = cursor.position.lock().unwrap();
                 let pos_before = *position;
                 let pos = if !boundary {
@@ -155,7 +184,9 @@ impl Cursors {
                     };
                     return Ok(Output::command(format!("MOVE {moved}")));
                 }
-                let mut rows = output.rows[start..end].to_vec();
+                let mut rows = (start..end)
+                    .map(|index| cursor.tuples.get(index).expect("bounded fetch").to_vec())
+                    .collect::<Vec<_>>();
                 if let Some((oid, tid, fields)) = &cursor.headers {
                     catalog.refresh_cids(*oid, *tid, fields, &mut rows)
                 }
@@ -367,5 +398,94 @@ impl<'a> Frame<'a> {
             cursors.entries.insert(name, cursor);
         }
         Ok(())
+    }
+}
+
+impl Cursors {
+    pub(super) fn memory_rows(
+        &self,
+        prepared: &BTreeMap<String, sql_prepare::Entry>,
+        currvals: &BTreeMap<u64, i64>,
+    ) -> Vec<Vec<Value>> {
+        use crate::sql::array::{Array, Dimension, Element};
+        let mut rows = Vec::new();
+        let mut add =
+            |name: &str, kind: &str, path: &[i64], total: usize, blocks: usize, free: usize| {
+                rows.push(vec![
+                    Value::Text(name.into()),
+                    Value::Null,
+                    Value::Text(kind.into()),
+                    Value::Integer(path.len() as i64),
+                    Value::Array(Box::new(Array {
+                        element: Element::Int4,
+                        dimensions: vec![Dimension {
+                            length: path.len(),
+                            lower: 1,
+                        }],
+                        values: path.iter().copied().map(Value::Integer).collect(),
+                    })),
+                    Value::Integer(total as i64),
+                    Value::Integer(blocks as i64),
+                    Value::Integer(free as i64),
+                    Value::Integer(0),
+                    Value::Integer((total - free) as i64),
+                ]);
+            };
+        // Session and cache counters account for inline storage. Heap allocations
+        // owned by plan internals and B-tree node overhead are not included.
+        add(
+            "TopMemoryContext",
+            "AllocSet",
+            &[1],
+            size_of::<Session>(),
+            1,
+            0,
+        );
+        add(
+            "CacheMemoryContext",
+            "AllocSet",
+            &[1, 2],
+            size_of_val(prepared) + size_of_val(currvals),
+            1,
+            0,
+        );
+        let plans = prepared
+            .keys()
+            .map(|name| name.capacity() + size_of::<(String, sql_prepare::Entry)>())
+            .sum::<usize>();
+        add(
+            "Prepared statements",
+            "AllocSet",
+            &[1, 2, 3],
+            plans,
+            prepared.len(),
+            0,
+        );
+        add(
+            "Sequence cache",
+            "AllocSet",
+            &[1, 2, 4],
+            currvals.len() * size_of::<(u64, i64)>(),
+            currvals.len(),
+            0,
+        );
+        for (i, cursor) in self.entries.values().enumerate() {
+            let tuples = &cursor.tuples;
+            let blocks =
+                usize::from(tuples.values.capacity() > 0) + usize::from(tuples.ends.capacity() > 0);
+            add(
+                if cursor.sorted {
+                    "Caller tuples"
+                } else {
+                    "Portal tuples"
+                },
+                "Bump",
+                &[1, i as i64 + 5],
+                tuples.total_bytes(),
+                blocks,
+                tuples.unused_bytes(),
+            );
+        }
+        rows
     }
 }

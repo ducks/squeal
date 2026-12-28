@@ -2069,6 +2069,23 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Call(name, args) if name == "\0collate_c" => {
+            let [arg] = args.as_slice() else {
+                return Err(SqlError::new("42601", "invalid COLLATE expression"));
+            };
+            let input = child(arg)?;
+            if !matches!(input.ty, Type::Text | Type::Varchar(_) | Type::Name) {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "collations are not supported by type {}",
+                        input.ty.display_name()
+                    ),
+                )
+                .at(expr.position));
+            }
+            return Ok(input);
+        }
         ExprKind::Call(name, args)
             if name.starts_with("\0prefix.") && context.search_path.public_visible(None) =>
         {

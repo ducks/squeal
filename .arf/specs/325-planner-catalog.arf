@@ -1,0 +1,15 @@
+what = "Expose planner preferences and the PostgreSQL wait event dictionary"
+why = "Planner switches require transactional visibility and clients use wait event definitions to interpret activity."
+how = "Bind plain text columns with C collation, retain planner preferences in session settings and expose the PostgreSQL 18.7 descriptors with their original license."
+backup = "pg_settings covers planner method switches only. Preferences for unavailable strategies do not change plan selection. Wait event definitions describe the compatibility vocabulary and do not imply runtime instrumentation."
+[context]
+id = "325-planner-catalog"
+status = "complete"
+branch = "feature/planner-catalog"
+depends_on = ["324-cursor-memory"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/sysviews.sql"]
+acceptance = ["Compare all wait event descriptors and planner defaults, mutations and rollbacks across 36 checks."]
+validation = ["cargo build --bin squeal && python3 tests/planner_catalog.py"]
+evidence = ["docs/PLANNER-CATALOG.md"]

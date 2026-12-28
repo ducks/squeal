@@ -23,24 +23,82 @@ const MAX_XIP: usize = 8192;
 const HISTORY: usize = 65536;
 const FIRST: i64 = 16384;
 
+// Cache status pages for repeated pg_xact_status probes. The ordered map
+// remains authoritative for history retention and snapshot upper bounds.
+const PAGE: i64 = 256;
+struct Recent {
+    pages: std::collections::VecDeque<(i64, Box<[Option<bool>; PAGE as usize]>)>,
+    hits: i64,
+    reads: i64,
+}
+impl Recent {
+    const fn new() -> Self {
+        Self {
+            pages: std::collections::VecDeque::new(),
+            hits: 0,
+            reads: 0,
+        }
+    }
+    fn update(&mut self, id: i64, value: Option<bool>) {
+        let base = id - id % PAGE;
+        if let Some((_, values)) = self.pages.iter_mut().find(|p| p.0 == base) {
+            values[(id - base) as usize] = value;
+        }
+    }
+    fn lookup(&mut self, done: &BTreeMap<i64, bool>, id: i64) -> Option<bool> {
+        let base = id - id % PAGE;
+        let values = if let Some(index) = self.pages.iter().position(|p| p.0 == base) {
+            self.hits += 1;
+            self.pages.remove(index).unwrap().1
+        } else {
+            self.reads += 1;
+            let mut page = Box::new([None; PAGE as usize]);
+            for (&key, &value) in done.range(base..=base.saturating_add(PAGE - 1)) {
+                page[(key - base) as usize] = Some(value);
+            }
+            if self.pages.len() == 8 {
+                self.pages.pop_back();
+            }
+            page
+        };
+        let result = values[(id - base) as usize];
+        self.pages.push_front((base, values));
+        result
+    }
+}
+pub(super) fn status_counts() -> (i64, i64) {
+    let h = IDS.lock().unwrap();
+    (h.recent.hits, h.recent.reads)
+}
 struct History {
     next: i64,
     active: std::collections::BTreeSet<i64>,
     done: BTreeMap<i64, bool>,
+    recent: Recent,
 }
 static IDS: Mutex<History> = Mutex::new(History {
     next: FIRST,
     active: std::collections::BTreeSet::new(),
     done: BTreeMap::new(),
+    recent: Recent::new(),
 });
 
 #[derive(Default, Debug)]
 pub struct Transaction {
     id: OnceLock<i64>,
+    local_id: OnceLock<u64>,
     notices: Mutex<Vec<SqlError>>,
     copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
 impl Transaction {
+    pub fn virtual_id(&self, session: i32) -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let local = self
+            .local_id
+            .get_or_init(|| NEXT.fetch_add(1, Ordering::Relaxed));
+        format!("{session}/{local}")
+    }
     pub fn assign(&self) -> i64 {
         *self.id.get_or_init(|| {
             let mut history = IDS.lock().unwrap();
@@ -51,12 +109,16 @@ impl Transaction {
         })
     }
     pub fn complete(&mut self, committed: bool) {
+        self.local_id.take();
         if let Some(id) = self.id.take() {
             let mut h = IDS.lock().unwrap();
             h.active.remove(&id);
             h.done.insert(id, committed);
+            h.recent.update(id, Some(committed));
             if h.done.len() > HISTORY {
-                h.done.pop_first();
+                if let Some((old, _)) = h.done.pop_first() {
+                    h.recent.update(old, None);
+                }
             }
         }
     }
@@ -292,7 +354,7 @@ impl Function {
                 Ok(Value::Text(Snapshot { xmin, xmax, xip }.render()))
             }
             (Self::Status, [Value::Integer(id)]) => {
-                let h = IDS.lock().unwrap();
+                let mut h = IDS.lock().unwrap();
                 if *id < 0 || *id >= h.next {
                     return Err(SqlError::new(
                         "22023",
@@ -304,7 +366,8 @@ impl Function {
                 } else if h.active.contains(id) {
                     "in progress"
                 } else {
-                    match h.done.get(id) {
+                    let History { done, recent, .. } = &mut *h;
+                    match recent.lookup(done, *id) {
                         Some(true) => "committed",
                         Some(false) => "aborted",
                         None => return Ok(Value::Null),
@@ -363,4 +426,22 @@ pub(crate) fn encode(text: &str) -> Result<Vec<u8>> {
         bytes.extend_from_slice(&n.to_be_bytes());
     }
     Ok(bytes)
+}
+
+#[test]
+fn recent_status_cache_refreshes_and_evicts() {
+    let mut done = BTreeMap::from([(1, true), (2, false)]);
+    let mut cache = Recent::new();
+    assert_eq!(cache.lookup(&done, 1), Some(true));
+    assert_eq!(cache.lookup(&done, 2), Some(false));
+    assert_eq!((cache.reads, cache.hits), (1, 1));
+    done.remove(&1);
+    cache.update(1, None);
+    assert_eq!(cache.lookup(&done, 1), None);
+    for id in 1..=8 {
+        assert_eq!(cache.lookup(&done, id * PAGE), None);
+    }
+    assert_eq!(cache.pages.len(), 8);
+    assert_eq!(cache.lookup(&done, 2), Some(false));
+    assert_eq!(cache.reads, 10);
 }

@@ -1,3 +1,4 @@
+mod planner;
 mod timeout;
 
 use super::types::{Result, SqlError};
@@ -86,6 +87,7 @@ pub struct Settings {
     pub(super) authorization: Option<(String, u32)>,
     pub(super) role: Option<(String, u32)>,
     scans: ScanSettings,
+    preferences: std::collections::BTreeMap<&'static str, bool>,
     synchronous_commit: String,
     default_tablespace: String,
     xmloption: String,
@@ -101,6 +103,7 @@ pub struct Settings {
     standard_conforming_strings: String,
     interval_style: String,
     timezone: String,
+    abbreviation_set: super::timezone::Abbreviations,
     date_style: String,
     pub(super) search_path: String,
     extra_float_digits: String,
@@ -114,6 +117,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             scans: ScanSettings::default(),
+            preferences: Default::default(),
             authorization: None,
             role: None,
             synchronous_commit: "on".into(),
@@ -136,6 +140,7 @@ impl Default for Settings {
             standard_conforming_strings: "on".into(),
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
+            abbreviation_set: Default::default(),
             date_style: "ISO, MDY".into(),
             search_path: "\"$user\", public".into(),
         }
@@ -227,6 +232,7 @@ impl Settings {
                 .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
             iso_interval: self.interval_style == "iso_8601",
+            abbreviation_set: self.abbreviation_set,
             verbose_interval: self.interval_style == "postgres_verbose",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
@@ -254,16 +260,12 @@ impl Settings {
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "work_mem" => Ok("work_mem"),
-            "enable_hashagg" => Ok("enable_hashagg"),
-            "enable_hashjoin" => Ok("enable_hashjoin"),
-            "enable_seqscan" => Ok("enable_seqscan"),
-            "enable_indexscan" => Ok("enable_indexscan"),
-            "enable_indexonlyscan" => Ok("enable_indexonlyscan"),
-            "enable_bitmapscan" => Ok("enable_bitmapscan"),
+            key if planner::preference(key).is_some() => Ok(planner::preference(key).unwrap().0),
             "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
+            "timezone_abbreviations" => Ok("timezone_abbreviations"),
             "datestyle" => Ok("DateStyle"),
             "search_path" => Ok("search_path"),
             "createrole_self_grant" => Ok("createrole_self_grant"),
@@ -357,6 +359,18 @@ impl Settings {
                     "off"
                 }
             }
+            key if planner::preference(key).is_some() => {
+                if self
+                    .preferences
+                    .get(key)
+                    .copied()
+                    .unwrap_or_else(|| planner::preference(key).unwrap().3)
+                {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "row_security" => {
                 if self.row_security {
                     "on"
@@ -374,6 +388,7 @@ impl Settings {
             "standard_conforming_strings" => &self.standard_conforming_strings,
             "IntervalStyle" => &self.interval_style,
             "TimeZone" => &self.timezone,
+            "timezone_abbreviations" => self.abbreviation_set.name(),
             "DateStyle" => &self.date_style,
             "search_path" => &self.search_path,
             "createrole_self_grant" => &self.self_grant,
@@ -539,16 +554,14 @@ impl Settings {
                 }
                 self.xmloption = mode;
             }
-            "allow_in_place_tablespaces"
-            | "md5_password_warnings"
-            | "check_function_bodies"
-            | "row_security"
-            | "enable_hashagg"
-            | "enable_hashjoin"
-            | "enable_seqscan"
-            | "enable_indexscan"
-            | "enable_indexonlyscan"
-            | "enable_bitmapscan" => {
+            key if matches!(
+                key,
+                "allow_in_place_tablespaces"
+                    | "md5_password_warnings"
+                    | "check_function_bodies"
+                    | "row_security"
+            ) || planner::preference(key).is_some() =>
+            {
                 let parsed = match value.to_ascii_lowercase().as_str() {
                     "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,
                     "f" | "fa" | "fal" | "fals" | "false" | "n" | "no" | "of" | "off" | "0" => {
@@ -572,7 +585,9 @@ impl Settings {
                     "enable_indexscan" => self.scans.indexscan = parsed,
                     "enable_indexonlyscan" => self.scans.indexonlyscan = parsed,
                     "enable_bitmapscan" => self.scans.bitmapscan = parsed,
-                    _ => unreachable!("boolean setting"),
+                    _ => {
+                        self.preferences.insert(name, parsed);
+                    }
                 }
             }
             "client_encoding" => {
@@ -682,6 +697,14 @@ impl Settings {
                     return Err(invalid());
                 }
                 self.interval_style = lower;
+            }
+            "timezone_abbreviations" => {
+                self.abbreviation_set = match value {
+                    "Default" => super::timezone::Abbreviations::Default,
+                    "Australia" => super::timezone::Abbreviations::Australia,
+                    "India" => super::timezone::Abbreviations::India,
+                    _ => return Err(invalid()),
+                };
             }
             "TimeZone" => {
                 self.timezone = match lower.as_str() {

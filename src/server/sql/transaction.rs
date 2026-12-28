@@ -1984,6 +1984,20 @@ impl Session {
             };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
+            let zones=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_timezone_names"|"pg_timezone_abbrevs") && n.catalog_visible())){
+                Some(catalog.with_zone_views(context,context.abbreviation_set.name())?)
+            }else{None};
+            let catalog = zones.as_ref().unwrap_or(catalog);
+            let runtime=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_stat_slru"|"pg_stat_wal") && n.catalog_visible())){
+                Some(catalog.with_runtime_stats()?)
+            }else{None};
+            let catalog = runtime.as_ref().unwrap_or(catalog);
+            let planner_catalog=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_settings" && n.catalog_visible())){
+                Some(catalog.with_planner_settings(self.settings.planner_rows()?))
+            }else{None};
+            let catalog = planner_catalog.as_ref().unwrap_or(catalog);
+            let memory_catalog=select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_backend_memory_contexts" && n.catalog_visible())).then(|| catalog.with_memory_contexts(cursors.memory_rows(&self.prepared,&self.sequence_currvals)));
+            let catalog = memory_catalog.as_ref().unwrap_or(catalog);
             let cursor_catalog = matches!(select.sources.as_slice(),[parser::Source::Table(n,_)] if n.name=="pg_cursors" && n.catalog_visible()).then(||catalog.with_cursors(frame.rows()));
             let catalog = cursor_catalog.as_ref().unwrap_or(catalog);
             let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;

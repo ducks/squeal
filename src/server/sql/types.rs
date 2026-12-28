@@ -35,6 +35,7 @@ pub struct EvaluationContext<'a> {
     pub enums: Option<&'a super::enums::Registry>,
     pub bytea_escape: bool,
     pub iso_interval: bool,
+    pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
@@ -68,6 +69,7 @@ impl Default for EvaluationContext<'_> {
             transaction_timestamp: None,
             bytea_escape: false,
             iso_interval: false,
+            abbreviation_set: Default::default(),
             verbose_interval: false,
             postgres_date_style: false,
             extra_float_digits: 1,
@@ -129,6 +131,7 @@ impl<'a> EvaluationContext<'a> {
             memberships: self.memberships,
             search_path: self.search_path,
             timezone: self.timezone,
+            abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             relations: Some(relations),
             enums: Some(&relations.enums),
@@ -153,6 +156,7 @@ impl<'a> EvaluationContext<'a> {
 pub struct BindingContext<'a> {
     pub(super) view_descriptors: bool,
     pub database: Option<&'a str>,
+    pub abbreviation_set: super::timezone::Abbreviations,
     pub verbose_interval: bool,
     pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
@@ -177,6 +181,7 @@ impl<'a> BindingContext<'a> {
             enums: Some(enums),
             search_path: self.search_path,
             timezone: self.timezone,
+            abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             routines: self.routines,
         }
@@ -185,6 +190,7 @@ impl<'a> BindingContext<'a> {
         BindingContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             routines: None,
             visible_columns: None,
@@ -199,6 +205,7 @@ impl<'a> BindingContext<'a> {
         EvaluationContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            abbreviation_set: self.abbreviation_set,
             verbose_interval: self.verbose_interval,
             enums: self.enums,
             routines: self.routines,
@@ -217,6 +224,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,
+            abbreviation_set: context.abbreviation_set,
             verbose_interval: context.verbose_interval,
             enums: context.enums,
             routines: context.routines,
@@ -794,6 +802,9 @@ impl Value {
             Self::Float8(v) => Some(super::float8::render(*v, context.extra_float_digits)),
             Self::Scalar(super::discovery::Kind::Interval, v) if context.iso_interval => {
                 Some(super::clock_types::iso_interval(v))
+            }
+            Self::Scalar(super::discovery::Kind::Interval, v) if context.verbose_interval => {
+                Some(super::clock_types::verbose_zone_interval(v).unwrap_or_else(|_| v.clone()))
             }
             Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),

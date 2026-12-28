@@ -82,6 +82,14 @@ fn fraction(value: i128) -> String {
         .to_owned()
 }
 
+pub(super) fn interval_key(text: &str) -> Result<String> {
+    if text.ends_with("infinity") {
+        return Ok(text.into());
+    }
+    let i = Interval::read(text)?;
+    Ok(((i.months * 30 + i.days) * DAY + i.micros).to_string())
+}
+
 pub(super) fn hash_micros(kind: Kind, text: &str) -> Result<i64> {
     if kind == Kind::Time {
         return Ok(clock(text, false)? as i64);
