@@ -276,6 +276,16 @@ pub(super) fn drop(
                 "cannot drop index because a constraint requires it",
             )
         })?;
+    if catalog.tables[owner]
+        .gist_indexes
+        .iter()
+        .any(|i| i.exclusion && i.name == name.name)
+    {
+        return Err(SqlError::new(
+            "2BP01",
+            "cannot drop index because a constraint requires it",
+        ));
+    }
     catalog.require_no_view_dependents(&name.name)?;
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();

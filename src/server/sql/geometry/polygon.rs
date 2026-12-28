@@ -35,10 +35,30 @@ pub(in crate::sql) fn bind_op(op: &str, a: Bound, b: Bound, pos: usize) -> Resul
             .at(pos));
         }
     };
+    fn constant(e: &Bound) -> bool {
+        match &e.kind {
+            bind::Kind::Literal(_) => true,
+            bind::Kind::Cast(x, _) => constant(x),
+            bind::Kind::Geometry(Function::Point, x, y) => constant(x) && constant(y),
+            bind::Kind::Binary(op, x, y) if op == "box" || op == "single_box" => {
+                constant(x) && constant(y)
+            }
+            _ => false,
+        }
+    }
+    let mut b = bind::coerce(b, rhs)?;
+    if rhs == BOX && constant(&b) {
+        b.kind = bind::Kind::Literal(bind::evaluate(
+            &b,
+            &[],
+            &[],
+            crate::sql::EvaluationContext::default(),
+        )?);
+    }
     Ok(binary(
         op,
         a,
-        bind::coerce(b, rhs)?,
+        b,
         if op == "<->" {
             Type::Float8
         } else {

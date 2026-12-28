@@ -291,6 +291,7 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub exclusion: Option<Vec<String>>,
     pub hash_ops: Vec<Option<String>>,
     pub range_bound: Option<(i64, i64)>,
     pub hash_bound: Option<(i64, i64)>,
@@ -429,9 +430,10 @@ pub enum Statement {
         String,
         DeleteAction,
     ),
-    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind),
+    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
+    ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CastDdl(Box<super::base::Ddl>),
@@ -3967,6 +3969,11 @@ impl Parser<'_> {
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
             }
             if self.eat("drop") {
+                if self.eat("column") {
+                    let column = self.identifier()?;
+                    self.eat("restrict");
+                    return Ok(Statement::ChangeColumn(name, column, None));
+                }
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
                 self.eat("restrict");
@@ -4004,6 +4011,13 @@ impl Parser<'_> {
             self.expect("alter")?;
             self.eat("column");
             let column = self.identifier()?;
+            if self.eat("type") {
+                return Ok(Statement::ChangeColumn(
+                    name,
+                    column,
+                    Some(self.datatype()?),
+                ));
+            }
             let set = self.eat("set");
             if !set {
                 self.expect("drop")?;
@@ -4361,6 +4375,7 @@ impl Parser<'_> {
                     return Err(self.fail("CREATE OR REPLACE INDEX is not supported"));
                 }
                 self.expect("index")?;
+                let concurrent = self.eat("concurrently");
                 let name = if self.is("on") {
                     None
                 } else {
@@ -4571,12 +4586,15 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
+                if method == "gist" && columns.len() != 1 {
+                    return Err(SqlError::new("0A000", "GiST requires one key column"));
+                }
                 // Generated names use the complete list. Only key columns have order entries.
                 if self.eat("include") {
-                    if !ordinary {
+                    if !ordinary && method != "gist" {
                         return Err(SqlError::new(
                             "0A000",
-                            "INCLUDE requires an ordinary btree index",
+                            "INCLUDE requires an ordinary btree or GiST index",
                         ));
                     }
                     self.expect("(")?;
@@ -4689,6 +4707,7 @@ impl Parser<'_> {
                             expressions,
                         }
                     },
+                    concurrent,
                 ));
             }
             if !replace && self.eat("materialized") {
@@ -5010,6 +5029,43 @@ impl Parser<'_> {
                         return Err(SqlError::new("54000", "LIKE clause limit exceeded"));
                     }
                     options.like.push(self.like_clause(columns.len())?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
+                }
+                if self.eat("exclude") {
+                    if options.exclusion.is_some() || options.if_not_exists {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported exclusion constraint options",
+                        ));
+                    }
+                    self.expect("using")?;
+                    self.expect("gist")?;
+                    self.expect("(")?;
+                    let mut keys = vec![self.identifier()?];
+                    self.expect("with")?;
+                    self.expect("&&")?;
+                    self.expect(")")?;
+                    if self.eat("include") {
+                        self.expect("(")?;
+                        loop {
+                            keys.push(self.identifier()?);
+                            if keys.len() > 32 {
+                                return Err(SqlError::new(
+                                    "54011",
+                                    "cannot use more than 32 columns in an index",
+                                ));
+                            }
+                            if self.eat(")") {
+                                break;
+                            }
+                            self.expect(",")?;
+                        }
+                    }
+                    options.exclusion = Some(keys);
                     if self.eat(")") {
                         break;
                     }
@@ -6421,6 +6477,7 @@ pub(super) fn validate_enum_references(
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::Administration(..)

@@ -1059,6 +1059,11 @@ impl PreparedInsert {
             available = available
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
+            if idx.exclusion {
+                let mut candidate = table.clone();
+                candidate.rows.extend(staged.clone());
+                idx.check_append(&candidate)?;
+            }
         }
         if table.heap.is_some() {
             available = available
@@ -1178,6 +1183,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
+    | Statement::ChangeColumn(name, ..)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::CreateSequence(name, _)
@@ -1228,6 +1234,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
         | Statement::Truncate(..)

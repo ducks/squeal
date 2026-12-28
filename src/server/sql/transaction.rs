@@ -168,7 +168,7 @@ impl Database {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
-            Statement::CreateIndex(name, table, columns, kind) => Some((
+            Statement::CreateIndex(name, table, columns, kind, _) => Some((
                 working.index_name(table, name.as_deref(), columns, kind)?,
                 false,
             )),
@@ -1442,7 +1442,9 @@ impl Session {
         }
         if matches!(
             statement,
-            Statement::Vacuum(..) | Statement::ReindexTable(_, true)
+            Statement::Vacuum(..)
+                | Statement::ReindexTable(_, true)
+                | Statement::CreateIndex(_, _, _, _, true)
         ) {
             return self
                 .maintenance(statement, in_block)
@@ -1813,6 +1815,7 @@ impl Session {
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Mutation(..)

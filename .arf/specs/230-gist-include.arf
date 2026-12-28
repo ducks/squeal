@@ -1,0 +1,15 @@
+what = "Store box envelopes and fixed-width INCLUDE attributes in GiST leaves"
+why = "Covering box containment probes need both searchable keys and projection values."
+how = "Extend the packed tree to box bounds, project complete tuples from covered leaves and preserve included columns through catalogs and recovery."
+backup = "Reject unsupported payload types and multikey GiST. Recheck the original predicate."
+[context]
+id = "230-gist-include"
+status = "complete"
+branch = "feature/gist-include"
+depends_on = ["187-point-spgist"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including_gist.sql"]
+acceptance = ["Compare GiST box results, definition and index-only plans with PostgreSQL after mutations and restart."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/gist_include.py"]
+evidence = ["docs/GIST-INCLUDE.md"]
