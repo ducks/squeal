@@ -490,6 +490,9 @@ test-upstream-sql:
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
 	python3 tests/whole_row.py
+	python3 tests/hash_functions.py
+	python3 tests/relation_locks.py
+	python3 tests/view_subqueries.py
 	python3 tests/temp_keys.py
 	python3 tests/heap_options.py
 	python3 tests/btree_options.py

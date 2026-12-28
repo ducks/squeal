@@ -196,6 +196,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "reloptions" => {
             "standalone: creates storage option fixtures and repairs its own catalog entries"
         }
+        "hash_func" => "standalone: uses built-in hashes on literals and catalog values",
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
