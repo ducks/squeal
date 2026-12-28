@@ -90,6 +90,16 @@ pub(super) fn evaluate(
     pretty: Option<Value>,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if function == Function::CurrTid {
+        return match (a, b) {
+            (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+            (Value::Text(name), Value::Tid(b, o)) => context
+                .resolver
+                .ok_or_else(|| SqlError::new("0A000", "currtid2 requires a SELECT snapshot"))?
+                .get(&name, (b, o), context.search_path),
+            _ => Err(SqlError::new("XX000", "invalid currtid2 arguments")),
+        };
+    }
     let pretty = match pretty {
         None => false,
         Some(Value::Bool(flag)) => flag,

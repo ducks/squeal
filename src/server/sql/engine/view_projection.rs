@@ -196,6 +196,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                     let right = SourcePlan {
                         columns: logical_right,
                         kind: SourceKind::View(Box::new(PreparedSelect {
+                            lookup_catalog: None,
                             window: None,
                             memberships: Vec::new(),
                             aggregates: Vec::new(),
@@ -395,6 +396,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                 *input = SourcePlan {
                     columns,
                     kind: SourceKind::View(Box::new(PreparedSelect {
+                        lookup_catalog: None,
                         window: None,
                         memberships: Vec::new(),
                         aggregates: Vec::new(),

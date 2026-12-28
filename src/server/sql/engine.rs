@@ -12,6 +12,7 @@ mod constraint_catalog;
 mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
+pub(super) mod currtid;
 mod defaults;
 mod delete;
 mod distinct_on;
@@ -2947,6 +2948,7 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    lookup_catalog: Option<&'a Catalog>,
     outer_parameters: Vec<(usize, Type)>,
     union: Option<Box<union::Tail<'a>>>,
     window: Option<window::Plan>,
@@ -3550,6 +3552,7 @@ fn prepare_select_arm<'a>(
         ));
     }
     let mut plan = view_projection::inline(PreparedSelect {
+        lookup_catalog: Some(catalog),
         distinct_on,
         outer_parameters: Vec::new(),
         window,
@@ -3770,6 +3773,7 @@ impl PreparedSelect<'_> {
         let caller_context = context;
         self.validate_execution(parameters, context)?;
         let Self {
+            lookup_catalog: _,
             relations,
             union: _,
             outer_parameters: _,

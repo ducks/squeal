@@ -284,6 +284,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random
         | Kind::RandomUuid(_)
+        | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
         | Kind::UuidFunction(super::functions::Function::UuidV7, _)
         | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
@@ -2289,6 +2290,15 @@ fn bind_scalar(
                     kind: Kind::JsonBuildObject(fields),
                     ty: Type::Json,
                     label: name.clone(),
+                });
+            }
+            if named(name) == Some(Function::CurrTid) && args.len() == 2 {
+                let relation = coerce(child(&args[0])?, Type::Text)?;
+                let tid = super::tid::argument(child(&args[1])?, expr.position)?;
+                return Ok(Bound {
+                    kind: Kind::ColumnFunction(Function::CurrTid, vec![relation, tid]),
+                    ty: super::tid::TYPE,
+                    label: local.into(),
                 });
             }
             if named(name) == Some(Function::StatisticsColumns) && args.len() == 1 {

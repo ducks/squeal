@@ -101,7 +101,12 @@ impl PreparedSelect<'_> {
             return Ok(());
         }
         let inputs = membership::Inputs::new(&self.memberships, context.memberships);
+        let work = std::sync::atomic::AtomicUsize::new(0);
         let context = EvaluationContext {
+            resolver: context.resolver.or_else(|| {
+                self.lookup_catalog
+                    .map(|catalog| currtid::Resolver(catalog, &work))
+            }),
             memberships: Some(&inputs),
             ..context
         };

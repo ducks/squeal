@@ -61,6 +61,26 @@ fn width(columns: &[Column], row: &[Value]) -> usize {
 }
 
 impl Layout {
+    pub(super) fn latest(&self, tid: Tid) -> Option<Value> {
+        if tid.1 == 0 || self.tail.1 == 0 || tid.0 > self.tail.0 {
+            return None;
+        }
+        // Link targets are allocated in insertion order, so one forward pass
+        // traverses even chains interleaved with unrelated replacements.
+        let mut current = tid;
+        for &(from, to) in &self.links {
+            if from == current {
+                current = to;
+            }
+        }
+        let (b, o) = if current == tid || self.live.contains(&current) {
+            current
+        } else {
+            tid
+        };
+        Some(Value::Tid(b, o))
+    }
+
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.live.len() * 8 + self.links.len() * 16
     }

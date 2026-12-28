@@ -19,3 +19,20 @@ and row locking are separate work.
 The tests/ctid.py differential test checks 200 rows and two WAL layouts.
 It covers page boundaries, view output, aggregates, deletion, updates,
 inserts after a deletion, vacuum, rollback, restart and truncate.
+
+## Current tuple lookup
+
+currtid2 resolves its text relation name in the SELECT snapshot. A heap
+coordinate needs a nonzero offset on an existing block. If the update
+chain reaches a live replacement, the function returns that location.
+When the original block exists and no visible replacement was found,
+the supplied location is returned. Sequences have a single block.
+
+Stored views must expose ctid directly from their source table. Refreshing
+a materialized view starts its heap again. Indexes and partition roots
+reject lookups. System catalogs and arbitrary expressions in place of the
+view CTID are unsupported. The lookup budget limits cumulative heap rows,
+links and decoded view bytes to four million per execution. Prepared portals
+can only resolve relations retained by their snapshot.
+
+The upstream tid script and tests/current_tid.py exercise these paths.

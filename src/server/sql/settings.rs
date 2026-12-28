@@ -158,6 +158,7 @@ impl Settings {
     }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
+            resolver: None,
             role_oid: self.role.as_ref().map(|r| r.1).filter(|oid| *oid != 10),
             search_path: if matches!(self.search_path.as_str(), "" | "\"\"") {
                 super::SearchPath::Empty
