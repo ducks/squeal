@@ -1,0 +1,15 @@
+what = "Keep multiple populated heaps within the shared catalog budget."
+why = "More supported DDL and writes exhaust aggregate storage during bitmap index creation."
+how = "Allow three 32 MiB budgets across the catalog and test validation at the boundary."
+backup = "Preserve relation count, per-table, portal and WAL limits."
+[context]
+id = "224-catalog-headroom"
+status = "complete"
+branch = "feature/catalog-headroom"
+depends_on = ["143-catalog-budget"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/combocid.sql","src/test/regress/sql/bitmapops.sql"]
+acceptance = ["Validate aggregate charges across shared row snapshots and reject excess data."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/bitmap_ops.py"]
+evidence = ["docs/CATALOG-CAPACITY.md"]
