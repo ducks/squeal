@@ -10,7 +10,7 @@ struct Index<'a> {
 
 enum Access<'a> {
     Primary,
-    Ordinary(&'a [usize]),
+    Ordinary(&'a ordered_index::Definition),
     EnumUnique,
     EnumHash(&'a gin_array::Definition),
 }
@@ -105,7 +105,7 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         Some(Index {
             name: &index.name,
             column: index.columns[0],
-            access: Access::Ordinary(&index.positions),
+            access: Access::Ordinary(index),
         })
     });
     let enums = table.unique_indexes.iter().filter_map(|idx| {
@@ -421,11 +421,37 @@ impl<'a> Plan<'a> {
                 }
                 Ok(())
             }
-            Access::Ordinary(positions) => self.walk(
-                positions,
-                |&pos| scalar(&rows[pos][index.column]),
-                |&pos| visit(pos, None),
-            ),
+            Access::Ordinary(definition) => {
+                if let Some(groups) = definition.groups() {
+                    let lower = |bound| {
+                        groups
+                            .get(
+                                groups
+                                    .partition_point(|&(n, _)| (Scalar::Integer(n), false) < bound),
+                            )
+                            .map_or(definition.positions.len(), |&(_, start)| start)
+                    };
+                    let start = lower(self.bounds.0);
+                    let end = lower(self.bounds.1);
+                    let mut entries = definition.positions[start..end.max(start)].iter();
+                    while let Some(&pos) = if self.direction == Some(true) {
+                        entries.next_back()
+                    } else {
+                        entries.next()
+                    } {
+                        if !visit(pos, None)? {
+                            break;
+                        }
+                    }
+                    Ok(())
+                } else {
+                    self.walk(
+                        &definition.positions,
+                        |&pos| scalar(&rows[pos][index.column]),
+                        |&pos| visit(pos, None),
+                    )
+                }
+            }
             Access::EnumUnique => self.walk(
                 &rows.enum_positions(index.column),
                 |&pos| scalar(&rows[pos][index.column]),
@@ -583,6 +609,7 @@ mod tests {
         let Access::Ordinary(entries) = plan.index.as_ref().unwrap().access else {
             panic!()
         };
+        let entries = &entries.positions;
         let steps = std::cell::Cell::new(0);
         let mut visited = Vec::new();
         plan.walk(

@@ -31,7 +31,9 @@ fn compile(sql: &str, columns: &[Column]) -> Result<Bound> {
 
 pub(super) fn key(sql: &str, columns: &[Column]) -> Result<Bound> {
     let bound = compile(sql, columns)?;
-    if !matches!(bound.ty, Type::Bool | Type::Text) {
+    if !matches!(bound.ty, Type::Bool | Type::Text)
+        && !matches!(bound.kind, Kind::Literal(Value::Integer(_)))
+    {
         return Err(SqlError::new("0A000", "unsupported index expression type"));
     }
     Ok(bound)

@@ -68,6 +68,7 @@ impl<'a> Leaf<'a> {
         let Access::Ordinary(entries) = self.index.access else {
             unreachable!()
         };
+        let entries = &entries.positions;
         let mut bitmap = Bitmap::new(
             rows.len().div_ceil(64),
             context.scans.work_mem_kb as usize * 512,

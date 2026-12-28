@@ -22,8 +22,27 @@ pub(super) fn entry_bytes(name: &str) -> usize {
 }
 
 impl Catalog {
+    pub(super) fn sizes(&self) -> std::sync::Arc<BTreeMap<u32, usize>> {
+        if let Some(sizes) = &self.column_catalogs.snapshot_sizes {
+            return sizes.clone();
+        }
+        let mut sizes = BTreeMap::new();
+        for (name, table) in &self.tables {
+            if let Some(&oid) = self.relation_oids.get(name) {
+                sizes.insert(oid, table.rows.bytes());
+            }
+            for index in &table.ordered_indexes {
+                if let Some(&oid) = self.relation_oids.get(index.name.as_ref()) {
+                    sizes.insert(oid, index.allocation());
+                }
+            }
+        }
+        std::sync::Arc::new(sizes)
+    }
+
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         super::super::regclass::RelationNames {
+            sizes: self.sizes(),
             indexes: self.index_definitions(),
             names: self.relation_oids.clone(),
             schema_grants: self.namespaces.grants(),
