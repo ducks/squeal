@@ -903,6 +903,31 @@ fn preserves_label(expr: &Expr) -> bool {
         _ => false,
     }
 }
+fn array_eq(
+    args: &[Expr],
+    position: usize,
+    context: BindingContext,
+    child: impl Fn(&Expr) -> Result<Bound>,
+) -> Result<Bound> {
+    let a = child(&args[0])?;
+    let b = child(&args[1])?;
+    let ty = a.ty.domain_base();
+    if !matches!(ty, Type::Array(_)) || ty != b.ty.domain_base() {
+        return Err(
+            SqlError::new("42883", "array_eq requires two arrays of the same type").at(position),
+        );
+    }
+    let mut result = comparison(
+        "=",
+        coerce_with_context(a, ty, context)?,
+        coerce_with_context(b, ty, context)?,
+        position,
+        context,
+    )?;
+    result.label = "array_eq".into();
+    Ok(result)
+}
+
 fn bind_depth(
     expr: &Expr,
     columns: &[Column],
@@ -1397,6 +1422,13 @@ fn bind_scalar(
                     )
                 };
                 let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+                if op == "||" && matches!(a.ty, Type::Array(_)) && a.ty == b.ty {
+                    return Ok(Bound {
+                        ty: a.ty,
+                        kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                        label: "?column?".into(),
+                    });
+                }
                 if op == "||"
                     && ((text(a.ty) && (text(b.ty) || integer(b.ty)))
                         || (integer(a.ty) && text(b.ty)))
@@ -1681,6 +1713,9 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if name == "array_eq" && args.len() == 2 {
+                return array_eq(args, expr.position, context, child);
+            }
             if matches!(name.as_str(), "timezone" | "current_setting") {
                 return super::zone_call::bind(
                     name,
@@ -2713,6 +2748,9 @@ fn evaluate_scalar(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid array subscript")),
                 },
+                "||" if matches!(expr.ty, Type::Array(_)) => {
+                    super::array::concat(a, evaluate(b, row, parameters, context)?)?
+                }
                 "||" if expr.ty == Type::Text => {
                     super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
                 }
@@ -2840,6 +2878,13 @@ fn evaluate_scalar(
                 }
                 _ => {
                     let b = evaluate(b, row, parameters, context)?;
+                    if op == "=" {
+                        if let Some(result) =
+                            super::routines::domain_equality(&a, types.0, &b, types.1, context)?
+                        {
+                            return Ok(result);
+                        }
+                    }
                     if let Some(ordering) = compare_values(&a, types.0, &b, types.1, context)? {
                         Value::Bool(match op.as_str() {
                             "=" | "is not distinct from" => ordering.is_eq(),

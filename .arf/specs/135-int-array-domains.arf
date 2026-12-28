@@ -1,0 +1,16 @@
+what = "Allow unconstrained integer array domains."
+why = "The CASE regression compares domain values containing arrays."
+how = "Store the base identity, expose the correct pg_type attributes and cast through the underlying array."
+backup = "Keep domain constraints and other base types explicit errors."
+
+[context]
+id = "135-int-array-domains"
+status = "complete"
+branch = "feature/int-array-domains"
+depends_on = ["126-security-label"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/test/regress/sql/case.sql"]
+acceptance = ["Compare integer array casts, catalog metadata, nulls and rollback."]
+validation = ["make lint test","cargo build && python3 tests/int_array_domains.py"]
+evidence = ["tests/int_array_domains.py"]

@@ -15,6 +15,7 @@ mod defaults;
 mod delete;
 mod drop_tables;
 mod explain;
+mod folding;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -2681,6 +2682,26 @@ fn scan_rows<'a>(
                 .ok_or_else(|| limit("cross join memory limit exceeded"))?;
         }
         return Ok(Cow::Borrowed(rows));
+    }
+    // Use the smaller stored input as the materialized inner of a cross join.
+    // Restore the original column slots before evaluating bound expressions.
+    if let [left, right] = plans {
+        if let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) {
+            if a.rows.len() < b.rows.len() {
+                let mut rows = join_rows(
+                    source_rows(right, 0, parameters, context)?,
+                    &source_rows(left, 0, parameters, context)?,
+                    None,
+                    parameters,
+                    None,
+                    context,
+                )?;
+                for row in &mut rows {
+                    row.rotate_left(right.columns.len());
+                }
+                return Ok(Cow::Owned(rows));
+            }
+        }
     }
     let mut rows = vec![vec![]];
     for plan in plans {

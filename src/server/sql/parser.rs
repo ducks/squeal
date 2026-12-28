@@ -5,7 +5,7 @@ mod anonymous;
 pub use administration::Administration;
 mod escape;
 pub(super) mod exists;
-mod function;
+pub(super) mod function;
 mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
@@ -735,7 +735,9 @@ impl Parser<'_> {
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
             Type::Enum(_)
-            | Type::Domain(super::domains::Domain::UserText(_))
+            | Type::Domain(
+                super::domains::Domain::UserText(_) | super::domains::Domain::UserIntArray(_),
+            )
             | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
                     TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
@@ -3433,16 +3435,21 @@ impl Parser<'_> {
             if self.eat("domain") {
                 let name = self.relation_name()?;
                 self.eat("as");
-                if self.datatype()? != Type::Text {
+                let base = self.datatype()?;
+                if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text domains are supported",
+                        "only unconstrained text and integer array domains are supported",
                     ));
                 }
-                return Ok(Administration::CreateDomain(name).statement());
+                return Ok(Administration::CreateDomain(name, base).statement());
             }
             if self.eat("operator") {
-                return self.hash_class();
+                return if self.is("=") {
+                    self.domain_equality(true)
+                } else {
+                    self.hash_class()
+                };
             }
             if self.eat("tablespace") {
                 let name = self.identifier()?;
@@ -4408,6 +4415,9 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 self.eat("restrict");
                 return Ok(Administration::DropDomain(name).statement());
+            }
+            if self.eat("operator") {
+                return self.domain_equality(false);
             }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));

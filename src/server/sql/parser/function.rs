@@ -146,7 +146,8 @@ impl Parser<'_> {
             None
         };
         let sql = match (language.as_deref(), result) {
-            (Some("sql" | "c"), Some(result)) => Some(Signature {
+            (Some("sql" | "c" | "plpgsql"), Some(result)) => Some(Signature {
+                plpgsql: language.as_deref() == Some("plpgsql"),
                 module,
                 args,
                 result,
@@ -183,4 +184,54 @@ impl Parser<'_> {
             replace,
         ))
     }
+}
+
+// The single-assignment form has no observable intermediate state. Compile
+// the local assignment to its declared cast and return that value once.
+pub(in crate::sql) fn scalar_body(
+    source: &str,
+    enums: Option<&crate::sql::enums::Registry>,
+    args: &[(Option<String>, Type)],
+) -> Result<Expr> {
+    let mut parser = statement_parser(source, enums, crate::sql::SearchPath::Public)?;
+    let unsupported = || SqlError::new("0A000", "unsupported scalar PL/pgSQL body");
+    let local = if parser.eat("declare") {
+        let name = parser.identifier()?;
+        if args.iter().any(|(arg, _)| arg.as_ref() == Some(&name)) {
+            return Err(unsupported());
+        }
+        let ty = parser.datatype()?;
+        parser.expect(";")?;
+        Some((name, ty))
+    } else {
+        None
+    };
+    parser.expect("begin")?;
+    let result = if let Some((name, ty)) = local {
+        if parser.identifier()? != name {
+            return Err(unsupported());
+        }
+        parser.eat(":");
+        parser.expect("=")?;
+        let expr = parser.expr(0)?;
+        parser.expect(";")?;
+        parser.expect("return")?;
+        if parser.identifier()? != name {
+            return Err(unsupported());
+        }
+        Expr {
+            position: expr.position,
+            kind: ExprKind::Cast(Box::new(expr), ty, None, None),
+        }
+    } else {
+        parser.expect("return")?;
+        parser.expr(0)?
+    };
+    parser.expect(";")?;
+    parser.expect("end")?;
+    parser.eat(";");
+    if parser.cursor != parser.tokens.len() {
+        return Err(unsupported());
+    }
+    Ok(result)
 }

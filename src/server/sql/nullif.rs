@@ -103,6 +103,15 @@ pub fn evaluate(
     let types = (left.ty, right.ty);
     let left = bind::evaluate(left, row, parameters, context)?;
     let right = bind::evaluate(right, row, parameters, context)?;
+    if let Some(result) =
+        super::routines::domain_equality(&left, types.0, &right, types.1, context)?
+    {
+        return Ok(if result == Value::Bool(true) {
+            Value::Null
+        } else {
+            left
+        });
+    }
     if compare_values(&left, types.0, &right, types.1, context)?
         .is_some_and(|ordering| ordering.is_eq())
     {

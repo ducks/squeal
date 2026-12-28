@@ -1,0 +1,16 @@
+what = "Support scalar PL/pgSQL returns and domain-aware stored function signatures."
+why = "Nested CASE expressions call volatile functions and compare values produced through domain casts and local assignments."
+how = "Store the language in the signature. Compile one RETURN expression or an immediately returned single assignment with the SQL binder and active domain registry. Compare compatible arrays through the existing equality operator."
+backup = "Reject extra statements, invalid local references and unsupported signatures. Revalidate stored bodies and domain identities on catalog recovery."
+
+[context]
+id = "134-domain-functions"
+status = "complete"
+branch = "feature/domain-functions"
+depends_on = ["043-sql-functions", "011b75-durable-trigger-functions", "011b81-array-constructors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_gram.y", "src/pl/plpgsql/src/pl_exec.c", "src/backend/commands/functioncmds.c", "src/backend/utils/adt/arrayfuncs.c", "src/test/regress/sql/case.sql", "src/test/regress/expected/case.out"]
+acceptance = ["Compare scalar return, strict calls, domain casts, SQL signatures, array assignment and equality, rollback and post-restart execution against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/domain_functions.py", "python3 tests/sql_functions.py", "python3 tests/routine_storage.py", "python3 tests/routine_integration.py"]
+evidence = ["docs/DOMAIN-FUNCTIONS.md"]

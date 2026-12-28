@@ -235,7 +235,7 @@ impl Catalog {
     }
 
     pub(super) fn validate_routines(&self) -> Result<()> {
-        self.routines.validate()?;
+        self.routines.validate(self.enum_types())?;
         for (oid, definition) in &self.routines.definitions {
             if !self.available_user_oid(oid)
                 || definition.schema == "pg_catalog"
@@ -395,7 +395,7 @@ impl Catalog {
         let mut remaining = self.routines.clone();
         remaining.invalidate();
         remaining.definitions.remove(&oid);
-        remaining.validate().map_err(|_| {
+        remaining.validate(self.enum_types()).map_err(|_| {
             SqlError::new(
                 "2BP01",
                 format!("cannot drop function {name} because other objects depend on it"),
