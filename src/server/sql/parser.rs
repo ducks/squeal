@@ -1,7 +1,7 @@
 mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
-mod administration;
+pub(super) mod administration;
 mod anonymous;
 mod casts;
 mod number;
@@ -4216,6 +4216,9 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("database") {
+                return self.alter_database();
+            }
             if self.eat("default") {
                 self.expect("privileges")?;
                 self.expect("for")?;
@@ -4755,7 +4758,7 @@ impl Parser<'_> {
                 return self.write_rule();
             }
             if self.eat("database") {
-                return Ok(RoleCommand::CreateDatabase(self.identifier()?).statement());
+                return self.create_database();
             }
             if self.eat("event") {
                 return self.login_trigger("create");
@@ -6123,6 +6126,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("database") {
+                return Ok(RoleCommand::DropDatabase(self.identifier()?).statement());
+            }
             if self.eat("materialized") {
                 self.expect("view")?;
                 return Ok(Statement::Materialized(

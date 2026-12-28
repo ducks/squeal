@@ -15,6 +15,7 @@ mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
 pub(super) mod currtid;
+mod databases;
 mod defaults;
 mod delete;
 mod distinct_on;
@@ -145,6 +146,8 @@ pub struct Catalog {
     pub(in crate::sql) database_name: String,
     #[serde(skip)]
     pub(in crate::sql) database_oid: u32,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    databases: BTreeMap<String, databases::Entry>,
     #[serde(skip_serializing_if = "login::Events::empty")]
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -206,6 +209,7 @@ impl Default for Catalog {
         Self {
             database_name: "postgres".into(),
             database_oid: 5,
+            databases: Default::default(),
             events: Default::default(),
             partitions: Default::default(),
             range_keys: BTreeMap::new(),
@@ -249,6 +253,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            databases: BTreeMap<String, databases::Entry>,
             #[serde(default)]
             partitions: Box<hash_partition::Partitions>,
             #[serde(default)]
@@ -313,6 +319,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         Ok(Self {
             database_name: "postgres".into(),
             database_oid: 5,
+            databases: stored.databases,
             events: stored.events,
             partitions: stored.partitions,
             range_keys: stored.range_keys,
@@ -842,6 +849,7 @@ impl Catalog {
         self.namespaces.validate()?;
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
+        self.validate_databases()?;
         self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
@@ -1607,6 +1615,14 @@ pub(super) fn execute_from(
             Ok(Output::command("CREATE TABLESPACE"))
         }
         Statement::DropTablespace(name) => {
+            if let Ok(Some(id)) = catalog.spaces.resolve(Some(&name)) {
+                if catalog.databases.values().any(|db| db.space == Some(id)) {
+                    return Err(SqlError::new(
+                        "55000",
+                        format!("tablespace \"{name}\" is not empty"),
+                    ));
+                }
+            }
             catalog.spaces.drop_space(&name, &catalog.tables)?;
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))

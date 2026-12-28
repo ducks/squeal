@@ -1483,6 +1483,14 @@ impl Session {
         self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
+                Statement::Administration(
+                    super::parser::Administration::RoleCommand(command),
+                    _,
+                ) => match command.as_ref() {
+                    super::parser::RoleCommand::CreateDatabase(_) => Some("CREATE DATABASE"),
+                    super::parser::RoleCommand::DropDatabase(_) => Some("DROP DATABASE"),
+                    _ => None,
+                },
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
                 Statement::DropTablespace(_) => Some("DROP TABLESPACE"),
                 _ => None,

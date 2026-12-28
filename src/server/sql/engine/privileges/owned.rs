@@ -107,6 +107,18 @@ impl Catalog {
                 "reassigning bootstrap objects is unsupported",
             ));
         }
+        if self.databases.values().any(|db| db.owner == source) {
+            if !self.can_create_database(actor) {
+                return Err(SqlError::new(
+                    "42501",
+                    "permission denied to change owner of database",
+                ));
+            }
+            for db in self.databases.values_mut().filter(|db| db.owner == source) {
+                db.owner = target;
+            }
+        }
+        let acl = &mut self.namespaces.acls;
         for id in acl
             .owners
             .values_mut()

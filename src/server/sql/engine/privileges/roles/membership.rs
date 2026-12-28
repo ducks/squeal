@@ -226,6 +226,9 @@ impl Privileges {
         let missing = |n: &str| SqlError::new("42704", format!("role \"{n}\" does not exist"));
         match cmd {
             RoleCommand::Reassign(..)
+            | RoleCommand::CreateDatabase(..)
+            | RoleCommand::DropDatabase(..)
+            | RoleCommand::AlterDatabase(..)
             | RoleCommand::SchemaOwner(..)
             | RoleCommand::AddColumn(..)
             | RoleCommand::ViewOwner(..)
@@ -258,18 +261,6 @@ impl Privileges {
                     .ok_or_else(|| SqlError::new("0A000", "no direct membership"))?;
                 entry.inherit = false;
                 Ok("REVOKE ROLE")
-            }
-            RoleCommand::CreateDatabase(name) => {
-                if actor != 10 && !self.roles.values().any(|r| r.oid == actor && r.create_db) {
-                    return Err(SqlError::new(
-                        "42501",
-                        "permission denied to create database",
-                    ));
-                }
-                Err(SqlError::new(
-                    "0A000",
-                    format!("dynamic database creation is unsupported: {name}"),
-                ))
             }
             RoleCommand::Database(database, name, grant, option) => {
                 if db != database {
