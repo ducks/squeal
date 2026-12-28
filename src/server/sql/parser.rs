@@ -182,6 +182,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    InetGist,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -4426,6 +4427,7 @@ impl Parser<'_> {
                     }
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
+                let mut inet_ops = false;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
@@ -4541,6 +4543,9 @@ impl Parser<'_> {
                         } else {
                             columns.push(name);
                         }
+                    }
+                    if method == "gist" && self.eat("inet_ops") {
+                        inet_ops = true;
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
@@ -4714,7 +4719,11 @@ impl Parser<'_> {
                     } else if method == "spgist" {
                         IndexKind::SpGist(fillfactor)
                     } else if method == "gist" {
-                        IndexKind::Gist
+                        if inet_ops {
+                            IndexKind::InetGist
+                        } else {
+                            IndexKind::Gist
+                        }
                     } else if method == "brin" {
                         IndexKind::Brin
                     } else if unique {

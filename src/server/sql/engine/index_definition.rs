@@ -314,7 +314,11 @@ impl Catalog {
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
             for idx in &table.gist_indexes {
-                let mut columns = vec![column(idx.column).into()];
+                let mut key = column(idx.column);
+                if !idx.partitioned && table.columns[idx.column].ty == Type::Inet {
+                    key.push_str(" inet_ops");
+                }
+                let mut columns = vec![key.into()];
                 let mut suffix = String::new();
                 if !idx.include.is_empty() {
                     let extra: Vec<_> = idx.include.iter().copied().map(column).collect();

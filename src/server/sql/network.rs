@@ -160,3 +160,71 @@ pub fn binary(op: &str, a: Value, b: Value) -> Result<Value> {
         _ => return Err(invalid()),
     })
 }
+// PostgreSQL sort_template.h uses median-of-three up to 40 items.
+// Match its ordering of ties for short network sorts without changing the
+// larger executor sort or relying on row identity as an extra key.
+pub(super) fn short_sort<T>(rows: &mut [T], cmp: impl Fn(&T, &T) -> std::cmp::Ordering + Copy) {
+    let n = rows.len();
+    if !(7..=40).contains(&n) {
+        rows.sort_by(cmp);
+        return;
+    }
+    if rows.is_sorted_by(|a, b| cmp(a, b).is_le()) {
+        return;
+    }
+    let m = n / 2;
+    let lt = |a: usize, b: usize| cmp(&rows[a], &rows[b]).is_lt();
+    let pivot = if n == 7 {
+        m
+    } else if lt(0, m) {
+        if lt(m, n - 1) {
+            m
+        } else if lt(0, n - 1) {
+            n - 1
+        } else {
+            0
+        }
+    } else if lt(n - 1, m) {
+        m
+    } else if lt(0, n - 1) {
+        0
+    } else {
+        n - 1
+    };
+    rows.swap(0, pivot);
+    let (mut a, mut b, mut c, mut d) = (1, 1, n - 1, n - 1);
+    loop {
+        while b <= c && cmp(&rows[b], &rows[0]).is_le() {
+            if cmp(&rows[b], &rows[0]).is_eq() {
+                rows.swap(a, b);
+                a += 1;
+            }
+            b += 1;
+        }
+        while b <= c && cmp(&rows[c], &rows[0]).is_ge() {
+            if cmp(&rows[c], &rows[0]).is_eq() {
+                rows.swap(c, d);
+                d -= 1;
+            }
+            c -= 1;
+        }
+        if b > c {
+            break;
+        }
+        rows.swap(b, c);
+        b += 1;
+        c -= 1;
+    }
+    let left = b - a;
+    let right = d - c;
+    let k = a.min(left);
+    for i in 0..k {
+        rows.swap(i, b - k + i)
+    }
+    let k = (n - 1 - d).min(right);
+    for i in 0..k {
+        rows.swap(b + i, n - k + i)
+    }
+    short_sort(&mut rows[..left], cmp);
+    short_sort(&mut rows[n - right..], cmp);
+}

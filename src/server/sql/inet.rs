@@ -362,6 +362,9 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
 }
 
 impl Inet {
+    pub fn bit(self, n: u8) -> bool {
+        self.address[n as usize / 8] & (128 >> (n % 8)) != 0
+    }
     pub fn width(self) -> u8 {
         if self.family == 2 { 32 } else { 128 }
     }

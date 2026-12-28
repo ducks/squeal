@@ -6,6 +6,7 @@ use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
 mod exclusion;
+mod network;
 mod radix;
 pub(super) use exclusion::exclude;
 mod space;
@@ -31,6 +32,8 @@ pub(super) struct Definition {
     space: OnceLock<Arc<space::Partition>>,
     #[serde(skip)]
     text: OnceLock<Arc<Vec<usize>>>,
+    #[serde(skip)]
+    network: OnceLock<Arc<network::Network>>,
 }
 
 struct Tree {
@@ -170,6 +173,7 @@ impl Definition {
             fillfactor,
             space: OnceLock::new(),
             text: OnceLock::new(),
+            network: OnceLock::new(),
         };
         index.validate(table)?;
         Ok(index)
@@ -210,6 +214,14 @@ impl Definition {
                 "GiST INCLUDE requires a box key and integer payloads",
             ));
         }
+        if table
+            .columns
+            .get(self.column)
+            .is_some_and(|c| c.ty == Type::Inet)
+        {
+            self.network(table)?;
+            return Ok(());
+        }
         if self.partitioned {
             if table
                 .columns
@@ -249,9 +261,13 @@ impl Definition {
         self.tree.take();
         self.space.take();
         self.text.take();
+        self.network.take();
     }
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
+        if self.network.get().is_some() {
+            return std::mem::size_of::<Self>() + self.name.len() + rows * 192;
+        }
         if self.partitioned {
             return std::mem::size_of::<Self>() + self.name.len() + space::Partition::bytes(rows);
         }
@@ -305,6 +321,18 @@ impl<'a> Probe<'a> {
         let (Kind::Column(column), Kind::Literal(key)) = (&left.kind, &right.kind) else {
             return None;
         };
+        if left.ty == Type::Inet
+            && matches!(op.as_str(), "<<" | "<<=")
+            && matches!(key, Value::Inet(_))
+        {
+            let index = table.gist_indexes.iter().find(|i| i.column == *column)?;
+            return Some(Self {
+                index,
+                key,
+                op,
+                distance: None,
+            });
+        }
         if crate::sql::geometry::polygon::region(left.ty)
             && left.ty == right.ty
             && !matches!(key, Value::Null)
