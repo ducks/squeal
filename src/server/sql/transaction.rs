@@ -1478,6 +1478,17 @@ impl Session {
                 .await
                 .map(|out| (out, None));
         }
+        if let Statement::Mutation(_, _, _, scope, _) = &mut statement {
+            if let Some(current) = &mut scope.current {
+                let Ownership::Explicit(tx) = &self.ownership else {
+                    return Err(SqlError::new(
+                        "34000",
+                        format!("cursor \"{}\" does not exist", current.cursor),
+                    ));
+                };
+                current.address = Some(tx.cursors.current(&current.cursor)?);
+            }
+        }
         // Explicit transactions already hold the database mutex for their
         // lifetime. A locking read retains that lock through commit.
         if let Statement::LockRows(query) = statement {

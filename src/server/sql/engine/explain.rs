@@ -14,6 +14,9 @@ pub(super) fn plan(
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
     }
+    if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
+        return plan.explain(query);
+    }
     if let Some(plan) = predicate::explain(query)? {
         return Ok(plan);
     }
@@ -174,6 +177,22 @@ fn typed_expression(
             render(arg)?,
             if *negate { "NOT " } else { "" }
         ),
+        Kind::In(_) | Kind::ScalarArray(_) => {
+            let (left, op, values) = super::tid_plan::alternatives(expr).ok_or_else(unsupported)?;
+            let elements = values
+                .iter()
+                .map(|v| match v {
+                    Value::Null => Ok(String::from("NULL")),
+                    Value::Tid(b, o) => Ok(format!(r#""({b},{o})""#)),
+                    _ => Err(unsupported()),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            format!(
+                "({} {op} ANY ('{{{}}}'::tid[]))",
+                render(left)?,
+                elements.join(",")
+            )
+        }
         Kind::Cast(arg, _) => format!("({})::{}", render(arg)?, expr.ty.display_name()),
         _ => return Err(unsupported()),
     })

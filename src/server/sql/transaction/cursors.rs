@@ -17,6 +17,30 @@ pub(super) struct Cursors {
 }
 
 impl Cursors {
+    pub(super) fn current(&self, name: &str) -> Result<(u32, u32, u16), SqlError> {
+        let cursor = self
+            .entries
+            .get(name)
+            .ok_or_else(|| SqlError::new("34000", format!("cursor \"{name}\" does not exist")))?;
+        let Some((oid, slot, _)) = &cursor.headers else {
+            return Err(SqlError::new(
+                "24000",
+                format!("cursor \"{name}\" is not a simply updatable scan"),
+            ));
+        };
+        let Some(crate::sql::types::Value::Tid(b, o)) = cursor
+            .output
+            .rows
+            .get(cursor.position.wrapping_sub(1))
+            .and_then(|r| r.get(*slot))
+        else {
+            return Err(SqlError::new(
+                "24000",
+                format!("cursor \"{name}\" is not positioned on a row"),
+            ));
+        };
+        Ok((*oid, *b, *o))
+    }
     pub(super) fn mark(&self) -> u64 {
         self.serial
     }

@@ -162,6 +162,14 @@ impl PreparedSelect<'_> {
         else {
             return None;
         };
+        if self.union.is_some()
+            || !self.aggregates.is_empty()
+            || self.distinct
+            || !self.group_by.is_empty()
+            || self.window.is_some()
+        {
+            return None;
+        }
         let tid = table.columns.len();
         let at = self
             .projections
@@ -175,6 +183,10 @@ impl PreparedSelect<'_> {
                 (p.ty == CID && matches!(p.kind,Kind::Column(i) if i==tid+1)).then_some(n)
             })
             .collect::<Vec<_>>();
-        (!fields.is_empty()).then_some((*catalog.relation_oids.get(name)?, at, fields))
+        (catalog.temporary.is_none() || !fields.is_empty()).then_some((
+            *catalog.relation_oids.get(name)?,
+            at,
+            fields,
+        ))
     }
 }

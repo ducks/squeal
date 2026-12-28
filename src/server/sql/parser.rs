@@ -257,8 +257,17 @@ pub enum Conflict {
     Update(Vec<String>, Vec<(String, Expr)>, Option<Expr>),
 }
 
+#[derive(Clone, Debug)]
+pub struct CurrentOf {
+    pub cursor: String,
+    pub address: Option<(u32, u32, u16)>,
+    pub analyze: bool,
+    pub returning_all: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MutationScope {
+    pub current: Option<CurrentOf>,
     pub alias: Option<String>,
     pub from: Option<Source>,
     pub returning: Vec<(Expr, Option<String>)>,
@@ -3514,6 +3523,75 @@ impl Parser<'_> {
         };
         Ok((name, args))
     }
+    fn update_statement(&mut self, analyze: bool) -> Result<Statement> {
+        let name = self.relation_name()?;
+        let alias = if self.is("set") {
+            None
+        } else {
+            self.optional_relation_alias()?
+        };
+        self.expect("set")?;
+        self.memberships = Some(Vec::new());
+        let assignments = self.assignments()?;
+        let from = self
+            .eat("from")
+            .then(|| self.joined_source(0))
+            .transpose()?;
+        let start = self.cursor;
+        let mut current = if self.eat("where") && self.eat("current") && self.eat("of") {
+            if from.is_some() || alias.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "positioned update requires a single unaliased table",
+                ));
+            }
+            Some(CurrentOf {
+                cursor: self.identifier()?,
+                address: None,
+                analyze,
+                returning_all: false,
+            })
+        } else {
+            self.cursor = start;
+            None
+        };
+        if analyze && current.is_none() {
+            return Err(SqlError::new(
+                "0A000",
+                "analyzed UPDATE requires CURRENT OF",
+            ));
+        }
+        let filter = if current.is_none() {
+            self.mutation_filter()?
+        } else {
+            None
+        };
+        let start = self.cursor;
+        let returning = if let Some(c) = &mut current {
+            if self.eat("returning") && self.eat("*") {
+                c.returning_all = true;
+                Vec::new()
+            } else {
+                self.cursor = start;
+                self.mutation_returning()?
+            }
+        } else {
+            self.mutation_returning()?
+        };
+        Ok(Statement::Mutation(
+            name,
+            Some(assignments),
+            filter,
+            Box::new(MutationScope {
+                alias,
+                from,
+                returning,
+                current,
+            }),
+            self.memberships.take().unwrap(),
+        ))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
         if self.eat("prepare") {
             let name = self.identifier()?;
@@ -4031,6 +4109,28 @@ impl Parser<'_> {
             return self.select_tail(query).map(Statement::Select);
         }
         if self.eat("explain") {
+            let start = self.cursor;
+            if self.eat("(") && self.eat("analyze") {
+                let mut options = std::collections::BTreeSet::new();
+                while self.eat(",") {
+                    let key = self.identifier()?;
+                    if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
+                        || !options.insert(key)
+                        || !(self.eat("off") || self.eat("false"))
+                    {
+                        return Err(SqlError::new("0A000", "unsupported EXPLAIN ANALYZE option"));
+                    }
+                }
+                self.expect(")")?;
+                if options.len() != 4 || !self.eat("update") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only analyzed positioned updates with costs, timing, summary and buffers disabled are supported",
+                    ));
+                }
+                return self.update_statement(true);
+            }
+            self.cursor = start;
             if !(self.eat("(")
                 && self.eat("costs")
                 && (self.eat("off") || self.eat("false"))
@@ -5212,30 +5312,7 @@ impl Parser<'_> {
             return Ok(Statement::CopyFrom(name, columns, path, csv, encoding));
         }
         if self.eat("update") {
-            let name = self.relation_name()?;
-            let alias = if self.is("set") {
-                None
-            } else {
-                self.optional_relation_alias()?
-            };
-            self.expect("set")?;
-            self.memberships = Some(Vec::new());
-            let assignments = self.assignments()?;
-            let from = self
-                .eat("from")
-                .then(|| self.joined_source(0))
-                .transpose()?;
-            return Ok(Statement::Mutation(
-                name,
-                Some(assignments),
-                self.mutation_filter()?,
-                Box::new(MutationScope {
-                    alias,
-                    from,
-                    returning: self.mutation_returning()?,
-                }),
-                self.memberships.take().unwrap(),
-            ));
+            return self.update_statement(false);
         }
         if self.eat("insert") {
             self.expect("into")?;
