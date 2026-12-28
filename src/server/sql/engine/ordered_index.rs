@@ -20,7 +20,7 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expressions: Option<Box<[String]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) statistics: Option<Box<std::collections::BTreeMap<usize, i16>>>,
+    pub(super) statistics: Option<std::collections::BTreeMap<usize, i16>>,
     pub(super) positions: Vec<usize>,
     // One key and starting position per distinct integer. Reconstruct from
     // validated positions on recovery rather than duplicating keys in WAL.

@@ -7,6 +7,7 @@ const LEAF: usize = 16;
 
 pub(super) struct Partition {
     entries: Vec<Entry>,
+    payload: Vec<Payload>,
 }
 
 fn axis(rect: &Rect, d: usize) -> f64 {
@@ -97,7 +98,9 @@ impl Definition {
             return Ok(p);
         }
         let mut entries = Vec::with_capacity(table.rows.len());
+        let mut payload = Vec::with_capacity(table.rows.len() * self.include.len());
         for (slot, row) in table.rows.iter().enumerate() {
+            Payload::append(&mut payload, row, &self.include)?;
             let key = row
                 .get(self.column)
                 .ok_or_else(|| limit("invalid spatial key"))?;
@@ -113,7 +116,9 @@ impl Definition {
             }
         }
         divide(&mut entries, 0, self.leaf_capacity());
-        Ok(self.space.get_or_init(|| Arc::new(Partition { entries })))
+        Ok(self
+            .space
+            .get_or_init(|| Arc::new(Partition { entries, payload })))
     }
 }
 
@@ -128,8 +133,9 @@ impl Probe<'_> {
                     .all(|i| self.index.column == i || self.index.include.contains(&i));
         }
         self.index.partitioned
-            && table.columns.len() == 1
-            && table.columns[0].ty == Type::Scalar(BoxType)
+            && (0..table.columns.len())
+                .all(|i| self.index.column == i || self.index.include.contains(&i))
+            && table.columns[self.index.column].ty == Type::Scalar(BoxType)
             && self.distance.is_none()
     }
 
@@ -160,8 +166,11 @@ impl Probe<'_> {
                     },
                 );
                 matches.sort_unstable_by_key(|item| item.0);
-                for (_, key) in matches {
-                    if !emit(&[crate::sql::geometry::box_value(key)])? {
+                for (slot, key) in matches {
+                    let row = self
+                        .index
+                        .covered_row(table.columns.len(), key, &p.payload, slot);
+                    if !emit(&row)? {
                         break;
                     }
                 }

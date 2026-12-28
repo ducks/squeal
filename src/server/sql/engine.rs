@@ -1693,6 +1693,12 @@ pub(super) fn execute_from(
             primary_key::add(catalog, name, constraint, columns, context)
         }
         Statement::CreateIndex(name, table, columns, kind, _) => {
+            if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
+                notices.push(SqlError::new(
+                    "00000",
+                    "substituting access method \"gist\" for obsolete method \"rtree\"",
+                ));
+            }
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),

@@ -179,6 +179,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    Rtree,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -4390,6 +4391,8 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
+                let obsolete = method == "rtree";
+                let method = if obsolete { "gist".to_owned() } else { method };
                 match method.as_str() {
                     "btree" => (),
                     "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
@@ -4588,16 +4591,16 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                if method == "gist" && columns.len() != 1 {
+                if matches!(method.as_str(), "gist" | "spgist") && columns.len() != 1 {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));
                 }
                 // Generated names use the complete list. Only key columns have order entries.
                 let key_count = columns.len();
                 if self.eat("include") {
-                    if method != "btree" && method != "gist" {
+                    if !matches!(method.as_str(), "btree" | "gist" | "spgist") {
                         return Err(SqlError::new(
                             "0A000",
-                            "INCLUDE requires an ordinary btree or GiST index",
+                            format!("access method \"{method}\" does not support included columns"),
                         ));
                     }
                     self.expect("(")?;
@@ -4688,6 +4691,8 @@ impl Parser<'_> {
                         IndexKind::Gin
                     } else if method == "spgist" {
                         IndexKind::SpGist(fillfactor)
+                    } else if obsolete {
+                        IndexKind::Rtree
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
