@@ -2,7 +2,7 @@ use super::relation::RelationName;
 use super::types::*;
 mod administration;
 mod anonymous;
-pub use administration::Administration;
+pub use administration::{Administration, SchemaCommand};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -4158,10 +4158,7 @@ impl Parser<'_> {
             }
 
             if self.eat("schema") {
-                if self.is("if") || self.is("authorization") {
-                    return Err(SqlError::new("0A000", "schema options are not supported"));
-                }
-                return Ok(Statement::CreateSchema(self.identifier()?));
+                return self.schema_definition();
             }
             if self.eat("type") {
                 let name = self.relation_name()?;
@@ -4733,6 +4730,17 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("schema") {
+                let name = self.identifier()?;
+                let cascade = self.eat("cascade");
+                if !cascade {
+                    self.eat("restrict");
+                }
+                return Ok(
+                    Administration::Schema(Box::new(SchemaCommand::Drop(name, cascade)))
+                        .statement(),
+                );
+            }
             if self.eat("event") {
                 return self.login_trigger("drop");
             }

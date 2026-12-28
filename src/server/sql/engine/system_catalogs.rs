@@ -18,7 +18,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         }
     }
     let row = |name: &str, oid: u32, namespace, kind| {
-        let table = catalog.tables.get(name);
+        let table = catalog
+            .tables
+            .get(name)
+            .filter(|_| namespace == 2200 || catalog.temporary.is_some());
         let indexed = table.is_some_and(|t| {
             t.primary_key.is_some()
                 || !t.unique_indexes.is_empty()
@@ -199,6 +202,13 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         rows: builtins
             .chain(indexes)
             .chain(public)
+            .chain(
+                catalog
+                    .namespaces
+                    .scoped
+                    .values()
+                    .map(|entry| row(&entry.name, entry.oid, i64::from(entry.namespace), b'r')),
+            )
             .collect::<Vec<_>>()
             .into(),
     }

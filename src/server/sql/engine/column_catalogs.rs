@@ -229,13 +229,24 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 super::super::regclass::catalog_oid(name).expect("registered system relation"),
             )
         });
-    for (name, oid) in builtin.chain(
-        catalog
-            .relation_oids
-            .iter()
-            .map(|(name, oid)| (name.as_str(), *oid)),
-    ) {
-        let table = if super::super::regclass::catalog_oid(name).is_some() {
+    for (name, oid) in builtin
+        .chain(
+            catalog
+                .relation_oids
+                .iter()
+                .map(|(name, oid)| (name.as_str(), *oid)),
+        )
+        .chain(
+            catalog
+                .namespaces
+                .scoped
+                .values()
+                .map(|entry| (entry.name.as_str(), entry.oid)),
+        )
+    {
+        let table = if let Some(entry) = catalog.namespaces.scoped.values().find(|e| e.oid == oid) {
+            Some(&entry.table)
+        } else if super::super::regclass::catalog_oid(name).is_some() {
             Some(super::table(
                 catalog,
                 &RelationName::new(None, name.into()),

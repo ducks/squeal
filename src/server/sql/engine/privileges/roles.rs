@@ -101,6 +101,7 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            Schema(command) => candidate.schema_command(*command, user, notices)?,
             DomainEquality(ty, function) => {
                 if !path.public_visible(None)
                     || candidate.enum_types().domain(ty.oid() as u32).is_none()
@@ -188,6 +189,14 @@ impl Catalog {
                     .keys()
                     .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
                     .map(|n| format!("owner of table {}", regclass::quote(n)))
+                    .chain(
+                        candidate
+                            .namespaces
+                            .scoped
+                            .iter()
+                            .filter(|(_, t)| t.owner == role.oid)
+                            .map(|(n, _)| format!("owner of schema {}", regclass::quote(n))),
+                    )
                     .collect::<Vec<_>>();
                 if !dependent.is_empty() {
                     return Err(SqlError::new(

@@ -209,6 +209,7 @@ impl Database {
                 | Statement::CreateHashClass(..)
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(..)
+                        | super::parser::Administration::Schema(_)
                         | super::parser::Administration::CreateRole { .. },
                     _
                 )

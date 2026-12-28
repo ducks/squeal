@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    Schema(Box<SchemaCommand>),
     DomainEquality(Type, Option<RelationName>),
     CreateRole {
         name: String,
@@ -135,5 +136,89 @@ impl Parser<'_> {
         }
         // Provider selection precedes all target lookup and label interpretation.
         Ok(Administration::SecurityLabel(provider).statement())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum SchemaCommand {
+    Create {
+        name: Option<String>,
+        owner: Option<String>,
+        relation: RelationName,
+        columns: Vec<(String, Type)>,
+    },
+    Drop(String, bool),
+}
+impl Parser<'_> {
+    pub(super) fn schema_definition(&mut self) -> Result<Statement> {
+        if self.is("if") {
+            return Err(self.fail("unsupported schema option"));
+        }
+        let name = if self.is("authorization") {
+            None
+        } else {
+            Some(self.identifier()?)
+        };
+        if !self.eat("authorization") {
+            return Ok(Statement::CreateSchema(name.unwrap()));
+        }
+        let owner = if self.eat("current_role") || self.eat("current_user") {
+            None
+        } else {
+            Some(self.identifier()?)
+        };
+        self.expect("create")?;
+        let table = self.eat("table");
+        if self.eat("index") {
+            if !self.is("on") {
+                self.identifier()?;
+            }
+            self.expect("on")?;
+        } else if self.eat("trigger") {
+            self.identifier()?;
+            if !(self.eat("before") || self.eat("after")) {
+                return Err(self.fail("expected trigger timing"));
+            }
+            self.identifier()?;
+            self.expect("on")?;
+        } else if !(table || self.eat("view") || self.eat("sequence")) {
+            return Err(self.fail("unsupported schema element"));
+        }
+        let relation = self.relation_name()?;
+        let mut columns = Vec::new();
+        if table {
+            self.expect("(")?;
+            loop {
+                let field = self.identifier()?;
+                if columns.iter().any(|(n, _)| n == &field) {
+                    return Err(SqlError::new("42701", "duplicate column name"));
+                }
+                let ty = self.datatype()?;
+                if !matches!(
+                    ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Bool
+                ) || columns.len() >= 64
+                {
+                    return Err(self.fail("unsupported schema table column"));
+                }
+                columns.push((field, ty));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect(")")?;
+        } else {
+            // Unsupported elements still have to pass the namespace check.
+            while self.cursor < self.tokens.len() && !self.is(";") {
+                self.cursor += 1;
+            }
+        }
+        Ok(Administration::Schema(Box::new(SchemaCommand::Create {
+            name,
+            owner,
+            relation,
+            columns,
+        }))
+        .statement())
     }
 }

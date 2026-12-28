@@ -1079,6 +1079,14 @@ fn lookup_table<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if let Some(entry) = name
+        .schema
+        .as_ref()
+        .and_then(|s| catalog.namespaces.scoped.get(s))
+        .filter(|entry| entry.name == name.name)
+    {
+        return Ok(&entry.table);
+    }
     if name.catalog_visible() {
         if let Some(result) = catalog.column_catalogs.get(&name.name, catalog) {
             return result;
