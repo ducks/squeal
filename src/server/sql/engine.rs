@@ -1306,7 +1306,7 @@ fn lookup_table<'a>(
     {
         return Ok(catalog
             .enum_type_catalog
-            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog.enum_types()))));
+            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog))));
     }
     if let Some(table) = name
         .catalog_visible()
@@ -1438,6 +1438,7 @@ pub(super) fn execute_with_notices(
         let output = execute_from(statement, catalog, context, notices, None)?;
         if let Some(name) = new {
             catalog.own_relation(&name, actor)?;
+            catalog.apply_default_grants(&name, actor);
         }
         return Ok(output);
     }
@@ -1684,11 +1685,11 @@ pub(super) fn execute_from(
         }
         Statement::CastDdl(ddl) => catalog.cast_ddl(*ddl, context, notices),
         Statement::CreateEnum(name, labels) => {
-            catalog.create_user_type(name, labels, None)?;
+            catalog.create_owned_type(name, labels, None, context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::CreateRange(name, definition) => {
-            catalog.create_user_type(name, vec![], Some(definition))?;
+            catalog.create_owned_type(name, vec![], Some(definition), context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::Savepoint(_)

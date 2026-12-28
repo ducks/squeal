@@ -17,6 +17,7 @@ pub enum Kind {
     Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]
 pub enum Definition {
+    Int4,
     Float8,
     Float8Diff,
     TextC,
@@ -105,6 +106,7 @@ impl Kind {
             Self::Timestamptz => Type::Timestamptz(None),
             Self::Date => Type::Date,
             Self::Int8 => Type::Int8,
+            Self::User(_, Definition::Int4) => Type::Int4,
             Self::User(_, Definition::TextC) => Type::Text,
             Self::User(_, _) => Type::Float8,
         }
@@ -167,7 +169,7 @@ impl Kind {
                 continue;
             }
             match bound {
-                Some(Value::Integer(n)) => {
+                Some(Value::Integer(n)) if self == Self::Int8 => {
                     *n = n
                         .checked_add(1)
                         .ok_or_else(|| SqlError::new("22003", "bigint out of range"))?

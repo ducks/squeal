@@ -209,6 +209,7 @@ impl Catalog {
             drop_tables::execute(self, &tables, context.search_path)?;
         }
         let e = self.enums.as_mut().unwrap();
+        self.namespaces.acls.remove_rights(id);
         e.base.composites.remove(&id);
         e.definitions.remove(&id);
         Ok(())

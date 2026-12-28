@@ -1,0 +1,16 @@
+what = "Evaluate correlated catalog ACL arrays and role display names for psql."
+why = "Array expressions in relation privilege queries combine a local filter with an outer relation key and nested role-array matches."
+how = "Extract one equality predicate while retaining local restrictions, support nested probes, handle ACL array inputs and resolve role names by OID."
+backup = "Require a simple one-table keyed query with bounded ordered probes."
+
+[context]
+id = "262-catalog-acl-arrays"
+status = "complete"
+branch = "feature/catalog-acl-arrays"
+depends_on = ["260-table-grants"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c","src/include/catalog/pg_proc.dat","src/test/regress/sql/dependency.sql"]
+acceptance = ["Compare ACL arrays, nested correlated expressions and role names with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/catalog_acl_arrays.py"]
+evidence = ["docs/CATALOG-ACL-ARRAYS.md"]

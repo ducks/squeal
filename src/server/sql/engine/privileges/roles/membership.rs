@@ -241,6 +241,7 @@ impl Privileges {
             | RoleCommand::SchemaOwner(..)
             | RoleCommand::AddColumn(..)
             | RoleCommand::ViewOwner(..)
+            | RoleCommand::DefaultGrant(..)
             | RoleCommand::DropOwned(_)
             | RoleCommand::TableGrant(_)
             | RoleCommand::RevokeAll(..) => {

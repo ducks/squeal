@@ -1,0 +1,16 @@
+what = "Support schema-specific default ALL privileges on new relations."
+why = "Default grants survive REASSIGN OWNED on the creator and remain a role dependency until revoked or dropped."
+how = "Store creator, namespace and recipient identities, check membership and apply defaults when a new relation is created."
+backup = "Restrict this syntax to single named role grants or revokes on tables in one schema."
+
+[context]
+id = "263-default-privileges"
+status = "complete"
+branch = "feature/default-privileges"
+depends_on = ["261-drop-owned"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/aclchk.c","src/test/regress/sql/dependency.sql"]
+acceptance = ["Compare defaults, owner reassignment, cleanup and restart against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/default_privileges.py"]
+evidence = ["docs/DEFAULT-PRIVILEGES.md"]

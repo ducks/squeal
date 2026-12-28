@@ -268,6 +268,17 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         rows: builtins
             .chain(indexes)
             .chain(public)
+            .chain(
+                catalog
+                    .enum_types()
+                    .definitions
+                    .iter()
+                    .filter_map(|(&oid, d)| {
+                        let mut values = row(&d.name, d.relation?, 2200, b'c', None);
+                        values[21] = Value::Integer(catalog.relation_owner(oid).into());
+                        Some(values)
+                    }),
+            )
             .chain(catalog.tables.iter().filter_map(|(name, t)| {
                 let opts = t.options.as_ref()?;
                 let oid = opts.toast_oid?;
@@ -613,6 +624,8 @@ fn type_catalog() -> Table {
                 ("typtype", Type::Char),
                 ("typbasetype", Type::Oid),
                 ("typcollation", Type::Oid),
+                ("typowner", Type::Oid),
+                ("typrelid", Type::Oid),
             ],
         ),
         rows: inputs
@@ -704,6 +717,8 @@ fn type_catalog() -> Table {
                         0
                     }),
                     Value::Integer(collation(ty).into()),
+                    Value::Integer(10),
+                    Value::Integer(0),
                 ]
             })
             .collect::<Vec<_>>()
@@ -727,6 +742,7 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
     for (&oid, definition) in &registry.definitions {
         if let Some(range) = definition.range {
             let (subtype, collation, diff) = match range {
+                Definition::Int4 => (Type::Int4, 0, 0),
                 Definition::Float8 => (Type::Float8, 0, 0),
                 Definition::Float8Diff => (Type::Float8, 0, 219),
                 Definition::TextC => (Type::Text, C_COLLATION, 0),
@@ -737,7 +753,8 @@ pub(super) fn with_ranges(registry: &super::super::enums::Registry) -> Table {
     ranges.rows = rows.into();
     ranges
 }
-pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
+pub(super) fn with_enums(catalog: &super::Catalog) -> Table {
+    let registry = catalog.enum_types();
     let mut table = type_catalog();
     let mut rows = table.rows.to_vec();
     let mut add = |oid: u32, name: &str, input, kind| {
@@ -753,6 +770,15 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 registry
                     .domain(oid)
                     .map_or(0, |d| collation(d.base()).into()),
+            ),
+            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Integer(
+                registry
+                    .definitions
+                    .get(&oid)
+                    .and_then(|d| d.relation)
+                    .unwrap_or(0)
+                    .into(),
             ),
         ]);
     };
@@ -808,6 +834,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 } else {
                     0
                 }),
+                Value::Integer(catalog.relation_owner(oid).into()),
+                Value::Integer(0),
             ]);
         }
     }

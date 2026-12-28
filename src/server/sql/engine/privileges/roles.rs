@@ -166,12 +166,14 @@ impl Privileges {
             })
             || self.owners.iter().any(|(rel, id)| {
                 !ids.contains(id)
-                    || !catalog
-                        .tables
-                        .keys()
-                        .chain(catalog.views.keys())
-                        .chain(catalog.sequences.keys())
-                        .any(|n| catalog.relation_oids.get(n) == Some(rel))
+                    || !catalog.routines.definitions.contains_key(rel)
+                        && !catalog.enum_types().definitions.contains_key(rel)
+                        && !catalog
+                            .tables
+                            .keys()
+                            .chain(catalog.views.keys())
+                            .chain(catalog.sequences.keys())
+                            .any(|n| catalog.relation_oids.get(n) == Some(rel))
             })
         {
             return Err(limit("invalid stored role or ownership metadata"));
@@ -288,6 +290,10 @@ impl Catalog {
                     command @ (Command::CreateDatabase(..)
                     | Command::DropDatabase(..)
                     | Command::AlterDatabase(..)) => candidate.database_command(command, actor)?,
+                    Command::DefaultGrant(owner, schema, recipient, grant) => {
+                        candidate.default_grant(actor, &owner, &schema, &recipient, grant)?;
+                        "ALTER DEFAULT PRIVILEGES"
+                    }
                     Command::Reassign(old, new) => {
                         candidate.reassign(actor, &old, &new)?;
                         "REASSIGN OWNED"
@@ -543,6 +549,7 @@ impl Catalog {
                 for r in acl.roles.values_mut() {
                     r.memberships.remove(&role.oid);
                 }
+                let acl = &candidate.namespaces.acls;
                 let mut dependency = Vec::new();
                 if role.database.is_some() {
                     dependency.push(format!(
@@ -556,6 +563,69 @@ impl Catalog {
                             .any(|g| g.grantor == role.oid || g.grantee == role.oid)
                     }) {
                         dependency.push(format!("privileges for table {}", regclass::quote(name)));
+                    }
+                }
+                for &(creator, schema, recipient) in &acl.defaults {
+                    if creator == role.oid || recipient == role.oid {
+                        let creator_name = if creator == role.oid {
+                            &name
+                        } else {
+                            acl.roles
+                                .iter()
+                                .find(|(_, r)| r.oid == creator)
+                                .map_or(&name, |(n, _)| n)
+                        };
+                        let kind = if creator == role.oid {
+                            "owner of"
+                        } else {
+                            "privileges for"
+                        };
+                        let schema_name = candidate
+                            .namespaces
+                            .grants()
+                            .into_keys()
+                            .find(|n| candidate.namespaces.oid(n) == Some(schema))
+                            .ok_or_else(|| limit("invalid default grant schema"))?;
+                        dependency.push(format!("{kind} default privileges on new relations belonging to role {creator_name} in schema {schema_name}"));
+                    }
+                }
+                for schema in candidate.namespaces.grants().into_keys() {
+                    if candidate
+                        .namespaces
+                        .oid(&schema)
+                        .is_some_and(|oid| acl.schema_owner(oid) == role.oid)
+                    {
+                        dependency.push(format!("owner of schema {}", regclass::quote(&schema)));
+                    }
+                }
+                for (&oid, &owner) in &acl.owners {
+                    if owner != role.oid {
+                        continue;
+                    }
+                    if let Some(f) = candidate.routines.definitions.get(&oid) {
+                        let args = f
+                            .types()
+                            .iter()
+                            .map(|t| t.name())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        dependency.push(format!(
+                            "owner of function {}({args})",
+                            regclass::quote(&f.name)
+                        ));
+                    } else if let Some(t) = candidate.enum_types().definitions.get(&oid) {
+                        dependency.push(format!("owner of type {}", regclass::quote(&t.name)));
+                    } else if let Some((name, _)) =
+                        candidate.relation_oids.iter().find(|(_, id)| **id == oid)
+                    {
+                        let kind = if candidate.views.contains_key(name) {
+                            "view"
+                        } else if candidate.sequences.contains_key(name) {
+                            "sequence"
+                        } else {
+                            "table"
+                        };
+                        dependency.push(format!("owner of {kind} {}", regclass::quote(name)));
                     }
                 }
                 if !dependency.is_empty() {
