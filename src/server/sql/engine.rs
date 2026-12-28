@@ -15,6 +15,7 @@ mod index_definition;
 mod join_using;
 mod mutation;
 mod series;
+mod series_plan;
 pub(super) mod subscripts;
 mod update;
 pub(super) use mutation::Mutation;
@@ -1861,6 +1862,11 @@ pub(super) fn execute_with_notices(
                 .with_conflict(conflict)
                 .execute_with_context(catalog, &[], context)
         }
+        Statement::Explain(select) => {
+            let query =
+                prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+            series_plan::explain(&query)
+        }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
                 .execute_with_context(&[], context)
@@ -3229,8 +3235,17 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let physical = series_plan::Plan::build(self);
+        let mut groups = physical
+            .as_ref()
+            .filter(|plan| plan.hash_distinct())
+            .map(|_| std::collections::HashSet::new());
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = if grouped { having } else { filter } {
+            if let Some(filter) = if grouped {
+                having.as_ref()
+            } else {
+                filter.as_ref().filter(|_| physical.is_none())
+            } {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -3252,6 +3267,11 @@ impl PreparedSelect<'_> {
                     bind::evaluate(expression, row, parameters, projection_context)?
                 };
                 retain(&mut projected, value)?;
+            }
+            if let Some(seen) = &mut groups {
+                if !seen.insert(series_plan::hash_key(&projected)) {
+                    return Ok(true);
+                }
             }
             let mut keys = Vec::with_capacity(order.len());
             for (key, _) in order {
@@ -3282,13 +3302,15 @@ impl PreparedSelect<'_> {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
                 visit(&[])?;
+            } else if let Some(plan) = &physical {
+                plan.scan(parameters, context, &mut visit)?;
             } else if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;
             }
         }
-        if *distinct {
+        if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
@@ -3313,6 +3335,10 @@ impl PreparedSelect<'_> {
             }
             std::cmp::Ordering::Equal
         });
+        if *distinct && physical.is_some() && groups.is_none() {
+            // The plan requires the sort keys to cover all distinct columns.
+            results.dedup_by(|(a, _, _), (b, _, _)| a == b);
+        }
         // Clamp before converting to usize or adding: SQL int8 counts can exceed row counts.
         let start = offset.min(results.len() as u64) as usize;
         let length = count

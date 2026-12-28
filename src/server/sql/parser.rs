@@ -243,6 +243,7 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
+    Explain(Select),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -3005,6 +3006,20 @@ impl Parser<'_> {
             let query = self.parenthesized_arm()?;
             return self.select_tail(query).map(Statement::Select);
         }
+        if self.eat("explain") {
+            if !(self.eat("(")
+                && self.eat("costs")
+                && (self.eat("off") || self.eat("false"))
+                && self.eat(")")
+                && self.eat("select"))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only EXPLAIN (COSTS OFF) SELECT is supported",
+                ));
+            }
+            return self.select().map(Statement::Explain);
+        }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
         }
@@ -4671,9 +4686,9 @@ pub(super) fn validate_enum_references(
         Statement::CreateAs(_, _, select, _) | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
-        Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
-            validate_select_enum_references(select, enums)
-        }
+        Statement::Select(select)
+        | Statement::Explain(select)
+        | Statement::CreateView(_, select, _, _) => validate_select_enum_references(select, enums),
         Statement::Create(_, columns, ..) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;

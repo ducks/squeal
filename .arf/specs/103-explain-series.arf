@@ -1,0 +1,16 @@
+what = "Plan bounded integer series SELECTs and expose their execution strategy through EXPLAIN (COSTS OFF)."
+why = "The unchanged pg_lsn regression compares both the rendered plan and result of a filtered, ordered DISTINCT series join."
+how = "Use resolved expressions and source slots to push restrictions into function scans. Order nested loops by estimated cardinality and materialize reusable inner products. Choose hash or sorted duplicate elimination and render the same plan for EXPLAIN."
+backup = "Keep the general SELECT path for unsupported shapes. Reject unsupported EXPLAIN options and plans explicitly. Bound scans and cross products and retain the existing result budget."
+
+[context]
+id = "103-explain-series"
+status = "complete"
+branch = "feature/explain-series"
+depends_on = ["094-pg-lsn","095-integer-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/explain.c","src/backend/optimizer/path/costsize.c","src/backend/optimizer/plan/planner.c","src/backend/executor/nodeFunctionscan.c","src/test/regress/sql/pg_lsn.sql","src/test/regress/expected/pg_lsn.out"]
+acceptance = ["Compare metadata, plan rows, tags and execution across one to three sources. Check unsupported options and row budgets. Probe unchanged pg_lsn through pg_regress."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/explain_series.py","python3 tests/integer_series.py","python3 tests/pg_lsn.py"]
+evidence = ["docs/EXPLAIN-SERIES.md"]
