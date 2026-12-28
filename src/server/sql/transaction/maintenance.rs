@@ -7,7 +7,7 @@ impl Session {
         in_block: bool,
     ) -> Result<Output, SqlError> {
         let command = match statement {
-            Statement::Vacuum(..) => "VACUUM",
+            Statement::Vacuum(..) | Statement::Rewrite(_, None) => "VACUUM",
             Statement::ReindexTable(_, true) => "REINDEX CONCURRENTLY",
             Statement::CreateIndex(_, _, _, _, true) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
@@ -29,7 +29,22 @@ impl Session {
         let context = self.command_context();
         let mut db = self.lock().await?;
         let mut working = db.catalog.clone();
-        let output = if let Statement::Vacuum(target, ..) = &statement {
+        let mut notices = Vec::new();
+        let output = if matches!(statement, Statement::Rewrite(_, None)) {
+            let identity = super::super::txid::Transaction::default();
+            let output = engine::execute_with_context(
+                statement,
+                &mut working,
+                super::super::EvaluationContext {
+                    txid: Some(&identity),
+                    ..context
+                },
+            )?;
+            context.check_timeout()?;
+            db.publish_transaction(working)?;
+            notices = identity.take_notices();
+            output
+        } else if let Statement::Vacuum(target, ..) = &statement {
             let target = target.clone();
             let output = engine::execute_with_context(statement, &mut working, context)?;
             context.check_timeout()?;
@@ -77,6 +92,7 @@ impl Session {
             }
         };
         drop(db);
+        self.notices.extend(notices);
         if extended {
             // Later commands before Sync are inside a pipeline transaction.
             self.start_extended_command().await?;

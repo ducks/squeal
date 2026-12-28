@@ -532,6 +532,11 @@ impl Session {
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let mut statement = self.parse_unscoped(sql).await?;
         let path = self.settings.search_path();
+        if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
+            if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
+                *outer = path.to_owned();
+            }
+        }
         let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
         if (named || sql.contains('.'))
             && !matches!(
@@ -1543,6 +1548,7 @@ impl Session {
         if matches!(
             statement,
             Statement::Vacuum(..)
+                | Statement::Rewrite(_, None)
                 | Statement::ReindexTable(_, true)
                 | Statement::CreateIndex(_, _, _, _, true)
         ) {
@@ -1898,6 +1904,7 @@ impl Session {
                 | Statement::SchemaGrant(..)
                 | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
+                | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
@@ -1944,7 +1951,11 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
-        let context = self.command_context();
+        let path = self.settings.search_path().to_owned();
+        let context = super::EvaluationContext {
+            path_text: Some(&path),
+            ..self.command_context()
+        };
         let notice_for = |catalog: &Catalog, statement: &Statement| {
             if let Statement::CreateExtension(name, _, true) = statement {
                 if catalog.enum_types().extension_installed(name) {

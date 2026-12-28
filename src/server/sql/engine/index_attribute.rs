@@ -37,9 +37,23 @@ pub(super) fn columns(catalog: &Catalog, name: &str) -> Option<Vec<Column>> {
                 } else {
                     let sql = i.expressions.as_ref()?.get(slot - t.columns.len())?;
                     let expr = crate::sql::parser::stored_expression(sql).ok()?;
-                    let key = index_predicate::key(sql, &t.columns).ok()?;
+                    let key = if i.routine.is_some() {
+                        bind::bind_with_context(
+                            &expr,
+                            &t.columns,
+                            BindingContext {
+                                routines: Some(&catalog.routines),
+                                ..Default::default()
+                            },
+                        )
+                        .ok()?
+                    } else {
+                        index_predicate::key(sql, &t.columns).ok()?
+                    };
                     let name = if let crate::sql::parser::ExprKind::Call(name, ..) = expr.kind {
                         name
+                    } else if let crate::sql::parser::ExprKind::RoutineCall(name, ..) = expr.kind {
+                        name.name
                     } else {
                         "expr".into()
                     };

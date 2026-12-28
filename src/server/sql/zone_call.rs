@@ -102,6 +102,12 @@ pub(super) fn evaluate(
             if let Some(value) = ctx.scans.value(&key.to_ascii_lowercase()) {
                 return Ok(Value::Text(value));
             }
+            if key.eq_ignore_ascii_case("search_path") {
+                let path = ctx
+                    .path_text
+                    .ok_or_else(|| SqlError::new("0A000", "search path requires a session"))?;
+                return Ok(Value::Text(path.into()));
+            }
             if key.eq_ignore_ascii_case("timezone") {
                 return Ok(Value::Text(
                     match ctx.timezone {

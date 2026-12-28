@@ -249,6 +249,13 @@ impl Catalog {
 
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate(self.enum_types())?;
+        for table in self.tables.values() {
+            for index in &table.ordered_indexes {
+                if let Some(r) = &index.routine {
+                    r.validate(&self.routines)?;
+                }
+            }
+        }
         for oid in self.routines.operators.keys() {
             if !self.available_user_oid(oid)
                 || self.routines.definitions.contains_key(oid)
@@ -412,6 +419,14 @@ impl Catalog {
             first.map(|(oid, _)| oid)
         }
         .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        for definition in self.materializations.values() {
+            if view_query::StoredQuery::decode(definition.as_bytes())?.uses_function(oid) {
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop function {name} because other objects depend on it"),
+                ));
+            }
+        }
         let base = &self.enum_types().base;
         if base
             .types
@@ -426,6 +441,11 @@ impl Catalog {
                 .tables
                 .values()
                 .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
+            || self.tables.values().any(|t| {
+                t.ordered_indexes
+                    .iter()
+                    .any(|i| i.routine.as_ref().is_some_and(|r| r.references(oid)))
+            })
             || self.events.references(oid)
         {
             return Err(SqlError::new(

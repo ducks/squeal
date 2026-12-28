@@ -13,6 +13,8 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) restricted: bool,
+    pub(crate) path_text: Option<&'a str>,
     pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
     pub(crate) backend_pid: i32,
@@ -51,6 +53,8 @@ impl Default for EvaluationContext<'_> {
             working_rows: None,
             sql_depth: 0,
             txid: None,
+            restricted: false,
+            path_text: None,
             portals: None,
             sql_calls: None,
             row_number: None,
@@ -88,6 +92,13 @@ impl<'a> EvaluationContext<'a> {
         check_deadline(self.statement_deadline)
     }
 
+    pub(super) fn maintenance(self) -> Self {
+        Self {
+            restricted: true,
+            path_text: Some("pg_catalog, pg_temp"),
+            ..self
+        }
+    }
     // Window positions count qualifying rows before this SELECT's ORDER BY and OFFSET.
     pub(super) fn with_row_number(self, seen: u64) -> Self {
         Self {
@@ -110,6 +121,8 @@ impl<'a> EvaluationContext<'a> {
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,
             txid: self.txid,
+            restricted: self.restricted,
+            path_text: self.path_text,
             portals: self.portals,
             sql_calls: self.sql_calls,
             row_number: self.row_number,

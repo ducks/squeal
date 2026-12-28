@@ -264,6 +264,10 @@ pub(super) fn create(
                 expressions.into_iter().map(|(_, sql)| sql).collect(),
                 fillfactor,
                 target,
+                EvaluationContext {
+                    routines: Some(&catalog.routines),
+                    ..context.maintenance()
+                },
             )?);
         }
     }

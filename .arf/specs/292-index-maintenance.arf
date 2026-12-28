@@ -1,0 +1,16 @@
+what = "Build and maintain ordinary B-tree expression indexes on immutable integer routines."
+why = "Index creation and maintenance evaluate each eligible expression with a restricted search path. Physical table rewrites must preserve index ordering, dependencies and lookup behavior."
+how = "Capture and validate a single integer routine for an index expression, use its result as the B-tree key and count nulls during ANALYZE. Rewrite rows and rebuild the index when clustering or compacting a whole table."
+backup = "Limit routine keys to a single immutable integer input and result. Reject partial clustering and unsupported routine signatures before publication."
+
+[context]
+id = "292-index-maintenance"
+status = "complete"
+branch = "feature/index-maintenance"
+depends_on = ["291-routine-maintenance"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/backend/commands/cluster.c","src/backend/commands/analyze.c","src/test/regress/sql/namespace.sql"]
+acceptance = ["Match key ordering, restricted function evaluation, dependency checks and transaction boundaries against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/routine_indexes.py","python3 tests/index_maintenance.py"]
+evidence = ["docs/INDEX-MAINTENANCE.md"]

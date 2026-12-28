@@ -37,7 +37,7 @@ pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) equalities: BTreeMap<u32, u32>,
     #[serde(skip)]
-    programs: OnceLock<Arc<BTreeMap<u32, Bound>>>,
+    programs: OnceLock<Arc<BTreeMap<u32, ScalarProgram>>>,
     #[serde(skip)]
     portals: OnceLock<Arc<BTreeMap<u32, parser::portal::Program>>>,
 }
@@ -514,7 +514,7 @@ impl Signature {
         &self,
         body: &str,
         enums: Option<&super::enums::Registry>,
-    ) -> Result<(Vec<Column>, parser::Expr)> {
+    ) -> Result<(Vec<Column>, parser::function::ScalarBody)> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
@@ -571,7 +571,13 @@ impl Signature {
         let Some(Item::Expr(expr, _)) = select.items.pop() else {
             return Err(unsupported());
         };
-        Ok((columns, expr))
+        Ok((
+            columns,
+            parser::function::ScalarBody {
+                value: expr,
+                notice: None,
+            },
+        ))
     }
 
     fn compile(
@@ -579,7 +585,7 @@ impl Signature {
         body: &str,
         registry: &Registry,
         enums: Option<&super::enums::Registry>,
-    ) -> Result<Bound> {
+    ) -> Result<ScalarProgram> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.result == Type::Void && self.plpgsql {
@@ -607,14 +613,40 @@ impl Signature {
             if !scalar(&bound) || self.args.iter().any(|(_, ty)| !supported(*ty)) {
                 return Err(unsupported());
             }
-            return Ok(Bound {
-                ty: Type::Void,
-                kind: Kind::Perform(Box::new(bound), Box::new((message, code, notice))),
-                label: String::new(),
+            return Ok(ScalarProgram {
+                notice: None,
+                value: Bound {
+                    ty: Type::Void,
+                    kind: Kind::Perform(Box::new(bound), Box::new((message, code, notice))),
+                    label: String::new(),
+                },
             });
         }
-        let (columns, expr) = self.shape(body, enums)?;
-        let mut row = vec![expr];
+        let (columns, body) = self.shape(body, enums)?;
+        let notice = body
+            .notice
+            .map(|(message, arg)| {
+                let bound = bind::bind_with_context(
+                    &arg,
+                    &columns,
+                    BindingContext {
+                        enums,
+                        ..Default::default()
+                    },
+                )?;
+                if !matches!(
+                    bound.kind,
+                    Kind::Zone(super::zone_call::Operation::Setting, _)
+                        | Kind::Column(_)
+                        | Kind::Literal(_)
+                ) || bound.ty != Type::Text
+                {
+                    return Err(unsupported());
+                }
+                Ok((message, bound))
+            })
+            .transpose()?;
+        let mut row = vec![body.value];
         super::parameters::resolve_rows(std::slice::from_mut(&mut row), &self.types())?;
         let expr = &row[0];
         // Bind against signatures only. Expanding callees here would recurse during CREATE.
@@ -642,13 +674,22 @@ impl Signature {
                 "return type mismatch in SQL function",
             ));
         }
-        bind::coerce(bound, self.result)
+        Ok(ScalarProgram {
+            value: bind::coerce(bound, self.result)?,
+            notice,
+        })
     }
+}
+
+#[derive(Debug, Clone)]
+struct ScalarProgram {
+    notice: Option<(String, Bound)>,
+    value: Bound,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
-    oid: u32,
+    pub(super) oid: u32,
     arg_types: Vec<Type>,
     pub volatile: bool,
 }
@@ -821,6 +862,18 @@ impl Call {
         }
     }
     pub(super) fn invoke(&self, values: &[Value], context: EvaluationContext) -> Result<Value> {
+        // The outer call is already bound to a catalog identity. Do not allow a
+        // nested, precompiled user routine to bypass the maintenance search path.
+        let mut context = context;
+        if context.restricted {
+            if context.sql_calls.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "nested user routines during maintenance are unsupported",
+                ));
+            }
+            context.search_path = super::SearchPath::Empty;
+        }
         let missing = || SqlError::new("42704", "SQL function identity no longer exists");
         let definition = context
             .routines
@@ -878,7 +931,18 @@ impl Call {
             ..context
         };
         // Named parameters and $n reference the same once-evaluated argument list.
-        bind::evaluate(program, values, values, context)
+        if let Some((template, arg)) = &program.notice {
+            let val = bind::evaluate(arg, values, values, context)?;
+            let text = match &val {
+                Value::Null => "<NULL>",
+                Value::Text(t) => t,
+                _ => return Err(SqlError::new("42804", "expected text notice argument")),
+            };
+            if let Some(tx) = context.txid {
+                tx.notice(&template.replacen('%', text, 1))?;
+            }
+        }
+        bind::evaluate(&program.value, values, values, context)
     }
 }
 

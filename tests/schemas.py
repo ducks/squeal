@@ -1,4 +1,4 @@
-"""Basic schema catalog lifecycle and durable recovery, with explicit lookup gaps."""
+"""Basic schema catalog lifecycle and durable recovery, including ordinary embedded schema elements."""
 import json
 import tempfile
 from pathlib import Path
@@ -38,12 +38,33 @@ def qualify():
             check('CREATE SCHEMA public', '42P06')
             check('CREATE SCHEMA pg_reserved', '42939')
             check("SELECT 'pg_namespace'::regclass::text")
-            for sql in ['CREATE SCHEMA IF NOT EXISTS archive', 'DROP SCHEMA archive',
-                        'CREATE TABLE archive.items (id integer)',
-                        'CREATE SCHEMA embedded CREATE TABLE items (id integer)']:
-                result = query(clients[1], sql)
-                assert error_code(result) is not None, (sql, result)
-                report['unsupported'].append({'sql': sql, 'events': result})
+            check('CREATE SCHEMA IF NOT EXISTS archive')
+            check('CREATE TABLE archive.items (id integer)')
+            check('DROP SCHEMA archive', '2BP01')
+            check('DROP TABLE archive.items')
+            check('DROP SCHEMA archive')
+            check("SELECT set_config('search_path', ' ', false)")
+            check('CREATE SCHEMA embedded CREATE UNIQUE INDEX items_idx ON items (id) '
+                  'CREATE VIEW next_items AS SELECT id+1 AS id FROM items '
+                  'CREATE TABLE items (id serial, title int UNIQUE)')
+            check('SHOW search_path')
+            check('INSERT INTO embedded.items DEFAULT VALUES')
+            check('INSERT INTO embedded.items DEFAULT VALUES')
+            check('SELECT id + 0 FROM embedded.next_items ORDER BY id')
+            check('BEGIN')
+            check('SET search_path TO public,embedded')
+            check('CREATE SCHEMA broken CREATE VIEW v AS SELECT typo FROM items', '42703')
+            check('ROLLBACK')
+            check('SHOW search_path')
+            check('SET search_path TO public,embedded')
+            check('CREATE SCHEMA borrowed CREATE VIEW v AS SELECT id FROM items')
+            check('SELECT id + 0 FROM borrowed.v ORDER BY id')
+            check('DROP SCHEMA borrowed CASCADE')
+            check('CREATE SCHEMA IF NOT EXISTS embedded CREATE TABLE x (k int)', '0A000')
+            check('ALTER SCHEMA embedded RENAME TO moved')
+            check('SELECT id + 0 FROM moved.items ORDER BY id')
+            check('SELECT id + 0 FROM moved.next_items ORDER BY id')
+            check('DROP SCHEMA moved CASCADE')
             check("SELECT nspname::text FROM pg_namespace WHERE nspname = 'embedded'")
         finally:
             for c in clients:
