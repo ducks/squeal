@@ -222,6 +222,12 @@ impl Registry {
                     if matches!(sql.result, Type::AnyElement | Type::AnyEnum) {
                         return Err(SqlError::new("42P13", "cannot determine result data type"));
                     }
+                    if definition
+                        .table_command(Some(enums), super::SearchPath::Public)?
+                        .is_some()
+                    {
+                        continue;
+                    }
                     if let Some(program) = parser::portal::compile(&definition.body, sql)? {
                         portals.insert(*oid, program);
                     } else {
@@ -916,4 +922,36 @@ pub(super) struct Comparison {
     pub function: String,
     pub commutator: u32,
     pub negator: u32,
+}
+
+impl Definition {
+    pub(super) fn table_command(
+        &self,
+        enums: Option<&super::enums::Registry>,
+        path: super::SearchPath,
+    ) -> Result<Option<Statement>> {
+        let Some(sig) = &self.sql else {
+            return Ok(None);
+        };
+        if sig.plpgsql
+            || sig.internal
+            || sig.module.is_some()
+            || sig.result != Type::Void
+            || sig.setof
+            || !sig.args.is_empty()
+            || sig.volatility != b'v'
+            || sig.return_body
+        {
+            return Ok(None);
+        }
+        let stmt = parser::parse_with_path(&self.body, enums, path)?;
+        if matches!(&stmt,Statement::CreateAs(name,_,_,opts,_) if name.schema.is_none()&&!opts.explain)
+        {
+            return Ok(Some(stmt));
+        }
+        Err(SqlError::new(
+            "0A000",
+            "SQL void functions require a single CREATE TABLE AS command",
+        ))
+    }
 }
