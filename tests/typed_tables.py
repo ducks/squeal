@@ -25,6 +25,10 @@ def observe(port):
         check("CREATE TABLE shops OF building (id WITH OPTIONS PRIMARY KEY, UNIQUE(title))")
         check("CREATE TABLE IF NOT EXISTS shops OF building")
         check("CREATE TABLE clinics OF building (title NOT NULL DEFAULT 'unknown')")
+        alter = "ALTER TABLE shops ADD COLUMN extra text"
+        result = query(client, alter)
+        record(alter, result, "42809")
+        assert next(e['fields']['M'] for e in result if e['tag'] == 'E') == "cannot add column to typed table"
         check("INSERT INTO shops VALUES (3,'west'),(6,'north')")
         check("INSERT INTO shops VALUES (3,'east')", "23505")
         check("INSERT INTO shops VALUES (7,'west')", "23505")

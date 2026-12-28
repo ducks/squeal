@@ -296,6 +296,9 @@ impl Catalog {
                     Command::AddColumn(n, col, ty) => {
                         require_writable_with_path(&n, path, "table")?;
                         candidate.check_relation_owner(actor, &n.name, "table")?;
+                        if candidate.enum_types().base.tables.contains_key(&n.name) {
+                            return Err(SqlError::new("42809", "cannot add column to typed table"));
+                        }
                         let t = candidate
                             .tables
                             .get_mut(&n.name)
