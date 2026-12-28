@@ -944,6 +944,9 @@ impl Catalog {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
+                    if let Type::Domain(d) = column.ty {
+                        d.check_enum(value, Some(self.enum_types()))?;
+                    }
                     let valid = stored_value_valid(value, column.ty)
                         && super::enums::valid_members(value, self.enum_types());
                     if !valid {

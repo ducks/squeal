@@ -227,8 +227,8 @@ impl Catalog {
                 }
                 "ALTER TABLE"
             }
-            CreateDomain(name, base) => {
-                candidate.create_domain(base, name, path)?;
+            CreateDomain(name, base, labels) => {
+                candidate.create_domain(base, name, path, labels)?;
                 "CREATE DOMAIN"
             }
             DropDomain(name) => {

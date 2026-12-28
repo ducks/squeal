@@ -117,6 +117,7 @@ impl Catalog {
         base: Type,
         name: RelationName,
         path: crate::sql::SearchPath,
+        labels: Vec<String>,
     ) -> Result<()> {
         if !path.public_visible(name.schema.as_deref()) {
             return Err(SqlError::new(
@@ -124,6 +125,26 @@ impl Catalog {
                 "no schema has been selected to create in",
             ));
         }
+        let domain = if let Type::Enum(id) = base {
+            let registry = self.enum_types();
+            let definition = registry
+                .definition(id)
+                .ok_or_else(|| SqlError::new("42704", "missing enum"))?;
+            let mut allowed = BTreeSet::new();
+            for label in labels {
+                crate::sql::enums::input_with_path(&label, id, registry, path)?;
+                let i = definition.labels.iter().position(|s| *s == label).unwrap();
+                allowed.insert(
+                    *definition
+                        .label_oids
+                        .get(i)
+                        .ok_or_else(|| SqlError::new("0A000", "missing label identity"))?,
+                );
+            }
+            Some((id, allowed))
+        } else {
+            None
+        };
         let key = name.name.clone();
         self.create_user_type(name, vec![], None)?;
         let oid = self
@@ -137,6 +158,7 @@ impl Catalog {
             .definitions
             .get_mut(&oid)
             .unwrap();
+        d.enum_domain = domain;
         d.text_domain = base == Type::Text;
         d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
         Ok(())
@@ -198,7 +220,12 @@ impl Catalog {
         let def = registry
             .definitions
             .get_mut(&oid)
-            .filter(|d| d.range.is_none() && !d.text_domain && !d.int_array_domain)
+            .filter(|d| {
+                d.range.is_none()
+                    && !d.text_domain
+                    && !d.int_array_domain
+                    && d.enum_domain.is_none()
+            })
             .ok_or_else(|| SqlError::new("42809", format!("\"{name}\" is not an enum")))?;
         self.check_relation_oid_capacity()?;
         let id = self.next_relation_oid.expect("checked allocator") as u32;

@@ -591,7 +591,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.text_domain || definition.int_array_domain {
+        if definition.text_domain || definition.int_array_domain || definition.enum_domain.is_some()
+        {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');

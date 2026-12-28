@@ -822,7 +822,9 @@ impl Parser<'_> {
         let label = match ty {
             Type::Enum(_)
             | Type::Domain(
-                super::domains::Domain::UserText(_) | super::domains::Domain::UserIntArray(_),
+                super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserText(_)
+                | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
@@ -3731,13 +3733,28 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 self.eat("as");
                 let base = self.datatype()?;
-                if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
+                let mut labels = Vec::new();
+                if matches!(base, Type::Enum(_)) {
+                    self.expect("check")?;
+                    self.expect("(")?;
+                    self.expect("value")?;
+                    self.expect("in")?;
+                    self.expect("(")?;
+                    loop {
+                        labels.push(self.string_literal()?);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                    self.expect(")")?;
+                } else if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
                     return Err(SqlError::new(
                         "0A000",
                         "only unconstrained text and integer array domains are supported",
                     ));
                 }
-                return Ok(Administration::CreateDomain(name, base).statement());
+                return Ok(Administration::CreateDomain(name, base, labels).statement());
             }
             if self.eat("operator") {
                 return if self.is("=") {
