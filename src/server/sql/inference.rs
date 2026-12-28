@@ -328,7 +328,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)

@@ -57,7 +57,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
-    Identifier(super::functions::Function, Vec<Bound>),
+    Identifier(super::functions::Function, Vec<Bound>, bool),
     BinaryString(super::functions::Function, Vec<Bound>),
     Zone(super::zone_call::Operation, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
@@ -211,7 +211,7 @@ pub(super) fn validate_enum_references(
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
@@ -312,7 +312,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
@@ -1494,6 +1494,12 @@ fn bind_scalar(
                         label: "?column?".into(),
                     });
                 }
+                if op == "||"
+                    && !matches!(a.ty, Type::Hstore(_))
+                    && !matches!(b.ty, Type::Hstore(_))
+                {
+                    return Err(SqlError::new("42883",format!("operator does not exist: {} || {}",a.ty.display_name(),b.ty.display_name())).at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+                }
                 if matches!(op.as_str(), "->" | "?" | "@>" | "<@" | "||") {
                     if !matches!(a.ty, Type::Hstore(_)) && !matches!(b.ty, Type::Hstore(_)) {
                         return Err(SqlError::new(
@@ -2030,11 +2036,23 @@ fn bind_scalar(
                 function @ (Function::ParseIdent
                 | Function::Repeat
                 | Function::Format
+                | Function::Concat
+                | Function::ConcatWs
+                | Function::Reverse
+                | Function::QuoteLiteral
+                | Function::TextRight
+                | Function::ToDate
                 | Function::ToChar),
-            ) = named(name)
+            ) = named(name.strip_prefix("\0variadic.").unwrap_or(name))
             {
-                let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
-                return super::identifiers::bind(function, name, args, expr.position);
+                let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::identifiers::bind(
+                    function,
+                    name,
+                    values,
+                    expr.position,
+                    args.last().map_or(expr.position, |a| a.position),
+                );
             }
             if let Some(
                 f @ (Function::Sha256 | Function::Decode | Function::Encode | Function::Substr),
@@ -2295,7 +2313,7 @@ fn bind_scalar(
                         | Type::Char
                         | Type::Scalar(super::discovery::Kind::Bpchar)
                 ) {
-                    return Err(invalid());
+                    return Err(SqlError::new("42883",format!("function {name}({}) does not exist",input.ty.display_name())).at(expr.position).hint("No function matches the given name and argument types. You might need to add explicit type casts."));
                 }
                 let input = Box::new(coerce(input, Type::Text)?);
                 let (kind, ty) = match function {
@@ -3105,12 +3123,18 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::binary_string::evaluate(*function, &values)?
         }
-        Kind::Identifier(function, args) => {
+        Kind::Identifier(function, args, variadic) => {
             let values = args
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            super::identifiers::evaluate(*function, &values, args.first().map(|a| a.ty), context)?
+            super::identifiers::evaluate(
+                *function,
+                &values,
+                args.first().map(|a| a.ty),
+                *variadic,
+                context,
+            )?
         }
         Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
