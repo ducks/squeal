@@ -298,7 +298,8 @@ impl Catalog {
                     false,
                     vec![column(idx.column)],
                     vec![column(idx.column).into()],
-                    String::new(),
+                    idx.fillfactor
+                        .map_or_else(String::new, |n| format!(" WITH (fillfactor='{n}')")),
                 );
             }
             for idx in &table.brin_indexes {

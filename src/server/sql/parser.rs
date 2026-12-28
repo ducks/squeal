@@ -172,7 +172,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
-    SpGist,
+    SpGist(Option<u8>),
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -3651,7 +3651,7 @@ impl Parser<'_> {
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
-                    Some(self.hash_fillfactor()?),
+                    Some(self.index_fillfactor()?),
                 ));
             }
             if self.eat("type") {
@@ -4276,8 +4276,9 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if method == "hash" && self.eat("with") {
-                    Some(self.hash_fillfactor()?)
+                let fillfactor = if matches!(method.as_str(), "hash" | "spgist") && self.eat("with")
+                {
+                    Some(self.index_fillfactor()?)
                 } else {
                     None
                 };
@@ -4317,7 +4318,7 @@ impl Parser<'_> {
                     } else if method == "gin" {
                         IndexKind::Gin
                     } else if method == "spgist" {
-                        IndexKind::SpGist
+                        IndexKind::SpGist(fillfactor)
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
@@ -5141,7 +5142,7 @@ impl Parser<'_> {
         Err(SqlError::new("0A000", "statement is not supported"))
     }
 
-    fn hash_fillfactor(&mut self) -> Result<u8> {
+    fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
         self.expect("=")?;
