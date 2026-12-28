@@ -25,6 +25,9 @@ pub enum Function {
     QueueUsage = 3296,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
+    ConvertTo = 1717,
+    Initcap = 872,
+    Casefold = 6412,
     Position = 849,
     OctetLength = 1374,
     CharLength = 1381,
@@ -220,6 +223,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_notification_queue_usage", Function::QueueUsage),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
+    ("convert_to", Function::ConvertTo),
+    ("initcap", Function::Initcap),
+    ("casefold", Function::Casefold),
     ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("octet_length", Function::OctetLength),
@@ -713,6 +719,7 @@ mod tests {
                 | Function::TidLarger
                 | Function::TidSmaller
                 | Function::ConvertFrom
+                | Function::ConvertTo
                 | Function::Point
                 | Function::CircleDistance
                 | Function::CircleEq

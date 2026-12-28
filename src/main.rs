@@ -187,6 +187,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "alter_operator" => {
             "standalone: creates its own operator and support functions and checks their dependencies"
         }
+        "collate.utf8" => {
+            "standalone: uses builtin collations, local aliases and local text tables in UTF8"
+        }
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }

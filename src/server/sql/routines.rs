@@ -375,8 +375,7 @@ fn scalar(expr: &Bound) -> bool {
             | Kind::Not(a)
             | Kind::Is(a, ..)
             | Kind::CharLength(a, _)
-            | Kind::Upper(a)
-            | Kind::Lower(a) => scalar(a),
+            | Kind::CaseMap(_, a) => scalar(a),
             Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
             Kind::Case(branches, fallback, test) => {
                 test.as_deref().is_none_or(scalar)

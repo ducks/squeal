@@ -434,6 +434,9 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
+        Type::Collated(crate::sql::collation::Locale::C) => C_COLLATION,
+        Type::Collated(crate::sql::collation::Locale::Utf8) => 811,
+        Type::Collated(crate::sql::collation::Locale::Unicode) => 6411,
         Type::Domain(Domain::UserVarchar(_) | Domain::UserText(_))
         | Type::Text
         | Type::Character(_)
@@ -464,6 +467,13 @@ fn collations() -> Table {
             Value::Null,
             Value::Null,
         ]
+    };
+    let builtin = |oid, name, locale: &str| {
+        let mut fields = row(oid, name, b'b', Value::Null);
+        fields[6] = Value::Integer(6);
+        fields[9] = Value::Text(locale.into());
+        fields[11] = Value::Text("1".into());
+        fields
     };
     Table {
         tablespace: None,
@@ -509,6 +519,8 @@ fn collations() -> Table {
             row(DEFAULT_COLLATION, "default", b'd', Value::Null),
             row(C_COLLATION, "C", b'c', Value::Text("C".into())),
             row(951, "POSIX", b'c', Value::Text("POSIX".into())),
+            builtin(811, "pg_c_utf8", "C.UTF-8"),
+            builtin(6411, "pg_unicode_fast", "PG_UNICODE_FAST"),
         ]
         .into(),
     }
@@ -568,7 +580,7 @@ fn type_catalog() -> Table {
                     | Type::AnyRange
                     | Type::AnyElement
                     | Type::AnyEnum => b'p',
-                    Type::Base(_) => b'b',
+                    Type::Base(_) | Type::Collated(_) => b'b',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool

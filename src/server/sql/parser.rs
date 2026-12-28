@@ -386,6 +386,7 @@ pub enum Statement {
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
+    Collation(String, Option<super::collation::Locale>),
     WriteRule(
         String,
         RelationName,
@@ -693,6 +694,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
+                i += 1;
+            }
+            if matches!(symbol.as_str(), "~" | "!~") && chars.get(i) == Some(&'*') {
+                symbol.push('*');
                 i += 1;
             }
             if symbol == "->" && chars.get(i) == Some(&'>') {
@@ -1965,15 +1970,23 @@ impl Parser<'_> {
                     )
                 };
                 let collation = self.relation_name()?;
-                if !collation.catalog_visible()
-                    || !matches!(collation.name.as_str(), "C" | "default")
-                {
-                    return Err(unsupported());
-                }
+                let locale = super::collation::Locale::builtin(&collation.name)
+                    .filter(|_| collation.catalog_visible())
+                    .or_else(|| {
+                        if !self.search_path.public_visible(collation.schema.as_deref()) {
+                            return None;
+                        }
+                        self.enums?.collations.get(&collation.name).copied()
+                    })
+                    .ok_or_else(unsupported)?;
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
                     return Err(unsupported());
                 };
-                *ty = Type::Text;
+                *ty = if locale == super::collation::Locale::C {
+                    Type::Text
+                } else {
+                    Type::Collated(locale)
+                };
                 continue;
             }
             if self.is("is") && minimum <= 3 {
@@ -2108,7 +2121,8 @@ impl Parser<'_> {
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
-                "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/", "%", "*", "^",
+                "||", "~~", "~", "!~", "~*", "!~*", "<<=", "<<", ">>", "+", "-", "/", "%", "*",
+                "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -2128,8 +2142,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&" | "&<" | "&>"
-                | "&<|" | "|&>" => 6,
+                | "!~" | "~*" | "!~*" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&"
+                | "&<" | "&>" | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -4460,6 +4474,19 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("collation") {
+                let name = self.identifier()?;
+                self.expect("(")?;
+                self.expect("provider")?;
+                self.expect("=")?;
+                self.expect("builtin")?;
+                self.expect(",")?;
+                self.expect("locale")?;
+                self.expect("=")?;
+                let locale = super::collation::Locale::parse(&self.string_literal()?)?;
+                self.expect(")")?;
+                return Ok(Statement::Collation(name, Some(locale)));
+            }
             if self.eat("rule") {
                 return self.write_rule();
             }
@@ -5312,6 +5339,15 @@ impl Parser<'_> {
                 } else {
                     self.datatype()?
                 };
+                let ty = if ty == Type::Text && self.eat("collate") {
+                    let name = self.identifier()?;
+                    let locale = super::collation::Locale::builtin(&name).ok_or_else(|| {
+                        SqlError::new("42704", format!("collation \"{name}\" does not exist"))
+                    })?;
+                    Type::Collated(locale)
+                } else {
+                    ty
+                };
                 let mut nullability = serial.map(|_| true);
                 let mut constraint_name: Option<String> = None;
                 let mut default = None;
@@ -5780,6 +5816,9 @@ impl Parser<'_> {
             }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
+            }
+            if self.eat("collation") {
+                return Ok(Statement::Collation(self.identifier()?, None));
             }
             if self.eat("rule") {
                 let name = self.identifier()?;
@@ -6733,6 +6772,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::Collation(..)
         | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::Materialized(..)
