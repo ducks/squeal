@@ -316,6 +316,7 @@ fn prepare_bound(
                                         | Scalar::Macaddr8
                                 )
                                 | Type::TimeModified(_)
+                                | Type::Timetz(_)
                                 | Type::Timestamp(_)
                                 | Type::Timestamptz(_)
                                 | Type::Scalar(crate::sql::discovery::Kind::Path)
@@ -446,6 +447,7 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                     Type::TimeModified(_) | Type::Scalar(Scalar::Time),
                     Type::TimeModified(_) | Type::Scalar(Scalar::Time)
                 )
+                | (Type::Timetz(_), Type::Timetz(_))
                 | (Type::Timestamp(_), Type::Timestamp(_))
                 | (Type::Halfvec(_), Type::Halfvec(_))
                 | (Type::Vector(_), Type::Vector(_))
