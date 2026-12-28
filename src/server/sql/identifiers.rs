@@ -243,6 +243,7 @@ pub(super) fn evaluate(
                 .wire_with_context(context)
                 .ok_or_else(|| SqlError::new("XX000", "invalid literal"))?,
         ))),
+        (
             Function::DescribeObject,
             [
                 Value::Integer(class),
