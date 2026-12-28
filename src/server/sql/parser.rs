@@ -1,6 +1,8 @@
 use super::relation::RelationName;
 use super::types::*;
+mod administration;
 mod anonymous;
+pub use administration::Administration;
 mod escape;
 pub(super) mod exists;
 mod function;
@@ -259,6 +261,7 @@ pub enum Statement {
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
     DropTrigger(String, RelationName),
     CreateSchema(String),
+    Administration(Administration, String),
     CreateHashClass(RelationName, Type, RelationName),
     CreateFunction(RelationName, super::routines::Body, bool),
     DropFunction(RelationName, Vec<Type>),
@@ -656,13 +659,13 @@ impl Parser<'_> {
             Err(self.fail(&format!("expected {value}")))
         }
     }
-    fn enum_label(&mut self) -> Result<String> {
+    fn string_literal(&mut self) -> Result<String> {
         let Some(Token {
             kind: TokenKind::String(label),
             ..
         }) = self.tokens.get(self.cursor)
         else {
-            return Err(self.fail("expected enum label string"));
+            return Err(self.fail("expected string literal"));
         };
         self.cursor += 1;
         Ok(label.clone())
@@ -724,7 +727,9 @@ impl Parser<'_> {
         let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Enum(_) | Type::Range(super::ranges::Kind::User(..)) => {
+            Type::Enum(_)
+            | Type::Domain(super::domains::Domain::UserText(_))
+            | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
                     TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
                     _ => unreachable!("user datatype ends with its identifier"),
@@ -824,6 +829,9 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
+            if let Some(domain) = self.enums.and_then(|r| r.domain(oid)) {
+                return Ok(Type::Domain(domain));
+            }
             return Ok(self
                 .enums
                 .and_then(|r| r.range(oid))
@@ -3085,6 +3093,9 @@ impl Parser<'_> {
         if self.eat("do") {
             return anonymous::statement(self);
         }
+        if self.eat("security") {
+            return self.security_label();
+        }
         if self.eat("alter") {
             if self.eat("type") {
                 let name = self.relation_name()?;
@@ -3099,11 +3110,11 @@ impl Parser<'_> {
                     self.expect("not")?;
                     self.expect("exists")?;
                 }
-                let label = self.enum_label()?;
+                let label = self.string_literal()?;
                 let neighbor = if self.eat("before") {
-                    Some((self.enum_label()?, false))
+                    Some((self.string_literal()?, false))
                 } else if self.eat("after") {
-                    Some((self.enum_label()?, true))
+                    Some((self.string_literal()?, true))
                 } else {
                     None
                 };
@@ -3135,6 +3146,10 @@ impl Parser<'_> {
             self.expect("table")?;
             self.eat("only");
             let name = self.relation_name()?;
+            if self.eat("owner") {
+                self.expect("to")?;
+                return Ok(Administration::Owner(name, self.identifier()?).statement());
+            }
             if self.eat("drop") {
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
@@ -3348,6 +3363,20 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.is("role") || self.is("user") {
+                return self.create_role();
+            }
+            if self.eat("domain") {
+                let name = self.relation_name()?;
+                self.eat("as");
+                if self.datatype()? != Type::Text {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only unconstrained text domains are supported",
+                    ));
+                }
+                return Ok(Administration::CreateDomain(name).statement());
+            }
             if self.eat("operator") {
                 return self.hash_class();
             }
@@ -3763,7 +3792,7 @@ impl Parser<'_> {
                 let mut labels = Vec::new();
                 if !self.eat(")") {
                     loop {
-                        labels.push(self.enum_label()?);
+                        labels.push(self.string_literal()?);
                         if self.eat(")") {
                             break;
                         }
@@ -4299,6 +4328,18 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("role") || self.eat("user") {
+                let missing_ok = self.eat("if");
+                if missing_ok {
+                    self.expect("exists")?;
+                }
+                return Ok(Administration::DropRole(self.identifier()?, missing_ok).statement());
+            }
+            if self.eat("domain") {
+                let name = self.relation_name()?;
+                self.eat("restrict");
+                return Ok(Administration::DropDomain(name).statement());
+            }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
             }
@@ -5100,6 +5141,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
+        | Statement::Administration(..)
         | Statement::CreateSchema(_)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
@@ -5167,6 +5209,9 @@ pub(super) fn validate_select_enum_references(
 }
 
 fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
+    if !enums.valid_domain(ty) {
+        return Err(SqlError::new("42704", "domain type no longer exists"));
+    }
     if matches!(ty, Type::Vector(identity) if !identity.registered(enums)) {
         return Err(SqlError::new(
             "42704",

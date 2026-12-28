@@ -1,0 +1,16 @@
+what = "Implement security label provider diagnostics and their role, ownership and domain prerequisites"
+why = "The security_label regression exercises label processing without an installed provider and expects ordinary objects to be created and cleaned up."
+how = "Check providers before looking up the target. Store role and owner metadata, support unconstrained public text domains and enforce drop dependencies."
+backup = "No provider loading, login changes, role membership, constrained domains or cascading object removal."
+
+[context]
+id = "126-security-label"
+status = "complete"
+branch = "feature/security-label"
+depends_on = ["060-init-privs", "011b117-information-domains", "107-regtype-enums"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/security_label.sql", "src/backend/commands/seclabel.c", "src/backend/commands/user.c", "src/include/catalog/pg_authid.h"]
+acceptance = ["Match the unchanged standalone security_label file and compare live role, table owner, text domain, dependency and rollback behavior with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/security_labels.py", "pg_regress --use-existing security_label"]
+evidence = ["docs/SECURITY-LABEL.md"]

@@ -168,6 +168,11 @@ impl Database {
         let reserve_ids = matches!(
             statement,
             Statement::CreateHashClass(..)
+                | Statement::Administration(
+                    super::parser::Administration::CreateDomain(_)
+                        | super::parser::Administration::CreateRole { .. },
+                    _
+                )
                 | Statement::AddEnumValue(_)
                 | Statement::Create(..)
                 | Statement::CreateAs(..)
@@ -1443,7 +1448,9 @@ impl Session {
             }
             return Ok(result);
         }
-        if let Statement::GrantSelect(_, _, _, user) = &mut statement {
+        if let Statement::GrantSelect(_, _, _, user) | Statement::Administration(_, user) =
+            &mut statement
+        {
             user.clone_from(&self.user);
         }
         let write = matches!(
@@ -1459,6 +1466,7 @@ impl Session {
                 | Statement::CreateView(..)
                 | Statement::DropView(..)
                 | Statement::CommentView(..)
+                | Statement::Administration(..)
                 | Statement::CreateSchema(..)
                 | Statement::CreateHashClass(..)
                 | Statement::CreateFunction(..)

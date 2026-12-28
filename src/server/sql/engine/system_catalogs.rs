@@ -100,6 +100,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
+            Value::Integer(catalog.namespaces.acls.owner_id(oid).into()),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -172,6 +173,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relreplident", Type::Char),
                 ("relispartition", Type::Bool),
                 ("reloptions", Type::Array(crate::sql::array::Element::Text)),
+                ("relowner", Type::Oid),
             ],
         ),
         rows: builtins
@@ -314,9 +316,11 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
-        Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Scalar(Kind::Bpchar) => {
-            DEFAULT_COLLATION
-        }
+        Type::Domain(Domain::UserText(_))
+        | Type::Text
+        | Type::Character(_)
+        | Type::Varchar(_)
+        | Type::Scalar(Kind::Bpchar) => DEFAULT_COLLATION,
         // information_schema explicitly uses C even for its varchar domains.
         Type::Name
         | Type::Domain(Domain::CharacterData | Domain::SqlIdentifier | Domain::YesOrNo) => {
@@ -547,8 +551,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             Value::Byte(b','),
             Value::Procedure(input),
             Value::Byte(kind),
-            Value::Integer(0),
-            Value::Integer(0),
+            Value::Integer(if kind == b'd' { 25 } else { 0 }),
+            Value::Integer(if kind == b'd' { 100 } else { 0 }),
         ]);
     };
     for (kind, name) in [
@@ -563,7 +567,9 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.range.is_some() {
+        if definition.text_domain {
+            add(oid, &definition.name, 2597, b'd');
+        } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');
         } else {
             add(oid, &definition.name, 3506, b'e');
@@ -587,7 +593,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 Value::Procedure(750),
                 Value::Byte(b'b'),
                 Value::Integer(0),
-                Value::Integer(0),
+                Value::Integer(if def.text_domain { 100 } else { 0 }),
             ]);
         }
     }

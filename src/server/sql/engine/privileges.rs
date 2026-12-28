@@ -1,4 +1,5 @@
 use super::*;
+mod roles;
 use crate::sql::{
     array::{Array, Dimension, Element},
     regclass,
@@ -17,6 +18,10 @@ struct Grants {
 pub(super) struct Privileges {
     owner: String,
     objects: BTreeMap<u32, Grants>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    roles: BTreeMap<String, roles::Role>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    owners: BTreeMap<u32, u32>,
 }
 
 fn acl(items: Vec<String>) -> Value {
@@ -71,7 +76,7 @@ fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
 
 impl Privileges {
     pub(super) fn empty(&self) -> bool {
-        self.objects.is_empty()
+        self.objects.is_empty() && self.roles.is_empty() && self.owners.is_empty()
     }
     pub(super) fn bytes(&self) -> usize {
         self.objects
@@ -79,9 +84,12 @@ impl Privileges {
             .map(|entry| 256 + entry.columns.len() * 64)
             .sum::<usize>()
             + self.owner.len()
+            + self.roles.len() * 192
+            + self.owners.len() * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {
         self.objects.remove(&oid);
+        self.owners.remove(&oid);
     }
 
     fn owner(&self) -> &str {
@@ -98,12 +106,10 @@ impl Privileges {
                 ("oid", Type::Oid),
                 ("rolname", Type::Name),
                 ("rolsuper", Type::Bool),
+                ("rolcreaterole", Type::Bool),
+                ("rolcanlogin", Type::Bool),
             ],
-            vec![vec![
-                Value::Integer(10),
-                Value::Text(self.owner().into()),
-                Value::Bool(true),
-            ]],
+            self.auth_rows(),
         )
     }
 
@@ -168,6 +174,7 @@ impl Privileges {
         {
             return Err(limit("invalid privilege owner"));
         }
+        self.validate_roles(catalog)?;
         for (&oid, grants) in &self.objects {
             let name = regclass::catalog_name(oid)
                 .or_else(|| {
@@ -196,8 +203,9 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
     // The exposed columns in these catalogs omit fields or use a different order.
     let positions: &[i16] = match name {
         "pg_class" => &[
-            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33,
+            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6,
         ],
+        "pg_authid" => &[1, 2, 3, 5, 7],
         "pg_am" => &[1, 2, 4],
         "pg_type" => &[1, 2, 14, 11, 16, 7, 26, 29],
         "pg_extension" => &[1, 2, 4, 6],

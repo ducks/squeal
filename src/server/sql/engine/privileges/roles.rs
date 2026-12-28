@@ -1,0 +1,193 @@
+use super::*;
+use crate::sql::{SearchPath, parser::Administration};
+
+const MAX_ROLES: usize = 128;
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Role {
+    oid: u32,
+    login: bool,
+    create_role: bool,
+}
+
+impl Privileges {
+    pub(in crate::sql::engine) fn owner_id(&self, oid: u32) -> u32 {
+        self.owners.get(&oid).copied().unwrap_or(10)
+    }
+    pub(super) fn auth_rows(&self) -> Vec<Vec<Value>> {
+        let row = |name: &str, oid: u32, create, login| {
+            vec![
+                Value::Integer(oid.into()),
+                Value::Text(name.to_owned()),
+                Value::Bool(oid == 10),
+                Value::Bool(create),
+                Value::Bool(login),
+            ]
+        };
+        std::iter::once(row(self.owner(), 10, true, true))
+            .chain(
+                self.roles
+                    .iter()
+                    .map(|(n, r)| row(n, r.oid, r.create_role, r.login)),
+            )
+            .collect()
+    }
+    pub(super) fn validate_roles(&self, catalog: &Catalog) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        if self.roles.len() > MAX_ROLES
+            || self.roles.iter().any(|(name, r)| {
+                name.is_empty()
+                    || name == self.owner()
+                    || name.len() > 63
+                    || name.contains('\0')
+                    || !(relation_identity::FIRST_USER_OID..catalog.next_relation_oid.unwrap_or(0))
+                        .contains(&u64::from(r.oid))
+                    || !ids.insert(r.oid)
+            })
+            || self.owners.iter().any(|(rel, id)| {
+                !ids.contains(id)
+                    || !catalog
+                        .tables
+                        .keys()
+                        .any(|n| catalog.relation_oids.get(n) == Some(rel))
+            })
+        {
+            return Err(limit("invalid stored role or ownership metadata"));
+        }
+        Ok(())
+    }
+}
+
+impl Catalog {
+    pub(in crate::sql::engine) fn administer(
+        &mut self,
+        cmd: Administration,
+        user: &str,
+        path: SearchPath,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<Output> {
+        use Administration::*;
+        if let SecurityLabel(provider) = cmd {
+            return Err(SqlError::new(
+                "22023",
+                match provider {
+                    Some(name) => format!("security label provider \"{name}\" is not loaded"),
+                    None => "no security label providers have been loaded".to_owned(),
+                },
+            ));
+        }
+        if user != self.namespaces.acls.owner() {
+            return Err(SqlError::new(
+                "0A000",
+                "administration requires the bootstrap user",
+            ));
+        }
+        let mut candidate = self.clone();
+        candidate.bootstrap_user(user);
+        let tag = match cmd {
+            CreateRole {
+                name,
+                login,
+                create_role,
+            } => {
+                let acl = &candidate.namespaces.acls;
+                if name == user || acl.roles.contains_key(&name) {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("role \"{name}\" already exists"),
+                    ));
+                }
+                if name.starts_with("pg_") || matches!(name.as_str(), "public" | "none") {
+                    return Err(SqlError::new(
+                        "42939",
+                        format!("role name \"{name}\" is reserved"),
+                    ));
+                }
+                if acl.roles.len() >= MAX_ROLES {
+                    return Err(limit("role count limit exceeded"));
+                }
+                let oid = candidate.reserve_relation_oid()?;
+                candidate.namespaces.acls.roles.insert(
+                    name,
+                    Role {
+                        oid,
+                        login,
+                        create_role,
+                    },
+                );
+                "CREATE ROLE"
+            }
+            DropRole(name, missing_ok) => {
+                if name == user {
+                    return Err(SqlError::new("55006", "current user cannot be dropped"));
+                }
+                let acl = &mut candidate.namespaces.acls;
+                let Some(role) = acl.roles.remove(&name) else {
+                    let message = format!("role \"{name}\" does not exist");
+                    if missing_ok {
+                        notices.push(("00000", format!("{message}, skipping")));
+                        return Ok(Output::command("DROP ROLE"));
+                    }
+                    return Err(SqlError::new("42704", message));
+                };
+                let dependent = candidate
+                    .tables
+                    .keys()
+                    .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                    .map(|n| format!("owner of table {}", regclass::quote(n)))
+                    .collect::<Vec<_>>();
+                if !dependent.is_empty() {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    )
+                    .detail(dependent.join("\n")));
+                }
+                "DROP ROLE"
+            }
+            Owner(name, owner) => {
+                require_writable_with_path(&name, path, "table")?;
+                let target = table_with_path(&candidate, &name, path)?;
+                let oid = candidate.relation_oids[&name.name];
+                if target.index_names().next().is_some()
+                    || candidate.namespaces.acls.objects.contains_key(&oid)
+                    || candidate
+                        .sequence_owners
+                        .values()
+                        .any(|s| s.table == name.name)
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "ownership transfer with indexes, grants or owned sequences is unsupported",
+                    ));
+                }
+                let acl = &mut candidate.namespaces.acls;
+                if owner == user {
+                    acl.owners.remove(&oid);
+                } else {
+                    let role = acl.roles.get(&owner).ok_or_else(|| {
+                        SqlError::new("42704", format!("role \"{owner}\" does not exist"))
+                    })?;
+                    acl.owners.insert(oid, role.oid);
+                }
+                "ALTER TABLE"
+            }
+            CreateDomain(name) => {
+                candidate.create_text_domain(name, path)?;
+                "CREATE DOMAIN"
+            }
+            DropDomain(name) => {
+                candidate.drop_text_domain(name, path)?;
+                "DROP DOMAIN"
+            }
+            SecurityLabel(_) => unreachable!(),
+        };
+        candidate.column_catalogs = Default::default();
+        candidate.class_catalog.take();
+        candidate.validate()?;
+        *self = candidate;
+        Ok(Output::command(tag))
+    }
+}

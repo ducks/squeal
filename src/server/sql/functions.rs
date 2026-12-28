@@ -658,7 +658,7 @@ mod tests {
                 Function::TextLeft => format!("SELECT {name}('aé雪', -1)"),
                 Function::DomainIn => format!(
                     "SELECT {name}(NULL,{},-1)",
-                    super::super::domains::Domain::CardinalNumber as i32
+                    super::super::domains::Domain::CardinalNumber.oid()
                 ),
                 Function::EnumIn => format!("SELECT {name}(NULL,0)"),
                 Function::BoolEq | Function::BoolNe => format!("SELECT {name}(true, false)"),
