@@ -418,6 +418,7 @@ pub enum Statement {
     CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
+    ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CastDdl(Box<super::base::Ddl>),
@@ -3950,6 +3951,11 @@ impl Parser<'_> {
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
             }
             if self.eat("drop") {
+                if self.eat("column") {
+                    let column = self.identifier()?;
+                    self.eat("restrict");
+                    return Ok(Statement::ChangeColumn(name, column, None));
+                }
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
                 self.eat("restrict");
@@ -3987,6 +3993,13 @@ impl Parser<'_> {
             self.expect("alter")?;
             self.eat("column");
             let column = self.identifier()?;
+            if self.eat("type") {
+                return Ok(Statement::ChangeColumn(
+                    name,
+                    column,
+                    Some(self.datatype()?),
+                ));
+            }
             let set = self.eat("set");
             if !set {
                 self.expect("drop")?;
@@ -6335,6 +6348,7 @@ pub(super) fn validate_enum_references(
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::Administration(..)

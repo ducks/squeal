@@ -5,6 +5,7 @@ mod brin;
 mod capacity_tests;
 #[cfg(test)]
 mod catalog_tests;
+mod change_column;
 mod checks;
 mod column_catalogs;
 mod command_ids;
@@ -1401,6 +1402,7 @@ pub(super) fn execute_from(
             | Statement::CreateView(..)
             | Statement::DropView(..)
             | Statement::AddPrimaryKey(..)
+            | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
@@ -1649,6 +1651,9 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
+        Statement::ChangeColumn(name, column, ty) => {
+            change_column::execute(catalog, name, column, ty, context.search_path)
+        }
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
