@@ -70,6 +70,7 @@ pub enum Kind {
     BitString(super::bits::Op, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
     Zone(super::zone_call::Operation, Vec<Bound>),
+    Network(String, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -233,6 +234,7 @@ pub(super) fn validate_enum_references(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
@@ -349,6 +351,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
@@ -1306,6 +1309,9 @@ fn bind_scalar(
                 return super::bits::bind("~", vec![input], expr.position, context);
             }
             if !matches!(input.ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                if super::network::accepts(input.ty) {
+                    return super::network::call("~", vec![input], expr.position);
+                }
                 return super::mac::bind_unary(None, input, "?column?", expr.position);
             }
             let ty = input.ty;
@@ -1528,6 +1534,28 @@ fn bind_scalar(
                 });
             }
             let b_expr = b;
+            if super::network::accepts(a.ty)
+                && matches!(
+                    op.as_str(),
+                    "<<" | ">>"
+                        | ">>="
+                        | "<<="
+                        | "&&"
+                        | "&"
+                        | "|"
+                        | "+"
+                        | "-"
+                        | "="
+                        | "<>"
+                        | "!="
+                        | "<"
+                        | "<="
+                        | ">"
+                        | ">="
+                )
+            {
+                return super::network::bind(op, a, child(b)?);
+            }
             if a.ty == Type::Scalar(super::discovery::Kind::Box)
                 && matches!(op.as_str(), "=" | "<" | ">" | "<=" | ">=")
             {
@@ -1583,6 +1611,9 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
+                if op == "+" && super::network::accepts(b.ty) {
+                    return super::network::bind(op, a, b);
+                }
                 return arithmetic(op, a, b, expr.position, context);
             }
             if matches!(op.as_str(), "@@" | "|" | "&" | "#") {
@@ -2033,6 +2064,28 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if matches!(
+                name.as_str(),
+                "text"
+                    | "inet"
+                    | "cidr"
+                    | "host"
+                    | "family"
+                    | "abbrev"
+                    | "broadcast"
+                    | "network"
+                    | "netmask"
+                    | "hostmask"
+                    | "set_masklen"
+                    | "inet_same_family"
+                    | "inet_merge"
+            ) {
+                return super::network::call(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    args.first().map_or(expr.position, |a| a.position),
+                );
+            }
             if matches!(
                 name.as_str(),
                 "satisfies_hash_partition" | "\0variadic.satisfies_hash_partition"
@@ -2779,6 +2832,13 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
+                if input.ty == super::network::CIDR {
+                    return Ok(Bound {
+                        kind: Kind::Masklen(Box::new(super::network::as_inet(input)?)),
+                        ty: Type::Int4,
+                        label: name.clone(),
+                    });
+                }
                 if !matches!(input.ty, Type::Unknown | Type::Inet) {
                     return Err(invalid());
                 }
@@ -3403,6 +3463,11 @@ fn evaluate_scalar(
                 "path_inter" => {
                     super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
                 }
+                "+" | "-" | "&" | "|" | "<<" | ">>" | "&&" | ">>="
+                    if types.0 == Type::Inet || types.1 == Type::Inet =>
+                {
+                    super::network::binary(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 "+" | "-" | "*" | "/"
                     if types.0 == super::money::TYPE || types.1 == super::money::TYPE =>
                 {
@@ -3807,6 +3872,13 @@ fn evaluate_scalar(
                 context,
             )?
         }
+        Kind::Network(op, args) => super::network::eval(
+            op,
+            &args
+                .iter()
+                .map(|a| evaluate(a, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?,
+        )?,
         Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
             evaluate(&args[0], row, parameters, context)?,

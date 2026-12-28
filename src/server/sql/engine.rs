@@ -4293,7 +4293,8 @@ impl PreparedSelect<'_> {
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
         if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
-            results.sort_by(|(_, a, _), (_, b, _)| {
+            let compare = |(_, a, _): &materialized_select::Row,
+                           (_, b, _): &materialized_select::Row| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                     let ordering = super::order::compare(a, b);
                     let ordering = if *descending {
@@ -4306,7 +4307,15 @@ impl PreparedSelect<'_> {
                     }
                 }
                 std::cmp::Ordering::Equal
-            });
+            };
+            if results
+                .first()
+                .is_some_and(|(_, keys, _)| matches!(keys.as_slice(), [Value::Inet(_)]))
+            {
+                super::network::short_sort(&mut results, compare)
+            } else {
+                results.sort_by(compare)
+            }
         }
         if *distinct && physical.is_some() && groups.is_none() {
             // The plan requires the sort keys to cover all distinct columns.

@@ -183,6 +183,7 @@ pub enum IndexKind {
     Brin,
     Gist,
     Rtree,
+    InetGist,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -681,6 +682,9 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '|']) {
                 symbol.push_str("<|");
+                i += 2;
+            } else if symbol == ">" && chars.get(i..i + 2) == Some(&['>', '=']) {
+                symbol.push_str(">=");
                 i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '=']) {
                 symbol.push_str("<=");
@@ -2123,8 +2127,8 @@ impl Parser<'_> {
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
-                "||", "~~", "~", "!~", "~*", "!~*", "<<=", "<<", ">>", "+", "-", "/", "%", "*",
-                "^",
+                "||", "~~", "~", "!~", "~*", "!~*", ">>=", "<<=", "<<", ">>", "+", "-", "/", "%",
+                "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -2144,8 +2148,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "~*" | "!~*" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&"
-                | "&<" | "&>" | "&<|" | "|&>" => 6,
+                | "!~" | "~*" | "!~*" | ">>=" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>"
+                | "~=" | "&&" | "&<" | "&>" | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -4664,6 +4668,7 @@ impl Parser<'_> {
                     }
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
+                let mut inet_ops = false;
                 let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
@@ -4779,6 +4784,9 @@ impl Parser<'_> {
                         } else {
                             columns.push(name);
                         }
+                    }
+                    if method == "gist" && self.eat("inet_ops") {
+                        inet_ops = true;
                     }
                     if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
@@ -4954,7 +4962,11 @@ impl Parser<'_> {
                     } else if obsolete {
                         IndexKind::Rtree
                     } else if method == "gist" {
-                        IndexKind::Gist
+                        if inet_ops {
+                            IndexKind::InetGist
+                        } else {
+                            IndexKind::Gist
+                        }
                     } else if method == "brin" {
                         IndexKind::Brin
                     } else if unique {

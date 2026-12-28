@@ -131,6 +131,7 @@ fn typed_expression(
             format!("'{value}'::{}", expr.ty.name())
         }
         Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
+        Kind::Literal(Value::Inet(ip)) => format!("'{}'::inet", ip.output(false)),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {

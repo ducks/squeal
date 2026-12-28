@@ -108,6 +108,17 @@ pub(super) fn create(
                 .ok_or_else(|| SqlError::new("42703", format!("column \"{name}\" does not exist")))
         })
         .collect::<Result<Vec<_>>>()?;
+    if matches!(kind, IndexKind::Gist | IndexKind::InetGist) {
+        let inet = columns
+            .first()
+            .is_some_and(|&i| target.columns[i].ty == Type::Inet);
+        if matches!(kind, IndexKind::InetGist) != inet {
+            return Err(SqlError::new(
+                "42704",
+                "GiST inet keys require the inet_ops operator class",
+            ));
+        }
+    }
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
         IndexKind::Unique { include, .. } => columns.len() - include,
@@ -115,6 +126,7 @@ pub(super) fn create(
         | IndexKind::Hash { .. }
         | IndexKind::Brin
         | IndexKind::Rtree
+        | IndexKind::InetGist
         | IndexKind::Gist
         | IndexKind::SpGist(_) => 0,
     };
@@ -138,7 +150,7 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::Rtree | IndexKind::Gist | IndexKind::SpGist(_) => {
+        IndexKind::Rtree | IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(_) => {
             owner.gist_indexes.push(gist::Definition::build(
                 name,
                 &columns,

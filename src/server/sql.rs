@@ -57,6 +57,7 @@ mod lsn;
 mod mac;
 mod minmax;
 mod money;
+mod network;
 mod notify;
 mod nullif;
 pub(crate) mod numeric;

@@ -409,6 +409,7 @@ fn prepare_bound(
                                 | Type::Int8
                                 | Type::Scalar(
                                     Scalar::Time
+                                        | Scalar::Cidr
                                         | Scalar::Int2Vector
                                         | Scalar::JsonPath
                                         | Scalar::Tid
