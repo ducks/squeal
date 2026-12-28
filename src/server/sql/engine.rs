@@ -2383,7 +2383,7 @@ fn bind_source_columns<'a>(
             if matches!(join_type, super::parser::JoinType::Full)
                 && (!matches!(left.kind, SourceKind::Table(..))
                     || !matches!(right.kind, SourceKind::Table(..))
-                    || equality_pair(&on, left.columns.len()).is_none())
+                    || predicate::full_key(&on, left.columns.len()).is_none())
             {
                 return Err(SqlError::new(
                     "0A000",
@@ -2786,7 +2786,7 @@ fn source_rows(
         }
         SourceKind::Join(left, right, on, join_type) => {
             if matches!(join_type, super::parser::JoinType::Full) {
-                return predicate::full_join(left, right, on, context);
+                return predicate::full_join(left, right, on, parameters, context);
             }
             if matches!(join_type, super::parser::JoinType::Left)
                 && matches!(on.kind, Kind::Literal(Value::Bool(false)))

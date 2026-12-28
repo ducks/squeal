@@ -1,0 +1,15 @@
+what = "Evaluate additional FULL JOIN predicates on matching integer keys."
+why = "Ranked scans can have repeated keys and null distances."
+how = "Probe equal groups and track unmatched rows on both sides after filtering."
+backup = "Require a direct integer equality and bound candidate counts."
+[context]
+id = "211-full-join-conditions"
+status = "complete"
+branch = "feature/full-join-conditions"
+depends_on = ["175-upstream-schema-enum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeMergejoin.c","src/test/regress/sql/polygon.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/full_join_conditions.py"]
+evidence = ["docs/FULL-JOIN-CONDITIONS.md"]
