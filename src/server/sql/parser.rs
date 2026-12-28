@@ -2107,7 +2107,7 @@ impl Parser<'_> {
         let mut rows = Vec::new();
         let mut types = Vec::new();
         loop {
-            if rows.len() == 16 {
+            if rows.len() == 512 {
                 return Err(SqlError::new("54000", "VALUES row limit exceeded"));
             }
             self.expect("(")?;
@@ -2382,6 +2382,50 @@ impl Parser<'_> {
             let name = self.identifier()?;
             if !names.insert(name.clone()) {
                 return Err(SqlError::new("42712", "duplicate WITH query name"));
+            }
+            if sources.is_empty() && self.eat("(") {
+                let mut labels = vec![self.identifier()?];
+                while self.eat(",") {
+                    labels.push(self.identifier()?);
+                }
+                self.expect(")")?;
+                self.expect("as")?;
+                self.expect("(")?;
+                self.expect("values")?;
+                let values = self.values_query()?;
+                self.expect(")")?;
+                self.expect("select")?;
+                let mut outer = self.select()?;
+                let unsupported = || SqlError::new("0A000", "expected a single VALUES scan");
+                let mut scan = &mut outer;
+                loop {
+                    if !scan.unions.is_empty()
+                        || !scan.memberships.is_empty()
+                        || scan.exists_keys.is_some()
+                    {
+                        return Err(unsupported());
+                    }
+                    match scan.sources.as_mut_slice() {
+                        [Source::Derived(inner, ..)] => scan = inner,
+                        [source @ Source::Table(..)] => {
+                            let Source::Table(table, alias) = source else {
+                                unreachable!()
+                            };
+                            if table.schema.is_some() || table.name != name {
+                                return Err(unsupported());
+                            }
+                            *source = Source::Derived(
+                                Box::new(values),
+                                Some(alias.take().unwrap_or(name)),
+                                false,
+                                labels,
+                            );
+                            break;
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+                return Ok(outer);
             }
             self.expect("as")?;
             self.expect("(")?;
