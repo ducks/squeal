@@ -291,6 +291,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::TidOutput(_, e)
+        | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)

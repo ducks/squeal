@@ -87,7 +87,7 @@ pub(super) fn bind(
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
-            (Function::ToChar, 0) if arg.ty == Type::Date => Type::Date,
+            (Function::ToChar, 0) if matches!(arg.ty, Type::Date | Type::Int8) => arg.ty,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
             (Function::ToChar, 0) => return Err(invalid()),
             (Function::ToChar, 1) => Type::Text,
@@ -116,6 +116,7 @@ pub(super) fn bind(
 pub(super) fn evaluate(
     function: Function,
     values: &[Value],
+    input_type: Option<Type>,
     context: EvaluationContext,
 ) -> Result<Value> {
     match (function, values) {
@@ -163,7 +164,9 @@ pub(super) fn evaluate(
         (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {
             super::date::month_name(*d, mask)
         }
-        (Function::ToChar, [Value::Integer(n), Value::Text(mask)]) => integer_format(*n, mask),
+        (Function::ToChar, [Value::Integer(n), Value::Text(mask)]) => {
+            super::integer_format::format(*n, mask, input_type == Some(Type::Int8)).map(Value::Text)
+        }
         (Function::Repeat, [Value::Text(text), Value::Integer(count)]) => {
             let count = (*count).max(0) as usize;
             if text.len().saturating_mul(count) > MAX_BYTES {
@@ -193,36 +196,4 @@ pub(super) fn concat(left: Value, right: Value) -> Result<Value> {
             "invalid text concatenation operands",
         )),
     }
-}
-
-fn integer_format(n: i64, mask: &str) -> Result<Value> {
-    if mask.is_empty() {
-        return Ok(Value::Text(String::new()));
-    }
-    let (whole, scale) = mask.split_once(['V', 'v']).unwrap_or((mask, ""));
-    if whole.is_empty() || !whole.bytes().chain(scale.bytes()).all(|b| b == b'9') {
-        return Err(SqlError::new("0A000", "unsupported integer format"));
-    }
-    let width = whole.len() + scale.len();
-    if width >= MAX_BYTES {
-        return Err(limit());
-    }
-    // PostgreSQL converts the multiplier to int4 before multiplying, even for zero.
-    let overflow = || SqlError::new("22003", "integer out of range");
-    let factor = 10_i32
-        .checked_pow(scale.len() as u32)
-        .ok_or_else(overflow)?;
-    let value = i32::try_from(n)
-        .ok()
-        .and_then(|v| v.checked_mul(factor))
-        .ok_or_else(overflow)?;
-    let mut digits = value.unsigned_abs().to_string();
-    if digits.len() > width {
-        digits = "#".repeat(width);
-    }
-    let sign = if value < 0 { '-' } else { ' ' };
-    Ok(Value::Text(format!(
-        "{}{sign}{digits}",
-        " ".repeat(width - digits.len())
-    )))
 }

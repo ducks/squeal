@@ -44,6 +44,7 @@ mod inference;
 mod inference_tests;
 pub(crate) mod int4range;
 mod integer;
+mod integer_format;
 pub(crate) mod json;
 pub(crate) mod jsonb;
 mod jsonb_cast;
