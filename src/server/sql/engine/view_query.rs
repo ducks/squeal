@@ -302,6 +302,12 @@ impl StoredQuery {
         let mut dependencies = BTreeMap::new();
         for source in &mut query.sources {
             sources(source, &mut |name, alias| {
+                // Builtin pg_class has a fixed identity and no user relation dependency.
+                if name.catalog_visible() && name.name == "pg_class" {
+                    name.schema = Some("pg_catalog".into());
+                    alias.get_or_insert_with(|| name.name.clone());
+                    return Ok(());
+                }
                 if !context.search_path.public_visible(name.schema.as_deref())
                     || (!catalog.tables.contains_key(&name.name)
                         && !catalog.views.contains_key(&name.name))
@@ -478,6 +484,12 @@ impl StoredQuery {
         }
         for source in &mut query.sources {
             sources(source, &mut |name, alias| {
+                if name.schema.as_deref() == Some("pg_catalog")
+                    && name.name == "pg_class"
+                    && alias.is_some()
+                {
+                    return Ok(());
+                }
                 if name.schema.as_deref() != Some("public") || alias.is_none() {
                     return Err(limit("unresolved stored view source"));
                 }

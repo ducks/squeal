@@ -86,6 +86,20 @@ impl Namespaces {
                 vec![Value::Integer(i64::from(*oid)), Value::Text(name.clone())]
             }),
         );
+        for row in &mut rows {
+            let Value::Integer(id) = row[0] else {
+                unreachable!()
+            };
+            let owner = if id == 2200 {
+                6171
+            } else {
+                self.scoped
+                    .values()
+                    .find(|e| e.namespace == id as u32)
+                    .map_or_else(|| self.acls.schema_owner(id as u32), |e| e.owner)
+            };
+            row.push(Value::Integer(owner.into()));
+        }
         Table {
             tablespace: None,
             heap: None,
@@ -114,6 +128,11 @@ impl Namespaces {
                     name: "nspname".into(),
                     ty: Type::Name,
                 },
+                Column {
+                    qualifier: Some("pg_namespace".into()),
+                    name: "nspowner".into(),
+                    ty: Type::Oid,
+                },
             ],
             rows: rows.into(),
             checks: Default::default(),
@@ -127,7 +146,7 @@ impl Namespaces {
     pub(super) fn bytes(&self) -> usize {
         self.entries
             .keys()
-            .map(|name| name.len() + 256)
+            .map(|name| name.len() + 384)
             .sum::<usize>()
             + self
                 .public_privileges
@@ -140,7 +159,7 @@ impl Namespaces {
                 .map(|entry| 1024 + entry.table.columns.len() * 512)
                 .sum::<usize>()
             + self.acls.bytes()
-            + 1024
+            + 1536
     }
 
     pub(super) fn validate(&self) -> Result<()> {
@@ -412,6 +431,22 @@ impl Catalog {
                 Ok("CREATE SCHEMA")
             }
             SchemaCommand::Drop(name, cascade) => {
+                if !self.namespaces.scoped.contains_key(&name) {
+                    let oid = self.namespaces.entries.get(&name).copied().ok_or_else(|| {
+                        SqlError::new("3F000", format!("schema \"{name}\" does not exist"))
+                    })?;
+                    if oid < 16384 || self.routines.definitions.values().any(|f| f.schema == name) {
+                        return Err(SqlError::new(
+                            "2BP01",
+                            "cannot drop nonempty or system schema",
+                        ));
+                    }
+                    self.namespaces.entries.remove(&name);
+                    self.namespaces.acls.remove_schema(oid);
+                    self.namespaces.public_privileges.remove(&name);
+                    return Ok("DROP SCHEMA");
+                }
+
                 if !cascade {
                     return Err(SqlError::new(
                         "0A000",

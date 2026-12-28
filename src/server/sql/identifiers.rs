@@ -130,6 +130,7 @@ pub(super) fn bind(
         };
         if !(arg.ty == target
             || arg.ty == Type::Unknown
+            || (target == Type::Oid && arg.ty == Type::Regclass)
             || (target == Type::Text && matches!(arg.ty, Type::Name | Type::Varchar(_)))
             || (target == Type::Int4 && arg.ty == Type::Int2))
         {

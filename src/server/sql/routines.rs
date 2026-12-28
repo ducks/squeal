@@ -30,6 +30,8 @@ pub struct Definition {
 pub struct Registry {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) comparisons: BTreeMap<u32, Comparison>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) operators: BTreeMap<u32, super::operator::Operator>,
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -45,6 +47,7 @@ impl PartialEq for Registry {
         self.version == other.version
             && self.definitions == other.definitions
             && self.comparisons == other.comparisons
+            && self.operators == other.operators
             && self.equalities == other.equalities
     }
 }
@@ -56,6 +59,7 @@ impl Default for Registry {
             version: 1,
             definitions: BTreeMap::new(),
             comparisons: BTreeMap::new(),
+            operators: BTreeMap::new(),
             equalities: BTreeMap::new(),
             programs: OnceLock::new(),
             portals: OnceLock::new(),
@@ -86,7 +90,7 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        1024 + self.comparisons.len() * 512
+        1024 + (self.comparisons.len() + self.operators.len()) * 512
             + self
                 .definitions
                 .values()
@@ -109,6 +113,7 @@ impl Registry {
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
         }
+        super::operator::validate(self)?;
         let mut operators = BTreeSet::new();
         if self.comparisons.len() > 128 {
             return Err(SqlError::new("54000", "too many comparison operators"));
@@ -198,10 +203,17 @@ impl Registry {
                         "unsupported scalar PL/pgSQL signature",
                     ));
                 }
+                if sql.args.iter().any(|a| a.1 == Type::Internal)
+                    && !super::operator::support(definition)
+                {
+                    return Err(SqlError::new("0A000", "unsupported internal argument"));
+                }
                 if sql.setof {
                     sql.set_source(&definition.body, enums)?;
                 } else if sql.internal {
-                    super::base::internal(&definition.body, sql)?;
+                    if !super::operator::support(definition) {
+                        super::base::internal(&definition.body, sql)?;
+                    }
                 } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
                 } else if sql.polymorphic() {
@@ -237,8 +249,16 @@ impl Registry {
             .get(&oid)
             .filter(|d| d.sql.is_none() && !d.event)
             .ok_or_else(|| SqlError::new("42704", "trigger function identity no longer exists"))?;
-        super::plpgsql::Program::compile(&definition.body)?
-            .invoke_event(columns, row, context, operation, after)
+        super::plpgsql::Program::compile(&definition.body)?.invoke_event(
+            columns,
+            row,
+            EvaluationContext {
+                routines: Some(self),
+                ..context
+            },
+            operation,
+            after,
+        )
     }
 }
 
@@ -328,6 +348,8 @@ fn supported(ty: Type) -> bool {
             | super::txid::PG_SNAPSHOT
             | Type::Array(super::array::Element::Int4)
             | Type::Bool
+            | Type::Float4
+            | Type::Float8
             | Type::Int2
             | Type::Int4
             | Type::Int8
@@ -353,8 +375,7 @@ fn scalar(expr: &Bound) -> bool {
             | Kind::Not(a)
             | Kind::Is(a, ..)
             | Kind::CharLength(a, _)
-            | Kind::Upper(a)
-            | Kind::Lower(a) => scalar(a),
+            | Kind::CaseMap(_, a) => scalar(a),
             Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
             Kind::Case(branches, fallback, test) => {
                 test.as_deref().is_none_or(scalar)
@@ -799,6 +820,18 @@ impl Call {
             .routines
             .and_then(|r| r.definitions.get(&self.oid))
             .ok_or_else(missing)?;
+        if let Some(role) = context.role_oid {
+            if context
+                .relations
+                .and_then(|r| r.restricted.get(&self.oid))
+                .is_some_and(|roles| !roles.contains(&role))
+            {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied for function {}", definition.name),
+                ));
+            }
+        }
         let sql = definition.sql.as_ref().ok_or_else(missing)?;
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);

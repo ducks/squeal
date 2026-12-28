@@ -1,7 +1,7 @@
 use super::*;
 
 // Only ordinary heaps with no dependent expressions may be physically
-// rewritten. Attribute offsets in every surviving GiST descriptor move with
+// rewritten. Attribute offsets in every surviving index descriptor move with
 // the compacted row.
 pub(super) fn execute(
     catalog: &mut Catalog,
@@ -25,11 +25,20 @@ pub(super) fn execute(
             )
         })?;
     let oid = catalog.relation_oids[key];
-    if !table.constraint_oids.is_empty()
+    if table.constraint_oids.len()
+        != table
+            .unique_indexes
+            .iter()
+            .filter(|i| i.constraint.is_some())
+            .count()
+        || table
+            .unique_indexes
+            .iter()
+            .any(|idx| !idx.matches_key(&idx.columns))
         || !table.defaults.is_empty()
         || !table.parents.is_empty()
         || !table.triggers.is_empty()
-        || table.index_names().count() != table.gist_indexes.len()
+        || table.index_names().count() != table.gist_indexes.len() + table.unique_indexes.len()
         || catalog.partitioned(key)
         || catalog.has_children(key)
         || catalog.materialized(key)
@@ -84,6 +93,24 @@ pub(super) fn execute(
                 }
             }
         }
+        let removed =
+            |idx: &index::Definition| idx.columns.contains(&i) || idx.include.contains(&i);
+        for idx in t.unique_indexes.iter().filter(|idx| removed(idx)) {
+            catalog.require_no_view_dependents(&idx.name)?;
+            let oid = staged
+                .relation_oids
+                .remove(&idx.name)
+                .ok_or_else(|| limit("missing index identity"))?;
+            staged.relation_comments.remove(&oid);
+        }
+        t.unique_indexes.retain(|idx| !removed(idx));
+        for idx in &mut t.unique_indexes {
+            for slot in idx.columns.iter_mut().chain(&mut idx.include) {
+                if *slot > i {
+                    *slot -= 1;
+                }
+            }
+        }
         t.columns.remove(i);
         t.rows = t
             .rows
@@ -99,8 +126,7 @@ pub(super) fn execute(
     t.heap = None;
     t.null_counts = None;
     t.rebuild_indexes()?;
-    staged.column_catalogs = Default::default();
-    staged.class_catalog.take();
+    staged.refresh_constraints(key)?;
     staged.description_catalog.take();
     staged.validate()?;
     *catalog = staged;

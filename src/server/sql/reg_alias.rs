@@ -68,6 +68,24 @@ impl Alias {
             (v, vec![])
         };
         if matches!(self, Self::Oper | Self::Operator) {
+            if let Some(r) = c
+                .routines
+                .filter(|_| head.starts_with("public.") || c.search_path.public_visible(None))
+            {
+                let mut matches = r.operators.iter().filter(|(_, op)| {
+                    head.strip_prefix("public.").unwrap_or(head) == op.name
+                        && (self == Self::Oper || args == op.args.map(|t| t.oid() as u32))
+                });
+                if let Some((&oid, _)) = matches.next() {
+                    if matches.next().is_some() {
+                        return Err(SqlError::new(
+                            "42725",
+                            format!("more than one operator named {v}"),
+                        ));
+                    }
+                    return Ok(oid);
+                }
+            }
             let name = head.strip_prefix("pg_catalog.").unwrap_or(head);
             let mut items = OPERATORS
                 .iter()
@@ -140,6 +158,13 @@ impl Alias {
             return if op { "0" } else { "-" }.into();
         }
         if op {
+            if let Some(o) = c.routines.and_then(|r| r.operators.get(&oid)) {
+                return if self == Self::Operator {
+                    o.signature()
+                } else {
+                    o.name.clone()
+                };
+            }
             if let Some(&(_, name, left, right)) = OPERATORS.iter().find(|o| o.0 == oid) {
                 if self == Self::Oper {
                     return if OPERATORS.iter().filter(|o| o.1 == name).count() > 1 {

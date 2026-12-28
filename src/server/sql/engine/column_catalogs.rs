@@ -370,6 +370,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 I(coll),
                 catalog.namespaces.acls.column(rel as u32, num as i16),
                 C(storage),
+                Value::Null,
             ],
         )?;
     }
@@ -396,13 +397,27 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             catalog.tables.get(name)
         };
         let view;
+        let index;
         let columns = if let Some(t) = table {
             t.columns.as_slice()
         } else if let Some(definition) = catalog.views.get(name) {
             view = view_query::StoredQuery::decode(definition.as_bytes())?;
             view.columns()
+        } else if let Some(attrs) = index_attribute::columns(catalog, name) {
+            index = attrs;
+            &index
         } else {
             continue;
+        };
+        let stats = if table.is_none() {
+            catalog
+                .tables
+                .values()
+                .flat_map(|t| &t.ordered_indexes)
+                .find(|i| i.name.as_ref() == name)
+                .and_then(|idx| idx.statistics.as_ref())
+        } else {
+            None
         };
         for (i, column) in columns.iter().enumerate() {
             let ty = column.ty;
@@ -447,6 +462,9 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     } else {
                         b'x'
                     }),
+                    stats
+                        .and_then(|s| s.get(&i))
+                        .map_or(Value::Null, |v| Value::Integer((*v).into())),
                 ],
             )?;
         }
@@ -469,6 +487,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attcollation", Type::Oid),
             ("attacl", Type::AclArray),
             ("attstorage", Type::Char),
+            ("attstattarget", Type::Int2),
         ],
         rows,
     ))
@@ -594,6 +613,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 Value::Scalar(Int2Vector, cols),
                 B(false),
                 B(false),
+                Value::Null,
+                index_attribute::bootstrap(p.rel, p.key),
             ],
         )?;
     }
@@ -644,6 +665,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Scalar(Int2Vector, vector),
                     B(false),
                     B(false),
+                    index_attribute::predicate(table, index),
+                    index_attribute::classes(table, index, &attributes[..keys]),
                 ],
             )
         };
@@ -700,6 +723,11 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indkey", Type::Scalar(Int2Vector)),
             ("indisclustered", Type::Bool),
             ("indisreplident", Type::Bool),
+            ("indpred", Type::PgNodeTree),
+            (
+                "indclass",
+                Type::Scalar(crate::sql::discovery::Kind::OidVector),
+            ),
         ],
         rows,
     ))

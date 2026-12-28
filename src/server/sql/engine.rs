@@ -23,6 +23,7 @@ mod explain;
 mod folding;
 mod gist;
 mod heap;
+mod index_attribute;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -64,6 +65,7 @@ mod materialized_select;
 pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
+mod operator;
 mod ordered_index;
 mod partition_lookup;
 mod primary_key;
@@ -1120,7 +1122,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             super::txid::input(text).is_ok_and(|s| s == *text)
         }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
-        (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Text(text), Type::Text | Type::Collated(_)) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
         }
@@ -1384,6 +1386,22 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
+        catalog.authorize_ddl(&statement, actor)?;
+        let new = match &statement {
+            Statement::Create(name, ..) | Statement::CreateView(name, ..)
+                if !catalog.relation_oids.contains_key(&name.name) =>
+            {
+                Some(name.name.clone())
+            }
+            _ => None,
+        };
+        let output = execute_from(statement, catalog, context, notices, None)?;
+        if let Some(name) = new {
+            catalog.own_relation(&name, actor)?;
+        }
+        return Ok(output);
+    }
     execute_from(statement, catalog, context, notices, None)
 }
 
@@ -1485,6 +1503,33 @@ pub(super) fn execute_from(
                 context.search_path,
             )?;
             Ok(Output::command("CREATE TRIGGER"))
+        }
+        Statement::Collation(name, locale) => {
+            let mut candidate = catalog.clone();
+            let aliases = &mut candidate
+                .enums
+                .get_or_insert_with(Default::default)
+                .collations;
+            let tag = if let Some(locale) = locale {
+                if aliases.insert(name.clone(), locale).is_some() {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("collation \"{name}\" already exists"),
+                    ));
+                }
+                "CREATE COLLATION"
+            } else {
+                if aliases.remove(&name).is_none() {
+                    return Err(SqlError::new(
+                        "42704",
+                        format!("collation \"{name}\" does not exist"),
+                    ));
+                }
+                "DROP COLLATION"
+            };
+            candidate.validate()?;
+            *catalog = candidate;
+            Ok(Output::command(tag))
         }
         Statement::WriteRule(name, relation, rule) => rules::change(
             catalog,
@@ -1601,10 +1646,12 @@ pub(super) fn execute_from(
             "0A000",
             "transaction control requires a session",
         )),
-        Statement::LockTable(name) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            table_with_path(catalog, &name, context.search_path)?;
-            Ok(Output::command("LOCK TABLE"))
+        Statement::LockTable(..) => Err(SqlError::new(
+            "25P01",
+            "LOCK TABLE can only be used in transaction blocks",
+        )),
+        Statement::IndexStatistics(name, pos, target) => {
+            index_attribute::statistics(catalog, name, pos, target, context)
         }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
@@ -1703,6 +1750,12 @@ pub(super) fn execute_from(
             primary_key::add(catalog, name, constraint, columns, context)
         }
         Statement::CreateIndex(name, table, columns, kind, _) => {
+            if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
+                notices.push(SqlError::new(
+                    "00000",
+                    "substituting access method \"gist\" for obsolete method \"rtree\"",
+                ));
+            }
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),

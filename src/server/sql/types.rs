@@ -1,12 +1,13 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlError {
+    pub info: bool,
     pub code: &'static str,
     pub message: String,
     pub position: Option<usize>,
     pub hint: Option<Box<str>>,
     pub detail: Option<Box<str>>,
     pub context: Option<Box<str>>,
-    pub constraint: Option<Box<str>>,
+    pub constraint: Option<std::sync::Arc<String>>,
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
 
@@ -37,6 +38,7 @@ pub struct EvaluationContext<'a> {
     pub extra_float_digits: i8,
     pub allow_in_place_tablespaces: bool,
     pub check_function_bodies: bool,
+    pub(crate) self_grant: u8,
     pub(crate) password_policy: super::password::Policy,
     pub routines: Option<&'a super::routines::Registry>,
 }
@@ -68,6 +70,7 @@ impl Default for EvaluationContext<'_> {
             allow_in_place_tablespaces: false,
             scans: Default::default(),
             check_function_bodies: true,
+            self_grant: 0,
             password_policy: Default::default(),
             routines: None,
         }
@@ -126,6 +129,7 @@ impl<'a> EvaluationContext<'a> {
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             scans: self.scans,
             check_function_bodies: self.check_function_bodies,
+            self_grant: self.self_grant,
             password_policy: self.password_policy,
             routines: Some(&relations.routines),
         }
@@ -211,6 +215,7 @@ impl SqlError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
+            info: false,
             message: message.into(),
             position: None,
             hint: None,
@@ -288,6 +293,7 @@ pub enum Type {
     Regnamespace,
     Regtype,
     Text,
+    Collated(super::collation::Locale),
     Varchar(Option<u32>),
     Character(u32),
     TimeModified(u8),
@@ -299,6 +305,7 @@ pub enum Type {
     PgNodeTree,
     Cstring,
     Void,
+    Internal,
     Unknown,
 }
 impl Type {
@@ -429,13 +436,14 @@ impl Type {
             Self::Cstring => "cstring",
             Self::Record => "record",
             Self::Void => "void",
+            Self::Internal => "internal",
             Self::Character(_) => "bpchar",
             Self::TimeModified(_) => "time",
             Self::Timetz(_) => "timetz",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
-            Self::Text | Self::Unknown => "text",
+            Self::Text | Self::Collated(_) | Self::Unknown => "text",
         }
     }
     pub fn display_name(self) -> &'static str {
@@ -481,7 +489,7 @@ impl Type {
             Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
-            Self::Text => "text",
+            Self::Text | Self::Collated(_) => "text",
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
@@ -499,6 +507,7 @@ impl Type {
             Self::Cstring => "cstring",
             Self::Record => "record",
             Self::Void => "void",
+            Self::Internal => "internal",
         }
     }
     pub fn oid(self) -> i32 {
@@ -554,17 +563,20 @@ impl Type {
             Self::Cstring => 2275,
             Self::Record => 2249,
             Self::Void => 2278,
+            Self::Internal => 2281,
             Self::Character(_) => 1042,
             Self::TimeModified(_) => 1083,
             Self::Timetz(_) => 1266,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
-            Self::Text | Self::Unknown => 25,
+            Self::Text | Self::Collated(_) | Self::Unknown => 25,
         }
     }
     pub fn domain_base(self) -> Self {
-        if let Self::Domain(d) = self {
+        if matches!(self, Self::Collated(_)) {
+            Self::Text
+        } else if let Self::Domain(d) = self {
             d.base()
         } else {
             self
@@ -573,6 +585,7 @@ impl Type {
     pub fn size(self) -> i16 {
         match self {
             Self::Any | Self::AnyElement | Self::Void => 4,
+            Self::Internal => 8,
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::TimeModified(_) => 8,
@@ -678,7 +691,7 @@ impl Type {
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Timetz(_) => Self::Timetz(None),
-            Self::Varchar(_) => Self::Text,
+            Self::Varchar(_) | Self::Collated(_) => Self::Text,
             _ => self,
         }
     }
@@ -851,6 +864,14 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    let plain = |ty| {
+        if matches!(ty, Type::Collated(_)) {
+            Type::Text
+        } else {
+            ty
+        }
+    };
+    let (source, target) = (plain(source), plain(target));
     super::column_functions::validate_cast(source, target)?;
     if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
         return Ok(value);

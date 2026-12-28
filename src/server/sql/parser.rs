@@ -6,7 +6,7 @@ mod anonymous;
 mod casts;
 mod number;
 pub(super) mod portal;
-pub use administration::{Administration, RoleOptions, SchemaCommand};
+pub use administration::{Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -183,6 +183,7 @@ pub enum IndexKind {
     Brin,
     Gist,
     InetGist,
+    Rtree,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -380,13 +381,15 @@ pub enum Statement {
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
     HashMaintenance(RelationName, Option<u8>),
-    LockTable(RelationName),
+    IndexStatistics(RelationName, i64, i64),
+    LockTable(RelationName, &'static str, bool),
     Truncate(Vec<RelationName>),
     Checkpoint,
     Vacuum(Option<RelationName>, bool, Option<u16>),
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
+    Collation(String, Option<super::collation::Locale>),
     WriteRule(
         String,
         RelationName,
@@ -697,6 +700,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
+                i += 1;
+            }
+            if matches!(symbol.as_str(), "~" | "!~") && chars.get(i) == Some(&'*') {
+                symbol.push('*');
                 i += 1;
             }
             if symbol == "->" && chars.get(i) == Some(&'>') {
@@ -1566,6 +1573,18 @@ impl Parser<'_> {
             .ok_or_else(|| self.fail("expected expression"))?;
         self.cursor += 1;
         let position = token.position;
+        if matches!(&token.kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
+        {
+            let after = self.cursor;
+            self.cursor -= 1;
+            let op = self.operator_name()?;
+            if self.cursor > after || op == "!" {
+                return Ok(Expr {
+                    position,
+                    kind: ExprKind::Call(format!("\0prefix.{op}"), vec![self.expr(7)?]),
+                });
+            }
+        }
         let kind = match token.kind {
             TokenKind::Quoted(s) => self.quoted_expression(s)?,
             TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
@@ -1822,6 +1841,20 @@ impl Parser<'_> {
         })
     }
 
+    fn between(&mut self, left: Expr, position: usize) -> Result<Expr> {
+        let lo = self.expr(6)?;
+        self.expect("and")?;
+        let hi = self.expr(6)?;
+        let part = |op: &str, a, b| Expr {
+            position,
+            kind: ExprKind::Binary(op.into(), Box::new(a), Box::new(b)),
+        };
+        Ok(part(
+            "and",
+            part(">=", left.clone(), lo),
+            part("<=", left, hi),
+        ))
+    }
     fn expression_tail(&mut self, mut left: Expr, minimum: u8) -> Result<Expr> {
         let position = left.position;
         let mut in_or_like_seen = false;
@@ -1851,6 +1884,16 @@ impl Parser<'_> {
                     position: at,
                     kind: ExprKind::AtZone(args),
                 };
+                continue;
+            }
+            if minimum <= 5 && self.eat("between") {
+                if in_or_like_seen
+                    || !matches!(left.kind, ExprKind::Literal(..) | ExprKind::Column(..))
+                {
+                    return Err(self.fail("BETWEEN requires a literal or column"));
+                }
+                in_or_like_seen = true;
+                left = self.between(left, position)?;
                 continue;
             }
             let negated = self.is("not")
@@ -1933,15 +1976,23 @@ impl Parser<'_> {
                     )
                 };
                 let collation = self.relation_name()?;
-                if !collation.catalog_visible()
-                    || !matches!(collation.name.as_str(), "C" | "default")
-                {
-                    return Err(unsupported());
-                }
+                let locale = super::collation::Locale::builtin(&collation.name)
+                    .filter(|_| collation.catalog_visible())
+                    .or_else(|| {
+                        if !self.search_path.public_visible(collation.schema.as_deref()) {
+                            return None;
+                        }
+                        self.enums?.collations.get(&collation.name).copied()
+                    })
+                    .ok_or_else(unsupported)?;
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
                     return Err(unsupported());
                 };
-                *ty = Type::Text;
+                *ty = if locale == super::collation::Locale::C {
+                    Type::Text
+                } else {
+                    Type::Collated(locale)
+                };
                 continue;
             }
             if self.is("is") && minimum <= 3 {
@@ -2021,18 +2072,63 @@ impl Parser<'_> {
             if qualified {
                 self.cursor += 1;
                 self.expect("(")?;
+                if self.eat("public") {
+                    self.expect(".")?;
+                    if self.is("+") || self.is("-") || self.is("/") || self.is("*") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "public arithmetic operators are unsupported",
+                        )
+                        .at(operator_position));
+                    }
+                    let op = self.operator_name()?;
+                    self.expect(")")?;
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Binary(
+                            format!("public.{op}"),
+                            Box::new(left),
+                            Box::new(self.expr(7)?),
+                        ),
+                    };
+                    continue;
+                }
                 if self.identifier()? != "pg_catalog" {
-                    return Err(
-                        SqlError::new("0A000", "only pg_catalog operators are supported")
-                            .at(operator_position),
-                    );
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only pg_catalog and public operators are supported",
+                    )
+                    .at(operator_position));
                 }
                 self.expect(".")?;
+            }
+            if !qualified
+                && matches!(&self.tokens[self.cursor].kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
+            {
+                let start = self.cursor;
+                let op = self.operator_name()?;
+                if self.cursor > start + 1 || op == "!" || op == "@" {
+                    if minimum > 6 {
+                        self.cursor = start;
+                        break;
+                    }
+                    if self.is(";") {
+                        return Err(SqlError::new("42601", "syntax error at or near \";\"")
+                            .at(self.tokens[self.cursor].position));
+                    }
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Binary(op, Box::new(left), Box::new(self.expr(7)?)),
+                    };
+                    continue;
+                }
+                self.cursor = start;
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
-                "||", "~~", "~", "!~", ">>=", "<<=", "<<", ">>", "+", "-", "/", "%", "*", "^",
+                "||", "~~", "~", "!~", "~*", "!~*", ">>=", "<<=", "<<", ">>", "+", "-", "/", "%",
+                "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -2052,8 +2148,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | ">>=" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&" | "&<"
-                | "&>" | "&<|" | "|&>" => 6,
+                | "!~" | "~*" | "!~*" | ">>=" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>"
+                | "~=" | "&&" | "&<" | "&>" | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -3782,6 +3878,13 @@ impl Parser<'_> {
             if !grant {
                 self.expect("revoke")?;
             }
+            if self.at_identifier()
+                && !["all", "select", "usage", "execute", "create", "update"]
+                    .iter()
+                    .any(|p| self.is(p))
+            {
+                return self.role_grant(grant);
+            }
             if self.eat("select") {
                 let mut columns = Vec::new();
                 if self.eat("(") {
@@ -3812,6 +3915,36 @@ impl Parser<'_> {
                     "postgres".into(),
                 ));
             }
+            use super::operator::{Grant, Target};
+            if self.eat("update") {
+                self.expect("on")?;
+                self.eat("table");
+                let name = self.relation_name()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Update(name),
+                    role: self.identifier()?,
+                }))
+                .statement());
+            }
+            if self.eat("execute") {
+                self.expect("on")?;
+                self.expect("function")?;
+                let name = self.relation_name()?;
+                let args = self
+                    .function_arguments(false)?
+                    .into_iter()
+                    .map(|(_, ty)| ty)
+                    .collect();
+                self.expect(if grant { "to" } else { "from" })?;
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Function(name, args),
+                    role: self.identifier()?,
+                }))
+                .statement());
+            }
             let mut privileges = 0;
             if self.eat("all") {
                 self.eat("privileges");
@@ -3834,14 +3967,50 @@ impl Parser<'_> {
                 }
             }
             self.expect("on")?;
+            if privileges == 3 && !grant && !self.is("schema") && !self.is("database") {
+                self.eat("table");
+                let name = self.relation_name()?;
+                self.expect("from")?;
+                self.expect("public")?;
+                return Ok(RoleCommand::RevokeAll(name).statement());
+            }
+            if privileges == 2 && self.eat("database") {
+                let db = self.identifier()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                let role = self.identifier()?;
+                let option = if grant {
+                    if self.eat("with") {
+                        self.expect("grant")?;
+                        self.expect("option")?;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    self.eat("cascade")
+                };
+                return Ok(RoleCommand::Database(db, role, grant, option).statement());
+            }
+            if privileges == 1 && self.eat("type") {
+                let target = self.datatype()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Type(target),
+                    role: self.identifier()?,
+                }))
+                .statement());
+            }
             self.expect("schema")?;
             let name = self.identifier()?;
             self.expect(if grant { "to" } else { "from" })?;
             if !self.eat("public") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "only PUBLIC schema privileges are supported",
-                ));
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Schema(name, privileges),
+                    role: self.identifier()?,
+                }))
+                .statement());
             }
             return Ok(Statement::SchemaGrant(name, privileges, grant));
         }
@@ -3868,13 +4037,48 @@ impl Parser<'_> {
         }
         if self.eat("lock") {
             self.eat("table");
+            let only = self.eat("only");
             let target = self.relation_name()?;
-            if self.eat("in") {
-                self.expect("access")?;
-                self.expect("exclusive")?;
-                self.expect("mode")?;
+            if !only {
+                self.eat("*");
             }
-            return Ok(Statement::LockTable(target));
+            let mode = if self.eat("in") {
+                let mode = if self.eat("access") {
+                    if self.eat("share") {
+                        "AccessShareLock"
+                    } else {
+                        self.expect("exclusive")?;
+                        "AccessExclusiveLock"
+                    }
+                } else if self.eat("row") {
+                    if self.eat("share") {
+                        "RowShareLock"
+                    } else {
+                        self.expect("exclusive")?;
+                        "RowExclusiveLock"
+                    }
+                } else if self.eat("share") {
+                    if self.eat("update") {
+                        self.expect("exclusive")?;
+                        "ShareUpdateExclusiveLock"
+                    } else if self.eat("row") {
+                        self.expect("exclusive")?;
+                        "ShareRowExclusiveLock"
+                    } else {
+                        "ShareLock"
+                    }
+                } else {
+                    self.expect("exclusive")?;
+                    "ExclusiveLock"
+                };
+                self.expect("mode")?;
+                mode
+            } else {
+                "AccessExclusiveLock"
+            };
+            // BEGIN already holds the database guard, so acquisition cannot block here.
+            self.eat("nowait");
+            return Ok(Statement::LockTable(target, mode, only));
         }
         if self.eat("reindex") {
             if self.eat("index") {
@@ -3943,8 +4147,30 @@ impl Parser<'_> {
         if self.eat("security") {
             return self.security_label();
         }
+        if self.eat("reassign") {
+            self.expect("owned")?;
+            self.expect("by")?;
+            let old = self.identifier()?;
+            self.expect("to")?;
+            return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
+        }
         if self.eat("alter") {
-            if self.is("role") || self.is("user") {
+            if self.eat("view") {
+                let view = self.relation_name()?;
+                self.expect("owner")?;
+                self.expect("to")?;
+                return Ok(RoleCommand::ViewOwner(view, self.identifier()?).statement());
+            }
+            if self.eat("schema") {
+                let name = self.identifier()?;
+                self.expect("owner")?;
+                self.expect("to")?;
+                return Ok(RoleCommand::SchemaOwner(name, self.identifier()?, false).statement());
+            }
+            if self.eat("operator") {
+                return self.alter_operator();
+            }
+            if self.is("role") || self.is("user") || self.is("group") {
                 return self.role_statement(true);
             }
             if self.eat("event") {
@@ -3952,6 +4178,18 @@ impl Parser<'_> {
             }
             if self.eat("index") {
                 let name = self.relation_name()?;
+                if self.eat("alter") {
+                    self.eat("column");
+                    let pos = self.sequence_integer()?;
+                    self.expect("set")?;
+                    self.expect("statistics")?;
+                    let target = if self.eat("default") {
+                        -1
+                    } else {
+                        self.sequence_integer()?
+                    };
+                    return Ok(Statement::IndexStatistics(name, pos, target));
+                }
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
@@ -4032,6 +4270,10 @@ impl Parser<'_> {
                 return Ok(Statement::DropConstraint(name, constraint));
             }
             if self.eat("add") {
+                if self.eat("column") {
+                    let column = self.identifier()?;
+                    return Ok(RoleCommand::AddColumn(name, column, self.datatype()?).statement());
+                }
                 let constraint = if self.eat("constraint") {
                     Some(self.identifier()?)
                 } else {
@@ -4082,7 +4324,18 @@ impl Parser<'_> {
             let local = if self.eat("local") {
                 true
             } else {
-                self.eat("session");
+                if self.eat("session") && self.eat("authorization") {
+                    let value = if self.eat("default") {
+                        None
+                    } else {
+                        Some(self.setting_value(false)?)
+                    };
+                    return Ok(Statement::Setting(super::settings::SettingsCommand::Set {
+                        local: false,
+                        name: "session_authorization".into(),
+                        value,
+                    }));
+                }
                 false
             };
             let time_zone = self.eat("time");
@@ -4136,7 +4389,10 @@ impl Parser<'_> {
             }));
         }
         if self.eat("reset") {
-            let name = if self.eat("all") {
+            let name = if self.eat("session") {
+                self.expect("authorization")?;
+                Some("session_authorization".into())
+            } else if self.eat("all") {
                 None
             } else {
                 Some(self.identifier()?)
@@ -4303,6 +4559,20 @@ impl Parser<'_> {
         }
         if self.eat("comment") {
             self.expect("on")?;
+            if self.eat("role") {
+                let name = self.identifier()?;
+                self.expect("is")?;
+                let text = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(RoleCommand::Comment(name, text).statement());
+            }
+
+            if self.eat("operator") {
+                return self.operator_comment();
+            }
             let extension = self.eat("extension");
             let view = !extension && self.eat("view");
             let target = if extension {
@@ -4354,13 +4624,29 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("collation") {
+                let name = self.identifier()?;
+                self.expect("(")?;
+                self.expect("provider")?;
+                self.expect("=")?;
+                self.expect("builtin")?;
+                self.expect(",")?;
+                self.expect("locale")?;
+                self.expect("=")?;
+                let locale = super::collation::Locale::parse(&self.string_literal()?)?;
+                self.expect(")")?;
+                return Ok(Statement::Collation(name, Some(locale)));
+            }
             if self.eat("rule") {
                 return self.write_rule();
+            }
+            if self.eat("database") {
+                return Ok(RoleCommand::CreateDatabase(self.identifier()?).statement());
             }
             if self.eat("event") {
                 return self.login_trigger("create");
             }
-            if self.is("role") || self.is("user") {
+            if self.is("role") || self.is("user") || self.is("group") {
                 return self.role_statement(false);
             }
             if self.eat("domain") {
@@ -4436,6 +4722,8 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
+                let obsolete = method == "rtree";
+                let method = if obsolete { "gist".to_owned() } else { method };
                 match method.as_str() {
                     "btree" => (),
                     "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
@@ -4638,16 +4926,16 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
-                if method == "gist" && columns.len() != 1 {
+                if matches!(method.as_str(), "gist" | "spgist") && columns.len() != 1 {
                     return Err(SqlError::new("0A000", "GiST requires one key column"));
                 }
                 // Generated names use the complete list. Only key columns have order entries.
                 let key_count = columns.len();
                 if self.eat("include") {
-                    if method != "btree" && method != "gist" {
+                    if !matches!(method.as_str(), "btree" | "gist" | "spgist") {
                         return Err(SqlError::new(
                             "0A000",
-                            "INCLUDE requires an ordinary btree or GiST index",
+                            format!("access method \"{method}\" does not support included columns"),
                         ));
                     }
                     self.expect("(")?;
@@ -4738,6 +5026,8 @@ impl Parser<'_> {
                         IndexKind::Gin
                     } else if method == "spgist" {
                         IndexKind::SpGist(fillfactor)
+                    } else if obsolete {
+                        IndexKind::Rtree
                     } else if method == "gist" {
                         if inet_ops {
                             IndexKind::InetGist
@@ -5214,6 +5504,15 @@ impl Parser<'_> {
                 } else {
                     self.datatype()?
                 };
+                let ty = if ty == Type::Text && self.eat("collate") {
+                    let name = self.identifier()?;
+                    let locale = super::collation::Locale::builtin(&name).ok_or_else(|| {
+                        SqlError::new("42704", format!("collation \"{name}\" does not exist"))
+                    })?;
+                    Type::Collated(locale)
+                } else {
+                    ty
+                };
                 let mut nullability = serial.map(|_| true);
                 let mut constraint_name: Option<String> = None;
                 let mut default = None;
@@ -5665,12 +5964,18 @@ impl Parser<'_> {
             if self.eat("event") {
                 return self.login_trigger("drop");
             }
-            if self.eat("role") || self.eat("user") {
+            if self.eat("role") || self.eat("user") || self.eat("group") {
                 let missing_ok = self.eat("if");
                 if missing_ok {
                     self.expect("exists")?;
                 }
-                return Ok(Administration::DropRole(self.identifier()?, missing_ok).statement());
+                let name = self.identifier()?;
+                while self.eat(",") {
+                    if self.identifier()? != name {
+                        return Err(self.fail("multiple distinct role drops are unsupported"));
+                    }
+                }
+                return Ok(Administration::DropRole(name, missing_ok).statement());
             }
             if self.eat("domain") {
                 let name = self.relation_name()?;
@@ -5682,6 +5987,9 @@ impl Parser<'_> {
             }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
+            }
+            if self.eat("collation") {
+                return Ok(Statement::Collation(self.identifier()?, None));
             }
             if self.eat("rule") {
                 let name = self.identifier()?;
@@ -6635,6 +6943,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::Collation(..)
         | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::Materialized(..)
@@ -6658,6 +6967,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)

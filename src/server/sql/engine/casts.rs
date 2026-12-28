@@ -360,6 +360,26 @@ pub(super) fn table(catalog: &Catalog, name: &str) -> Table {
             }
         }
     }
+    if name == "pg_depend" {
+        for (&id, o) in &catalog.routines.operators {
+            for (class, obj) in std::iter::once((2615, 2200)).chain(
+                [o.code, o.planner[0], o.planner[1]]
+                    .into_iter()
+                    .filter(|id| *id >= 16384)
+                    .map(|id| (1255, id)),
+            ) {
+                rows.push(vec![
+                    oid(2617),
+                    oid(id),
+                    oid(0),
+                    oid(class),
+                    oid(obj),
+                    oid(0),
+                    Value::Byte(b'n'),
+                ])
+            }
+        }
+    }
     use Type::{Char, Int4, Oid};
     let fields: &[(&str, Type)] = if name == "pg_cast" {
         &[

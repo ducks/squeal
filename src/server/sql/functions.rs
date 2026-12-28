@@ -2,6 +2,7 @@
 #[repr(u32)]
 pub enum Function {
     FormatType = 1081,
+    ShobjDescription = 1993,
     ObjDescription = 1215,
     PgGetIndexdef = 1643,
     PgGetConstraintdef = 1387,
@@ -25,6 +26,9 @@ pub enum Function {
     QueueUsage = 3296,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
+    ConvertTo = 1717,
+    Initcap = 872,
+    Casefold = 6412,
     Position = 849,
     OctetLength = 1374,
     CharLength = 1381,
@@ -194,6 +198,7 @@ pub enum Function {
 // stable identities, not permission to advertise unimplemented functions.
 const FUNCTIONS: &[(&str, Function)] = &[
     ("format_type", Function::FormatType),
+    ("shobj_description", Function::ShobjDescription),
     ("obj_description", Function::ObjDescription),
     ("pg_get_indexdef", Function::PgGetIndexdef),
     ("pg_get_constraintdef", Function::PgGetConstraintdef),
@@ -220,6 +225,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_notification_queue_usage", Function::QueueUsage),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
+    ("convert_to", Function::ConvertTo),
+    ("initcap", Function::Initcap),
+    ("casefold", Function::Casefold),
     ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("octet_length", Function::OctetLength),
@@ -713,6 +721,7 @@ mod tests {
                 | Function::TidLarger
                 | Function::TidSmaller
                 | Function::ConvertFrom
+                | Function::ConvertTo
                 | Function::Point
                 | Function::CircleDistance
                 | Function::CircleEq
@@ -729,6 +738,7 @@ mod tests {
                 | Function::SetWeight
                 | Function::ArrayPosition
                 | Function::FormatType
+                | Function::ShobjDescription
                 | Function::ObjDescription
                 | Function::ColDescription
                 | Function::PgGetExpr => {

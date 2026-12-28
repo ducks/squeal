@@ -142,6 +142,8 @@ pub struct RelationNames {
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
     pub(crate) temporary: BTreeMap<String, u32>,
+    pub(crate) restricted: BTreeMap<u32, std::collections::BTreeSet<u32>>,
+    pub(crate) role_comments: BTreeMap<u32, String>,
     pub(crate) role_oids: BTreeMap<String, u32>,
     pub(crate) schema_oids: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
@@ -240,6 +242,16 @@ impl RelationNames {
                 .keys()
                 .chain(self.role_oids.keys())
                 .map(|n| n.len() + 128)
+                .sum::<usize>()
+            + self
+                .restricted
+                .values()
+                .map(|roles| 128 + 64 * roles.len())
+                .sum::<usize>()
+            + self
+                .role_comments
+                .values()
+                .map(|s| s.len() + 80)
                 .sum::<usize>()
             + self.publishable.len() * 32
             + self.sizes.len() * 64

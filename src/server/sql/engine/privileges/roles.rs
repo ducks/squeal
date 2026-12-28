@@ -1,11 +1,20 @@
 use super::*;
+mod membership;
 use crate::sql::{parser::Administration, password};
 
 const MAX_ROLES: usize = 128;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Role {
-    oid: u32,
+    pub(super) oid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) connections: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database: Option<(u32, bool)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) memberships: BTreeMap<u32, membership::Membership>,
     login: bool,
     create_role: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -30,6 +39,12 @@ impl Role {
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
     ) -> Result<()> {
+        if let Some(n) = options.connections {
+            self.connections = Some(n)
+        }
+        if options.sysid {
+            notices.push(SqlError::new("00000", "SYSID can no longer be specified"))
+        }
         if let Some(input) = options.password {
             self.verifier = match input {
                 None => None,
@@ -70,7 +85,7 @@ impl Role {
             Value::Bool(self.login),
             Value::Bool(self.replication),
             Value::Bool(self.bypass_rls),
-            Value::Integer(-1),
+            Value::Integer(self.connections.unwrap_or(-1).into()),
             self.verifier.clone().map_or(Value::Null, Value::Text),
             Value::Null,
         ]
@@ -78,6 +93,14 @@ impl Role {
 }
 
 impl Privileges {
+    pub(super) fn superusers(&self) -> Vec<u32> {
+        self.roles
+            .values()
+            .filter(|r| r.superuser)
+            .map(|r| r.oid)
+            .collect()
+    }
+
     pub(in crate::sql::engine) fn role_oids(&self) -> std::collections::BTreeMap<String, u32> {
         self.roles
             .iter()
@@ -99,6 +122,7 @@ impl Privileges {
             bypass_rls: true,
             no_inherit: false,
             verifier: None,
+            ..Role::default()
         };
         std::iter::once(bootstrap.auth_row(self.owner()))
             .chain(self.roles.iter().map(|(n, r)| r.auth_row(n)))
@@ -117,11 +141,21 @@ impl Privileges {
                     || r.verifier.as_deref().is_some_and(|s| !password::valid(s))
                     || !ids.insert(r.oid)
             })
+            || !self.membership_valid(&ids)
+            || self.schema_owners.iter().any(|(oid, id)| {
+                !ids.contains(id)
+                    || !catalog
+                        .namespaces
+                        .grants()
+                        .keys()
+                        .any(|n| catalog.namespaces.oid(n) == Some(*oid))
+            })
             || self.owners.iter().any(|(rel, id)| {
                 !ids.contains(id)
                     || !catalog
                         .tables
                         .keys()
+                        .chain(catalog.views.keys())
                         .any(|n| catalog.relation_oids.get(n) == Some(rel))
             })
         {
@@ -132,6 +166,23 @@ impl Privileges {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn switch_role(
+        &self,
+        user: &str,
+        actor: Option<u32>,
+        target: &str,
+    ) -> Result<u32> {
+        let id = self.resolve_role(user, target)?;
+        if let Some(role) = actor {
+            if !self.effective_role(actor)?.1 && !self.namespaces.acls.can_set(role, id) {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied to set role \"{target}\""),
+                ));
+            }
+        }
+        Ok(id)
+    }
     pub(in crate::sql) fn resolve_role(&self, session: &str, name: &str) -> Result<u32> {
         let acl = &self.namespaces.acls;
         if session != acl.owner() {
@@ -180,17 +231,111 @@ impl Catalog {
                 },
             ));
         }
-        if user != self.namespaces.acls.owner() || !self.effective_role(role)?.1 {
+        if user != self.namespaces.acls.owner() {
             return Err(SqlError::new(
                 "0A000",
                 "administration requires the bootstrap user",
             ));
         }
+        let actor = if self.effective_role(role)?.1 {
+            10
+        } else {
+            role.unwrap_or(10)
+        };
+        if actor != 10 {
+            if let Operator(op) = &cmd {
+                self.check_operator_permissions(op, actor)?
+            } else {
+                self.namespaces.acls.permitted(actor, &cmd)?
+            }
+        }
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            RoleCommand(cmd) => {
+                use crate::sql::parser::RoleCommand as Command;
+                match *cmd {
+                    Command::Reassign(old, new) => {
+                        candidate.reassign(actor, &old, &new)?;
+                        "REASSIGN OWNED"
+                    }
+                    Command::SchemaOwner(n, owner, create) => {
+                        candidate.schema_owner(&n, &owner, actor, create)?
+                    }
+                    Command::ViewOwner(n, owner) => {
+                        require_writable_with_path(&n, path, "view")?;
+                        if !candidate.views.contains_key(&n.name) {
+                            return Err(SqlError::new(
+                                "42P01",
+                                format!("view \"{n}\" does not exist"),
+                            ));
+                        }
+                        candidate.change_owner(&n.name, &owner, "view", actor)?;
+                        "ALTER VIEW"
+                    }
+                    Command::AddColumn(n, col, ty) => {
+                        require_writable_with_path(&n, path, "table")?;
+                        candidate.check_relation_owner(actor, &n.name, "table")?;
+                        let t = candidate
+                            .tables
+                            .get_mut(&n.name)
+                            .ok_or_else(|| SqlError::new("42P01", "table does not exist"))?;
+                        if !t.rows.is_empty()
+                            || !t.parents.is_empty()
+                            || !matches!(ty, Type::Text | Type::Int4 | Type::Bool)
+                        {
+                            return Err(SqlError::new("0A000", "unsupported ADD COLUMN"));
+                        }
+                        if t.columns.iter().any(|c| c.name == col) {
+                            return Err(SqlError::new(
+                                "42701",
+                                format!("column \"{col}\" of relation \"{n}\" already exists"),
+                            ));
+                        }
+                        t.columns.push(Column {
+                            name: col,
+                            qualifier: Some(n.name),
+                            ty,
+                        });
+                        t.null_counts = None;
+                        "ALTER TABLE"
+                    }
+                    Command::RevokeAll(n) => {
+                        require_writable_with_path(&n, path, "table")?;
+                        candidate.check_relation_owner(actor, &n.name, "table")?;
+                        if let Some(entry) = candidate
+                            .namespaces
+                            .acls
+                            .objects
+                            .get_mut(&candidate.relation_oids[&n.name])
+                        {
+                            entry.public_select = false;
+                        }
+                        "REVOKE"
+                    }
+                    command => candidate.namespaces.acls.role_command(
+                        command,
+                        actor,
+                        &candidate.database_name,
+                    )?,
+                }
+            }
+            Grant(g) => candidate.object_grant(*g, path)?,
             Schema(command) => {
                 candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
+            }
+            Operator(op) => {
+                if op.schema.as_deref().is_some_and(|s| s != "public") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only public operator creation is supported",
+                    ));
+                }
+
+                if !path.public_visible(None) {
+                    return Err(SqlError::new("0A000", "public schema required"));
+                }
+                candidate.operator(*op, role.unwrap_or(10))?
             }
             Comparison(name, definition) => {
                 if !path.public_visible(None) {
@@ -284,10 +429,10 @@ impl Catalog {
                     .ok_or_else(|| {
                         SqlError::new("42704", format!("role \"{name}\" does not exist"))
                     })?;
-                target.apply(&name, options, context, notices)?;
+                target.apply(&name, *options, context, notices)?;
                 "ALTER ROLE"
             }
-            CreateRole { name, options } => {
+            CreateRole { name, mut options } => {
                 let acl = &candidate.namespaces.acls;
                 if name == user || acl.roles.contains_key(&name) {
                     return Err(SqlError::new(
@@ -309,8 +454,33 @@ impl Catalog {
                     oid,
                     ..Role::default()
                 };
-                role.apply(&name, options, context, notices)?;
-                candidate.namespaces.acls.roles.insert(name, role);
+                let memberships = std::mem::take(&mut options.memberships);
+                role.apply(&name, *options, context, notices)?;
+                let acl = &mut candidate.namespaces.acls;
+                acl.roles.insert(name.clone(), role);
+                if actor != 10 {
+                    let creator = acl.roles.values_mut().find(|r| r.oid == actor).unwrap();
+                    creator.memberships.insert(
+                        oid,
+                        membership::Membership {
+                            admin: true,
+                            inherit: context.self_grant & 2 != 0,
+                            set: context.self_grant & 1 != 0,
+                        },
+                    );
+                }
+                for (kind, target) in memberships {
+                    let opts = crate::sql::parser::MemberOptions {
+                        admin: Some(kind == "admin"),
+                        ..Default::default()
+                    };
+                    if kind == "in" {
+                        acl.grant_role(actor, &target, &name, opts)?
+                    } else {
+                        acl.grant_role(actor, &name, &target, opts)?
+                    }
+                }
+
                 "CREATE ROLE"
             }
             DropRole(name, missing_ok) => {
@@ -329,11 +499,37 @@ impl Catalog {
                     }
                     return Err(SqlError::new("42704", message));
                 };
+                for r in acl.roles.values_mut() {
+                    r.memberships.remove(&role.oid);
+                }
+                if acl.schema_owners.values().any(|o| *o == role.oid)
+                    || role.database.is_some()
+                    || acl.role_rights(role.oid)
+                    || candidate
+                        .routines
+                        .operators
+                        .values()
+                        .any(|o| o.owner == role.oid)
+                {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    ));
+                }
                 let dependent = candidate
                     .tables
                     .keys()
                     .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
                     .map(|n| format!("owner of table {}", regclass::quote(n)))
+                    .chain(
+                        candidate
+                            .views
+                            .keys()
+                            .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                            .map(|n| format!("owner of view {}", regclass::quote(n))),
+                    )
                     .chain(
                         candidate
                             .namespaces
@@ -356,28 +552,32 @@ impl Catalog {
             }
             Owner(name, owner) => {
                 require_writable_with_path(&name, path, "table")?;
-                let target = table_with_path(&candidate, &name, path)?;
-                let oid = candidate.relation_oids[&name.name];
-                if target.index_names().next().is_some()
-                    || candidate.namespaces.acls.objects.contains_key(&oid)
-                    || candidate
-                        .sequence_owners
-                        .values()
-                        .any(|s| s.table == name.name)
-                {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "ownership transfer with indexes, grants or owned sequences is unsupported",
-                    ));
-                }
-                let acl = &mut candidate.namespaces.acls;
-                if owner == user {
-                    acl.owners.remove(&oid);
+                if actor != 10 {
+                    candidate.change_owner(&name.name, &owner, "table", actor)?;
                 } else {
-                    let role = acl.roles.get(&owner).ok_or_else(|| {
-                        SqlError::new("42704", format!("role \"{owner}\" does not exist"))
-                    })?;
-                    acl.owners.insert(oid, role.oid);
+                    let target = table_with_path(&candidate, &name, path)?;
+                    let oid = candidate.relation_oids[&name.name];
+                    if target.index_names().next().is_some()
+                        || candidate.namespaces.acls.objects.contains_key(&oid)
+                        || candidate
+                            .sequence_owners
+                            .values()
+                            .any(|s| s.table == name.name)
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "ownership transfer with indexes, grants or owned sequences is unsupported",
+                        ));
+                    }
+                    let acl = &mut candidate.namespaces.acls;
+                    if owner == user {
+                        acl.owners.remove(&oid);
+                    } else {
+                        let role = acl.roles.get(&owner).ok_or_else(|| {
+                            SqlError::new("42704", format!("role \"{owner}\" does not exist"))
+                        })?;
+                        acl.owners.insert(oid, role.oid);
+                    }
                 }
                 "ALTER TABLE"
             }

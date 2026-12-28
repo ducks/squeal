@@ -1,0 +1,16 @@
+what = "Manage roles, membership options and role-dependent privileges."
+why = "A role administrator can delegate only authorized attributes and ownership changes require independent checks for membership and privileges."
+how = "Store role membership options under OIDs. Apply role administration checks using the effective role and persist comments, connection limits and database grants."
+backup = "Current database only. Reject unsupported grants, principal types and membership cycles."
+
+[context]
+id = "252-role-membership"
+status = "complete"
+branch = "feature/role-membership"
+depends_on = ["251-create-operator"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/user.c","src/backend/utils/adt/acl.c","src/test/regress/sql/create_role.sql"]
+acceptance = ["Compare role creation, membership, administration, permission failures, rollback and recovery against PostgreSQL. Probe create_role.sql with setup."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/role_membership.py"]
+evidence = ["docs/ROLE-MEMBERSHIP.md"]

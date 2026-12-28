@@ -126,6 +126,7 @@ pub(super) fn create(
         | IndexKind::Hash { .. }
         | IndexKind::Brin
         | IndexKind::InetGist
+        | IndexKind::Rtree
         | IndexKind::Gist
         | IndexKind::SpGist(_) => 0,
     };
@@ -149,7 +150,7 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::InetGist | IndexKind::Gist | IndexKind::SpGist(_) => {
+        IndexKind::InetGist | IndexKind::Rtree | IndexKind::Gist | IndexKind::SpGist(_) => {
             owner.gist_indexes.push(gist::Definition::build(
                 name,
                 &columns,

@@ -235,7 +235,7 @@ fn inside(p: XY, pts: &[XY]) -> bool {
     }
     winding != 0
 }
-fn intersection(a: XY, b: XY, c: XY, d: XY) -> Option<f64> {
+pub(super) fn intersection(a: XY, b: XY, c: XY, d: XY) -> Option<f64> {
     let r = sub(b, a);
     let s = sub(d, c);
     let z = cross(r, s);

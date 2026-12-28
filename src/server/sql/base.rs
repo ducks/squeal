@@ -290,6 +290,15 @@ pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> R
         return Err(err());
     }
     Ok(Value::Text(match class {
+        2615 if id == 2200 => "schema public".to_string(),
+        2617 => format!(
+            "operator {}",
+            context
+                .routines
+                .and_then(|r| r.operators.get(&id))
+                .ok_or_else(err)?
+                .signature()
+        ),
         2605 => types.base.casts.get(&id).ok_or_else(err)?.label(types),
         1247 if types.base.types.contains_key(&id) => {
             format!("type {}", name(Type::Base(id), types))
@@ -306,7 +315,7 @@ pub fn describe(class: i64, obj: i64, sub: i64, context: EvaluationContext) -> R
                     .iter()
                     .map(|t| name(*t, types))
                     .collect::<Vec<_>>()
-                    .join(", ")
+                    .join(",")
             )
         }
         _ => return Err(err()),

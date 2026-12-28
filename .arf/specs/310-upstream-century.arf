@@ -1,0 +1,15 @@
+what = "Measure write, operator, indexing and type behavior in the complete schedule."
+why = "Standalone comparisons need verification in the shared regression database."
+how = "Audit prerequisites and run the unchanged standalone and full profiles on a clean tree."
+backup = "Keep skips, mismatches and unmet prerequisites out of the qualified count."
+[context]
+id = "310-upstream-century"
+status = "in_progress"
+branch = "feature/upstream-century"
+depends_on = ["216-upstream-relations", "225-copy-returning", "226-row-trigger-events", "227-write-rules", "228-whole-row", "229-indirect-records", "230-gist-include", "231-concurrent-index", "232-column-rewrite", "233-comma-join-probes", "234-gist-exclusion", "250-operator-ddl", "280-xid", "281-range-routing", "282-portal-startup", "251-create-operator", "235-unique-include", "236-covering-constraints"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule"]
+acceptance = ["Track exact matches and qualifying dependencies for all 235 scheduled scripts."]
+validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

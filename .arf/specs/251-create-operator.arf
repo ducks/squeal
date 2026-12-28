@@ -1,0 +1,16 @@
+what = "Extend operator definitions with builtin functions, prefixes, privilege checks and diagnostics."
+why = "Operator DDL must preserve reciprocal links, function references, ownership and planner flags."
+how = "Store prefix and builtin operator identities, check schema and object rights, bind builtin calls and maintain shell metadata."
+backup = "Limit builtin overloads and dynamic SQL to explicitly supported forms."
+
+[context]
+id = "251-create-operator"
+status = "complete"
+branch = "feature/create-operator"
+depends_on = ["250-operator-ddl"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/operatorcmds.c","src/backend/catalog/pg_operator.c","src/test/regress/sql/create_operator.sql"]
+acceptance = ["Compare links, dependencies, validation, rollback and recovery with PostgreSQL. Probe unchanged create_operator.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/create_operator.py"]
+evidence = ["docs/CREATE-OPERATOR.md"]

@@ -70,6 +70,20 @@ fn statements(
             let nested = statements(parser, depth + 1, count)?;
             parser.expect("end")?;
             Instruction::Block(nested)
+        } else if parser.eat("new") {
+            if !parser.eat(":") {
+                return Err(unsupported());
+            }
+            parser.expect("=")?;
+            let expr = parser.expr(0)?;
+            let (ExprKind::Call(_, args) | ExprKind::RoutineCall(_, args)) = &expr.kind else {
+                return Err(unsupported());
+            };
+            if !matches!(args.as_slice(),[Expr{kind:ExprKind::Column(None,name),..}] if name=="new")
+            {
+                return Err(unsupported());
+            }
+            Instruction::Repack(expr)
         } else if parser.eat("if") {
             let mut branches = Vec::new();
             loop {

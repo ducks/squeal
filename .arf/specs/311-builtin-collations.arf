@@ -1,0 +1,15 @@
+what = "Support builtin UTF8 and Unicode case conversions and character classes."
+why = "The C locale cannot represent case expansion and Unicode property differences."
+how = "Carry text locale through parsing and binding, dispatch case mapping and support builtin collation aliases."
+backup = "Bound regex work and reject unsupported providers and locales."
+[context]
+id = "311-builtin-collations"
+status = "complete"
+branch = "feature/builtin-collations"
+depends_on = ["216-upstream-relations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/collate.utf8.sql","src/include/common/unicode_case_table.h"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/builtin_collations.py"]
+evidence = ["docs/BUILTIN-COLLATIONS.md"]
