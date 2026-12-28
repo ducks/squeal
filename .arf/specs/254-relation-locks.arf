@@ -1,0 +1,16 @@
+what = "Track explicit relation locks, including view dependencies and inherited tables."
+why = "A transaction can request distinct lock modes and inspect them before commit or rollback."
+how = "Resolve relations under the database transaction guard, track acquired modes in savepoint state and expose records through pg_locks."
+backup = "Keep the existing serialized transaction model and reject temporary targets."
+
+[context]
+id = "254-relation-locks"
+status = "complete"
+branch = "feature/relation-locks"
+depends_on = ["253-owned-relations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/lockcmds.c","src/test/regress/sql/lock.sql"]
+acceptance = ["Compare all lock modes and NOWAIT, recursive locks, rollback and cleanup with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/relation_locks.py"]
+evidence = ["docs/RELATION-LOCKS.md"]

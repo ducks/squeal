@@ -1,6 +1,62 @@
 use super::*;
 
 impl Catalog {
+    pub(in crate::sql) fn lock_targets(
+        &self,
+        name: &RelationName,
+        only: bool,
+        mode: &str,
+        context: EvaluationContext<'_>,
+    ) -> Result<BTreeSet<u32>> {
+        require_writable_with_path(name, context.search_path, "relation")?;
+        let mut todo = vec![(name.name.as_str(), context.role_oid.unwrap_or(10))];
+        let mut locked = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        while let Some((target, actor)) = todo.pop() {
+            let view = self.views.get(target);
+            if view.is_none() && !self.tables.contains_key(target) {
+                return Err(SqlError::new(
+                    "42P01",
+                    format!("relation \"{target}\" does not exist"),
+                ));
+            }
+            let oid = self.relation_oids[target];
+            let owner = self.relation_owner(oid);
+            if !self.effective_role(Some(actor))?.1
+                && !self.namespaces.acls.inherits(actor, owner)
+                && !self.namespaces.acls.may_lock(actor, oid, mode)
+            {
+                let kind = if view.is_some() { "view" } else { "table" };
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied for {kind} {target}"),
+                ));
+            }
+            if !visited.insert(oid) {
+                continue;
+            }
+            locked.insert(oid);
+            if let Some(def) = view {
+                let stored = view_query::StoredQuery::decode(def.as_bytes())?;
+                for id in stored.dependency_oids() {
+                    let (key, _) = self
+                        .relation_oids
+                        .iter()
+                        .find(|(_, o)| **o == id)
+                        .ok_or_else(|| limit("view lock dependency is missing"))?;
+                    todo.push((key, owner));
+                }
+            } else if !only {
+                locked.extend(
+                    self.descendants(target)
+                        .iter()
+                        .map(|n| self.relation_oids[*n]),
+                );
+            }
+        }
+        Ok(locked)
+    }
+
     pub(super) fn snapshot_view_select(
         &self,
         names: &BTreeSet<&RelationName>,

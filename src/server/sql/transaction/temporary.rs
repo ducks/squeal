@@ -107,7 +107,7 @@ impl Session {
             }
             Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
-            DropIndex(_) | DropView(_) => true,
+            DropIndex(_) | DropView(_) | LockTable(..) => true,
             CreateView(_, q, _, false) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(q, &mut names)?;
@@ -123,9 +123,11 @@ impl Session {
                 names.into_iter().all(|n| {
                     owned(n)
                         || (n.catalog_visible()
-                            && (matches!(n.name.as_str(), "pg_class" | "pg_namespace")
-                                || superuser
-                                    && crate::sql::regclass::catalog_oid(&n.name).is_some()))
+                            && (matches!(
+                                n.name.as_str(),
+                                "pg_class" | "pg_namespace" | "pg_locks"
+                            ) || superuser
+                                && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
             }
             _ => false,
@@ -267,7 +269,7 @@ impl Session {
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
             | ReindexTable(name, _)
-            | LockTable(name)
+            | LockTable(name, ..)
             | CopyFrom(name, ..)
                 if self.is_temporary(name) =>
             {

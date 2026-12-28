@@ -381,7 +381,7 @@ pub enum Statement {
     ReindexTable(RelationName, bool),
     HashMaintenance(RelationName, Option<u8>),
     IndexStatistics(RelationName, i64, i64),
-    LockTable(RelationName),
+    LockTable(RelationName, &'static str, bool),
     Truncate(Vec<RelationName>),
     Checkpoint,
     Vacuum(Option<RelationName>, bool, Option<u16>),
@@ -3855,7 +3855,7 @@ impl Parser<'_> {
                 self.expect("revoke")?;
             }
             if self.at_identifier()
-                && !["all", "select", "usage", "execute", "create"]
+                && !["all", "select", "usage", "execute", "create", "update"]
                     .iter()
                     .any(|p| self.is(p))
             {
@@ -3892,6 +3892,18 @@ impl Parser<'_> {
                 ));
             }
             use super::operator::{Grant, Target};
+            if self.eat("update") {
+                self.expect("on")?;
+                self.eat("table");
+                let name = self.relation_name()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Update(name),
+                    role: self.identifier()?,
+                }))
+                .statement());
+            }
             if self.eat("execute") {
                 self.expect("on")?;
                 self.expect("function")?;
@@ -4001,13 +4013,48 @@ impl Parser<'_> {
         }
         if self.eat("lock") {
             self.eat("table");
+            let only = self.eat("only");
             let target = self.relation_name()?;
-            if self.eat("in") {
-                self.expect("access")?;
-                self.expect("exclusive")?;
-                self.expect("mode")?;
+            if !only {
+                self.eat("*");
             }
-            return Ok(Statement::LockTable(target));
+            let mode = if self.eat("in") {
+                let mode = if self.eat("access") {
+                    if self.eat("share") {
+                        "AccessShareLock"
+                    } else {
+                        self.expect("exclusive")?;
+                        "AccessExclusiveLock"
+                    }
+                } else if self.eat("row") {
+                    if self.eat("share") {
+                        "RowShareLock"
+                    } else {
+                        self.expect("exclusive")?;
+                        "RowExclusiveLock"
+                    }
+                } else if self.eat("share") {
+                    if self.eat("update") {
+                        self.expect("exclusive")?;
+                        "ShareUpdateExclusiveLock"
+                    } else if self.eat("row") {
+                        self.expect("exclusive")?;
+                        "ShareRowExclusiveLock"
+                    } else {
+                        "ShareLock"
+                    }
+                } else {
+                    self.expect("exclusive")?;
+                    "ExclusiveLock"
+                };
+                self.expect("mode")?;
+                mode
+            } else {
+                "AccessExclusiveLock"
+            };
+            // BEGIN already holds the database guard, so acquisition cannot block here.
+            self.eat("nowait");
+            return Ok(Statement::LockTable(target, mode, only));
         }
         if self.eat("reindex") {
             if self.eat("index") {
