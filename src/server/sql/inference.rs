@@ -341,7 +341,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::IndexDefinition(args)
         | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)

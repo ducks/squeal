@@ -1947,7 +1947,7 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~")
+                position: if matches!(operator, "+" | "~" | "!~" | "||")
                     || matches!(left.kind, ExprKind::Row(_))
                     || matches!(right.kind, ExprKind::Row(_))
                 {
@@ -2093,6 +2093,21 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         // These internal names contain NUL and cannot be SQL identifiers.
+        if matches!(name.as_str(), "format" | "concat" | "concat_ws") && !self.is(")") {
+            let mut args = Vec::new();
+            loop {
+                let variadic = self.eat("variadic");
+                args.push(self.expr(0)?);
+                if variadic {
+                    self.expect(")")?;
+                    return Ok(ExprKind::Call(format!("\0variadic.{name}"), args));
+                }
+                if self.eat(")") {
+                    return Ok(ExprKind::Call(name, args));
+                }
+                self.expect(",")?;
+            }
+        }
         if name == "array_agg" {
             let value = self.expr(0)?;
             if self.eat("order") {

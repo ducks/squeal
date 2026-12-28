@@ -50,6 +50,12 @@ pub enum Function {
     Decode = 1947,
     Substr = 877,
     TextLeft = 3060,
+    TextRight = 3061,
+    Reverse = 3062,
+    QuoteLiteral = 1283,
+    Concat = 3058,
+    ConcatWs = 3059,
+    ToDate = 1780,
     Replace = 2087,
     RegexpReplace = 2285,
     ArrayPosition = 3277,
@@ -225,6 +231,12 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("decode", Function::Decode),
     ("substr", Function::Substr),
     ("left", Function::TextLeft),
+    ("right", Function::TextRight),
+    ("reverse", Function::Reverse),
+    ("quote_literal", Function::QuoteLiteral),
+    ("concat", Function::Concat),
+    ("concat_ws", Function::ConcatWs),
+    ("to_date", Function::ToDate),
     ("replace", Function::Replace),
     ("regexp_replace", Function::RegexpReplace),
     ("array_position", Function::ArrayPosition),
@@ -682,7 +694,13 @@ mod tests {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::ToChar => format!("SELECT {name}(NULL::integer,NULL)"),
-                Function::Decode | Function::Encode | Function::Substr | Function::Repeat => {
+                Function::TextRight
+                | Function::ToDate
+                | Function::ConcatWs
+                | Function::Decode
+                | Function::Encode
+                | Function::Substr
+                | Function::Repeat => {
                     format!("SELECT {name}(NULL,NULL)")
                 }
                 Function::TsRankCd | Function::Replace => format!("SELECT {name}(NULL,NULL,NULL)"),
@@ -726,6 +744,7 @@ mod tests {
                 _ => format!("SELECT {name}(NULL)"),
             };
             let expected = match function {
+                Function::Concat => vec![Value::Text(String::new())],
                 Function::NumaAvailable => vec![Value::Bool(false)],
                 Function::Version => vec![Value::Text(version())],
                 Function::UnicodeVersion => vec![Value::Text("16.0".into())],

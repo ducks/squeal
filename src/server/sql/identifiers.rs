@@ -5,6 +5,8 @@ use super::{
     types::*,
 };
 
+mod formatting;
+
 const MAX_BYTES: usize = 1024 * 1024;
 
 fn limit() -> SqlError {
@@ -77,13 +79,32 @@ pub(super) fn bind(
     name: &str,
     mut args: Vec<Bound>,
     position: usize,
+    last_position: usize,
 ) -> Result<Bound> {
+    let variadic = name.starts_with("\0variadic.");
+    let name = name.strip_prefix("\0variadic.").unwrap_or(name);
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
+    if variadic {
+        let expected = if function == Function::Concat { 1 } else { 2 };
+        if args.len() != expected {
+            return Err(invalid());
+        }
+        if !matches!(args[expected - 1].ty, Type::Array(_)) {
+            return Err(
+                SqlError::new("42804", "VARIADIC argument must be an array").at(last_position)
+            );
+        }
+    }
     let result = match (function, args.len()) {
         (Function::ArrayToString, 2 | 3) => Type::Text,
+        (Function::Reverse | Function::QuoteLiteral, 1)
+        | (Function::TextRight, 2)
+        | (Function::Concat, 1..=100)
+        | (Function::ConcatWs, 2..=100) => Type::Text,
+        (Function::ToDate, 2) => Type::Date,
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
-        (Function::ToChar, 2) | (Function::Repeat, 2) | (Function::Format, 1..=64) => Type::Text,
+        (Function::ToChar, 2) | (Function::Repeat, 2) | (Function::Format, 1..=100) => Type::Text,
         _ => return Err(invalid()),
     };
     for (i, arg) in args.iter_mut().enumerate() {
@@ -94,7 +115,9 @@ pub(super) fn bind(
             (Function::ArrayToString, _) => Type::Text,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
             (Function::ToChar, 0) => return Err(invalid()),
-            (Function::ToChar, 1) => Type::Text,
+            (Function::ToChar | Function::ToDate, 1) => Type::Text,
+            (Function::Concat | Function::QuoteLiteral, 0) if arg.ty != Type::Unknown => continue,
+            (Function::TextRight, 1) => Type::Int4,
             (_, 0) => Type::Text,
             (Function::ParseIdent, 1) => Type::Bool,
             (Function::Repeat, 1) => Type::Int4,
@@ -111,7 +134,7 @@ pub(super) fn bind(
         *arg = coerce(arg.clone(), target)?;
     }
     Ok(Bound {
-        kind: Kind::Identifier(function, args),
+        kind: Kind::Identifier(function, args, variadic),
         ty: result,
         label: name.into(),
     })
@@ -121,6 +144,7 @@ pub(super) fn evaluate(
     function: Function,
     values: &[Value],
     input_type: Option<Type>,
+    variadic: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
     match (function, values) {
@@ -147,38 +171,39 @@ pub(super) fn evaluate(
             }
             Ok(Value::Text(result))
         }
-        (Function::Format, [Value::Text(fmt), args @ ..]) => {
-            let mut out = String::new();
-            let mut chars = fmt.chars();
-            let mut args = args.iter();
-            while let Some(c) = chars.next() {
-                if c != '%' {
-                    out.push(c);
-                } else {
-                    match chars.next() {
-                        Some('%') => out.push('%'),
-                        Some(kind @ ('I' | 's')) => {
-                            let value = args
-                                .next()
-                                .ok_or_else(|| {
-                                    SqlError::new("22023", "too few arguments for format()")
-                                })?
-                                .wire_with_context(context);
-                            if kind == 'I' {
-                                let name = value.ok_or_else(|| {
-                                    SqlError::new(
-                                        "22004",
-                                        "null values cannot be formatted as an SQL identifier",
-                                    )
-                                })?;
-                                out.push_str(&super::regclass::quote(&name));
-                            } else {
-                                out.push_str(&value.unwrap_or_default());
-                            }
-                        }
-                        _ => return Err(SqlError::new("0A000", "unsupported format specifier")),
-                    }
+        (Function::Format | Function::Concat | Function::ConcatWs, _) => {
+            let (head, args) = if function == Function::Concat {
+                ("", values)
+            } else {
+                match values.split_first() {
+                    Some((Value::Null, _)) => return Ok(Value::Null),
+                    Some((Value::Text(head), rest)) => (head.as_str(), rest),
+                    _ => return Err(SqlError::new("XX000", "invalid string function arguments")),
                 }
+            };
+            let args = if variadic {
+                match args {
+                    [Value::Array(array)] => array.values.as_slice(),
+                    [Value::Null] if function == Function::Format => &[],
+                    [Value::Null] => return Ok(Value::Null),
+                    _ => return Err(SqlError::new("XX000", "invalid variadic arguments")),
+                }
+            } else {
+                args
+            };
+            if function == Function::Format {
+                return formatting::render(head, args, context).map(Value::Text);
+            }
+            let mut out = String::new();
+            for (i, text) in args
+                .iter()
+                .filter_map(|a| a.wire_with_context(context))
+                .enumerate()
+            {
+                if i > 0 {
+                    out.push_str(head);
+                }
+                out.push_str(&text);
                 if out.len() > MAX_BYTES {
                     return Err(limit());
                 }
@@ -186,6 +211,34 @@ pub(super) fn evaluate(
             Ok(Value::Text(out))
         }
         (_, args) if args.contains(&Value::Null) => Ok(Value::Null),
+        (Function::Reverse, [Value::Text(text)]) => Ok(Value::Text(text.chars().rev().collect())),
+        (Function::TextRight, [Value::Text(text), Value::Integer(count)]) => {
+            let n = count.unsigned_abs() as usize;
+            let start = if *count >= 0 {
+                text.chars().count().saturating_sub(n)
+            } else {
+                n
+            };
+            Ok(Value::Text(text.chars().skip(start).collect()))
+        }
+        (Function::ToDate, [Value::Text(input), Value::Text(mask)]) => {
+            if !mask.eq_ignore_ascii_case("YYYYMMDD") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "to_date supports the YYYYMMDD template",
+                ));
+            }
+            if input.len() != 8 || !input.bytes().all(|n| n.is_ascii_digit()) {
+                return Err(SqlError::new("22007", "expected eight digits for YYYYMMDD"));
+            }
+            super::date::input(&format!("{}-{}-{}", &input[..4], &input[4..6], &input[6..]))
+                .map(Value::Date)
+        }
+        (Function::QuoteLiteral, [value]) => Ok(Value::Text(formatting::literal(
+            &value
+                .wire_with_context(context)
+                .ok_or_else(|| SqlError::new("XX000", "invalid literal"))?,
+        ))),
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
         (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {

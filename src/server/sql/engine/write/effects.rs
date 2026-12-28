@@ -24,7 +24,7 @@ fn supported(expr: &Bound) -> bool {
         Kind::Cast(inner, _) | Kind::UnaryPlus(inner) | Kind::UnaryMinus(inner) => {
             !parameter(inner) && supported(inner)
         }
-        Kind::Identifier(Function::Repeat, args) => {
+        Kind::Identifier(Function::Repeat, args, _) => {
             args.iter().all(|arg| !has_effect(arg) && supported(arg))
         }
         _ => false,
@@ -66,7 +66,7 @@ fn immutable_prefix(
 ) -> Result<bool> {
     let immutable = match &expr.kind {
         Kind::Nextval(_) => false,
-        Kind::Identifier(Function::Repeat, args) => {
+        Kind::Identifier(Function::Repeat, args, _) => {
             let mut immutable = true;
             for arg in args {
                 immutable &= immutable_prefix(arg, parameters, context)?;
