@@ -532,6 +532,11 @@ impl Session {
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let mut statement = self.parse_unscoped(sql).await?;
         let path = self.settings.search_path();
+        if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
+            if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
+                *outer = path.to_owned();
+            }
+        }
         let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
         if (named || sql.contains('.'))
             && !matches!(

@@ -351,11 +351,11 @@ mod sql_tests {
             session
                 .query("CREATE SCHEMA IF NOT EXISTS archive")
                 .await
-                .is_err()
+                .is_ok()
         );
         assert!(
             session
-                .query("CREATE SCHEMA with_object CREATE TABLE t (id integer)")
+                .query("CREATE SCHEMA IF NOT EXISTS with_object CREATE TABLE t (id integer)")
                 .await
                 .is_err()
         );
@@ -391,6 +391,85 @@ impl Catalog {
         use crate::sql::parser::SchemaCommand;
         self.namespace_catalog.take();
         match cmd {
+            SchemaCommand::Rename(old, new) => {
+                let oid = self.namespaces.entries.get(&old).copied().ok_or_else(|| {
+                    SqlError::new("3F000", format!("schema \"{old}\" does not exist"))
+                })?;
+                if self.namespaces.scoped.contains_key(&old)
+                    || self.routines.definitions.values().any(|f| f.schema == old)
+                {
+                    return Err(SqlError::new("0A000", "unsupported schema dependencies"));
+                }
+                if self.namespaces.oid(&new).is_some() {
+                    return Err(SqlError::new(
+                        "42P06",
+                        format!("schema \"{new}\" already exists"),
+                    ));
+                }
+                if new.starts_with("pg_") {
+                    return Err(SqlError::new(
+                        "42939",
+                        format!("unacceptable schema name \"{new}\""),
+                    ));
+                }
+                self.namespaces.entries.remove(&old);
+                self.namespaces.entries.insert(new.clone(), oid);
+                if let Some(p) = self.namespaces.public_privileges.remove(&old) {
+                    self.namespaces.public_privileges.insert(new, p);
+                }
+                Ok("ALTER SCHEMA")
+            }
+            SchemaCommand::Elements {
+                name,
+                path,
+                if_not_exists,
+                mut statements,
+            } => {
+                match self.namespaces.create(name.clone()) {
+                    Err(e) if if_not_exists && e.code == "42P06" => {
+                        notices.push(SqlError::new(
+                            "42P06",
+                            format!("schema \"{name}\" already exists, skipping"),
+                        ));
+                        return Ok("CREATE SCHEMA");
+                    }
+                    other => {
+                        other?;
+                    }
+                }
+                if !statements.is_empty() && (name.contains(',') || name.trim() != name) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported schema element search path",
+                    ));
+                }
+                statements.sort_by_key(|s| match s {
+                    Statement::Create(..) => 0,
+                    Statement::CreateView(..) => 1,
+                    _ => 2,
+                });
+                let path = format!("{name}, {path}");
+                for mut stmt in statements {
+                    let (Statement::Create(target, ..)
+                    | Statement::CreateView(target, ..)
+                    | Statement::CreateIndex(_, target, ..)) = &mut stmt
+                    else {
+                        return Err(SqlError::new("0A000", "unsupported schema element"));
+                    };
+                    if let Some(schema) = target.schema.as_ref().filter(|s| **s != name) {
+                        return Err(SqlError::new(
+                            "42P15",
+                            format!(
+                                "CREATE specifies a schema ({schema}) different from the one being created ({name})"
+                            ),
+                        ));
+                    }
+                    target.schema = Some(name.clone());
+                    self.scope_statement(&mut stmt, &path)?;
+                    execute_with_notices(stmt, self, EvaluationContext::default(), notices)?;
+                }
+                Ok("CREATE SCHEMA")
+            }
             SchemaCommand::Create {
                 name,
                 owner,

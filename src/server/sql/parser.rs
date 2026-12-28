@@ -4187,6 +4187,14 @@ impl Parser<'_> {
             }
             if self.eat("schema") {
                 let name = self.identifier()?;
+                if self.eat("rename") {
+                    self.expect("to")?;
+                    return Ok(Administration::Schema(Box::new(SchemaCommand::Rename(
+                        name,
+                        self.identifier()?,
+                    )))
+                    .statement());
+                }
                 self.expect("owner")?;
                 self.expect("to")?;
                 return Ok(RoleCommand::SchemaOwner(name, self.identifier()?, false).statement());

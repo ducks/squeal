@@ -190,7 +190,7 @@ impl Settings {
                 .or(self.authorization.as_ref())
                 .map(|r| r.1)
                 .filter(|oid| *oid != 10),
-            search_path: if matches!(self.search_path.as_str(), "" | "\"\"") {
+            search_path: if matches!(self.search_path.trim(), "" | "\"\"") {
                 super::SearchPath::Empty
             } else {
                 super::SearchPath::Public
@@ -748,7 +748,11 @@ impl Settings {
                 {
                     return Err(SqlError::new("0A000", "unsupported search_path list"));
                 }
-                self.search_path = normalized;
+                self.search_path = if normalized.is_empty() {
+                    value.to_owned()
+                } else {
+                    normalized
+                };
             }
             _ => unreachable!("canonical settings name"),
         }
