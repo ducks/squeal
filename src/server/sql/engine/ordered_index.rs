@@ -276,6 +276,7 @@ impl Definition {
                         | Type::Timestamp(_)
                         | Type::Timestamptz(_)
                         | Type::Uuid
+                        | crate::sql::txid::XID8
                         | Type::Inet
                 )
             {
@@ -582,8 +583,8 @@ fn compare(
                     order
                 }
             }
-            _ if options.descending => right.cmp(left),
-            _ => left.cmp(right),
+            _ if options.descending => crate::sql::order::compare(right, left),
+            _ => crate::sql::order::compare(left, right),
         };
         if !order.is_eq() {
             return order;

@@ -1,0 +1,16 @@
+what = "Expose PostgreSQL xid, xid8 and pg_snapshot types over transaction history."
+why = "The current transaction functions expose unsigned identifiers and snapshots with distinct input, result metadata and visibility rules."
+how = "Reuse the session transaction history and snapshot codec, extend unsigned parsing, implement xid8 comparisons, extrema and ordered and hash access paths, and expose the modern functions and wire types."
+backup = "Bound snapshot entries and retained transaction status, keep xid equality-only and retain explicit legacy txid support."
+
+[context]
+id = "280-xid"
+status = "complete"
+branch = "feature/xid"
+depends_on = ["204-txid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/xid.c","src/backend/utils/adt/xid8funcs.c","src/test/regress/sql/xid.sql"]
+acceptance = ["Match unchanged xid and txid regression scripts. Check transaction outcomes, unsigned arithmetic boundaries, binary protocol values, snapshot expansion, visibility and indexing against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/xid.py","python3 tests/txid.py"]
+evidence = ["docs/XID.md"]

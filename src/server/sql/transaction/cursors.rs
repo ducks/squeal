@@ -169,3 +169,158 @@ impl Cursors {
         }
     }
 }
+
+use crate::sql::{Value, parser::portal::Block, types::EvaluationContext};
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct State {
+    names: BTreeSet<String>,
+    active: BTreeSet<String>,
+    pending: Cursors,
+}
+
+// A statement sees both completed cursors and the portals being initialized.
+// The mutex is released while running the inner SELECT, which can call back.
+pub(crate) struct Frame<'a> {
+    catalog: &'a Catalog,
+    state: Mutex<State>,
+}
+impl std::fmt::Debug for Frame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cursor frame")
+    }
+}
+impl<'a> Frame<'a> {
+    pub(super) fn new(catalog: &'a Catalog, cursors: &Cursors, active: Option<&str>) -> Self {
+        let state = State {
+            names: cursors.entries.keys().cloned().collect(),
+            active: active.into_iter().map(str::to_owned).collect(),
+            ..Default::default()
+        };
+        Self {
+            catalog,
+            state: Mutex::new(state),
+        }
+    }
+    pub(in crate::sql) fn rows(&self) -> Vec<Vec<Value>> {
+        let state = self.state.lock().unwrap();
+        state
+            .names
+            .union(&state.active)
+            .map(|name| {
+                vec![
+                    Value::Text(name.clone()),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::Bool(true),
+                ]
+            })
+            .collect()
+    }
+    pub(in crate::sql) fn close(&self, name: Option<String>) -> Result<(), SqlError> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(name) = name {
+            if state.active.contains(&name) {
+                return Err(SqlError::new(
+                    "24000",
+                    format!("cannot drop portal \"{name}\" while it is being set up"),
+                ));
+            }
+            if !state.names.remove(&name) {
+                return Err(SqlError::new(
+                    "34000",
+                    format!("cursor \"{name}\" does not exist"),
+                ));
+            }
+            state.pending.entries.remove(&name);
+        } else {
+            state.names.clear();
+            state.pending.entries.clear();
+        }
+        Ok(())
+    }
+    pub(in crate::sql) fn open(
+        &self,
+        block: &Block,
+        context: EvaluationContext,
+    ) -> Result<(), SqlError> {
+        let name = block.name.clone();
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.active.len() > 1
+                || state.names.len() >= 64
+                || name.len() > 63
+                || name.is_empty()
+            {
+                return Err(SqlError::new("54000", "cursor setup limit exceeded"));
+            }
+            if state.names.contains(&name) || !state.active.insert(name.clone()) {
+                return Err(SqlError::new(
+                    "42P03",
+                    format!("cursor \"{name}\" already exists"),
+                ));
+            }
+        }
+        let mut staged = Cursors::default();
+        staged.run(
+            CursorCommand::Declare(name.clone(), block.query.clone()),
+            self.catalog,
+            context,
+        )?;
+        if let Some(fmt) = &block.notice {
+            let result = staged.run(
+                CursorCommand::Fetch {
+                    name: name.clone(),
+                    count: 1,
+                    boundary: false,
+                    backward: false,
+                    move_only: false,
+                },
+                self.catalog,
+                context,
+            )?;
+            let text = match result.rows.first().and_then(|r| r.first()) {
+                Some(Value::Integer(n)) => n.to_string(),
+                None | Some(Value::Null) => "<NULL>".into(),
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported cursor fetch destination",
+                    ));
+                }
+            };
+            context
+                .txid
+                .ok_or_else(|| SqlError::new("0A000", "cursor requires a transaction"))?
+                .notice(&fmt.replacen('%', &text, 1))?;
+        }
+        let mut state = self.state.lock().unwrap();
+        state.active.remove(&name);
+        state.names.insert(name);
+        state.pending.entries.extend(staged.entries);
+        Ok(())
+    }
+    pub(super) fn finish(self, cursors: &mut Cursors) -> Result<(), SqlError> {
+        let state = self.state.into_inner().unwrap();
+        if state
+            .pending
+            .entries
+            .values()
+            .chain(cursors.entries.values())
+            .map(|c| c.bytes)
+            .sum::<usize>()
+            > 32 * 1024 * 1024
+        {
+            return Err(SqlError::new("54000", "cursor storage limit exceeded"));
+        }
+        cursors.entries.retain(|name, _| state.names.contains(name));
+        for (name, mut cursor) in state.pending.entries {
+            cursors.serial += 1;
+            cursor.serial = cursors.serial;
+            cursors.entries.insert(name, cursor);
+        }
+        Ok(())
+    }
+}

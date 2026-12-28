@@ -846,7 +846,7 @@ pub(super) fn arithmetic(
     {
         return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
     }
-    if matches!(op, "-" | "*") {
+    if matches!(op, "+" | "-" | "*") {
         match (a.ty, b.ty) {
             (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
                 a = coerce_with_context(a, ty, context)?
@@ -984,6 +984,12 @@ pub(super) fn comparison(
         return super::record::bind_comparison(op, a, b, position, context);
     }
     for ty in [a.ty, b.ty] {
+        if ty == super::txid::XID {
+            if matches!(op, "=" | "<>" | "!=") {
+                continue;
+            }
+            return Err(SqlError::new("42883",format!("operator does not exist: xid {op} xid")).at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+        }
         if ty == Type::Scalar(super::discovery::Kind::Path)
             && matches!(op, "=" | "<" | ">" | "<=" | ">=")
         {
@@ -3220,6 +3226,7 @@ fn evaluate_scalar(
         )
         .map_err(|e| e.at(*pos))?,
         Kind::Txid(function, args) => function.evaluate(
+            expr.ty,
             &args
                 .iter()
                 .map(|e| evaluate(e, row, parameters, context))

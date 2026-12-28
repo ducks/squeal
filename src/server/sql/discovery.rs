@@ -4,7 +4,7 @@ macro_rules! scalar_types {
     ($($kind:ident, $name:literal, $display:literal, $oid:literal, $elem:literal, $array:literal, $size:literal;)+) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
         pub enum Kind { $($kind,)+ }
-        pub const KINDS: [Kind; 20] = [$(Kind::$kind,)+];
+        pub const KINDS: [Kind; 23] = [$(Kind::$kind,)+];
         impl Kind {
             pub fn name(self)-> &'static str { match self { $(Self::$kind => $name,)+ } }
             pub fn display_name(self)-> &'static str { match self { $(Self::$kind => $display,)+ } }
@@ -19,6 +19,9 @@ macro_rules! scalar_types {
 }
 scalar_types! {
     Int2Vector, "int2vector", "int2vector", 22, 21, 1006, -1;
+    Xid,"xid","xid",28,0,1011,4;
+    Xid8,"xid8","xid8",5069,0,271,8;
+    PgSnapshot,"pg_snapshot","pg_snapshot",5038,0,5039,-1;
     Cid, "cid", "cid", 29, 0, 1012, 4;
     Tid, "tid", "tid", 27, 0, 1010, 6;
     OidVector, "oidvector", "oidvector", 30, 26, 1013, -1;
@@ -52,7 +55,12 @@ impl Kind {
             Self::Int2Vector | Self::OidVector => catalog_vector(self, text)?,
             Self::Time | Self::Interval => super::clock_types::parse(self, text, typmod)?,
             Self::JsonPath => super::jsonpath::parse(text)?,
-            Self::Cid => super::oid::parse(text)?.to_string(),
+            Self::Xid | Self::Xid8 | Self::Cid => {
+                super::oid::parse_unsigned(text, false, self.name(), self == Self::Xid8)?
+                    .0
+                    .to_string()
+            }
+            Self::PgSnapshot => super::txid::input(text)?,
             Self::Tid => return super::tid::input(text),
             Self::Macaddr8 => super::mac::input8(text)?,
             Self::Cidr | Self::Macaddr | Self::Money => super::address_money::parse(self, text)?,
@@ -182,6 +190,7 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     }
     if (matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)))
         && source != target
+        && (source, target) != (super::txid::XID8, super::txid::XID)
         && !(source.is_mac() && target.is_mac())
         && !matches!(
             (source, target),

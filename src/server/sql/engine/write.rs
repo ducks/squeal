@@ -302,7 +302,14 @@ fn prepare_bound(
     if catalog.partitions.children.contains_key(&name.name) {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }
-    if catalog.partitioned(&name.name) {
+    if catalog.partitioned(&name.name)
+        && (!catalog
+            .partitions
+            .children
+            .values()
+            .any(|(p, _, _)| p == &name.name)
+            || catalog.partitions.roots.contains_key(&name.name))
+    {
         return Err(SqlError::new(
             "23514",
             format!("no partition of relation \"{}\" found for row", name.name),
@@ -1033,6 +1040,10 @@ impl PreparedInsert {
             }
         }
         if staged.is_empty() {
+            return Ok(output);
+        }
+        if catalog.partitioned(&self.target.name) {
+            catalog.route_rows(&self.target.name, staged)?;
             return Ok(output);
         }
         let table = catalog

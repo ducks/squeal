@@ -188,6 +188,7 @@ impl Settings {
             },
             sql_depth: 0,
             txid: None,
+            portals: None,
             sql_calls: None,
             row_number: None,
             memberships: None,

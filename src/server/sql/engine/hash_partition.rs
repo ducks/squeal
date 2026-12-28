@@ -125,6 +125,10 @@ impl Catalog {
         }
         let mut distinct = BTreeSet::new();
         for (n, (parent, m, r)) in &self.partitions.children {
+            if !self.partitions.roots.contains_key(parent) {
+                self.validate_range_child(n, parent, *m, *r)?;
+                continue;
+            }
             bounds(*m, *r)?;
             if !self.partitions.roots.contains_key(parent)
                 || !distinct.insert((parent, m, r))
