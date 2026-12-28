@@ -67,9 +67,26 @@ impl Session {
             }
         }
         let mut failure = None;
-        let constant = export.select.sources.is_empty() && export.select.unions.is_empty();
+        let constant = match &export.statement {
+            Statement::Select(query) => query.sources.is_empty() && query.unions.is_empty(),
+            write => {
+                let returning = match write {
+                    Statement::Insert(_, _, _, columns, _)
+                    | Statement::InsertSelect(_, _, _, columns, _) => !columns.is_empty(),
+                    Statement::Mutation(_, _, _, scope, _) => !scope.returning.is_empty(),
+                    _ => return Err(SqlError::new("0A000", "unsupported COPY query")),
+                };
+                if !returning {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "COPY query must have a RETURNING clause",
+                    ));
+                }
+                false
+            }
+        };
         let (output, _) = self
-            .execute_statement_partial(Statement::Select(export.select), &mut failure)
+            .execute_statement_partial(export.statement, &mut failure)
             .await?;
         if constant && output.rows.is_empty() {
             if let Some(error) = failure.take() {

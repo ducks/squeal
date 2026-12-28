@@ -6027,7 +6027,7 @@ pub(super) struct ExportOptions {
 }
 
 pub(super) struct Export {
-    pub select: Select,
+    pub statement: Statement,
     pub table: Option<RelationName>,
     pub columns: Option<Vec<String>>,
     pub path: Option<String>,
@@ -6075,10 +6075,14 @@ fn export_query(
     mut parser: Parser<'_>,
     source: Option<(RelationName, Option<Vec<String>>)>,
 ) -> Result<Export> {
-    let (select, table, columns) = if let Some((name, columns)) = source {
+    let (statement, table, columns) = if let Some((name, columns)) = source {
         // Direct COPY of an inheritance parent excludes descendant tables.
         let select = Parser::all_columns(Source::Only(name.clone(), None));
-        (select, Some(name), columns)
+        (Statement::Select(select), Some(name), columns)
+    } else if parser.is("insert") || parser.is("update") || parser.is("delete") {
+        let statement = parser.statement()?;
+        parser.expect(")")?;
+        (statement, None, None)
     } else {
         parser.expect("select")?;
         let select = parser.select()?;
@@ -6126,7 +6130,7 @@ fn export_query(
                 .collect::<String>();
             return Err(parser.fail(&format!("syntax error at or near \"{word}\"")));
         }
-        (select, None, None)
+        (Statement::Select(select), None, None)
     };
     parser.expect("to")?;
     let path = if parser.eat("stdout") {
@@ -6154,7 +6158,7 @@ fn export_query(
         return Err(parser.fail("unexpected trailing COPY clause"));
     }
     Ok(Export {
-        select,
+        statement,
         table,
         columns,
         path,
