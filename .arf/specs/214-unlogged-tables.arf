@@ -1,0 +1,15 @@
+what = "Support plain unlogged table definitions and crash reset."
+why = "SP-GiST indexes on transient heaps need durable definitions without logging data."
+how = "Serialize a durable catalog projection with empty unlogged tables, rebuilt indexes and reset owned sequences."
+backup = "Exclude unlogged CTAS and mixed persistence foreign keys."
+[context]
+id = "214-unlogged-tables"
+status = "complete"
+branch = "feature/unlogged-tables"
+depends_on = ["175-upstream-schema-enum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/heap.c","src/backend/storage/file/reinit.c","src/test/regress/sql/spgist.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/unlogged_tables.py"]
+evidence = ["docs/UNLOGGED-TABLES.md"]

@@ -28,6 +28,7 @@ mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
 mod truncate;
+mod unlogged;
 mod update;
 pub(super) use mutation::Mutation;
 mod casts;
@@ -317,6 +318,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unlogged: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -812,6 +815,7 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
         }
+        self.validate_persistence()?;
         self.validate_sequence_state()?;
         for (name, table) in &self.tables {
             if name.is_empty()
@@ -1598,6 +1602,7 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut unlogged = false;
             let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
@@ -1606,6 +1611,7 @@ pub(super) fn execute_with_notices(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        unlogged = options.unlogged;
                         autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
                         sequences = options.sequences;
@@ -1936,6 +1942,7 @@ pub(super) fn execute_with_notices(
                 name.clone(),
                 Table {
                     tablespace,
+                    unlogged,
                     autovacuum_disabled,
                     estimated_rows: None,
                     null_counts: None,

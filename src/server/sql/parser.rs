@@ -266,6 +266,7 @@ pub struct Reference {
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub references: Vec<Reference>,
+    pub unlogged: bool,
     pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
@@ -4427,13 +4428,8 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 return Ok(Statement::CreateSequence(name, self.sequence_options()?));
             }
-            if self.is("unlogged") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "unlogged relations are not supported",
-                ));
-            }
-            let temporary = self.eat("temp") || self.eat("temporary");
+            let unlogged = self.eat("unlogged");
+            let temporary = !unlogged && (self.eat("temp") || self.eat("temporary"));
             self.expect("table")?;
             let mut name = self.relation_name()?;
             if temporary {
@@ -4490,6 +4486,9 @@ impl Parser<'_> {
                 } else {
                     true
                 };
+                if unlogged {
+                    return Err(SqlError::new("0A000", "unlogged CTAS is unsupported"));
+                }
                 return Ok(Statement::CreateAs(
                     name,
                     aliases,
@@ -4498,7 +4497,10 @@ impl Parser<'_> {
                 ));
             }
             self.expect("(")?;
-            let mut options = CreateOptions::default();
+            let mut options = CreateOptions {
+                unlogged,
+                ..Default::default()
+            };
             let mut columns = Vec::new();
             let mut checks = Vec::new();
             loop {

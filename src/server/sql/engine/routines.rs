@@ -451,6 +451,7 @@ impl Catalog {
         ];
         Table {
             tablespace: None,
+            unlogged: false,
             autovacuum_disabled: false,
             estimated_rows: None,
             null_counts: None,
