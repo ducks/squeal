@@ -40,6 +40,18 @@ def observe(port, native=False):
         check("INSERT INTO choices VALUES (NULL,NULL)")
         check(truth)
         check(existence)
+        check("SELECT n, EXISTS (SELECT 1 FROM choices WHERE k=n), "
+              "NOT EXISTS (SELECT 1 FROM choices c WHERE n=c.k AND c.label=i.label) "
+              "FROM items i ORDER BY n")
+        check("SELECT n FROM items WHERE NOT EXISTS (SELECT 1 FROM choices WHERE k=n "
+              "AND label='z') ORDER BY n")
+        check("SELECT n FROM items WHERE EXISTS (SELECT 1 FROM choices WHERE label=label) ORDER BY n")
+        check("SELECT n FROM items WHERE EXISTS (SELECT 1 WHERE n=1)")
+        check("SELECT n FROM items WHERE EXISTS (SELECT 1 FROM selected WHERE k=n) ORDER BY n")
+        check("SELECT i.n FROM items i, items j WHERE EXISTS (SELECT 1 FROM choices WHERE k=n)", '42702')
+        check("SELECT n FROM items WHERE EXISTS (SELECT 1 FROM choices WHERE k=missing)", '42703')
+        check("CREATE TYPE shades AS ENUM ('red','blue')")
+        check("SELECT * FROM pg_enum WHERE NOT EXISTS (SELECT 1 FROM pg_type WHERE pg_type.oid = enumtypid)")
         check("SELECT EXISTS (SELECT 1/0 FROM choices), EXISTS (SELECT 1 FROM choices LIMIT 0)")
         check("SELECT EXISTS (SELECT 1 FROM choices OFFSET 4), EXISTS (SELECT 1 FROM choices OFFSET 3)")
         check("SELECT n FROM items i WHERE NOT EXISTS (SELECT 1 FROM choices c "
@@ -57,7 +69,7 @@ def observe(port, native=False):
         check("SELECT n FROM items i WHERE NOT EXISTS (SELECT 1 FROM links l "
               "WHERE parent=i.n AND keys[0]=i.n AND enabled AND valid) ORDER BY n")
         sql = ("SELECT n FROM items i WHERE EXISTS (SELECT 1 FROM choices c WHERE "
-               "c.k=i.n AND c.k>$1::bigint) ORDER BY n")
+               "c.k=n AND c.k>$1::bigint) ORDER BY n")
         record('parse exists', client.named_parse(sql, 'existence'))
         record('describe exists', client.named_describe('existence'))
         for cutoff in [b'0', b'1', None]:
@@ -95,6 +107,9 @@ def observe(port, native=False):
                 ("SELECT EXISTS (SELECT 1 FROM choices WHERE " + " AND ".join(["k=i.n"] * 33)
                  + ") FROM items i", '54000'),
                 ("SELECT EXISTS (SELECT 1 FROM choices WHERE k=i.n OFFSET 1) FROM items i", '0A000'),
+                ("SELECT EXISTS (SELECT 1 FROM choices WHERE k=n OFFSET 1) FROM items", '0A000'),
+                ("SELECT EXISTS (SELECT 1 FROM choices WHERE " + " AND ".join(["k=n"] * 33)
+                 + ") FROM items", '54000'),
                 ("CREATE VIEW v AS SELECT 1 IN (SELECT 1) AS ok", '0A000'),
                 ("SELECT n FROM items WHERE n IN (SELECT items.n)", '42P01'),
                 ("SELECT " + "1 IN (SELECT " * 7 + "1" + ")" * 7, '54000'),
