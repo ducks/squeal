@@ -8,7 +8,8 @@ pub(super) struct Scan<'a> {
     name: &'a str,
     lower: Endpoint<Tid>,
     upper: Endpoint<Tid>,
-    equality: bool,
+    probes: Option<Probes<'a>>,
+    sequential: bool,
     count: Option<&'a Count>,
 }
 
@@ -41,11 +42,25 @@ impl<'a> Scan<'a> {
             name,
             lower: Endpoint::Unbounded,
             upper: Endpoint::Unbounded,
-            equality: false,
+            probes: None,
+            sequential: false,
             count: count.as_deref(),
         };
-        result.condition(query.filter.as_ref()?)?;
-        (result.equality || !scans.seqscan).then_some(result)
+        let filter = query.filter.as_ref()?;
+        result.probes = Probes::extract(filter, table.columns.len());
+        if result.probes.is_none() {
+            if alternatives(filter).is_some() {
+                result.sequential = true;
+            } else if !scans.seqscan {
+                result.condition(filter)?;
+            } else {
+                return None;
+            }
+        }
+        Some(result)
+    }
+    pub(super) fn recheck(&self) -> bool {
+        self.sequential || self.probes.as_ref().is_some_and(|p| p.recheck)
     }
     fn condition(&mut self, filter: &Bound) -> Option<()> {
         let Kind::Binary(op, a, b) = &filter.kind else {
@@ -68,22 +83,13 @@ impl<'a> Scan<'a> {
             return None;
         };
         let tid = (block, offset);
-        let inclusive = matches!(op.as_str(), "<=" | ">=" | "=");
+        let inclusive = matches!(op.as_str(), "<=" | ">=");
         let bound = if inclusive {
             Endpoint::Included(tid)
         } else {
             Endpoint::Excluded(tid)
         };
-        if op == "=" {
-            if !matches!(self.lower, Endpoint::Unbounded)
-                || !matches!(self.upper, Endpoint::Unbounded)
-            {
-                return None;
-            }
-            self.equality = true;
-            self.lower = bound;
-            self.upper = bound;
-        } else if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
+        if matches!(op.as_str(), "<" | "<=" | ">" | ">=") {
             let endpoint = if op.starts_with('<') ^ reverse {
                 &mut self.upper
             } else {
@@ -106,6 +112,18 @@ impl<'a> Scan<'a> {
         let layout = self.table.layout();
         let mut entries: Vec<_> = layout.live.iter().copied().enumerate().collect();
         entries.sort_unstable_by_key(|p| p.1);
+        if let Some(probes) = &self.probes {
+            entries = probes
+                .addresses
+                .iter()
+                .filter_map(|key| {
+                    entries
+                        .binary_search_by_key(key, |p| p.1)
+                        .ok()
+                        .map(|i| entries[i])
+                })
+                .collect();
+        }
         let start = entries.partition_point(|(_, tid)| match self.lower {
             Endpoint::Unbounded => false,
             Endpoint::Included(t) => *tid < t,
@@ -147,7 +165,9 @@ impl<'a> Scan<'a> {
             relation.push(' ');
             relation.push_str(&quote(alias));
         }
-        let scan = if self.equality {
+        let scan = if self.sequential {
+            "Seq Scan"
+        } else if self.probes.is_some() {
             "Tid Scan"
         } else {
             "Tid Range Scan"
@@ -157,12 +177,26 @@ impl<'a> Scan<'a> {
             explain::node(&mut lines, 0, "Nested Loop")
         }
         explain::node(&mut lines, depth, &format!("{scan} on {relation}"));
-        let condition = explain::expression(
-            query.filter.as_ref().expect("tid scan filter"),
-            &query.plans,
-            false,
-        )?;
-        explain::detail(&mut lines, depth, "TID Cond", &condition);
+        let render = |e| explain::expression(e, &query.plans, false);
+        let full = || render(query.filter.as_ref().expect("tid scan filter"));
+        if let Some(probes) = &self.probes {
+            let terms = probes
+                .conditions
+                .iter()
+                .map(|e| render(e))
+                .collect::<Result<Vec<_>>>()?;
+            let condition = if terms.len() == 1 {
+                terms[0].clone()
+            } else {
+                format!("({})", terms.join(" OR "))
+            };
+            explain::detail(&mut lines, depth, "TID Cond", &condition);
+        } else if !self.sequential {
+            explain::detail(&mut lines, depth, "TID Cond", &full()?);
+        }
+        if self.recheck() {
+            explain::detail(&mut lines, depth, "Filter", &full()?);
+        }
         if let Some(count) = self.count {
             explain::node(&mut lines, 1, "Aggregate");
             explain::node(
@@ -306,4 +340,96 @@ pub(super) fn lateral(
     };
     query.sources.pop();
     Ok(Some(Box::new(count)))
+}
+
+fn constant(expr: &Bound) -> Option<Value> {
+    fn literal(e: &Bound) -> bool {
+        match &e.kind {
+            Kind::Literal(_) => true,
+            Kind::Cast(x, _) => literal(x),
+            Kind::ArrayConstructor(_, xs, _) | Kind::ArrayInput(xs) => xs.iter().all(literal),
+            _ => false,
+        }
+    }
+    if !literal(expr) {
+        return None;
+    }
+    bind::evaluate(expr, &[], &[], EvaluationContext::default()).ok()
+}
+
+pub(super) fn alternatives(expr: &Bound) -> Option<(&Bound, &str, Vec<Value>)> {
+    match &expr.kind {
+        Kind::ScalarArray(plan) if !plan.all && plan.left.ty == crate::sql::tid::TYPE => {
+            let Kind::Binary(op, ..) = &plan.comparison.kind else {
+                return None;
+            };
+            let Value::Array(array) = constant(&plan.array)? else {
+                return None;
+            };
+            Some((&plan.left, if op == "!=" { "<>" } else { op }, array.values))
+        }
+        Kind::In(plan) if !plan.negate && plan.left.ty == crate::sql::tid::TYPE => {
+            let [group] = plan.groups.as_slice() else {
+                return None;
+            };
+            Some((
+                &plan.left,
+                "=",
+                group.values.iter().map(constant).collect::<Option<_>>()?,
+            ))
+        }
+        _ => None,
+    }
+}
+
+struct Probes<'a> {
+    conditions: Vec<&'a Bound>,
+    addresses: BTreeSet<Tid>,
+    recheck: bool,
+}
+impl<'a> Probes<'a> {
+    fn extract(expr: &'a Bound, slot: usize) -> Option<Self> {
+        let column = |e: &Bound| matches!(e.kind,Kind::Column(i) if i==slot);
+        let values = match &expr.kind {
+            Kind::Binary(op, a, b) if op == "or" => {
+                let mut first = Self::extract(a, slot)?;
+                let last = Self::extract(b, slot)?;
+                first.conditions.extend(last.conditions);
+                first.addresses.extend(last.addresses);
+                first.recheck |= last.recheck;
+                return Some(first);
+            }
+            Kind::Binary(op, a, b) if op == "and" => {
+                let mut choice = Self::extract(a, slot).or_else(|| Self::extract(b, slot))?;
+                choice.recheck = true;
+                return Some(choice);
+            }
+            Kind::Binary(op, a, b) if op == "=" && column(a) => vec![constant(b)?],
+            Kind::Binary(op, a, b) if op == "=" && column(b) => vec![constant(a)?],
+            _ => {
+                let (left, "=", values) = alternatives(expr)? else {
+                    return None;
+                };
+                if !column(left) {
+                    return None;
+                }
+                values
+            }
+        };
+        let mut addresses = BTreeSet::new();
+        for value in values {
+            match value {
+                Value::Null => (),
+                Value::Tid(b, o) => {
+                    addresses.insert((b, o));
+                }
+                _ => return None,
+            }
+        }
+        Some(Self {
+            conditions: vec![expr],
+            addresses,
+            recheck: false,
+        })
+    }
 }

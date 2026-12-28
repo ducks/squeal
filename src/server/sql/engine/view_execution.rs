@@ -138,11 +138,11 @@ impl PreparedSelect<'_> {
         let physical = series_plan::Plan::build(self, context.scans.hashagg);
         let tid = tid_plan::Scan::plan(self, context.scans);
         let mut project = |row: &[Value]| {
-            if let Some(filter) = self
-                .filter
-                .as_ref()
-                .filter(|_| physical.is_none() && table.is_none() && tid.is_none())
-            {
+            if let Some(filter) = self.filter.as_ref().filter(|_| {
+                physical.is_none()
+                    && table.is_none()
+                    && tid.as_ref().is_none_or(tid_plan::Scan::recheck)
+            }) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }

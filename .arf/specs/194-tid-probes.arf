@@ -1,0 +1,16 @@
+what = "Plan and execute multi-point heap probes for CTID predicates."
+why = "A union of tuple addresses can avoid a full row scan when every OR arm contains a CTID equality. Additional predicates still require rechecking."
+how = "Extract literal equality, IN and ANY probes from bound expressions. Seek unique addresses in physical order, evaluate residual filters and explain the same access path."
+backup = "Fall back to a full scan for unsupported or nonconstant expressions. Continue checking deadlines and projection limits."
+
+[context]
+id = "194-tid-probes"
+status = "complete"
+branch = "feature/tid-probes"
+depends_on = ["192-tidrangescan"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/path/tidpath.c","src/backend/executor/nodeTidscan.c","src/test/regress/sql/tidscan.sql"]
+acceptance = ["Compare CTID equality disjunctions, arrays, inequality, deleted rows, repeated addresses and filtered subsets against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/tid_probes.py","python3 tests/tid_ranges.py"]
+evidence = ["docs/TID-PROBES.md"]
