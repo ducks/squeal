@@ -287,6 +287,7 @@ pub enum Type {
     Regnamespace,
     Regtype,
     Text,
+    Collated(super::collation::Locale),
     Varchar(Option<u32>),
     Character(u32),
     TimeModified(u8),
@@ -432,7 +433,7 @@ impl Type {
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
-            Self::Text | Self::Unknown => "text",
+            Self::Text | Self::Collated(_) | Self::Unknown => "text",
         }
     }
     pub fn display_name(self) -> &'static str {
@@ -475,7 +476,7 @@ impl Type {
             Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
-            Self::Text => "text",
+            Self::Text | Self::Collated(_) => "text",
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
@@ -552,11 +553,13 @@ impl Type {
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
-            Self::Text | Self::Unknown => 25,
+            Self::Text | Self::Collated(_) | Self::Unknown => 25,
         }
     }
     pub fn domain_base(self) -> Self {
-        if let Self::Domain(d) = self {
+        if matches!(self, Self::Collated(_)) {
+            Self::Text
+        } else if let Self::Domain(d) = self {
             d.base()
         } else {
             self
@@ -670,7 +673,7 @@ impl Type {
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Timetz(_) => Self::Timetz(None),
-            Self::Varchar(_) => Self::Text,
+            Self::Varchar(_) | Self::Collated(_) => Self::Text,
             _ => self,
         }
     }
@@ -843,6 +846,14 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    let plain = |ty| {
+        if matches!(ty, Type::Collated(_)) {
+            Type::Text
+        } else {
+            ty
+        }
+    };
+    let (source, target) = (plain(source), plain(target));
     super::column_functions::validate_cast(source, target)?;
     if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
         return Ok(value);

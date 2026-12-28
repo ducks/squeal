@@ -1119,7 +1119,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             super::txid::input(text).is_ok_and(|s| s == *text)
         }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
-        (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Text(text), Type::Text | Type::Collated(_)) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
         }
@@ -1484,6 +1484,33 @@ pub(super) fn execute_from(
                 context.search_path,
             )?;
             Ok(Output::command("CREATE TRIGGER"))
+        }
+        Statement::Collation(name, locale) => {
+            let mut candidate = catalog.clone();
+            let aliases = &mut candidate
+                .enums
+                .get_or_insert_with(Default::default)
+                .collations;
+            let tag = if let Some(locale) = locale {
+                if aliases.insert(name.clone(), locale).is_some() {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("collation \"{name}\" already exists"),
+                    ));
+                }
+                "CREATE COLLATION"
+            } else {
+                if aliases.remove(&name).is_none() {
+                    return Err(SqlError::new(
+                        "42704",
+                        format!("collation \"{name}\" does not exist"),
+                    ));
+                }
+                "DROP COLLATION"
+            };
+            candidate.validate()?;
+            *catalog = candidate;
+            Ok(Output::command(tag))
         }
         Statement::WriteRule(name, relation, rule) => rules::change(
             catalog,

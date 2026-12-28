@@ -1220,6 +1220,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::Collation(..)
         | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::CreateExtension(..)

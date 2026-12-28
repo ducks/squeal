@@ -1812,6 +1812,7 @@ impl Session {
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)
+                | Statement::Collation(..)
                 | Statement::WriteRule(..)
                 | Statement::DropTrigger(..)
                 | Statement::CreateExtension(..)
