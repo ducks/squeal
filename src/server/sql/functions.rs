@@ -4,6 +4,7 @@ pub enum Function {
     FormatType = 1081,
     ObjDescription = 1215,
     PgGetIndexdef = 1643,
+    PgGetConstraintdef = 1387,
     ColDescription = 1216,
     PgGetExpr = 1716,
     Now = 1299,
@@ -151,6 +152,7 @@ pub enum Function {
     BoolNe = 84,
     InputIsValid = 6210,
     InputErrorInfo = 6211,
+    PartitionAncestors = 3425,
 }
 
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
@@ -159,6 +161,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("format_type", Function::FormatType),
     ("obj_description", Function::ObjDescription),
     ("pg_get_indexdef", Function::PgGetIndexdef),
+    ("pg_get_constraintdef", Function::PgGetConstraintdef),
     ("col_description", Function::ColDescription),
     ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
@@ -309,6 +312,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
     ("pg_input_error_info", Function::InputErrorInfo),
+    ("pg_partition_ancestors", Function::PartitionAncestors),
 ];
 
 impl Function {
@@ -421,6 +425,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
         3166 => return Some("pg_size_pretty"),
+        2508 => return Some("pg_get_constraintdef"),
         2509 => return Some("pg_get_expr"),
         3530 => return Some("enum_range"),
         5045 => return Some("gcd"),
@@ -536,6 +541,15 @@ mod tests {
                     } else {
                         "red"
                     }
+                );
+                continue;
+            }
+            if *function == Function::PartitionAncestors {
+                assert!(
+                    run(&format!("SELECT {name}(NULL)"), &mut catalog)
+                        .unwrap()
+                        .rows
+                        .is_empty()
                 );
                 continue;
             }

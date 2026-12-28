@@ -21,6 +21,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_attrdef", 2604),
     ("pg_class", 1259),
     ("pg_index", 2610),
+    ("pg_constraint", 2606),
     ("pg_inherits", 2611),
     ("pg_description", 2609),
     ("pg_namespace", 2615),
@@ -34,6 +35,7 @@ pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
     ("pg_type", "pg_type_oid_index", 2703),
     ("pg_enum", "pg_enum_oid_index", 3502),
+    ("pg_constraint", "pg_constraint_oid_index", 2667),
     ("pg_proc", "pg_proc_oid_index", 2690),
     ("pg_class", "pg_class_oid_index", 2662),
     ("pg_authid", "pg_authid_oid_index", 2677),
@@ -89,6 +91,7 @@ pub struct RelationNames {
 #[derive(Debug, Default)]
 pub(crate) struct IndexDefinitions {
     pub entries: BTreeMap<u32, IndexDefinition>,
+    pub constraints: BTreeMap<u32, Result<IndexKey>>,
     pub bytes: usize,
 }
 #[derive(Debug)]
@@ -413,6 +416,14 @@ pub(super) fn source(
         Source::Table(..) | Source::Only(..) | Source::Working(_) => {}
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
+        }
+        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+            for arg in args {
+                if matches!(arg.kind, ExprKind::Literal(_, Type::Unknown)) {
+                    arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
+                }
+                resolve_expr_collect(arg, relations, targets, path)?;
+            }
         }
         Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for arg in args {

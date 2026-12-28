@@ -1,0 +1,374 @@
+use super::*;
+use crate::sql::{
+    array::{Array, Dimension, Element},
+    parser::{DeleteAction, ExprKind, stored_expression},
+    regclass::{IndexDefinitions, IndexKey, quote},
+};
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Identity {
+    oid: u32,
+    pub(super) local: bool,
+}
+
+enum Constraint<'a> {
+    Required(usize),
+    Check(&'a str),
+    Primary(&'a primary_key::Definition),
+    Foreign(&'a foreign_key::Definition),
+}
+
+impl Table {
+    fn constraints(&self) -> impl Iterator<Item = (&str, Constraint<'_>)> {
+        self.not_null_names
+            .iter()
+            .flat_map(|m| m.iter())
+            .map(|(&i, n)| (n.as_str(), Constraint::Required(i)))
+            .chain(
+                self.checks
+                    .iter()
+                    .map(|(n, s)| (n.as_str(), Constraint::Check(s))),
+            )
+            .chain(
+                self.primary_key
+                    .iter()
+                    .map(|pk| (pk.name.as_str(), Constraint::Primary(pk))),
+            )
+            .chain(
+                self.foreign_keys
+                    .iter()
+                    .map(|fk| (fk.name.as_str(), Constraint::Foreign(fk))),
+            )
+    }
+}
+
+impl Catalog {
+    pub(super) fn refresh_constraints(&mut self, name: &str) -> Result<()> {
+        let t = &self.tables[name];
+        let mut ids = t.constraint_oids.clone();
+        let names = t
+            .constraints()
+            .map(|(n, _)| n.to_owned())
+            .collect::<BTreeSet<_>>();
+        ids.retain(|n, _| names.contains(n));
+        for n in names {
+            if let std::collections::btree_map::Entry::Vacant(entry) = ids.entry(n) {
+                entry.insert(Identity {
+                    oid: self.reserve_relation_oid()?,
+                    local: true,
+                });
+            }
+        }
+        self.tables
+            .get_mut(name)
+            .expect("existing table")
+            .constraint_oids = ids;
+        self.column_catalogs = Default::default();
+        self.class_catalog.take();
+        Ok(())
+    }
+
+    pub(in crate::sql) fn migrate_constraint_oids(&mut self) -> Result<bool> {
+        let names = self
+            .tables
+            .iter()
+            .filter(|(_, t)| t.constraint_oids.is_empty() && t.constraints().next().is_some())
+            .map(|(n, _)| n.clone())
+            .collect::<Vec<_>>();
+        for name in &names {
+            self.refresh_constraints(name)?;
+        }
+        if !names.is_empty() {
+            self.validate()?;
+        }
+        Ok(!names.is_empty())
+    }
+
+    pub(super) fn validate_constraint_oids(
+        &self,
+        seen: &mut BTreeSet<u32>,
+        next: u64,
+    ) -> Result<()> {
+        for t in self.tables.values() {
+            // Legacy catalogs acquire their first map after NOT NULL name migration.
+            if t.constraint_oids.is_empty() {
+                continue;
+            }
+            if t.constraint_oids.len() != t.constraints().count()
+                || t.constraints()
+                    .any(|(name, _)| !t.constraint_oids.contains_key(name))
+                || t.constraint_oids.values().any(|id| {
+                    let oid = id.oid;
+                    !(relation_identity::FIRST_USER_OID..next).contains(&u64::from(oid))
+                        || !seen.insert(oid)
+                })
+            {
+                return Err(limit("invalid stored constraint identities"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn keys(columns: &[usize]) -> Value {
+    if columns.is_empty() {
+        return Value::Null;
+    }
+    Value::Array(Box::new(Array {
+        element: Element::Int2,
+        dimensions: vec![Dimension {
+            lower: 1,
+            length: columns.len(),
+        }],
+        values: columns
+            .iter()
+            .map(|&i| Value::Integer((i + 1) as i64))
+            .collect(),
+    }))
+}
+
+fn check_columns(expr: &Expr, t: &Table, out: &mut Vec<usize>) -> Result<()> {
+    match &expr.kind {
+        ExprKind::Column(_, name) => {
+            let i = t
+                .columns
+                .iter()
+                .position(|c| &c.name == name)
+                .ok_or_else(|| limit("invalid CHECK column"))?;
+            if !out.contains(&i) {
+                out.push(i);
+            }
+        }
+        ExprKind::Binary(_, a, b) => {
+            check_columns(a, t, out)?;
+            check_columns(b, t, out)?;
+        }
+        ExprKind::Cast(a, ..)
+        | ExprKind::Not(a)
+        | ExprKind::Field(a, _)
+        | ExprKind::BitNot(a)
+        | ExprKind::UnaryPlus(a)
+        | ExprKind::UnaryMinus(a)
+        | ExprKind::Is(a, ..) => check_columns(a, t, out)?,
+        ExprKind::Literal(..) => (),
+        _ => return Err(SqlError::new("0A000", "unsupported CHECK column reference")),
+    }
+    Ok(())
+}
+
+fn action(action: &DeleteAction) -> (u8, &'static str) {
+    match action {
+        DeleteAction::Cascade => (b'c', " ON DELETE CASCADE"),
+        DeleteAction::SetNull => (b'n', " ON DELETE SET NULL"),
+        DeleteAction::NoAction => (b'a', ""),
+    }
+}
+
+pub(super) fn table(catalog: &Catalog) -> Result<Table> {
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    for (name, t) in &catalog.tables {
+        let Some(&relid) = catalog.relation_oids.get(name) else {
+            return Err(limit("missing constraint relation identity"));
+        };
+        for (label, kind) in t.constraints() {
+            let &Identity { oid, local } = t
+                .constraint_oids
+                .get(label)
+                .ok_or_else(|| limit("missing constraint OID"))?;
+            let mut index = 0;
+            let mut deferred = false;
+            let mut inherited = 0;
+            let mut parent = 0;
+            let mut target = Value::Null;
+            let mut delete = b' ';
+            let (code, key) = match kind {
+                Constraint::Required(i) => {
+                    for p in &t.parents {
+                        let parent = &catalog.tables[p];
+                        if parent
+                            .not_null
+                            .iter()
+                            .any(|&j| parent.columns[j].name == t.columns[i].name)
+                        {
+                            inherited += 1;
+                        }
+                    }
+                    (b'n', keys(&[i]))
+                }
+                Constraint::Check(sql) => {
+                    let mut columns = Vec::new();
+                    check_columns(&stored_expression(sql)?, t, &mut columns)?;
+                    (b'c', keys(&columns))
+                }
+                Constraint::Primary(pk) => {
+                    index = catalog.relation_oids[label];
+                    deferred = pk.deferred;
+                    (b'p', keys(&pk.columns))
+                }
+                Constraint::Foreign(fk) => {
+                    parent = fk.parent;
+                    index = fk.key;
+                    target = keys(&[fk.parent_column]);
+                    delete = action(&fk.on_delete).0;
+                    (b'f', keys(&[fk.column]))
+                }
+            };
+            let foreign = parent != 0;
+            use Value::{Bool as B, Byte as C, Integer as I};
+            column_catalogs::append(
+                &mut rows,
+                &mut bytes,
+                vec![
+                    I(oid.into()),
+                    Value::Text(label.into()),
+                    I(2200),
+                    C(code),
+                    B(deferred),
+                    B(deferred),
+                    B(true),
+                    B(true),
+                    I(relid.into()),
+                    I(0),
+                    I(index.into()),
+                    I(0),
+                    I(parent.into()),
+                    C(if foreign { b'a' } else { b' ' }),
+                    C(delete),
+                    C(if foreign { b's' } else { b' ' }),
+                    B(local),
+                    I(inherited),
+                    B(matches!(code, b'p' | b'f')),
+                    B(false),
+                    key,
+                    target,
+                ],
+            )?;
+        }
+    }
+    use Type::{Array, Bool, Char, Int2, Name, Oid};
+    Ok(column_catalogs::relation(
+        "pg_constraint",
+        &[
+            ("oid", Oid),
+            ("conname", Name),
+            ("connamespace", Oid),
+            ("contype", Char),
+            ("condeferrable", Bool),
+            ("condeferred", Bool),
+            ("conenforced", Bool),
+            ("convalidated", Bool),
+            ("conrelid", Oid),
+            ("contypid", Oid),
+            ("conindid", Oid),
+            ("conparentid", Oid),
+            ("confrelid", Oid),
+            ("confupdtype", Char),
+            ("confdeltype", Char),
+            ("confmatchtype", Char),
+            ("conislocal", Bool),
+            ("coninhcount", Int2),
+            ("connoinherit", Bool),
+            ("conperiod", Bool),
+            ("conkey", Array(Element::Int2)),
+            ("confkey", Array(Element::Int2)),
+        ],
+        rows,
+    ))
+}
+
+fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey> {
+    let column = |i: usize| quote(&t.columns[i].name);
+    Ok(match kind {
+        Constraint::Required(i) => format!("NOT NULL {}", column(i)).into(),
+        Constraint::Primary(pk) => {
+            let names = pk
+                .columns
+                .iter()
+                .map(|&i| column(i))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let suffix = if pk.deferred {
+                " DEFERRABLE INITIALLY DEFERRED"
+            } else {
+                ""
+            };
+            format!("PRIMARY KEY ({names}){suffix}").into()
+        }
+        Constraint::Foreign(fk) => {
+            let (name, p) = catalog
+                .tables
+                .iter()
+                .find(|(n, _)| catalog.relation_oids.get(*n) == Some(&fk.parent))
+                .ok_or_else(|| limit("invalid foreign key parent"))?;
+            format!(
+                "FOREIGN KEY ({}) REFERENCES {}({}){}",
+                column(fk.column),
+                quote(name),
+                quote(&p.columns[fk.parent_column].name),
+                action(&fk.on_delete).1
+            )
+            .into()
+        }
+        Constraint::Check(sql) => {
+            let expr = stored_expression(sql)?;
+            let render = |pretty| {
+                index_definition::render(&expr, pretty)
+                    .map(|s| format!("CHECK ({s})"))
+                    .ok_or_else(|| SqlError::new("0A000", "unsupported CHECK definition rendering"))
+            };
+            IndexKey {
+                sql: render(false)?,
+                pretty: Some(render(true)?),
+            }
+        }
+    })
+}
+
+pub(super) fn definitions(catalog: &Catalog, out: &mut IndexDefinitions) {
+    for t in catalog.tables.values() {
+        for (label, kind) in t.constraints() {
+            if let Some(&Identity { oid, .. }) = t.constraint_oids.get(label) {
+                let key = definition(catalog, t, kind);
+                out.bytes += 192
+                    + key.as_ref().map_or(0, |k| {
+                        k.sql.len() + k.pretty.as_ref().map_or(0, String::len)
+                    });
+                out.constraints.insert(oid, key);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_missing_maps_and_reject_invalid_ids() {
+        let mut catalog = Catalog::default();
+        crate::sql::run(
+            "CREATE TABLE required (a int NOT NULL, b int NOT NULL)",
+            &mut catalog,
+        )
+        .unwrap();
+        let old = catalog.tables.get_mut("required").unwrap();
+        old.constraint_oids.clear();
+        assert!(catalog.migrate_constraint_oids().unwrap());
+        assert!(!catalog.migrate_constraint_oids().unwrap());
+        let first = catalog.tables["required"].constraint_oids["required_a_not_null"].oid;
+        for oid in [0, first, catalog.relation_oids["required"], u32::MAX] {
+            let mut invalid = catalog.clone();
+            invalid
+                .tables
+                .get_mut("required")
+                .unwrap()
+                .constraint_oids
+                .get_mut("required_b_not_null")
+                .unwrap()
+                .oid = oid;
+            assert!(invalid.validate().is_err());
+        }
+    }
+}

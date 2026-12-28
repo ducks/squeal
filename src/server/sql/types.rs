@@ -12,6 +12,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) scans: super::settings::ScanSettings,
     pub(crate) sql_depth: u8,
     pub(crate) sql_calls: Option<&'a std::sync::atomic::AtomicUsize>,
     pub(crate) row_number: Option<i64>,
@@ -54,6 +55,7 @@ impl Default for EvaluationContext<'_> {
             postgres_date_style: false,
             extra_float_digits: 1,
             allow_in_place_tablespaces: false,
+            scans: Default::default(),
             check_function_bodies: true,
             routines: None,
         }
@@ -105,6 +107,7 @@ impl<'a> EvaluationContext<'a> {
             postgres_date_style: self.postgres_date_style,
             extra_float_digits: self.extra_float_digits,
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
+            scans: self.scans,
             check_function_bodies: self.check_function_bodies,
             routines: Some(&relations.routines),
         }
@@ -1183,6 +1186,13 @@ pub fn compare_values(
 ) -> Result<Option<std::cmp::Ordering>> {
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
+    }
+    if let (
+        Value::Scalar(super::discovery::Kind::OidVector, a),
+        Value::Scalar(super::discovery::Kind::OidVector, b),
+    ) = (left, right)
+    {
+        return Ok(Some(super::discovery::oid_vector_order(a, b)));
     }
     if let (
         Value::Scalar(super::discovery::Kind::Bpchar, a),

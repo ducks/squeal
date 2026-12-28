@@ -455,17 +455,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         } else if chars[i].is_ascii_digit()
             || chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)
         {
+            // SQL digit separators occur only between decimal digits.
+            let digits = |i: &mut usize| {
+                while chars.get(*i).is_some_and(char::is_ascii_digit) {
+                    *i += 1;
+                    if chars.get(*i) == Some(&'_')
+                        && chars.get(*i + 1).is_some_and(char::is_ascii_digit)
+                    {
+                        *i += 1;
+                    }
+                }
+            };
             let start = i;
-            while chars.get(i).is_some_and(char::is_ascii_digit) {
-                i += 1;
-            }
+            digits(&mut i);
             let mut decimal = false;
             if chars.get(i) == Some(&'.') && chars.get(i + 1) != Some(&'.') {
                 decimal = true;
                 i += 1;
-                while chars.get(i).is_some_and(char::is_ascii_digit) {
-                    i += 1;
-                }
+                digits(&mut i);
             }
             if matches!(chars.get(i), Some('e' | 'E')) {
                 decimal = true;
@@ -474,19 +481,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                     i += 1;
                 }
                 let exponent = i;
-                while chars.get(i).is_some_and(char::is_ascii_digit) {
-                    i += 1;
-                }
+                digits(&mut i);
                 if exponent == i {
                     return Err(SqlError::new("42601", "invalid numeric exponent").at(position));
                 }
             }
             if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
-                return Err(
-                    SqlError::new("42601", "trailing junk after numeric literal").at(position),
-                );
+                let end = i + chars[i..]
+                    .iter()
+                    .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
+                    .count();
+                let token = chars[start..end].iter().collect::<String>();
+                return Err(SqlError::new(
+                    "42601",
+                    format!("trailing junk after numeric literal at or near \"{token}\""),
+                )
+                .at(position));
             }
-            let value = chars[start..i].iter().collect();
+            let value = chars[start..i].iter().filter(|c| **c != '_').collect();
             if decimal {
                 TokenKind::Decimal(value)
             } else {
@@ -1212,6 +1224,42 @@ impl Parser<'_> {
         Ok(kind)
     }
 
+    fn parenthesized(&mut self, position: usize) -> Result<Expr> {
+        let mut e = self.expr(0)?;
+        if self.eat(",") {
+            let mut fields = vec![e];
+            loop {
+                fields.push(self.expr(0)?);
+                super::record::check_width(fields.len())?;
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            e = Expr {
+                kind: ExprKind::Row(fields),
+                position,
+            };
+        }
+        self.expect(")")?;
+        if self.is(".") {
+            let position = e.position;
+            let mut count = 0;
+            while self.eat(".") {
+                count += 1;
+                if count > 64 {
+                    return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+                }
+                e = Expr {
+                    kind: ExprKind::Field(Box::new(e), self.identifier()?),
+                    position,
+                };
+            }
+            return Ok(e);
+        }
+        e.position = position;
+        Ok(e)
+    }
+
     fn expression_atom(&mut self) -> Result<Expr> {
         let token = self
             .tokens
@@ -1233,29 +1281,7 @@ impl Parser<'_> {
             TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
                 self.subquery_expression(false)?
             }
-            TokenKind::Symbol(s) if s == "(" => {
-                let mut e = self.expr(0)?;
-                self.expect(")")?;
-                if self.is(".") {
-                    let position = e.position;
-                    let mut count = 0;
-                    while self.eat(".") {
-                        count += 1;
-                        if count > 64 {
-                            return Err(SqlError::new(
-                                "54000",
-                                "expression nesting limit exceeded",
-                            ));
-                        }
-                        e = Expr {
-                            kind: ExprKind::Field(Box::new(e), self.identifier()?),
-                            position,
-                        };
-                    }
-                    return Ok(e);
-                }
-                e.kind
-            }
+            TokenKind::Symbol(s) if s == "(" => return self.parenthesized(position),
             TokenKind::Word(s)
                 if matches!(s.as_str(), "b" | "x")
                     && self.tokens.get(self.cursor).is_some_and(|t| {
@@ -1612,6 +1638,7 @@ impl Parser<'_> {
                 continue;
             }
             if self.is("is") && minimum <= 3 {
+                let is_position = self.tokens[self.cursor].position;
                 self.cursor += 1;
                 let negate = self.eat("not");
                 if ["normalized", "nfc", "nfd", "nfkc", "nfkd"]
@@ -1635,6 +1662,13 @@ impl Parser<'_> {
                 if self.eat("distinct") {
                     self.expect("from")?;
                     let right = self.expr(4)?;
+                    let position = if matches!(left.kind, ExprKind::Row(_))
+                        || matches!(right.kind, ExprKind::Row(_))
+                    {
+                        is_position
+                    } else {
+                        position
+                    };
                     // A bare NULL needs no equality operator on the other type.
                     let kind =
                         if matches!(right.kind, ExprKind::Literal(Value::Null, Type::Unknown)) {
@@ -1748,7 +1782,10 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~") {
+                position: if matches!(operator, "+" | "~" | "!~")
+                    || matches!(left.kind, ExprKind::Row(_))
+                    || matches!(right.kind, ExprKind::Row(_))
+                {
                     operator_position
                 } else {
                     position
@@ -1957,7 +1994,7 @@ impl Parser<'_> {
     }
 
     // Reuse the bounded UNION ALL executor for literal VALUES tables.
-    fn values_source(&mut self) -> Result<Source> {
+    fn values_query(&mut self) -> Result<Select> {
         let mut rows = Vec::new();
         let mut types = Vec::new();
         loop {
@@ -2012,12 +2049,10 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(")")?;
-        let alias = self.optional_relation_alias()?;
         let mut rows = rows.into_iter();
         let mut query = rows.next().unwrap();
         query.unions = rows.map(|row| (true, row)).collect();
-        self.derived_source(query, alias)
+        Ok(query)
     }
 
     fn derived_source(&mut self, query: Select, alias: Option<String>) -> Result<Source> {
@@ -2037,7 +2072,10 @@ impl Parser<'_> {
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
             if self.eat("values") {
-                return self.values_source();
+                let query = self.values_query()?;
+                self.expect(")")?;
+                let alias = self.optional_relation_alias()?;
+                return self.derived_source(query, alias);
             }
             if self.is("select") || self.is("table") {
                 let query = if self.eat("table") {
@@ -2088,6 +2126,13 @@ impl Parser<'_> {
                     RelationName::new(Some("pg_catalog".into()), super::regclass::NUMA_VIEW.into()),
                     Some(alias),
                 ));
+            }
+            if name.catalog_visible() && name.name == "pg_partition_ancestors" {
+                let source = Source::Function(name.name, self.arguments()?);
+                if let Some(alias) = self.optional_relation_alias()? {
+                    return self.derived_source(Self::all_columns(source), Some(alias));
+                }
+                return Ok(source);
             }
             if name.catalog_visible() && name.name == "generate_series" {
                 let args = self.arguments()?;
@@ -2495,6 +2540,30 @@ impl Parser<'_> {
         } else {
             None
         };
+        // A sole set-returning target projects the rows of its function scan.
+        if sources.is_empty() && filter.is_none() {
+            if let [
+                Item::Expr(
+                    Expr {
+                        kind: ExprKind::Call(name, args),
+                        position,
+                    },
+                    alias,
+                ),
+            ] = items.as_mut_slice()
+            {
+                if name == "pg_partition_ancestors" {
+                    sources.push(Source::Function(name.clone(), std::mem::take(args)));
+                    items[0] = Item::Expr(
+                        Expr {
+                            kind: ExprKind::Column(None, "relid".into()),
+                            position: *position,
+                        },
+                        Some(alias.take().unwrap_or_else(|| name.clone())),
+                    );
+                }
+            }
+        }
         let mut group_by = Vec::new();
         if self.eat("group") {
             self.expect("by")?;
@@ -2586,7 +2655,14 @@ impl Parser<'_> {
             if !all {
                 self.eat("distinct");
             }
-            let arm = if self.eat("(") {
+            let arm = if self.eat("values") {
+                let values = self.values_query()?;
+                if values.unions.is_empty() {
+                    values
+                } else {
+                    Self::all_columns(Source::Derived(Box::new(values), None, false, vec![]))
+                }
+            } else if self.eat("(") {
                 self.parenthesized_arm()?
             } else {
                 self.expect("select")?;

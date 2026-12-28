@@ -4,10 +4,27 @@ use crate::sql::{order::Key, regclass::quote};
 struct Index<'a> {
     name: &'a str,
     column: usize,
-    // Ordinary B-trees persist their row permutation. Primary keys use a
-    // sorted key/position cache attached to the immutable row snapshot.
-    positions: Option<&'a [usize]>,
+    access: Access<'a>,
 }
+
+enum Access<'a> {
+    Primary,
+    Ordinary(&'a [usize]),
+    EnumUnique,
+    EnumHash(&'a gin_array::Definition),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Scalar<'a> {
+    Min,
+    Integer(i64),
+    Enum(&'a crate::sql::enums::EnumValue),
+    Null,
+}
+
+// The second component means immediately after this value. A half-open
+// interval then handles strict bounds, duplicates and both integer extrema.
+type Endpoint<'a> = (Scalar<'a>, bool);
 
 pub(super) struct Plan<'a> {
     table: &'a Table,
@@ -15,7 +32,9 @@ pub(super) struct Plan<'a> {
     index: Option<Index<'a>>,
     direction: Option<bool>,
     covering: bool,
-    bounds: (i128, i128),
+    bitmap: bool,
+    disabled: bool,
+    bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
     filters: Vec<&'a Bound>,
 }
@@ -31,26 +50,36 @@ fn clauses<'a>(expr: &'a Bound, terms: &mut Vec<&'a Bound>) {
     terms.push(expr);
 }
 
-// Inclusive endpoints in a wider domain avoid overflow on strict inequalities.
-fn range(expr: &Bound, column: usize) -> Option<(i128, i128)> {
+fn scalar(value: &Value) -> Scalar<'_> {
+    match value {
+        Value::Integer(n) => Scalar::Integer(*n),
+        Value::Enum(e) => Scalar::Enum(e),
+        Value::Null => Scalar::Null,
+        _ => unreachable!("validated index key"),
+    }
+}
+
+fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoint<'a>)> {
     let Kind::Binary(op, a, b) = &expr.kind else {
         return None;
     };
-    let (Kind::Column(slot), Kind::Literal(Value::Integer(value))) = (&a.kind, &b.kind) else {
+    let (Kind::Column(slot), Kind::Literal(value @ (Value::Integer(_) | Value::Enum(_)))) =
+        (&a.kind, &b.kind)
+    else {
         return None;
     };
-    if *slot != column {
+    if *slot != index.column || (matches!(index.access, Access::EnumHash(_)) && op != "=") {
         return None;
     }
-    let n = i128::from(*value);
-    let min = i128::from(i64::MIN);
-    let max = i128::from(i64::MAX);
+    let n = scalar(value);
+    let min = (Scalar::Min, false);
+    let max = (Scalar::Null, false);
     Some(match op.as_str() {
-        "=" => (n, n),
-        ">" => (n + 1, max),
-        ">=" => (n, max),
-        "<" => (min, n - 1),
-        "<=" => (min, n),
+        "=" => ((n, false), (n, true)),
+        ">" => ((n, true), max),
+        ">=" => ((n, false), max),
+        "<" => (min, (n, false)),
+        "<=" => (min, (n, true)),
         _ => return None,
     })
 }
@@ -63,7 +92,7 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         (!pk.deferred).then_some(Index {
             name: &pk.name,
             column,
-            positions: None,
+            access: Access::Primary,
         })
     });
     let ordinary = table.ordered_indexes.iter().filter_map(|index| {
@@ -73,15 +102,39 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         Some(Index {
             name: &index.name,
             column: index.columns[0],
-            positions: Some(&index.positions),
+            access: Access::Ordinary(&index.positions),
         })
     });
-    primary.chain(ordinary).filter(|index| {
-        matches!(
-            table.columns[index.column].ty,
-            Type::Int2 | Type::Int4 | Type::Int8
-        )
-    })
+    let enums = table.unique_indexes.iter().filter_map(|idx| {
+        let &[column] = idx.columns.as_slice() else {
+            return None;
+        };
+        (matches!(table.columns[column].ty, Type::Enum(_))
+            && idx.predicate.is_none()
+            && idx.attributes() == [column + 1])
+        .then_some(Index {
+            name: &idx.name,
+            column,
+            access: Access::EnumUnique,
+        })
+    });
+    let hashes = table.gin_indexes.iter().filter_map(|idx| {
+        (idx.hash && matches!(table.columns[idx.column].ty, Type::Enum(_))).then_some(Index {
+            name: &idx.name,
+            column: idx.column,
+            access: Access::EnumHash(idx),
+        })
+    });
+    primary
+        .chain(ordinary)
+        .filter(|index| {
+            matches!(
+                table.columns[index.column].ty,
+                Type::Int2 | Type::Int4 | Type::Int8
+            )
+        })
+        .chain(enums)
+        .chain(hashes)
 }
 
 fn simple(expr: &Bound) -> bool {
@@ -101,7 +154,10 @@ fn simple(expr: &Bound) -> bool {
 }
 
 impl<'a> Plan<'a> {
-    pub(super) fn build(query: &'a PreparedSelect<'_>) -> Option<Self> {
+    pub(super) fn build(
+        query: &'a PreparedSelect<'_>,
+        scans: crate::sql::settings::ScanSettings,
+    ) -> Option<Self> {
         let [
             SourcePlan {
                 kind: SourceKind::Table(table, name),
@@ -150,24 +206,31 @@ impl<'a> Plan<'a> {
             index: None,
             direction: None,
             covering: false,
-            bounds: (i128::MIN, i128::MAX),
+            bitmap: false,
+            disabled: !scans.seqscan,
+            bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
             filters: terms,
         };
         // Avoid index setup on small analyzed relations. With no statistics,
         // prefer equality probes, then bounded ranges or ordered access.
-        if table.estimated_rows.is_some_and(|rows| rows < 128) {
+        if (scans.seqscan && table.estimated_rows.is_some_and(|rows| rows < 128))
+            || (!scans.indexscan && !scans.bitmapscan)
+        {
             return Some(plan);
         }
         let mut best = 0;
         for index in indexes(table) {
             let mut score = 0;
             for term in &plan.filters {
-                if let Some((lo, hi)) = range(term, index.column) {
-                    score = score.max(if lo == hi { 4 } else { 2 });
+                if let Some((lo, hi)) = range(term, &index) {
+                    score = score.max(if lo.0 == hi.0 { 4 } else { 2 });
                 }
             }
-            if order.is_some_and(|(slot, _)| slot == index.column) {
+            if scans.indexscan
+                && !matches!(index.access, Access::EnumHash(_))
+                && order.is_some_and(|(slot, _)| slot == index.column)
+            {
                 score += 1;
             }
             if score > best {
@@ -176,11 +239,17 @@ impl<'a> Plan<'a> {
             }
         }
         if let Some(index) = &plan.index {
+            plan.disabled = false;
+            plan.bitmap = !scans.indexscan;
             plan.direction = order
+                .filter(|_| !plan.bitmap && !matches!(index.access, Access::EnumHash(_)))
                 .filter(|(slot, _)| *slot == index.column)
                 .map(|(_, desc)| desc);
             plan.filters.retain(|term| {
-                if let Some((lower, upper)) = range(term, index.column) {
+                if matches!(index.access, Access::EnumHash(_)) && !plan.conditions.is_empty() {
+                    return true;
+                }
+                if let Some((lower, upper)) = range(term, index) {
                     plan.bounds.0 = plan.bounds.0.max(lower);
                     plan.bounds.1 = plan.bounds.1.min(upper);
                     plan.conditions.push(term);
@@ -189,7 +258,9 @@ impl<'a> Plan<'a> {
                     true
                 }
             });
-            plan.covering = index.positions.is_none()
+            plan.covering = !plan.bitmap
+                && scans.indexonlyscan
+                && matches!(index.access, Access::Primary)
                 && plan.filters.is_empty()
                 && (query.order.is_empty() || plan.direction.is_some())
                 && query
@@ -217,9 +288,19 @@ impl<'a> Plan<'a> {
         if rows.bytes() > MAX_BYTES {
             return Err(limit("cross join memory limit exceeded"));
         }
+        let recheck = self.bitmap
+            || self
+                .index
+                .as_ref()
+                .is_some_and(|idx| matches!(idx.access, Access::EnumHash(_)));
         let mut emit = |row: &[Value]| {
             context.check_timeout()?;
-            for filter in &self.filters {
+            for filter in self
+                .conditions
+                .iter()
+                .filter(|_| recheck)
+                .chain(&self.filters)
+            {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -234,43 +315,86 @@ impl<'a> Plan<'a> {
             }
             return Ok(());
         };
-        if let Some(positions) = index.positions {
-            self.walk(
-                positions,
-                |&position| match rows[position][index.column] {
-                    Value::Integer(n) => i128::from(n),
-                    Value::Null => i128::MAX,
-                    _ => unreachable!("integer index key"),
-                },
-                |&position| emit(&rows[position]),
-            )
-        } else {
-            let entries = rows.primary(index.column);
-            let mut key_row = vec![Value::Null; self.table.columns.len()];
-            self.walk(
-                &entries,
-                |(n, _)| i128::from(*n),
-                |&(key, position)| {
-                    if self.covering {
-                        key_row[index.column] = Value::Integer(key);
-                        emit(&key_row)
-                    } else {
-                        emit(&rows[position])
+        if self.bitmap {
+            // Materialize exact tuple bits first. Heap traversal then discards
+            // index order and rechecks the condition against the source row.
+            let mut bits = vec![0u64; rows.len().div_ceil(64)];
+            self.positions(index, |position, _| {
+                context.check_timeout()?;
+                bits[position / 64] |= 1u64 << (position % 64);
+                Ok(true)
+            })?;
+            for (block, mut word) in bits.into_iter().enumerate() {
+                while word != 0 {
+                    let pos = block * 64 + word.trailing_zeros() as usize;
+                    word &= word - 1;
+                    if !emit(&rows[pos])? {
+                        return Ok(());
                     }
-                },
-            )
+                }
+            }
+            return Ok(());
+        }
+        let mut key_row = if self.covering {
+            vec![Value::Null; self.table.columns.len()]
+        } else {
+            Vec::new()
+        };
+        self.positions(index, |pos, key| {
+            if self.covering {
+                key_row[index.column] = Value::Integer(key.expect("primary key"));
+                emit(&key_row)
+            } else {
+                emit(&rows[pos])
+            }
+        })
+    }
+
+    fn positions(
+        &self,
+        index: &Index<'_>,
+        mut visit: impl FnMut(usize, Option<i64>) -> Result<bool>,
+    ) -> Result<()> {
+        let rows = &self.table.rows;
+        match index.access {
+            Access::Primary => self.walk(
+                &rows.primary(index.column),
+                |(n, _)| Scalar::Integer(*n),
+                |&(n, pos)| visit(pos, Some(n)),
+            ),
+            Access::EnumHash(hash) => {
+                let Scalar::Enum(value) = self.bounds.0.0 else {
+                    unreachable!("hash equality")
+                };
+                for pos in hash.enum_matches(value) {
+                    if !visit(pos, None)? {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            Access::Ordinary(positions) => self.walk(
+                positions,
+                |&pos| scalar(&rows[pos][index.column]),
+                |&pos| visit(pos, None),
+            ),
+            Access::EnumUnique => self.walk(
+                &rows.enum_positions(index.column),
+                |&pos| scalar(&rows[pos][index.column]),
+                |&pos| visit(pos, None),
+            ),
         }
     }
 
     fn walk<T>(
         &self,
         entries: &[T],
-        key: impl Fn(&T) -> i128,
+        key: impl Fn(&T) -> Scalar<'a>,
         mut emit: impl FnMut(&T) -> Result<bool>,
     ) -> Result<()> {
         let (lower, upper) = self.bounds;
-        let start = entries.partition_point(|e| key(e) < lower);
-        let end = entries.partition_point(|e| key(e) <= upper);
+        let start = entries.partition_point(|e| (key(e), false) < lower);
+        let end = entries.partition_point(|e| (key(e), false) < upper);
         let mut matches = entries[start..end.max(start)].iter();
         let backwards = self.direction == Some(true);
         while let Some(entry) = if backwards {
@@ -306,6 +430,39 @@ impl<'a> Plan<'a> {
             target.push(' ');
             target.push_str(&quote(alias));
         }
+        if let Some(index) = self.index.as_ref().filter(|_| self.bitmap) {
+            explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
+            explain::clauses(
+                &mut lines,
+                depth,
+                "Recheck Cond",
+                &self.conditions,
+                &query.plans,
+                Some(&query.relations.enums),
+            )?;
+            explain::clauses(
+                &mut lines,
+                depth,
+                "Filter",
+                &self.filters,
+                &query.plans,
+                Some(&query.relations.enums),
+            )?;
+            explain::node(
+                &mut lines,
+                depth + 1,
+                &format!("Bitmap Index Scan on {}", quote(index.name)),
+            );
+            explain::clauses(
+                &mut lines,
+                depth + 1,
+                "Index Cond",
+                &self.conditions,
+                &query.plans,
+                Some(&query.relations.enums),
+            )?;
+            return Ok(explain::output(lines));
+        }
         let scan = if let Some(index) = &self.index {
             let kind = if self.covering {
                 "Index Only Scan"
@@ -322,14 +479,25 @@ impl<'a> Plan<'a> {
             format!("Seq Scan on {target}")
         };
         explain::node(&mut lines, depth, &scan);
+        if self.disabled {
+            explain::detail(&mut lines, depth, "Disabled", "true");
+        }
         explain::clauses(
             &mut lines,
             depth,
             "Index Cond",
             &self.conditions,
             &query.plans,
+            Some(&query.relations.enums),
         )?;
-        explain::clauses(&mut lines, depth, "Filter", &self.filters, &query.plans)?;
+        explain::clauses(
+            &mut lines,
+            depth,
+            "Filter",
+            &self.filters,
+            &query.plans,
+            Some(&query.relations.enums),
+        )?;
         Ok(explain::output(lines))
     }
 }
@@ -355,8 +523,10 @@ mod tests {
             panic!()
         };
         let query = prepare_select(stmt, &catalog).unwrap();
-        let plan = Plan::build(&query).unwrap();
-        let entries = plan.index.as_ref().unwrap().positions.unwrap();
+        let plan = Plan::build(&query, Default::default()).unwrap();
+        let Access::Ordinary(entries) = plan.index.as_ref().unwrap().access else {
+            panic!()
+        };
         let steps = std::cell::Cell::new(0);
         let mut visited = Vec::new();
         plan.walk(
@@ -366,7 +536,7 @@ mod tests {
                 let Value::Integer(n) = plan.table.rows[pos][0] else {
                     panic!()
                 };
-                i128::from(n)
+                Scalar::Integer(n)
             },
             |&pos| {
                 visited.push(plan.table.rows[pos][0].clone());

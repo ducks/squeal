@@ -16,6 +16,7 @@ struct Data {
     encoded_prefix: Option<(usize, usize)>,
     validated: OnceLock<RowSchema>,
     primary: OnceLock<(usize, Vec<(i64, usize)>)>,
+    enum_positions: OnceLock<(usize, Vec<usize>)>,
 }
 
 #[derive(Clone)]
@@ -132,6 +133,25 @@ impl Rows {
         }
     }
 
+    // As for the integer primary key, retain at most one permutation per
+    // snapshot. Compare the full enum order, including inserted labels.
+    pub(super) fn enum_positions(&self, column: usize) -> std::borrow::Cow<'_, [usize]> {
+        let build = || {
+            let mut positions: Vec<_> = (0..self.len()).collect();
+            positions.sort_unstable_by_key(|&pos| {
+                let value = &self[pos][column];
+                (matches!(value, Value::Null), value, pos)
+            });
+            positions
+        };
+        let (cached, entries) = self.0.enum_positions.get_or_init(|| (column, build()));
+        if *cached == column {
+            std::borrow::Cow::Borrowed(entries)
+        } else {
+            std::borrow::Cow::Owned(build())
+        }
+    }
+
     pub(super) fn extend(&mut self, values: Vec<Vec<Value>>) {
         if values.is_empty() {
             return;
@@ -146,6 +166,7 @@ impl Rows {
         }
         data.validated.take();
         data.primary.take();
+        data.enum_positions.take();
         data.bytes = data.bytes.saturating_add(additional);
         data.values.extend(values);
     }
@@ -187,6 +208,7 @@ impl From<Vec<Vec<Value>>> for Rows {
             encoded_prefix: None,
             validated: OnceLock::new(),
             primary: OnceLock::new(),
+            enum_positions: OnceLock::new(),
         }))
     }
 }

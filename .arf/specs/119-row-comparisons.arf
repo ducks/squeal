@@ -1,0 +1,16 @@
+what = "Bind and evaluate SQL row constructor comparisons including abbreviated parenthesized syntax."
+why = "The btree_index regression compares name and OID or oidvector fields on pg_proc with NULLs in later positions."
+how = "Resolve each field pair through the scalar comparison binder. Evaluate equality with three-valued logic and inequalities in lexicographic order. Sort canonical oidvector values by arity and then numeric elements."
+backup = "Enforce row width and expression depth, reject unsupported nested record comparison and keep internal record ordering separate from SQL."
+
+[context]
+id = "119-row-comparisons"
+status = "complete"
+branch = "feature/row-comparisons"
+depends_on = ["057-row-values", "011b116-catalog-vectors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parse_expr.c", "src/backend/executor/execExprInterp.c", "src/backend/utils/adt/oid.c", "src/test/regress/sql/btree_index.sql", "src/test/regress/expected/btree_index.out"]
+acceptance = ["Compare implicit and explicit row constructors, field coercions, three-valued equality and ordering, error positions, short-circuit behavior and parameter inference. Probe the unchanged btree_index regression with its own COPY data."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/row_comparisons.py", "python3 tests/row_values.py", "python3 tests/row_fields.py", "python3 tests/catalog_vectors.py", "python3 tests/union.py"]
+evidence = ["docs/ROW-COMPARISONS.md"]

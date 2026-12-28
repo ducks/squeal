@@ -7,6 +7,7 @@ mod catalog_tests;
 mod checks;
 mod column_catalogs;
 mod comments;
+mod constraint_catalog;
 mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
@@ -43,6 +44,7 @@ pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
 mod ordered_index;
+mod partition_lookup;
 mod primary_key;
 mod table_like;
 #[cfg(test)]
@@ -314,6 +316,8 @@ struct Table {
     not_null: BTreeSet<usize>,
     #[serde(default)]
     not_null_format: Option<u8>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    constraint_oids: BTreeMap<String, constraint_catalog::Identity>,
     #[serde(default)]
     not_null_names: Option<BTreeMap<usize, String>>,
     #[serde(default)]
@@ -368,6 +372,10 @@ pub(super) fn collect_query_sources<'a>(
             Source::Working(_) => {}
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
+            }
+            Source::Function(name, _) if name == "pg_partition_ancestors" => {
+                names.insert(&partition_lookup::CLASS);
+                names.insert(&partition_lookup::INHERITS);
             }
             Source::Function(..) | Source::Series(..) | Source::Subscripts(..) => {}
             Source::Join(left, right, _, _) | Source::Using(left, right, ..) => {
@@ -474,6 +482,7 @@ impl Catalog {
             "pg_authid",
             "pg_attrdef",
             "pg_index",
+            "pg_constraint",
             "pg_inherits",
             "pg_stats",
             "pg_opclass",
@@ -894,9 +903,9 @@ impl Catalog {
                 .rows
                 .record_validation(&table.columns, &table.not_null, &table.checks);
         }
+        foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
         let _ = self.default_ids()?;
-        foreign_key::validate_metadata(self)?;
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
         }
@@ -1453,6 +1462,7 @@ pub(super) fn execute_with_notices(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut copied_defaults = BTreeMap::new();
+            let mut local_required = BTreeSet::new();
             let mut generation = BTreeMap::new();
             let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
@@ -1468,6 +1478,14 @@ pub(super) fn execute_with_notices(
                             &mut copied_defaults,
                             context.search_path,
                         )?;
+                        if !options.parents.is_empty() {
+                            local_required.extend(
+                                definitions
+                                    .iter()
+                                    .filter(|d| d.2.is_some())
+                                    .map(|d| d.0.clone()),
+                            );
+                        }
                         let tablespace = catalog.spaces.resolve(options.space.as_deref())?;
                         let (definitions, parents) = inheritance::columns(
                             catalog,
@@ -1768,7 +1786,7 @@ pub(super) fn execute_with_notices(
             let oid = catalog.reserve_relation_oid()?;
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
-                name,
+                name.clone(),
                 Table {
                     tablespace,
                     estimated_rows: None,
@@ -1785,11 +1803,23 @@ pub(super) fn execute_with_notices(
                     columns,
                     rows,
                     not_null,
+                    constraint_oids: Default::default(),
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
                     defaults,
                 },
             );
+            catalog.refresh_constraints(&name)?;
+            let created = catalog.tables.get_mut(&name).expect("created table");
+            if !created.parents.is_empty() {
+                for (&i, n) in created.not_null_names.iter().flatten() {
+                    created
+                        .constraint_oids
+                        .get_mut(n)
+                        .expect("assigned constraint")
+                        .local = local_required.contains(&created.columns[i].name);
+                }
+            }
             Ok(Output::command(tag))
         }
         Statement::Drop(names) => {
@@ -1926,7 +1956,7 @@ pub(super) fn execute_with_notices(
         Statement::Explain(select) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
-            explain::plan(&query)
+            explain::plan(&query, context.scans)
         }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
@@ -1972,6 +2002,7 @@ enum SourceKind<'a> {
     Recursive(Box<recursive::Plan<'a>>),
     Working,
     NumaAllocations,
+    PartitionAncestors(Box<Bound>, &'a Table, &'a Table),
     InputErrorInfo(Box<[Bound; 2]>),
     Series(Vec<Bound>),
     Join(
@@ -2121,6 +2152,10 @@ fn bind_source_columns<'a>(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
         )),
+        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+            add_qualifier(qualifiers, &name)?;
+            partition_lookup::plan(name, args, catalog, context)
+        }
         Source::Function(name, args) => {
             if super::functions::named(&name) != Some(super::functions::Function::InputErrorInfo)
                 || args.len() != 2
@@ -2210,7 +2245,9 @@ fn integer_column(expr: &Bound) -> Option<usize> {
         Kind::Cast(inner, _)
             if matches!(
                 (inner.ty, expr.ty),
-                (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
+                (Type::Int2, Type::Int4 | Type::Int8)
+                    | (Type::Int4, Type::Int8)
+                    | (Type::Regproc | Type::Regclass | Type::Regtype, Type::Oid)
             ) =>
         {
             inner.as_ref()
@@ -2250,6 +2287,9 @@ impl JoinKey {
     fn extract(self, row: &[Value]) -> Option<(i64, Option<i64>)> {
         let integer = |i: usize| match row[i] {
             Value::Integer(n) => Some(n),
+            Value::Procedure(oid) | Value::Relation(oid) | Value::TypeOid(oid) => {
+                Some(i64::from(oid))
+            }
             _ => None,
         };
         Some((
@@ -2330,6 +2370,52 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
         }
     }
     None
+}
+
+// Probe the first WHERE condition without moving any fallible or volatile expressions.
+fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
+    let [left, right] = plan.plans.as_slice() else {
+        return;
+    };
+    let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) else {
+        return;
+    };
+    if a.rows.len().saturating_mul(b.rows.len()) <= MAX_ROWS {
+        return;
+    }
+    let Some(mut key) = plan.filter.as_ref() else {
+        return;
+    };
+    let mut residual = false;
+    while let Kind::Binary(op, first, _) = &key.kind {
+        if op != "and" {
+            break;
+        }
+        key = first;
+        residual = true;
+    }
+    let Some((l, r)) = equality_pair(key, left.columns.len()) else {
+        return;
+    };
+    // NULL AND expr can still evaluate expr. Do not skip those pairs.
+    if residual
+        && (a.rows.iter().any(|row| row[l] == Value::Null)
+            || b.rows.iter().any(|row| row[r] == Value::Null))
+    {
+        return;
+    }
+    let columns = left.columns.iter().chain(&right.columns).cloned().collect();
+    let right = plan.plans.pop().unwrap();
+    let left = plan.plans.pop().unwrap();
+    plan.plans.push(SourcePlan {
+        columns,
+        kind: SourceKind::Join(
+            Box::new(left),
+            Box::new(right),
+            key.clone(),
+            super::parser::JoinType::Inner,
+        ),
+    });
 }
 
 fn join_rows(
@@ -2488,6 +2574,11 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
+        SourceKind::PartitionAncestors(arg, classes, parents) => partition_lookup::rows(
+            bind::evaluate(arg, &[], parameters, context)?,
+            classes,
+            parents,
+        ),
         SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
@@ -3087,6 +3178,7 @@ fn prepare_select_arm<'a>(
         count,
         distinct: select.distinct,
     })?;
+    plan_comma_join(&mut plan);
     view_execution::inherit_parameters(&mut plan);
     Ok(plan)
 }
@@ -3151,6 +3243,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
+        SourceKind::PartitionAncestors(arg, ..) => super::inference::finish(arg)?,
         SourceKind::Series(args) => {
             for arg in args {
                 super::inference::finish(arg)?;
@@ -3330,7 +3423,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let table = table_plan::Plan::build(self);
+        let table = table_plan::Plan::build(self, context.scans);
         let physical = series_plan::Plan::build(self);
         let mut groups = physical
             .as_ref()
@@ -3419,12 +3512,7 @@ impl PreparedSelect<'_> {
         if !table.as_ref().is_some_and(|plan| plan.ordered()) {
             results.sort_by(|(_, a, _), (_, b, _)| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
-                    let ordering = match (a, b) {
-                        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-                        (Value::Null, _) => std::cmp::Ordering::Greater,
-                        (_, Value::Null) => std::cmp::Ordering::Less,
-                        _ => a.cmp(b),
-                    };
+                    let ordering = super::order::compare(a, b);
                     let ordering = if *descending {
                         ordering.reverse()
                     } else {

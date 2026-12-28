@@ -17,8 +17,28 @@ pub enum SettingsCommand {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScanSettings {
+    pub seqscan: bool,
+    pub indexscan: bool,
+    pub indexonlyscan: bool,
+    pub bitmapscan: bool,
+}
+
+impl Default for ScanSettings {
+    fn default() -> Self {
+        Self {
+            seqscan: true,
+            indexscan: true,
+            indexonlyscan: true,
+            bitmapscan: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    scans: ScanSettings,
     synchronous_commit: String,
     default_tablespace: String,
     xmloption: String,
@@ -42,6 +62,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            scans: ScanSettings::default(),
             synchronous_commit: "on".into(),
             default_tablespace: String::new(),
             xmloption: "content".into(),
@@ -118,6 +139,7 @@ impl Settings {
             enums: None,
             routines: None,
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
+            scans: self.scans,
             check_function_bodies: self.check_function_bodies,
             statement_deadline: None,
             statement_timestamp: None,
@@ -145,6 +167,10 @@ impl Settings {
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
             "allow_in_place_tablespaces" => Ok("allow_in_place_tablespaces"),
+            "enable_seqscan" => Ok("enable_seqscan"),
+            "enable_indexscan" => Ok("enable_indexscan"),
+            "enable_indexonlyscan" => Ok("enable_indexonlyscan"),
+            "enable_bitmapscan" => Ok("enable_bitmapscan"),
             "row_security" => Ok("row_security"),
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
@@ -178,6 +204,34 @@ impl Settings {
             "xmloption" => &self.xmloption,
             "allow_in_place_tablespaces" => {
                 if self.allow_in_place_tablespaces {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+            "enable_seqscan" => {
+                if self.scans.seqscan {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+            "enable_indexscan" => {
+                if self.scans.indexscan {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+            "enable_indexonlyscan" => {
+                if self.scans.indexonlyscan {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
+            "enable_bitmapscan" => {
+                if self.scans.bitmapscan {
                     "on"
                 } else {
                     "off"
@@ -278,7 +332,13 @@ impl Settings {
                 }
                 self.xmloption = mode;
             }
-            "allow_in_place_tablespaces" | "check_function_bodies" | "row_security" => {
+            "allow_in_place_tablespaces"
+            | "check_function_bodies"
+            | "row_security"
+            | "enable_seqscan"
+            | "enable_indexscan"
+            | "enable_indexonlyscan"
+            | "enable_bitmapscan" => {
                 let parsed = match value.to_ascii_lowercase().as_str() {
                     "t" | "tr" | "tru" | "true" | "y" | "ye" | "yes" | "on" | "1" => true,
                     "f" | "fa" | "fal" | "fals" | "false" | "n" | "no" | "of" | "off" | "0" => {
@@ -291,12 +351,15 @@ impl Settings {
                         ));
                     }
                 };
-                if name == "allow_in_place_tablespaces" {
-                    self.allow_in_place_tablespaces = parsed;
-                } else if name == "row_security" {
-                    self.row_security = parsed;
-                } else {
-                    self.check_function_bodies = parsed;
+                match name {
+                    "allow_in_place_tablespaces" => self.allow_in_place_tablespaces = parsed,
+                    "check_function_bodies" => self.check_function_bodies = parsed,
+                    "row_security" => self.row_security = parsed,
+                    "enable_seqscan" => self.scans.seqscan = parsed,
+                    "enable_indexscan" => self.scans.indexscan = parsed,
+                    "enable_indexonlyscan" => self.scans.indexonlyscan = parsed,
+                    "enable_bitmapscan" => self.scans.bitmapscan = parsed,
+                    _ => unreachable!("boolean setting"),
                 }
             }
             "client_encoding" => {

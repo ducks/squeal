@@ -108,3 +108,24 @@ of each shared-schedule result. The psql column discovery query now
 succeeds, but the subsequent constraint lookup still prevents psql from
 printing the table. Individual query checks cover both pg_get_expr
 signatures and identity and generation flags.
+
+## Scan settings, row comparisons and constraints
+
+The [479484d run](../evidence/milestones/123-upstream-scan-settings.json)
+retained all 30 qualified passes and 35 raw matches. Compared with
+f98a5bc, added ERROR lines fell from 40,015 to 39,585. Counts dropped
+in 57 files and increased in none.
+
+| Script | Matching prefix before | Matching prefix after | First remaining difference |
+| --- | ---: | ---: | --- |
+| enum | 335 | 429 | CREATE DOMAIN over an enum |
+| btree_index | 155 | 155 | EXPLAIN for the pg_proc composite index |
+| create_table_like | 70 | 70 | Nested ARRAY subquery in the psql policy query |
+
+The B-tree row predicates execute and the ordered abs lookups match.
+The file still has 50 added ERROR lines, down from 72. The psql
+foreign-key lookup now succeeds before the policy query.
+
+An intermediate run at 903d7f3 hit the cross join limit on two
+type_sanity queries after pg_proc grew. [Bounded equality probes](COMMA-EQUIJOIN.md)
+restored the previous type_sanity output without raising the limit.

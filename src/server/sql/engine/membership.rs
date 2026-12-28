@@ -132,6 +132,11 @@ pub(in super::super) fn bind(
     let target = output.domain_base().string_cast_type().base_type();
     let input = needle.ty.domain_base().string_cast_type().base_type();
     let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+    if matches!(target, Type::Regclass | Type::Oid)
+        && matches!(input, Type::Regclass | Type::Oid | Type::Unknown)
+    {
+        return bind::coerce_with_context(needle, target, context);
+    }
     if !matches!(
         target,
         Type::Int2

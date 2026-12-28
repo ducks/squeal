@@ -141,6 +141,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
+            SourceKind::PartitionAncestors(..) => true,
             SourceKind::Series(args) => args.iter().any(bind::volatile),
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
             SourceKind::Inherited(..) | SourceKind::Table(..) => false,
@@ -666,6 +667,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::CorrelatedScalar(_, args, _)
+        | Kind::RowCompare(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
@@ -797,6 +799,7 @@ fn rewrite(
         Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::CorrelatedScalar(_, args, _)
+        | Kind::RowCompare(_, args)
         | Kind::Row(args)
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)

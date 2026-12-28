@@ -46,6 +46,18 @@ pub(super) struct Definition {
 }
 
 impl Definition {
+    pub(super) fn enum_matches(
+        &self,
+        value: &crate::sql::enums::EnumValue,
+    ) -> impl Iterator<Item = usize> + '_ {
+        let key = enum_hash(value);
+        let first = self.postings.partition_point(|(k, _)| *k < key);
+        self.postings[first..]
+            .iter()
+            .take_while(move |(k, _)| *k == key)
+            .map(|(_, pos)| *pos)
+    }
+
     pub(super) fn build(
         name: String,
         columns: &[usize],
@@ -76,12 +88,12 @@ impl Definition {
         }
         let ty = table.columns.get(self.column).map(|c| c.ty);
         if self.hash {
-            if ty.is_some_and(Type::is_mac) {
+            if ty.is_some_and(Type::is_mac) || matches!(ty, Some(Type::Enum(_))) {
                 return Ok(());
             }
             return Err(SqlError::new(
                 "0A000",
-                "hash indexes require a MAC address column",
+                "hash indexes require a MAC address or enum column",
             ));
         }
         match ty {
@@ -140,6 +152,12 @@ impl Definition {
     }
 }
 
+// Inserted enum labels can share an ordinal. Use a stable bucket across
+// label renames and recheck equality against every candidate.
+fn enum_hash(value: &crate::sql::enums::EnumValue) -> Key {
+    Key::Hash((value.ordinal as u32).wrapping_mul(2654435761) ^ value.oid)
+}
+
 fn extract(
     column: usize,
     rows: &[Vec<Value>],
@@ -157,6 +175,7 @@ fn extract(
         };
         match row.get(column) {
             Some(Value::Null) => push(Key::NullItem)?,
+            Some(Value::Enum(value)) => push(enum_hash(value))?,
             Some(Value::Scalar(kind, text)) if Type::Scalar(*kind).is_mac() => {
                 // Fixed FNV-1a buckets are stable across processes and WAL replay.
                 // Retain every row position, including duplicates and collisions.

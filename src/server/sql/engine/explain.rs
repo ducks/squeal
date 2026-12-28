@@ -1,8 +1,11 @@
 use super::*;
 use crate::sql::{order::Key, regclass::quote};
 
-pub(super) fn plan(query: &PreparedSelect<'_>) -> Result<Output> {
-    if let Some(scan) = table_plan::Plan::build(query) {
+pub(super) fn plan(
+    query: &PreparedSelect<'_>,
+    scans: crate::sql::settings::ScanSettings,
+) -> Result<Output> {
+    if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
         series_plan::explain(query)
@@ -71,7 +74,16 @@ pub(super) fn expression(
     sources: &[SourcePlan<'_>],
     qualify: bool,
 ) -> Result<String> {
-    let render = |e| expression(e, sources, qualify);
+    typed_expression(expr, sources, qualify, None)
+}
+
+fn typed_expression(
+    expr: &Bound,
+    sources: &[SourcePlan<'_>],
+    qualify: bool,
+    enums: Option<&crate::sql::enums::Registry>,
+) -> Result<String> {
+    let render = |e| typed_expression(e, sources, qualify, enums);
     Ok(match &expr.kind {
         Kind::Column(i) => {
             let col = sources
@@ -90,6 +102,13 @@ pub(super) fn expression(
             }
         }
         Kind::Literal(Value::Integer(n)) => n.to_string(),
+        Kind::Literal(Value::Enum(value)) => {
+            let name = &enums
+                .and_then(|r| r.definition(value.oid))
+                .ok_or_else(unsupported)?
+                .name;
+            format!("'{}'::{}", value.label.replace('\'', "''"), quote(name))
+        }
         Kind::Literal(Value::Text(s)) if expr.ty == Type::Text => {
             format!("'{}'::text", s.replace('\'', "''"))
         }
@@ -118,10 +137,11 @@ pub(super) fn clauses(
     name: &str,
     clauses: &[&Bound],
     sources: &[SourcePlan<'_>],
+    enums: Option<&crate::sql::enums::Registry>,
 ) -> Result<()> {
     let filters = clauses
         .iter()
-        .map(|filter| expression(filter, sources, false))
+        .map(|filter| typed_expression(filter, sources, false, enums))
         .collect::<Result<Vec<_>>>()?;
     let text = match filters.as_slice() {
         [] => return Ok(()),

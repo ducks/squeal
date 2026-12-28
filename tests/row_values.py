@@ -62,8 +62,7 @@ def observe(port, native=False):
                 events = query(client, sql)
                 assert error_code(events) == '54000', (sql[:120], events[:1])
             assert not error_code(query(client, 'SELECT 1'))
-            for sql in ["SELECT ROW(1) = ROW(1)", "SELECT DISTINCT ROW(i) FROM records"]:
-                assert error_code(query(client, sql)) == '0A000', sql
+            assert error_code(query(client, "SELECT DISTINCT ROW(i) FROM records")) == '0A000'
     return results
 
 

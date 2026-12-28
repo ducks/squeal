@@ -99,7 +99,7 @@ impl PreparedSelect<'_> {
             memberships: Some(&inputs),
             ..context
         };
-        let table = table_plan::Plan::build(self);
+        let table = table_plan::Plan::build(self, context.scans);
         if self.distinct
             || self.having.is_some()
             || !self.group_by.is_empty()

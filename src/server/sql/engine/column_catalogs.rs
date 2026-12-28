@@ -14,6 +14,7 @@ pub(super) struct ColumnCatalogs {
     attributes: OnceLock<Result<Box<Table>>>,
     inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
+    constraints: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: OnceLock<Result<Box<Table>>>,
 }
@@ -53,6 +54,9 @@ impl ColumnCatalogs {
             "pg_inherits" => self
                 .inherits
                 .get_or_init(|| inherits(catalog).map(Box::new)),
+            "pg_constraint" => self
+                .constraints
+                .get_or_init(|| constraint_catalog::table(catalog).map(Box::new)),
             "pg_index" => self.indexes.get_or_init(|| indexes(catalog).map(Box::new)),
             "pg_attrdef" => self
                 .defaults
@@ -75,6 +79,7 @@ impl ColumnCatalogs {
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
+            "pg_constraint" => &mut self.constraints,
             "pg_inherits" => &mut self.inherits,
             _ => unreachable!(),
         };
@@ -97,6 +102,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         gin_indexes: Vec::new(),
         checks: Default::default(),
         not_null: Default::default(),
+        constraint_oids: Default::default(),
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -112,7 +118,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
     }
 }
 
-fn append(rows: &mut Vec<Vec<Value>>, bytes: &mut usize, row: Vec<Value>) -> Result<()> {
+pub(super) fn append(rows: &mut Vec<Vec<Value>>, bytes: &mut usize, row: Vec<Value>) -> Result<()> {
     *bytes += row.iter().map(Value::bytes).sum::<usize>();
     if rows.len() >= MAX_ROWS || *bytes > MAX_BYTES {
         return Err(limit("column catalog exceeds scan budget"));

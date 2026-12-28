@@ -1,0 +1,16 @@
+what = "Probe large comma joins on a leading integer or OID equality."
+why = "Adding procedure overloads pushed the pg_type and pg_proc product over the row budget even though each input routine matches by OID."
+how = "Reuse the bounded inner join probe on a leading equality between plain table columns. Preserve the WHERE recheck and protect NULL evaluation."
+backup = "Keep the original cross join budget for unsupported predicates and nullable keys with residual filters."
+
+[context]
+id = "124-comma-equijoin"
+status = "complete"
+branch = "feature/comma-equijoin"
+depends_on = ["096-join-conjunction","122-builtin-signatures"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/type_sanity.sql","src/backend/optimizer/plan/initsplan.c"]
+acceptance = ["Restore both input function checks and verify duplicate, reversed and unmatched keys and safety limits."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/comma_equijoin.py"]
+evidence = ["docs/COMMA-EQUIJOIN.md"]
