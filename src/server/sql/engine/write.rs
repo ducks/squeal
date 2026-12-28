@@ -268,6 +268,12 @@ fn prepare_bound(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
+    if catalog.partitioned(&name.name) {
+        return Err(SqlError::new(
+            "23514",
+            format!("no partition of relation \"{}\" found for row", name.name),
+        ));
+    }
     let table = table_with_path(catalog, &name, binding.search_path)?;
     // A prepared write targets the resolved relation, even after a path change.
     if name.schema.is_none() {

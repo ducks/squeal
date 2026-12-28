@@ -130,6 +130,8 @@ pub struct Catalog {
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    range_keys: BTreeMap<String, Vec<String>>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -182,6 +184,7 @@ impl Default for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             events: Default::default(),
+            range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
@@ -221,6 +224,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            range_keys: BTreeMap<String, Vec<String>>,
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
             #[serde(default)]
@@ -280,6 +285,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             events: stored.events,
+            range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
@@ -744,7 +750,27 @@ impl Catalog {
         Ok(size)
     }
 
+    pub(in crate::sql) fn partitioned(&self, name: &str) -> bool {
+        self.range_keys.contains_key(name)
+    }
+
     pub fn validate(&self) -> Result<()> {
+        for (name, keys) in &self.range_keys {
+            let table = self
+                .tables
+                .get(name)
+                .ok_or_else(|| limit("missing partition root"))?;
+            if !table.rows.is_empty()
+                || keys.is_empty()
+                || keys.len() > 32
+                || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
+                || keys
+                    .iter()
+                    .any(|k| !table.columns.iter().any(|c| &c.name == k))
+            {
+                return Err(limit("invalid partition root"));
+            }
+        }
         self.validate_local()?;
         for (name, table) in &self.tables {
             foreign_key::enforce(self, name, &table.rows, false)?;
@@ -1598,6 +1624,7 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut range_keys = Vec::new();
             let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
@@ -1606,6 +1633,7 @@ pub(super) fn execute_with_notices(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        range_keys = options.range_keys;
                         autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
                         sequences = options.sequences;
@@ -1926,6 +1954,24 @@ pub(super) fn execute_with_notices(
                             .ok_or_else(|| limit("default OID space exhausted"))?,
                     );
                 }
+            }
+            if !range_keys.is_empty() {
+                if range_keys.len() > 32 {
+                    return Err(limit("too many partition keys"));
+                }
+                let mut unique = BTreeSet::new();
+                for key in &range_keys {
+                    if !unique.insert(key) {
+                        return Err(SqlError::new("42701", "duplicate partition key"));
+                    }
+                    if !columns.iter().any(|c| &c.name == key) {
+                        return Err(SqlError::new(
+                            "42703",
+                            format!("column \"{key}\" named in partition key does not exist"),
+                        ));
+                    }
+                }
+                catalog.range_keys.insert(name.clone(), range_keys);
             }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
