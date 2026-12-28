@@ -225,6 +225,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
@@ -3046,6 +3047,14 @@ impl Parser<'_> {
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
+            if vacuum && self.eat("(") {
+                if !self.eat("freeze") {
+                    return Err(SqlError::new("0A000", "VACUUM options are not supported"));
+                }
+                self.expect(")")?;
+            } else if vacuum {
+                self.eat("freeze");
+            }
             let analyze = self.eat("analyze") || self.eat("analyse");
             if ["full", "freeze", "verbose", "("]
                 .iter()
@@ -4086,6 +4095,21 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
+            }
+            if self.eat("with") {
+                self.expect("(")?;
+                if !self.eat("autovacuum_enabled") {
+                    return Err(SqlError::new("0A000", "unsupported table storage option"));
+                }
+                self.expect("=")?;
+                if !self.setting_value(false)?.eq_ignore_ascii_case("false") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "background autovacuum is not available",
+                    ));
+                }
+                self.expect(")")?;
+                options.autovacuum_disabled = true;
             }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)

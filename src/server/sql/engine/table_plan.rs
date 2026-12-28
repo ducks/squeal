@@ -1,4 +1,5 @@
 use super::*;
+mod bitmap;
 use crate::sql::{order::Key, regclass::quote};
 
 struct Index<'a> {
@@ -33,6 +34,8 @@ pub(super) struct Plan<'a> {
     direction: Option<bool>,
     covering: bool,
     bitmap: bool,
+    count_rows: bool,
+    pair: Option<bitmap::Pair<'a>>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
     conditions: Vec<&'a Bound>,
@@ -167,10 +170,12 @@ impl<'a> Plan<'a> {
         else {
             return None;
         };
+        let count_rows =
+            matches!(query.aggregates.as_slice(),[a] if a.counts_rows()) && query.order.is_empty();
         if query.union.is_some()
             || query.distinct
             || !query.memberships.is_empty()
-            || !query.aggregates.is_empty()
+            || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
             || query.having.is_some()
             || !query.projections.iter().all(simple)
@@ -207,6 +212,8 @@ impl<'a> Plan<'a> {
             direction: None,
             covering: false,
             bitmap: false,
+            count_rows,
+            pair: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
             conditions: Vec::new(),
@@ -218,6 +225,17 @@ impl<'a> Plan<'a> {
             || (!scans.indexscan && !scans.bitmapscan)
         {
             return Some(plan);
+        }
+        if scans.bitmapscan && !scans.indexscan {
+            if let Some(pair) = query
+                .filter
+                .as_ref()
+                .and_then(|filter| bitmap::Pair::build(table, filter))
+            {
+                plan.pair = Some(pair);
+                plan.disabled = false;
+                return Some(plan);
+            }
         }
         let mut best = 0;
         for index in indexes(table) {
@@ -282,11 +300,41 @@ impl<'a> Plan<'a> {
         visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let rows = &self.table.rows;
-        if rows.len() > MAX_ROWS {
+        if rows.len()
+            > if self.count_rows {
+                MAX_TABLE_ROWS
+            } else {
+                MAX_ROWS
+            }
+        {
             return Err(limit("cross join row limit exceeded"));
         }
         if rows.bytes() > MAX_BYTES {
             return Err(limit("cross join memory limit exceeded"));
+        }
+        if self.count_rows {
+            let mut count = 0;
+            self.scan_input(parameters, context, &mut |_| {
+                count += 1;
+                Ok(true)
+            })?;
+            let mut result = vec![Value::Null; self.table.columns.len()];
+            result.push(Value::Integer(count));
+            visit(&result)?;
+            return Ok(());
+        }
+        self.scan_input(parameters, context, visit)
+    }
+
+    fn scan_input(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+        visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
+    ) -> Result<()> {
+        let rows = &self.table.rows;
+        if let Some(pair) = &self.pair {
+            return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
         let recheck = self.bitmap
             || self
@@ -420,6 +468,10 @@ impl<'a> Plan<'a> {
             explain::sort(&mut lines, depth, query)?;
             depth += 1;
         }
+        if self.count_rows {
+            explain::node(&mut lines, depth, "Aggregate");
+            depth += 1;
+        }
         let mut target = quote(self.name);
         if let Some(alias) = query.plans[0]
             .columns
@@ -429,6 +481,10 @@ impl<'a> Plan<'a> {
         {
             target.push(' ');
             target.push_str(&quote(alias));
+        }
+        if let Some(pair) = &self.pair {
+            pair.explain(query, &target, &mut lines, depth)?;
+            return Ok(explain::output(lines));
         }
         if let Some(index) = self.index.as_ref().filter(|_| self.bitmap) {
             explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
