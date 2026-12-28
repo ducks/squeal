@@ -1,0 +1,15 @@
+what = "Rebuild simple unique indexes when table columns change"
+why = "A dropped key or included attribute removes its dependent index and any UNIQUE constraint."
+how = "Rebase surviving positions, rebuild directories and refresh constraint identities in a staged catalog."
+backup = "Keep foreign keys, expression indexes and partial predicates outside supported rewrites."
+[context]
+id = "238-rewrite-unique"
+status = "complete"
+branch = "feature/rewrite-unique"
+depends_on = ["237-index-attribute"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including.sql"]
+acceptance = ["Compare 16 observations covering widening, removal, retained uniqueness and recovery."]
+validation = ["cargo build --bin squeal && python3 tests/rewrite_unique.py"]
+evidence = ["docs/REWRITE-UNIQUE.md"]
