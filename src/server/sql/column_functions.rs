@@ -26,6 +26,7 @@ pub(super) fn bind(
     function: Function,
     a: Bound,
     b: Bound,
+    pretty: Option<Bound>,
     name: &str,
     position: usize,
 ) -> Result<Bound> {
@@ -64,12 +65,17 @@ pub(super) fn bind(
         )
         .at(position));
     }
+    let mut args = vec![coerce(a, first)?, coerce(b, second)?];
+    if let Some(flag) = pretty {
+        if !matches!(flag.ty, Type::Bool | Type::Unknown) {
+            return Err(
+                SqlError::new("42883", "pg_get_expr requires a boolean pretty flag").at(position),
+            );
+        }
+        args.push(coerce(flag, Type::Bool)?);
+    }
     Ok(Bound {
-        kind: Kind::ColumnFunction(
-            function,
-            Box::new(coerce(a, first)?),
-            Box::new(coerce(b, second)?),
-        ),
+        kind: Kind::ColumnFunction(function, args),
         ty: Type::Text,
         label: name.into(),
     })
@@ -79,8 +85,19 @@ pub(super) fn evaluate(
     function: Function,
     a: Value,
     b: Value,
+    pretty: Option<Value>,
     context: EvaluationContext,
 ) -> Result<Value> {
+    let pretty = match pretty {
+        None => false,
+        Some(Value::Bool(flag)) => flag,
+        Some(Value::Null) => return Ok(Value::Null),
+        _ => return Err(SqlError::new("XX000", "invalid pg_get_expr flag")),
+    };
+    let a = match a {
+        Value::GeneratedExpression(pair) => Value::Text(if pretty { pair.1 } else { pair.0 }),
+        other => other,
+    };
     Ok(match (function, a, b) {
         (Function::FormatType, Value::Integer(oid), modifier) => {
             let modifier = match modifier {
@@ -323,6 +340,7 @@ mod tests {
             Function::PgGetExpr,
             column(0, Type::PgNodeTree),
             column(1, Type::Oid),
+            None,
             "pg_get_expr",
             1,
         )

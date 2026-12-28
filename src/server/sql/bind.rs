@@ -50,7 +50,7 @@ pub enum Kind {
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
     Encoding(super::functions::Function, Box<Bound>, Box<Bound>),
-    ColumnFunction(super::functions::Function, Box<Bound>, Box<Bound>),
+    ColumnFunction(super::functions::Function, Vec<Bound>),
     ArrayPosition(Box<Bound>, Box<Bound>),
     TextLeft(Box<Bound>, Box<Bound>),
     Input(Type, Box<Bound>),
@@ -184,7 +184,6 @@ pub(super) fn validate_enum_references(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -197,6 +196,7 @@ pub(super) fn validate_enum_references(
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
@@ -286,7 +286,6 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
@@ -296,6 +295,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
@@ -1955,6 +1955,18 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::PgGetExpr) {
+                if let [a, b, pretty] = args.as_slice() {
+                    return super::column_functions::bind(
+                        Function::PgGetExpr,
+                        child(a)?,
+                        child(b)?,
+                        Some(child(pretty)?),
+                        name,
+                        expr.position,
+                    );
+                }
+            }
             if named(name) == Some(Function::PgGetIndexdef) {
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::column_functions::index_definition(values, expr.position);
@@ -2367,7 +2379,14 @@ fn bind_scalar(
                     | Function::ColDescription
                     | Function::PgGetExpr),
                 ) => {
-                    return super::column_functions::bind(function, a, b, name, expr.position);
+                    return super::column_functions::bind(
+                        function,
+                        a,
+                        b,
+                        None,
+                        name,
+                        expr.position,
+                    );
                 }
                 Some(Function::ArrayPosition) => {
                     return super::array_position::bind(a, b, expr.position, context);
@@ -3244,12 +3263,13 @@ fn evaluate_scalar(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
         )?,
-        Kind::ColumnFunction(function, a, b) => super::column_functions::evaluate(
-            *function,
-            evaluate(a, row, parameters, context)?,
-            evaluate(b, row, parameters, context)?,
-            context,
-        )?,
+        Kind::ColumnFunction(function, args) => {
+            let eval = |arg| evaluate(arg, row, parameters, context);
+            let a = eval(&args[0])?;
+            let b = eval(&args[1])?;
+            let pretty = args.get(2).map(eval).transpose()?;
+            super::column_functions::evaluate(*function, a, b, pretty, context)?
+        }
         Kind::ArrayPosition(array, needle) => super::array_position::evaluate(
             evaluate(array, row, parameters, context)?,
             evaluate(needle, row, parameters, context)?,

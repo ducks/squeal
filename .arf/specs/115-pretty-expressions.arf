@@ -1,0 +1,16 @@
+what = "Deparse stored column expressions with the pg_get_expr pretty option."
+why = "psql requests the three-argument signature when describing generated columns and defaults."
+how = "Bind the boolean flag with the catalog arguments and print integer generation expressions from their syntax tree."
+backup = "Keep unsupported expression and signature errors explicit."
+
+[context]
+id = "115-pretty-expressions"
+status = "complete"
+branch = "feature/pretty-expressions"
+depends_on = ["106-identity-generated","011b120-column-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/ruleutils.c","src/include/catalog/pg_proc.dat","src/bin/psql/describe.c"]
+acceptance = ["Compare defaults, grouping, identifier quoting, null flags and both deparse modes with PostgreSQL."]
+validation = ["make lint test test-column-catalogs"]
+evidence = ["docs/PRETTY-EXPRESSIONS.md"]
