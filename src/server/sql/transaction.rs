@@ -529,6 +529,35 @@ impl Session {
     }
 
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
+        let mut statement = self.parse_unscoped(sql).await?;
+        let path = self.settings.search_path();
+        let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
+        if (named || sql.contains('.'))
+            && !matches!(
+                statement,
+                Statement::Begin
+                    | Statement::Commit
+                    | Statement::Rollback
+                    | Statement::RollbackTo(_)
+                    | Statement::Setting(_)
+                    | Statement::Empty
+            )
+        {
+            match &self.ownership {
+                Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
+                    tx.working.scope_statement(&mut statement, path)?
+                }
+                Ownership::Idle => self
+                    .lock()
+                    .await?
+                    .catalog
+                    .scope_statement(&mut statement, path)?,
+                Ownership::FailedExplicit => {}
+            }
+        }
+        Ok(statement)
+    }
+    async fn parse_unscoped(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let path = self.evaluation_context().search_path;
         if let Ok(statement) = parser::parse_with_path(sql, None, path) {
             // Resolve typed table dependencies before accepting type or column changes.

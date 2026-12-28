@@ -102,7 +102,7 @@ pub struct Settings {
     interval_style: String,
     timezone: String,
     date_style: String,
-    search_path: String,
+    pub(super) search_path: String,
     extra_float_digits: String,
     bytea_output: String,
     statement_timeout: timeout::Timeout,
@@ -735,11 +735,18 @@ impl Settings {
                     .map(str::trim)
                     .collect::<Vec<_>>()
                     .join(", ");
-                if !["", "\"\"", "public", "\"$user\", public"].contains(&normalized.as_str()) {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only empty, public and the default search_path are supported",
-                    ));
+                let named = normalized.split(", ").count() <= 2
+                    && normalized.split(", ").all(|s| {
+                        !s.is_empty()
+                            && s.len() <= 63
+                            && s.chars()
+                                .all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit())
+                            && !s.starts_with("pg_")
+                    });
+                if !named
+                    && !["", "\"\"", "public", "\"$user\", public"].contains(&normalized.as_str())
+                {
+                    return Err(SqlError::new("0A000", "unsupported search_path list"));
                 }
                 self.search_path = normalized;
             }

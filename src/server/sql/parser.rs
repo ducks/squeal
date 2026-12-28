@@ -850,6 +850,9 @@ impl Parser<'_> {
     fn identifier(&mut self) -> Result<String> {
         match self.tokens.get(self.cursor).map(|t| &t.kind) {
             Some(TokenKind::Word(value) | TokenKind::Quoted(value)) => {
+                if value.starts_with('\u{1f}') {
+                    return Err(self.fail("reserved internal relation name"));
+                }
                 let value = value.clone();
                 self.cursor += 1;
                 Ok(value)

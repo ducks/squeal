@@ -96,6 +96,7 @@ mod read_perf_tests;
 mod recursive;
 mod relation_identity;
 mod routines;
+mod scoped;
 pub(super) use routines::builtin_signatures;
 mod rows;
 pub(super) mod rules;

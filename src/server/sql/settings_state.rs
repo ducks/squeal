@@ -16,6 +16,9 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub(super) fn search_path(&self) -> &str {
+        &self.current.search_path
+    }
     pub fn active_role(&self) -> Option<u32> {
         self.current
             .role
