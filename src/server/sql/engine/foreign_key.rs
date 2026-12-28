@@ -128,7 +128,7 @@ impl Definition {
             if !keys.contains(&value) {
                 let mut error = SqlError::new("23503", format!("insert or update on table \"{child}\" violates foreign key constraint \"{}\"", self.name))
                     .detail(format!("Key ({field})=({value}) is not present in table \"{parent}\"."));
-                error.constraint = Some(self.name.clone().into_boxed_str());
+                error.constraint = Some(self.name.clone().into());
                 return Err(error);
             }
         }

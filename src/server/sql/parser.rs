@@ -1526,6 +1526,18 @@ impl Parser<'_> {
             .ok_or_else(|| self.fail("expected expression"))?;
         self.cursor += 1;
         let position = token.position;
+        if matches!(&token.kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
+        {
+            let after = self.cursor;
+            self.cursor -= 1;
+            let op = self.operator_name()?;
+            if self.cursor > after || op == "!" {
+                return Ok(Expr {
+                    position,
+                    kind: ExprKind::Call(format!("\0prefix.{op}"), vec![self.expr(7)?]),
+                });
+            }
+        }
         let kind = match token.kind {
             TokenKind::Quoted(s) => self.quoted_expression(s)?,
             TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
@@ -1775,6 +1787,20 @@ impl Parser<'_> {
         })
     }
 
+    fn between(&mut self, left: Expr, position: usize) -> Result<Expr> {
+        let lo = self.expr(6)?;
+        self.expect("and")?;
+        let hi = self.expr(6)?;
+        let part = |op: &str, a, b| Expr {
+            position,
+            kind: ExprKind::Binary(op.into(), Box::new(a), Box::new(b)),
+        };
+        Ok(part(
+            "and",
+            part(">=", left.clone(), lo),
+            part("<=", left, hi),
+        ))
+    }
     fn expression_tail(&mut self, mut left: Expr, minimum: u8) -> Result<Expr> {
         let position = left.position;
         let mut in_or_like_seen = false;
@@ -1804,6 +1830,16 @@ impl Parser<'_> {
                     position: at,
                     kind: ExprKind::AtZone(args),
                 };
+                continue;
+            }
+            if minimum <= 5 && self.eat("between") {
+                if in_or_like_seen
+                    || !matches!(left.kind, ExprKind::Literal(..) | ExprKind::Column(..))
+                {
+                    return Err(self.fail("BETWEEN requires a literal or column"));
+                }
+                in_or_like_seen = true;
+                left = self.between(left, position)?;
                 continue;
             }
             let negated = self.is("not")
@@ -2013,6 +2049,10 @@ impl Parser<'_> {
                     if minimum > 6 {
                         self.cursor = start;
                         break;
+                    }
+                    if self.is(";") {
+                        return Err(SqlError::new("42601", "syntax error at or near \";\"")
+                            .at(self.tokens[self.cursor].position));
                     }
                     left = Expr {
                         position,
@@ -3782,6 +3822,24 @@ impl Parser<'_> {
                     "postgres".into(),
                 ));
             }
+            use super::operator::{Grant, Target};
+            if self.eat("execute") {
+                self.expect("on")?;
+                self.expect("function")?;
+                let name = self.relation_name()?;
+                let args = self
+                    .function_arguments(false)?
+                    .into_iter()
+                    .map(|(_, ty)| ty)
+                    .collect();
+                self.expect(if grant { "to" } else { "from" })?;
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Function(name, args),
+                    role: self.identifier()?,
+                }))
+                .statement());
+            }
             let mut privileges = 0;
             if self.eat("all") {
                 self.eat("privileges");
@@ -3804,14 +3862,26 @@ impl Parser<'_> {
                 }
             }
             self.expect("on")?;
+            if privileges == 1 && self.eat("type") {
+                let target = self.datatype()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Type(target),
+                    role: self.identifier()?,
+                }))
+                .statement());
+            }
             self.expect("schema")?;
             let name = self.identifier()?;
             self.expect(if grant { "to" } else { "from" })?;
             if !self.eat("public") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "only PUBLIC schema privileges are supported",
-                ));
+                return Ok(Administration::Grant(Box::new(Grant {
+                    grant,
+                    object: Target::Schema(name, privileges),
+                    role: self.identifier()?,
+                }))
+                .statement());
             }
             return Ok(Statement::SchemaGrant(name, privileges, grant));
         }
@@ -4281,6 +4351,9 @@ impl Parser<'_> {
         }
         if self.eat("comment") {
             self.expect("on")?;
+            if self.eat("operator") {
+                return self.operator_comment();
+            }
             let extension = self.eat("extension");
             let view = !extension && self.eat("view");
             let target = if extension {

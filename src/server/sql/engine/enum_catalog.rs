@@ -52,6 +52,7 @@ impl Catalog {
                         )));
                     }
                 }
+                self.namespaces.acls.remove_rights(oid);
                 registry.definitions.remove(&oid);
                 return self.validate().map_err(|_| dependent());
             }

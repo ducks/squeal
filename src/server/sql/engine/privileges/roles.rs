@@ -78,6 +78,14 @@ impl Role {
 }
 
 impl Privileges {
+    pub(super) fn superusers(&self) -> Vec<u32> {
+        self.roles
+            .values()
+            .filter(|r| r.superuser)
+            .map(|r| r.oid)
+            .collect()
+    }
+
     pub(in crate::sql::engine) fn role_oids(&self) -> std::collections::BTreeMap<String, u32> {
         self.roles
             .iter()
@@ -180,29 +188,41 @@ impl Catalog {
                 },
             ));
         }
-        if user != self.namespaces.acls.owner() || !self.effective_role(role)?.1 {
-            if let Operator(op) = &cmd {
-                return Err(SqlError::new(
-                    "42501",
-                    format!("must be owner of operator {}", op.name),
-                ));
-            }
+        if user != self.namespaces.acls.owner() {
             return Err(SqlError::new(
                 "0A000",
                 "administration requires the bootstrap user",
             ));
         }
+        if !self.effective_role(role)?.1 {
+            if let Operator(op) = &cmd {
+                self.check_operator_permissions(op, role.unwrap_or(10))?
+            } else {
+                return Err(SqlError::new(
+                    "0A000",
+                    "administration requires the bootstrap user",
+                ));
+            }
+        }
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            Grant(g) => candidate.object_grant(*g, path)?,
             Schema(command) => {
                 candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
             }
             Operator(op) => {
+                if op.schema.as_deref().is_some_and(|s| s != "public") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only public operator creation is supported",
+                    ));
+                }
+
                 if !path.public_visible(None) {
                     return Err(SqlError::new("0A000", "public schema required"));
                 }
-                candidate.operator(*op)?
+                candidate.operator(*op, role.unwrap_or(10))?
             }
             Comparison(name, definition) => {
                 if !path.public_visible(None) {
@@ -341,6 +361,20 @@ impl Catalog {
                     }
                     return Err(SqlError::new("42704", message));
                 };
+                if acl.role_rights(role.oid)
+                    || candidate
+                        .routines
+                        .operators
+                        .values()
+                        .any(|o| o.owner == role.oid)
+                {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    ));
+                }
                 let dependent = candidate
                     .tables
                     .keys()

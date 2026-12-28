@@ -15,12 +15,16 @@ pub struct Options {
 }
 #[derive(Debug, Clone)]
 pub enum Action {
+    Invalid,
+    Comment,
     Create(String, Options),
     Alter(Options),
     Drop,
 }
 #[derive(Debug, Clone)]
 pub struct Command {
+    pub schema: Option<String>,
+    pub warnings: Vec<String>,
     pub name: String,
     pub args: [Type; 2],
     pub action: Action,
@@ -28,6 +32,8 @@ pub struct Command {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operator {
+    #[serde(default = "bootstrap")]
+    pub owner: u32,
     pub name: String,
     pub args: [Type; 2],
     pub code: u32,
@@ -41,11 +47,21 @@ impl Operator {
         format!(
             "{}({},{})",
             self.name,
-            self.args[0].display_name(),
+            if self.args[0] == Type::Unknown {
+                "NONE"
+            } else {
+                self.args[0].display_name()
+            },
             self.args[1].display_name()
         )
     }
     pub fn result(&self, r: &Registry) -> Option<Type> {
+        if self.code < 16384 {
+            return FUNCTIONS
+                .iter()
+                .find(|f| f.0 == self.code && f.2 == self.args)
+                .map(|f| f.3);
+        }
         r.definitions
             .get(&self.code)?
             .sql
@@ -69,6 +85,9 @@ pub fn comparison(name: &str) -> u32 {
         .expect("validated comparison") as u32
 }
 pub fn builtin(oid: u32) -> Option<&'static str> {
+    if let Some(f) = FUNCTIONS.iter().find(|f| f.0 == oid) {
+        return Some(f.1);
+    }
     match oid {
         467..=472 => Some(COMPARISONS[(oid - 467) as usize]),
         101 => Some("eqsel"),
@@ -136,15 +155,20 @@ pub fn validate(r: &Registry) -> Result<()> {
         if id < 16384
             || o.name.is_empty()
             || o.name.len() > 63
-            || !o.name.chars().all(|c| "<>=!|#@~%^&?".contains(c))
+            || !o.name.chars().all(|c| "<>=!|#@~%^&?-*".contains(c))
             || !names.insert((&o.name, o.args.map(|t| t.oid())))
             || o.links[1] == id
         {
             return Err(invalid());
         }
         if o.code != 0 {
-            let d = r.definitions.get(&o.code).ok_or_else(invalid)?;
-            if d.schema != "public" || d.types() != o.args || o.result(r).is_none() {
+            if o.result(r).is_none()
+                || o.code >= 16384
+                    && !r
+                        .definitions
+                        .get(&o.code)
+                        .is_some_and(|d| d.schema == "public" && d.types() == args(&o.args))
+            {
                 return Err(invalid());
             }
             if (o.hashes || o.merges || o.links[1] != 0 || o.planner != [0, 0])
@@ -176,4 +200,126 @@ pub fn validate(r: &Registry) -> Result<()> {
         }
     }
     Ok(())
+}
+
+const PATH: Type = Type::Scalar(super::discovery::Kind::Path);
+const FUNCTIONS: &[(u32, &str, [Type; 2], Type)] = &[
+    (65, "int4eq", [Type::Int4; 2], Type::Bool),
+    (144, "int4ne", [Type::Int4; 2], Type::Bool),
+    (177, "int4pl", [Type::Int4; 2], Type::Int4),
+    (973, "path_inter", [PATH; 2], Type::Bool),
+    (
+        1376,
+        "factorial",
+        [Type::Unknown, Type::Int8],
+        Type::Numeric,
+    ),
+];
+
+pub fn resolve(name: &str, args: [Type; 2]) -> Option<u32> {
+    FUNCTIONS
+        .iter()
+        .find(|f| f.1 == name && f.2 == args)
+        .map(|f| f.0)
+}
+pub fn args(types: &[Type; 2]) -> &[Type] {
+    if types[0] == Type::Unknown {
+        &types[1..]
+    } else {
+        types
+    }
+}
+pub fn factorial(a: Value, b: Value) -> Result<Value> {
+    let (Value::Integer(lo), Value::Integer(hi)) = (a, b) else {
+        return Ok(Value::Null);
+    };
+    if hi < 0 {
+        return Err(SqlError::new(
+            "22023",
+            "factorial of a negative number is undefined",
+        ));
+    }
+    if hi > 1000 {
+        return Err(SqlError::new("54000", "factorial argument exceeds 1000"));
+    }
+    let mut n = super::numeric::input("1")?;
+    for i in lo..=hi {
+        n = n.multiply(&super::numeric::input(&i.to_string())?)?
+    }
+    Ok(Value::Numeric(n))
+}
+
+pub fn bind(
+    name: &str,
+    values: Vec<super::bind::Bound>,
+    context: BindingContext,
+) -> Result<super::bind::Bound> {
+    use super::bind::{Bound, Kind, coerce};
+    let missing = || SqlError::new("42883", format!("operator does not exist: {name}"));
+    let r = context.routines.ok_or_else(missing)?;
+    let arity = values.len();
+    let mut candidates = r
+        .operators
+        .values()
+        .filter(|o| o.name == name && o.code != 0 && args(&o.args).len() == arity);
+    if let Some(op) = candidates.clone().find(|o| {
+        o.code < 16384
+            && args(&o.args).iter().zip(&values).all(|(a, v)| {
+                *a == v.ty
+                    || v.ty == Type::Unknown
+                    || *a == Type::Int8 && matches!(v.ty, Type::Int2 | Type::Int4)
+            })
+    }) {
+        let mut vals = values
+            .into_iter()
+            .zip(args(&op.args))
+            .map(|(v, t)| coerce(v, *t))
+            .collect::<Result<Vec<_>>>()?;
+        let right = vals.pop().ok_or_else(missing)?;
+        let left = vals.pop().unwrap_or(Bound {
+            label: String::new(),
+            ty: Type::Int8,
+            kind: Kind::Literal(Value::Integer(1)),
+        });
+        let key = match op.code {
+            65 => "=",
+            144 => "<>",
+            177 => "+",
+            973 => "path_inter",
+            1376 => "factorial",
+            _ => return Err(missing()),
+        };
+        return Ok(Bound {
+            label: "?column?".into(),
+            ty: op.result(r).ok_or_else(missing)?,
+            kind: Kind::Binary(key.into(), Box::new(left), Box::new(right)),
+        });
+    }
+    let mut call = super::routines::bind_call(
+        name,
+        candidates
+            .by_ref()
+            .filter_map(|o| r.definitions.get(&o.code).map(|d| (o.code, d))),
+        values,
+        context,
+    )?;
+    call.label = "?column?".into();
+    Ok(call)
+}
+
+#[derive(Clone, Debug)]
+pub enum Target {
+    Type(Type),
+    Function(super::relation::RelationName, Vec<Type>),
+    Schema(String, u8),
+}
+#[derive(Clone, Debug)]
+pub struct Grant {
+    pub grant: bool,
+    pub object: Target,
+    pub role: String,
+}
+
+fn bootstrap() -> u32 {
+    10
 }

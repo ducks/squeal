@@ -1,4 +1,5 @@
 use super::*;
+mod objects;
 mod roles;
 use crate::sql::{
     array::{Array, Dimension, Element},
@@ -18,6 +19,10 @@ struct Grants {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Privileges {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rights: BTreeMap<u32, BTreeSet<u32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    schema_rights: BTreeMap<u32, BTreeMap<u32, u8>>,
     owner: String,
     objects: BTreeMap<u32, Grants>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -78,7 +83,11 @@ fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
 
 impl Privileges {
     pub(super) fn empty(&self) -> bool {
-        self.objects.is_empty() && self.roles.is_empty() && self.owners.is_empty()
+        self.rights.is_empty()
+            && self.schema_rights.is_empty()
+            && self.objects.is_empty()
+            && self.roles.is_empty()
+            && self.owners.is_empty()
     }
     pub(super) fn bytes(&self) -> usize {
         self.objects
@@ -90,6 +99,16 @@ impl Privileges {
                 .roles
                 .values()
                 .map(|r| 224 + r.verifier.as_ref().map_or(0, String::len))
+                .sum::<usize>()
+            + self
+                .rights
+                .values()
+                .map(|r| 128 + r.len() * 64)
+                .sum::<usize>()
+            + self
+                .schema_rights
+                .values()
+                .map(|r| 128 + r.len() * 96)
                 .sum::<usize>()
             + self.owners.len() * 96
     }
@@ -248,6 +267,7 @@ impl Privileges {
             return Err(limit("invalid privilege owner"));
         }
         self.validate_roles(catalog)?;
+        self.validate_rights(catalog)?;
         for (&oid, grants) in &self.objects {
             let name = regclass::catalog_name(oid)
                 .or_else(|| {

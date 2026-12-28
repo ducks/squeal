@@ -47,6 +47,7 @@ impl Catalog {
             oid,
             Operator {
                 name,
+                owner: 10,
                 args,
                 code: 0,
                 links: [0, 0],
@@ -57,11 +58,36 @@ impl Catalog {
         );
         Ok(oid)
     }
-    pub(super) fn operator(&mut self, command: Command) -> Result<&'static str> {
-        let Command { name, args, action } = command;
+    pub(super) fn operator(&mut self, command: Command, owner: u32) -> Result<&'static str> {
+        let Command {
+            name, args, action, ..
+        } = command;
         let existing = self.find_op(&name, args);
-        let missing = || SqlError::new("42883", format!("operator does not exist: {name}"));
+        let missing = || {
+            let left = if args[0] == Type::Unknown {
+                String::new()
+            } else {
+                format!("{} ", args[0].display_name())
+            };
+            SqlError::new(
+                "42883",
+                format!(
+                    "operator does not exist: {left}{name} {}",
+                    args[1].display_name()
+                ),
+            )
+        };
         let (id, opts, tag) = match action {
+            Action::Invalid => {
+                return Err(SqlError::new(
+                    "42P13",
+                    "operator function must be specified",
+                ));
+            }
+            Action::Comment => {
+                existing.ok_or_else(missing)?;
+                return Err(SqlError::new("0A000", "operator comments are unsupported"));
+            }
             Action::Drop => {
                 let id = existing.ok_or_else(missing)?;
                 self.routines.operators.remove(&id);
@@ -75,9 +101,14 @@ impl Catalog {
                 return Ok("DROP OPERATOR");
             }
             Action::Create(function, opts) => {
-                let code = self
-                    .routines
-                    .resolve_signature("public", &function, &args)
+                let code = crate::sql::operator::resolve(&function, args)
+                    .or_else(|| {
+                        self.routines.resolve_signature(
+                            "public",
+                            &function,
+                            crate::sql::operator::args(&args),
+                        )
+                    })
                     .ok_or_else(|| {
                         SqlError::new(
                             "42883",
@@ -98,7 +129,40 @@ impl Catalog {
                     }
                     None => self.shell_operator(name, args)?,
                 };
+                self.routines.operators.get_mut(&id).unwrap().owner = owner;
                 self.routines.operators.get_mut(&id).unwrap().code = code;
+                let op = &self.routines.operators[&id];
+                if op.links[1] != 0 && op.result(&self.routines) != Some(Type::Bool) {
+                    return Err(SqlError::new(
+                        "42P13",
+                        "only boolean operators can have negators",
+                    ));
+                }
+                for (i, key) in ["commutator", "negator"].iter().enumerate() {
+                    if let Some(peer) = self.routines.operators.get(&op.links[i]) {
+                        if [opts.commutator.as_ref(), opts.negator.as_ref()][i]
+                            .is_some_and(|target| *target != peer.name)
+                        {
+                            return Err(SqlError::new(
+                                "42P13",
+                                format!(
+                                    "{key} operator {} is already the {key} of operator {}",
+                                    peer.name, op.name
+                                ),
+                            ));
+                        }
+                        if peer.result(&self.routines) != op.result(&self.routines) {
+                            return Err(SqlError::new(
+                                "42P13",
+                                format!(
+                                    "{key} operator {} does not return the same data type as operator {}",
+                                    peer.name, op.name
+                                ),
+                            ));
+                        }
+                    }
+                }
+
                 (id, opts, "CREATE OPERATOR")
             }
             Action::Alter(opts) => (existing.ok_or_else(missing)?, opts, "ALTER OPERATOR"),
@@ -140,9 +204,32 @@ impl Catalog {
             if i == 1 && peer == Some(id) {
                 return Err(SqlError::new("42P13", "operator cannot be its own negator"));
             }
+            if args == [Type::Int4; 2] {
+                if name == "<<" && current.result(&self.routines) != Some(Type::Int4) {
+                    return Err(SqlError::new(
+                        "42P13",
+                        format!(
+                            "{key} operator {name} does not return the same data type as operator {}",
+                            current.name
+                        ),
+                    ));
+                }
+                if name == "=" || name == "<>" {
+                    let target = if (i == 0) == (name == "=") { "=" } else { "<>" };
+                    return Err(SqlError::new(
+                        "42P13",
+                        format!("{key} operator {name} is already the {key} of operator {target}"),
+                    ));
+                }
+            }
             let other = match peer {
                 Some(id) => id,
-                None => self.shell_operator(name.clone(), args)?,
+                None => {
+                    let owner = current.owner;
+                    let peer = self.shell_operator(name.clone(), args)?;
+                    self.routines.operators.get_mut(&peer).unwrap().owner = owner;
+                    peer
+                }
             };
             let ops = &mut self.routines.operators;
             let previous = ops[&other].links[i];

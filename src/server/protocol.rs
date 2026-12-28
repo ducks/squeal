@@ -294,6 +294,7 @@ async fn description(
 
 async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &str) -> Result<()> {
     for sql::SqlError {
+        info,
         code,
         message,
         position,
@@ -302,7 +303,9 @@ async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &
         ..
     } in notices
     {
-        let severity = if code.starts_with("01") {
+        let severity = if info {
+            "INFO"
+        } else if code.starts_with("01") {
             "WARNING"
         } else {
             "NOTICE"
