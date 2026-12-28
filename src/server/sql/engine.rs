@@ -1790,6 +1790,7 @@ pub(super) fn execute_from(
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)
         }
+        Statement::DatabaseAcl(exprs) => databases::replace_acl(catalog, *exprs, context),
         Statement::CatalogOptions(exprs) => reloptions::replace(catalog, *exprs, context),
         Statement::StorageOptions(name, settings, reset) => {
             require_writable_with_path(&name, context.search_path, "table")?;

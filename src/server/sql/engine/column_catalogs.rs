@@ -175,7 +175,12 @@ impl ColumnCatalogs {
                     ]);
                 }
                 for row in &mut rows {
-                    row.extend([Value::Integer(10), Value::Integer(-1), Value::Integer(1663)]);
+                    row.extend([
+                        Value::Integer(10),
+                        Value::Integer(-1),
+                        Value::Integer(1663),
+                        Value::Null,
+                    ]);
                 }
                 for (name, db) in &catalog.databases {
                     rows.push(vec![
@@ -187,6 +192,7 @@ impl ColumnCatalogs {
                         Value::Integer(db.owner.into()),
                         Value::Integer(db.connections.into()),
                         Value::Integer(db.space.unwrap_or(1663).into()),
+                        db.acl.clone().map(Value::Text).unwrap_or(Value::Null),
                     ]);
                 }
                 Ok(Box::new(relation(
@@ -200,6 +206,7 @@ impl ColumnCatalogs {
                         ("datdba", Type::Oid),
                         ("datconnlimit", Type::Int4),
                         ("dattablespace", Type::Oid),
+                        ("datacl", Type::AclArray),
                     ],
                     rows,
                 )))

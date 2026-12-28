@@ -8,12 +8,21 @@ pub(super) struct Entry {
     pub(super) owner: u32,
     pub(super) space: Option<u32>,
     pub(super) connections: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) acl: Option<String>,
 }
 
 impl Catalog {
     pub(super) fn validate_databases(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
-        if self.databases.len() > 128
+        if self
+            .databases
+            .values()
+            .filter_map(|db| db.acl.as_ref())
+            .map(String::len)
+            .sum::<usize>()
+            > 16 * 1024 * 1024
+            || self.databases.len() > 128
             || self.databases.iter().any(|(name, db)| {
                 name.is_empty()
                     || name.len() > 63
@@ -63,6 +72,7 @@ impl Catalog {
                         oid,
                         owner: actor,
                         connections: -1,
+                        acl: None,
                         space: None,
                     },
                 );
@@ -125,4 +135,75 @@ impl Catalog {
         self.databases.insert(dest, entry);
         Ok("ALTER DATABASE")
     }
+}
+
+pub(super) fn replace_acl(
+    catalog: &mut Catalog,
+    (value, predicate): (crate::sql::parser::Expr, crate::sql::parser::Expr),
+    context: EvaluationContext,
+) -> Result<Output> {
+    if !catalog.effective_role(context.role_oid)?.1 {
+        return Err(SqlError::new(
+            "42501",
+            "permission denied for table pg_database",
+        ));
+    }
+    let table = catalog
+        .column_catalogs
+        .get("pg_database", catalog)
+        .expect("registered catalog")?;
+    let names = catalog.relation_names();
+    let context = context.with_relations(&names);
+    let predicate = bind::boolean_expr(bind::bind_with_context(
+        &predicate,
+        &table.columns,
+        context.into(),
+    )?)?;
+    let assignment = bind::bind_with_context(&value, &table.columns, context.into())?;
+    if assignment.ty != Type::AclArray
+        && !matches!(assignment.kind, bind::Kind::Literal(Value::Null))
+    {
+        return Err(SqlError::new("42804", "datacl requires an ACL array"));
+    }
+    let mut updates = Vec::new();
+    let mut bytes = 0;
+    for row in &table.rows {
+        if bind::evaluate(&predicate, row, &[], context)? != Value::Bool(true) {
+            continue;
+        }
+        let Value::Text(name) = &row[1] else {
+            unreachable!()
+        };
+        if !catalog.databases.contains_key(name) {
+            return Err(SqlError::new(
+                "0A000",
+                "cannot modify ACLs of startup databases",
+            ));
+        }
+        let acl = match bind::evaluate(&assignment, row, &[], context)? {
+            Value::Text(text) => {
+                bytes += text.len();
+                if bytes > 16 * 1024 * 1024 {
+                    return Err(limit("ACL update too large"));
+                }
+                Some(text)
+            }
+            Value::Null => None,
+            _ => return Err(SqlError::new("42804", "invalid ACL array")),
+        };
+        updates.push((name.clone(), acl));
+    }
+    let count = updates.len();
+    let mut staged = catalog.clone();
+    for (name, acl) in updates {
+        staged
+            .databases
+            .get_mut(&name)
+            .expect("matched database")
+            .acl = acl;
+    }
+    staged.column_catalogs = Default::default();
+    staged.validate()?;
+    *catalog = staged;
+    Ok(Output::command(format!("UPDATE {count}")))
 }

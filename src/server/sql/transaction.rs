@@ -1908,6 +1908,7 @@ impl Session {
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::DatabaseAcl(..)
                 | Statement::CatalogOptions(..)
                 | Statement::StorageOptions(..)
                 | Statement::ChangeColumn(..)

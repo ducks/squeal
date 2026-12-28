@@ -72,6 +72,7 @@ pub enum Kind {
     Zone(super::zone_call::Operation, Vec<Bound>),
     Network(String, Vec<Bound>),
     HashValue(bool, Vec<Bound>),
+    AclCall(bool, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -235,6 +236,7 @@ pub(super) fn validate_enum_references(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
@@ -353,6 +355,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
@@ -2103,6 +2106,12 @@ fn bind_scalar(
                         Box::new(coerce(child(&args[1])?, Type::Int4)?),
                     ),
                 });
+            }
+            if matches!(name.as_str(), "makeaclitem" | "array_fill") {
+                return super::acl_functions::bind_call(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                );
             }
             if let Some(target) = super::hash_functions::target(name) {
                 return super::hash_functions::bind_call(
@@ -3935,6 +3944,9 @@ fn evaluate_scalar(
                 *variadic,
                 context,
             )?
+        }
+        Kind::AclCall(fill, args) => {
+            super::acl_functions::evaluate(*fill, args, row, parameters, context)?
         }
         Kind::HashValue(trim, args) => {
             super::hash_functions::evaluate(*trim, args, row, parameters, context)?
