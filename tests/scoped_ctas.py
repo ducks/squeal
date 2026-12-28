@@ -24,6 +24,9 @@ def observe(port, restart=False):
         if not restart:
             check("CREATE USER role_writer")
             check("CREATE SCHEMA snapshots")
+            check("CREATE TABLE snapshots.taken(a int)")
+            check("CREATE TABLE snapshots.taken AS SELECT generate_series(1, 2)", "42P07")
+            check("DROP TABLE snapshots.taken")
             check("GRANT ALL ON SCHEMA snapshots TO public")
             check("ALTER DEFAULT PRIVILEGES FOR ROLE role_writer REVOKE INSERT ON TABLES FROM role_writer")
             check("SET SESSION AUTHORIZATION role_writer")

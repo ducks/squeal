@@ -1,0 +1,15 @@
+what = "Validate ADD COLUMN against the catalog used by the executor."
+why = "The initial syntax pass can miss a typed relation and expose an internal descriptor error."
+how = "Check the resolved table before changing columns and compare the precise diagnostic."
+backup = "Preserve descriptor validation on recovery."
+[context]
+id = "318-typed-add"
+status = "complete"
+branch = "feature/typed-add"
+depends_on = ["283-typed-tables","253-owned-relations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/typed_table.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/typed_tables.py"]
+evidence = ["docs/TYPED-ADD.md"]

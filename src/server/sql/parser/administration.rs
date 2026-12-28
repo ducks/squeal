@@ -584,6 +584,77 @@ pub enum RoleCommand {
     RevokeInherit(String, String),
     Database(String, String, bool, bool),
     CreateDatabase(String),
+    AlterDatabase(String, DatabaseChange),
+    DropDatabase(String),
+}
+#[derive(Clone, Debug)]
+pub enum DatabaseChange {
+    Rename(String),
+    Owner(String),
+    Space(Option<String>),
+    Connections(i32),
+}
+impl Parser<'_> {
+    pub(super) fn create_database(&mut self) -> Result<Statement> {
+        let name = self.identifier()?;
+        self.eat("with");
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(TokenKind::Word(key)) = self.tokens.get(self.cursor).map(|t| &t.kind) {
+            let key = key.clone();
+            if !seen.insert(key.clone()) {
+                return Err(self.fail("conflicting or redundant options"));
+            }
+            self.cursor += 1;
+            self.eat("=");
+            let value = match self.tokens.get(self.cursor).map(|t| &t.kind) {
+                Some(TokenKind::Quoted(_)) => self.identifier()?,
+                _ => self.setting_value(false)?,
+            };
+            match (key.as_str(), value.to_ascii_lowercase().as_str()) {
+                ("encoding", "utf8" | "utf-8")
+                | ("lc_collate" | "lc_ctype", "c")
+                | ("template", "template0") => (),
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        format!("unsupported database option {key}"),
+                    ));
+                }
+            }
+        }
+        Ok(RoleCommand::CreateDatabase(name).statement())
+    }
+    pub(super) fn alter_database(&mut self) -> Result<Statement> {
+        let name = self.identifier()?;
+        let change = if self.eat("rename") {
+            self.expect("to")?;
+            DatabaseChange::Rename(self.identifier()?)
+        } else if self.eat("owner") {
+            self.expect("to")?;
+            DatabaseChange::Owner(self.identifier()?)
+        } else if self.eat("set") {
+            self.expect("tablespace")?;
+            DatabaseChange::Space(Some(self.identifier()?))
+        } else if self.eat("reset") {
+            self.expect("tablespace")?;
+            DatabaseChange::Space(None)
+        } else {
+            self.eat("with");
+            if !self.eat("connection_limit") {
+                self.expect("connection")?;
+                self.expect("limit")?;
+            }
+            self.eat("=");
+            let count = self
+                .setting_value(false)?
+                .parse::<i32>()
+                .ok()
+                .filter(|n| *n >= -1)
+                .ok_or_else(|| SqlError::new("22023", "invalid connection limit"))?;
+            DatabaseChange::Connections(count)
+        };
+        Ok(RoleCommand::AlterDatabase(name, change).statement())
+    }
 }
 impl RoleCommand {
     pub(super) fn statement(self) -> Statement {

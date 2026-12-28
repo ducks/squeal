@@ -272,6 +272,9 @@ impl Catalog {
             RoleCommand(cmd) => {
                 use crate::sql::parser::RoleCommand as Command;
                 match *cmd {
+                    command @ (Command::CreateDatabase(..)
+                    | Command::DropDatabase(..)
+                    | Command::AlterDatabase(..)) => candidate.database_command(command, actor)?,
                     Command::Reassign(old, new) => {
                         candidate.reassign(actor, &old, &new)?;
                         "REASSIGN OWNED"
@@ -293,6 +296,9 @@ impl Catalog {
                     Command::AddColumn(n, col, ty) => {
                         require_writable_with_path(&n, path, "table")?;
                         candidate.check_relation_owner(actor, &n.name, "table")?;
+                        if candidate.enum_types().base.tables.contains_key(&n.name) {
+                            return Err(SqlError::new("42809", "cannot add column to typed table"));
+                        }
                         let t = candidate
                             .tables
                             .get_mut(&n.name)
@@ -520,6 +526,7 @@ impl Catalog {
                     r.memberships.remove(&role.oid);
                 }
                 if acl.schema_owners.values().any(|o| *o == role.oid)
+                    || candidate.databases.values().any(|db| db.owner == role.oid)
                     || role.database.is_some()
                     || acl.role_rights(role.oid)
                     || candidate
@@ -623,5 +630,26 @@ impl Catalog {
         candidate.validate()?;
         *self = candidate;
         Ok(Output::command(tag))
+    }
+}
+
+impl Catalog {
+    pub(in crate::sql::engine) fn can_create_database(&self, actor: u32) -> bool {
+        actor == 10
+            || self
+                .namespaces
+                .acls
+                .roles
+                .values()
+                .any(|role| role.oid == actor && role.create_db)
+    }
+    pub(in crate::sql::engine) fn database_owner_exists(&self, id: u32) -> bool {
+        id == 10
+            || self
+                .namespaces
+                .acls
+                .roles
+                .values()
+                .any(|role| role.oid == id)
     }
 }

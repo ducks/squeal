@@ -1,7 +1,7 @@
 mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
-mod administration;
+pub(super) mod administration;
 mod anonymous;
 mod casts;
 mod number;
@@ -466,6 +466,7 @@ pub enum Statement {
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
     CatalogOptions(Box<(Expr, Expr)>),
+    DatabaseAcl(Box<(Expr, Expr)>),
     StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -3783,7 +3784,7 @@ impl Parser<'_> {
         } else {
             self.mutation_returning()?
         };
-        if name.name == "pg_class"
+        if matches!(name.name.as_str(), "pg_class" | "pg_database")
             && name.catalog_visible()
             && alias.is_none()
             && from.is_none()
@@ -3792,7 +3793,14 @@ impl Parser<'_> {
             && self.memberships.as_ref().is_some_and(Vec::is_empty)
         {
             if let ([(col, value)], Some(predicate)) = (assignments.as_slice(), &filter) {
-                if col == "reloptions" {
+                if name.name == "pg_database" && col == "datacl" {
+                    self.memberships.take();
+                    return Ok(Statement::DatabaseAcl(Box::new((
+                        value.clone(),
+                        predicate.clone(),
+                    ))));
+                }
+                if name.name == "pg_class" && col == "reloptions" {
                     self.memberships.take();
                     return Ok(Statement::CatalogOptions(Box::new((
                         value.clone(),
@@ -4216,6 +4224,9 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("database") {
+                return self.alter_database();
+            }
             if self.eat("default") {
                 self.expect("privileges")?;
                 self.expect("for")?;
@@ -4755,7 +4766,7 @@ impl Parser<'_> {
                 return self.write_rule();
             }
             if self.eat("database") {
-                return Ok(RoleCommand::CreateDatabase(self.identifier()?).statement());
+                return self.create_database();
             }
             if self.eat("event") {
                 return self.login_trigger("create");
@@ -6123,6 +6134,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("database") {
+                return Ok(RoleCommand::DropDatabase(self.identifier()?).statement());
+            }
             if self.eat("materialized") {
                 self.expect("view")?;
                 return Ok(Statement::Materialized(
@@ -7146,7 +7160,7 @@ pub(super) fn validate_enum_references(
             }
             Ok(())
         }
-        Statement::CatalogOptions(exprs) => {
+        Statement::DatabaseAcl(exprs) | Statement::CatalogOptions(exprs) => {
             validate_enum_expression(&exprs.0, enums)?;
             validate_enum_expression(&exprs.1, enums)
         }
