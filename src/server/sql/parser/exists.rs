@@ -1,6 +1,6 @@
 use super::{Expr, ExprKind, Item, Result, Select, Source, SqlError};
 
-fn local(source: &Source, name: &str) -> bool {
+pub(in super::super) fn local(source: &Source, name: &str) -> bool {
     match source {
         Source::Table(table, alias) | Source::Only(table, alias) => {
             alias.as_ref().unwrap_or(&table.name) == name

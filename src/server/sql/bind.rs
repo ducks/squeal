@@ -89,6 +89,7 @@ pub enum Kind {
     ArraySelect(Box<Bound>, usize, super::array::Element),
     Exists(usize, Vec<Bound>),
     ScalarSelect(usize),
+    CorrelatedScalar(usize, Vec<Bound>, Box<Bound>),
     InSelect(Box<Bound>, usize, bool),
     ScalarArray(Box<super::scalar_array::Plan>),
 }
@@ -154,6 +155,12 @@ pub(super) fn validate_enum_references(
     }
     let child = |expr: &Bound| validate_enum_references(expr, registry);
     match &expr.kind {
+        Kind::CorrelatedScalar(_, probes, filter) => {
+            child(filter)?;
+            for probe in probes {
+                child(probe)?;
+            }
+        }
         Kind::GroupedSelect(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
@@ -254,7 +261,7 @@ pub(super) fn validate_enum_references(
 // them first. OFFSET still consumes evaluated rows.
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
-        Kind::Random | Kind::RandomUuid(_) => true,
+        Kind::Random | Kind::RandomUuid(_) | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
         | Kind::ArraySelect(e, ..)
@@ -2511,6 +2518,16 @@ fn evaluate_scalar(
                 .memberships
                 .ok_or_else(|| SqlError::new("XX000", "missing EXISTS scope"))?
                 .exists(*slot, &keys, parameters, context)?
+        }
+        Kind::CorrelatedScalar(slot, probes, filter) => {
+            let values = probes
+                .iter()
+                .map(|p| evaluate(p, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing scalar subquery scope"))?
+                .correlated(*slot, filter, &values, parameters, context)?
         }
         Kind::ScalarSelect(slot) => context
             .memberships
