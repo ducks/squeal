@@ -1242,7 +1242,19 @@ fn bind_depth(
             label: "row".into(),
         });
     }
-    bind_scalar(expr, columns, depth, inaccessible, aliases, context)
+    // Bind left-associative chains before entering the large scalar dispatch frame.
+    let left = match &expr.kind {
+        ExprKind::Binary(_, a, _) => Some(bind_depth(
+            a,
+            columns,
+            depth + 1,
+            inaccessible,
+            aliases,
+            context,
+        )?),
+        _ => None,
+    };
+    bind_scalar(expr, columns, depth, inaccessible, aliases, context, left)
 }
 
 fn bind_scalar(
@@ -1252,6 +1264,7 @@ fn bind_scalar(
     inaccessible: Option<&BTreeSet<String>>,
     aliases: Option<&BTreeMap<String, String>>,
     context: BindingContext,
+    left: Option<Bound>,
 ) -> Result<Bound> {
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases, context);
     let coerce = |expr, target| coerce_with_context(expr, target, context);
@@ -1516,8 +1529,8 @@ fn bind_scalar(
             Type::Bool,
             "?column?".into(),
         ),
-        ExprKind::Binary(op, a, b) => {
-            let mut a = child(a)?;
+        ExprKind::Binary(op, _, b) => {
+            let mut a = left.expect("binary left operand bound at entry");
             if let Some(registry) = context
                 .routines
                 .filter(|_| op.starts_with("public.") || context.search_path.public_visible(None))
@@ -2609,6 +2622,8 @@ fn bind_scalar(
             }
             if let Some(
                 function @ (Function::ParseIdent
+                | Function::ArrayLength
+                | Function::UserById
                 | Function::ArrayToString
                 | Function::DescribeObject
                 | Function::Repeat

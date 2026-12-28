@@ -97,6 +97,8 @@ pub(super) fn bind(
         }
     }
     let result = match (function, args.len()) {
+        (Function::ArrayLength, 2) => Type::Int4,
+        (Function::UserById, 1) => Type::Name,
         (Function::ArrayToString, 2 | 3) => Type::Text,
         (Function::Reverse | Function::QuoteLiteral, 1)
         | (Function::TextRight, 2)
@@ -113,7 +115,26 @@ pub(super) fn bind(
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
             (Function::ToChar, 0) if matches!(arg.ty, Type::Date | Type::Int8) => arg.ty,
-            (Function::ArrayToString, 0) if matches!(arg.ty, Type::Array(_)) => continue,
+            (Function::UserById, 0)
+                if matches!(
+                    arg.ty,
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Registered(crate::sql::reg_alias::Alias::Role)
+                ) =>
+            {
+                *arg = coerce(arg.clone(), Type::Oid)?;
+                continue;
+            }
+            (Function::UserById, 0) => Type::Oid,
+            (Function::ArrayLength | Function::ArrayToString, 0)
+                if matches!(arg.ty, Type::Array(_) | Type::AclArray) =>
+            {
+                continue;
+            }
+            (Function::ArrayLength, 0) => return Err(invalid()),
+            (Function::ArrayLength, 1) => Type::Int4,
             (Function::ArrayToString, 0) => return Err(invalid()),
             (Function::ArrayToString, _) => Type::Text,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
@@ -152,7 +173,42 @@ pub(super) fn evaluate(
     variadic: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    if matches!(function, Function::ArrayLength | Function::ArrayToString)
+        && input_type == Some(Type::AclArray)
+    {
+        if let Some((Value::Text(text), rest)) = values.split_first() {
+            let array = super::array::input(text, Element::Text, false, context)?;
+            let mut args = vec![Value::Array(Box::new(array))];
+            args.extend_from_slice(rest);
+            return evaluate(
+                function,
+                &args,
+                Some(Type::Array(Element::Text)),
+                variadic,
+                context,
+            );
+        }
+    }
     match (function, values) {
+        (Function::UserById, [Value::Integer(id)]) => {
+            let name = context
+                .relations
+                .and_then(|names| {
+                    names
+                        .role_oids
+                        .iter()
+                        .find(|(_, oid)| i64::from(**oid) == *id)
+                })
+                .map_or_else(|| format!("unknown (OID={id})"), |(n, _)| n.clone());
+            Ok(Value::Text(name))
+        }
+        (Function::ArrayLength, [Value::Array(array), Value::Integer(n)]) => {
+            Ok(usize::try_from(*n)
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| array.dimensions.get(i))
+                .map_or(Value::Null, |d| Value::Integer(d.length as i64)))
+        }
         (Function::ArrayToString, [Value::Array(array), Value::Text(delimiter), rest @ ..]) => {
             let null = match rest {
                 [Value::Text(v)] => Some(v.as_str()),

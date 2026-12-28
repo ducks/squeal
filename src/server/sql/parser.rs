@@ -1489,21 +1489,11 @@ impl Parser<'_> {
         };
         if query.distinct
             || !query.unions.is_empty()
-            || !query.memberships.is_empty()
             || query.having.is_some()
             || !query.group_by.is_empty()
             || query.limit.is_some()
             || query.offset.is_some()
-            || !matches!(
-                query.items.as_slice(),
-                [Item::Expr(
-                    Expr {
-                        kind: ExprKind::Column(..),
-                        ..
-                    },
-                    _
-                )]
-            )
+            || !matches!(query.items.as_slice(), [Item::Expr(..)])
             || !query.order.iter().all(|(e, _)| {
                 matches!(
                     e.kind,
@@ -1513,16 +1503,44 @@ impl Parser<'_> {
         {
             return Err(unsupported());
         }
-        let ExprKind::ScalarArray(op, key, outer, false) =
-            query.filter.take().ok_or_else(unsupported)?.kind
-        else {
-            return Err(unsupported());
-        };
         let local = alias.as_ref().unwrap_or(&name.name);
-        if op != "="
-            || !matches!(&key.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v|v==local))
-            || !matches!(&outer.kind,ExprKind::Column(Some(q),_) if q!=local)
-        {
+        let mut condition = query.filter.take().ok_or_else(unsupported)?;
+        // Keep restrictions on the local relation inside its ordered scan.
+        while let ExprKind::Binary(op, left, right) = condition.kind {
+            if op != "and" {
+                condition.kind = ExprKind::Binary(op, left, right);
+                break;
+            }
+            query.filter = Some(match query.filter.take() {
+                Some(previous) => Expr {
+                    position: right.position,
+                    kind: ExprKind::Binary("and".into(), right, Box::new(previous)),
+                },
+                None => *right,
+            });
+            condition = *left;
+        }
+        let (key, outer) = match condition.kind {
+            ExprKind::ScalarArray(op, key, outer, false)
+                if op == "="
+                    && matches!(&outer.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v| v!=local)) =>
+            {
+                (key, outer)
+            }
+            ExprKind::Binary(op, key, outer)
+                if op == "=" && matches!(&outer.kind,ExprKind::Column(Some(q),_) if q!=local) =>
+            {
+                (
+                    key,
+                    Box::new(Expr {
+                        position: outer.position,
+                        kind: ExprKind::Array(vec![*outer], None),
+                    }),
+                )
+            }
+            _ => return Err(unsupported()),
+        };
+        if !matches!(&key.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v|v==local)) {
             return Err(unsupported());
         }
         query.items.push(Item::Expr(*key, None));

@@ -35,6 +35,8 @@ pub enum Function {
     Length = 1317,
     ParseIdent = 1268,
     ArrayToString = 395,
+    ArrayLength = 2176,
+    UserById = 1642,
     Repeat = 1622,
     Format = 3539,
     ToChar = 1773,
@@ -234,6 +236,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
     ("array_to_string", Function::ArrayToString),
+    ("array_length", Function::ArrayLength),
+    ("pg_get_userbyid", Function::UserById),
     ("pg_describe_object", Function::DescribeObject),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
@@ -698,6 +702,8 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::UserById => format!("SELECT {name}(NULL::oid)"),
+                Function::ArrayLength => format!("SELECT {name}(NULL::int[],1)"),
                 Function::ArrayToString => format!("SELECT {name}(NULL::int[],NULL)"),
                 Function::DescribeObject => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
