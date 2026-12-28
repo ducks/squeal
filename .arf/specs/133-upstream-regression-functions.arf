@@ -5,7 +5,7 @@ backup = "Preserve setup dependencies and exclude skipped or incomplete results.
 
 [context]
 id = "133-upstream-regression-functions"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-regression-functions"
 depends_on = ["125-bitmapops","126-security-label","127-psql-crosstab","128-regress-module","132-pglz"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/test_setup.sql"]
 acceptance = ["Complete the full unchanged schedule and compare both standalone batches."]
 validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/133-upstream-regression-functions.json"]

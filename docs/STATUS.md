@@ -2,9 +2,10 @@
 
 Updated 2026-12-28 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/123-upstream-scan-settings.json)
-at 479484d qualified **30/235**. The same files matched on both engines
-in fresh standalone batches. Setup still fails. The ICU test took its skip
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/133-upstream-regression-functions.json)
+at e8243db qualified **39/235**. Both engines passed 35 standalone files.
+[Setup](REGRESS-MODULE.md) passed, qualifying four dependent scripts.
+Bitmap index creation exceeded the memory limit in the shared database. The ICU test took its skip
 path and receives no credit. [Reproduction](COMPATIBILITY-REPORTING.md).
 
 
@@ -802,11 +803,11 @@ bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
 ownership remain covered by the existing driver and protocol checks.
 Portal suspension, broader catalog/schema support and constant-folding/error-phase
 differences remain separate work. See .arf/ROADMAP.md for the application gates.
-The latest verified whole-test score is 30/235.
+The latest verified whole-test score is 39/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **30/235 unchanged upstream tests passed** including `boolean`, `name`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `async`, `dbsize`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa`.
+- Squeal: **39/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `int2`, `int4`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `security_label`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa`, `compression_pglz`.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
