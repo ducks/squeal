@@ -499,6 +499,9 @@ test-upstream-sql:
 	python3 tests/comma_joins.py
 	python3 tests/gist_exclusion.py
 	python3 tests/operator_ddl.py
+	python3 tests/create_operator.py
+	python3 tests/unique_include.py
+	python3 tests/covering_constraints.py
 	python3 tests/copy_encoding.py
 	python3 tests/copy_roundtrip.py
 	python3 tests/client_legacy_encoding.py

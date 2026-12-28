@@ -294,6 +294,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
     }
+    if name == "create_operator" {
+        return (
+            "requires test_setup: public schema CREATE privilege for the operator owner",
+            vec!["test_setup".into()],
+        );
+    }
     if name == "hash_part" {
         return (
             "requires test_setup: uses tenk1 and its registered hash operator classes",
