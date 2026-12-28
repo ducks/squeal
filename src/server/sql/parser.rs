@@ -7,7 +7,7 @@ mod function;
 mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
-pub(super) use table_like::LikeClause;
+pub(super) use table_like::{Generation, LikeClause};
 
 pub(super) use trigger_body::parse as parse_trigger_body;
 
@@ -209,7 +209,9 @@ pub struct CreateOptions {
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
-    pub serial: Vec<usize>,
+    pub serial: Vec<(String, Type)>,
+    pub sequences: std::collections::BTreeMap<String, Expr>,
+    pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
 }
@@ -3690,7 +3692,7 @@ impl Parser<'_> {
                             "temporary serial columns are not supported",
                         ));
                     }
-                    options.serial.push(columns.len());
+                    options.serial.push((column.clone(), ty));
                     ty
                 } else {
                     self.datatype()?
@@ -3746,8 +3748,38 @@ impl Parser<'_> {
                     } else {
                         None
                     };
+                    if self.eat("generated") {
+                        let mode = self.generation()?;
+                        if default.is_some()
+                            || serial.is_some()
+                            || options.generated.contains_key(&column)
+                        {
+                            return Err(SqlError::new("42601", "conflicting generation clauses"));
+                        }
+                        if mode.identity() {
+                            if !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    "identity column type must be smallint, integer, or bigint",
+                                ));
+                            }
+                            if nullability == Some(false) {
+                                return Err(SqlError::new(
+                                    "42601",
+                                    "identity columns cannot be nullable",
+                                ));
+                            }
+                            nullability = Some(true);
+                            options.serial.push((column.clone(), ty));
+                        }
+                        options.generated.insert(column.clone(), mode);
+                        continue;
+                    }
                     if self.eat("default") {
-                        if default.is_some() || serial.is_some() {
+                        if default.is_some()
+                            || serial.is_some()
+                            || options.generated.contains_key(&column)
+                        {
                             return Err(SqlError::new(
                                 "42601",
                                 format!(
@@ -3815,11 +3847,9 @@ impl Parser<'_> {
                         return Err(SqlError::new("0A000", "NOT NULL constraint options are not supported"));
                     }
                 }
-                if self.is("check") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "inline CHECK constraints are not supported",
-                    ));
+                if self.eat("check") {
+                    let constraint = format!("{}_{}_check", name.name, column);
+                    checks.push((constraint, self.check_definition()?));
                 }
                 columns.push((
                     column,

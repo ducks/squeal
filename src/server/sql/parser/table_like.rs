@@ -9,6 +9,8 @@ pub(crate) struct LikeClause {
     pub constraints: bool,
     pub indexes: bool,
     pub comments: bool,
+    pub identity: bool,
+    pub generated: bool,
 }
 
 impl Parser<'_> {
@@ -26,6 +28,8 @@ impl Parser<'_> {
             constraints: false,
             indexes: false,
             comments: false,
+            identity: false,
+            generated: false,
         };
         while self.is("including") || self.is("excluding") {
             let include = self.eat("including");
@@ -40,7 +44,13 @@ impl Parser<'_> {
                 clause.indexes = include;
             } else if self.eat("comments") {
                 clause.comments = include;
+            } else if self.eat("identity") {
+                clause.identity = include;
+            } else if self.eat("generated") {
+                clause.generated = include;
             } else if self.eat("all") {
+                clause.identity = include;
+                clause.generated = include;
                 clause.defaults = include;
                 clause.constraints = include;
                 clause.indexes = include;
@@ -69,5 +79,56 @@ impl Parser<'_> {
             - 1;
         self.expect(")")?;
         Ok(self.source[start..end].iter().collect())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Generation {
+    Always,
+    ByDefault,
+    Stored(String),
+    Virtual(String),
+}
+
+impl Generation {
+    pub fn identity(&self) -> bool {
+        matches!(self, Self::Always | Self::ByDefault)
+    }
+}
+
+impl Parser<'_> {
+    pub(super) fn generation(&mut self) -> Result<Generation> {
+        let always = self.eat("always");
+        if !always {
+            self.expect("by")?;
+            self.expect("default")?;
+        }
+        self.expect("as")?;
+        if self.eat("identity") {
+            if self.is("(") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "identity sequence options are unsupported",
+                ));
+            }
+            return Ok(if always {
+                Generation::Always
+            } else {
+                Generation::ByDefault
+            });
+        }
+        if !always {
+            return Err(SqlError::new(
+                "42601",
+                "for a generated column, GENERATED ALWAYS must be specified",
+            ));
+        }
+        let expression = self.check_definition()?;
+        if self.eat("stored") {
+            Ok(Generation::Stored(expression))
+        } else {
+            self.eat("virtual");
+            Ok(Generation::Virtual(expression))
+        }
     }
 }

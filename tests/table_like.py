@@ -91,7 +91,7 @@ AFTER = ["SELECT * FROM ix", "SELECT * FROM inhf", "SELECT * FROM mix ORDER BY y
 def unsupported(port):
     with closing(Client(port)) as client:
         assert not error_code(query(client, 'CREATE INDEX misc_n ON misc (n)'))
-        for option in ('IDENTITY', 'GENERATED', 'STORAGE', 'INDEXES', 'ALL'):
+        for option in ('STATISTICS', 'COMPRESSION', 'STORAGE', 'INDEXES', 'ALL'):
             events = query(client, f'CREATE TABLE denied (LIKE misc INCLUDING {option})')
             assert error_code(events) == '0A000', events
         assert not error_code(query(client, 'CREATE TABLE denied (LIKE misc INCLUDING ALL EXCLUDING INDEXES)'))

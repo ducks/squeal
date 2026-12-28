@@ -124,6 +124,14 @@ pub(super) fn add(
     require_writable_with_path(&name, context.search_path, "table")?;
     let constraint = catalog.primary_key_name(&name, constraint.as_deref())?;
     let mut target = table(catalog, &name)?.clone();
+    if target.columns.iter().enumerate().any(|(i, c)| {
+        columns.contains(&c.name) && matches!(target.generation(i), Some(Generation::Virtual(_)))
+    }) {
+        return Err(SqlError::new(
+            "0A000",
+            "virtual primary keys are unsupported",
+        ));
+    }
     if target.primary_key.is_some() {
         return Err(SqlError::new(
             "42P16",

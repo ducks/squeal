@@ -75,6 +75,13 @@ impl Mutation {
         let deleting = assignments.is_none();
         let (names, expressions): (Vec<_>, Vec<_>) =
             assignments.unwrap_or_default().into_iter().unzip();
+        for (name, expr) in names.iter().zip(&expressions) {
+            if let Some(i) = table.columns.iter().position(|c| &c.name == name) {
+                if !matches!(expr.kind, super::super::parser::ExprKind::Default) {
+                    table.check_assignment(i, true)?;
+                }
+            }
+        }
         let mut inputs = [expressions, filter.into_iter().collect()];
         let mut regclass_targets =
             regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
@@ -354,6 +361,7 @@ impl Mutation {
             None => (None, self.source_rows(catalog, target, values, context)?),
         };
         let name = &self.target.name;
+        let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let checks = checks::compile(&target.checks, &target.columns)?;
         let mut rows = Vec::with_capacity(target.rows.len());
         let mut output = Output::command("");
@@ -367,6 +375,11 @@ impl Mutation {
             .map(|_| write::UniqueKeys::new(target))
             .transpose()?;
         for (position, old) in target.rows.iter().enumerate() {
+            let mut projected_old = Cow::Borrowed(old.as_slice());
+            if generation.has_virtual() {
+                generation.project(projected_old.to_mut(), true)?;
+            }
+            let old = projected_old.as_ref();
             let input = if only.is_none_or(|i| i == position) {
                 self.matching_input(old, &sources, values, context)?
             } else {
@@ -375,7 +388,9 @@ impl Mutation {
             let mut changed = true;
             let mut replacement = None;
             if let (Some(input), Some(assignments)) = (&input, &self.assignments) {
-                let new = update::apply(assignments, input, self.target_len, values, context)?;
+                let mut new = update::apply(assignments, input, self.target_len, values, context)?;
+                generation.project(&mut new, false)?;
+                generation.project(&mut new, true)?;
                 changed = triggers::retain(catalog, target, &new, context, Some(assignments))?;
                 if changed {
                     for &i in &target.not_null {
@@ -386,7 +401,7 @@ impl Mutation {
                                     "null value in column \"{}\" of relation \"{name}\" violates not-null constraint",
                                     target.columns[i].name
                                 ),
-                            ));
+                            ).detail(checks::failing_row(&new)));
                         }
                     }
                     checks::enforce(&checks, &new, name)?;
@@ -396,7 +411,7 @@ impl Mutation {
                     replacement = Some(new);
                 }
             }
-            let row = replacement.as_ref().unwrap_or(old);
+            let row = replacement.as_deref().unwrap_or(old);
             if let Some(input) = input.filter(|_| changed) {
                 count += 1;
                 if !self.returning.is_empty() {
@@ -420,7 +435,9 @@ impl Mutation {
             for value in row {
                 retained = write::budget(retained, value.bytes())?;
             }
-            rows.push(replacement.unwrap_or_else(|| old.clone()));
+            let mut stored = replacement.unwrap_or_else(|| old.to_vec());
+            generation.clear_virtual(&mut stored);
+            rows.push(stored);
         }
         drop(keys);
         drop(plans);
