@@ -97,6 +97,36 @@ pub(in super::super) fn prepare_insert_select(
         &[],
         context.into(),
     )?;
+    if plan.union.is_some()
+        && conflict.is_none()
+        && empty.indexes.iter().copied().eq(0..empty.schema.len())
+        && empty.schema.len() == plan.projections.len()
+        && empty
+            .schema
+            .iter()
+            .zip(&plan.projections)
+            .all(|((_, ty), expr)| {
+                matches!(
+                    ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool | Type::Text
+                ) && *ty == expr.ty
+            })
+    {
+        let mut bytes = 0;
+        empty.rows.clear();
+        plan.visit_rows(&[], context.with_relations(&plan.relations), &mut |row| {
+            if empty.projected.len() == MAX_TABLE_ROWS {
+                return Err(limit("INSERT source row limit exceeded"));
+            }
+            bytes = budget(bytes, std::mem::size_of::<Vec<Value>>())?;
+            for value in row {
+                bytes = budget(bytes, value.bytes().max(std::mem::size_of::<Value>()))?;
+            }
+            empty.projected.push(row.to_vec());
+            Ok(true)
+        })?;
+        return Ok(empty);
+    }
     // For a type-identical, full-width series projection retain just the
     // produced values. Binding a new expression tree per cell would exceed
     // the statement budget even when all the rows fit easily in the table.

@@ -1,0 +1,15 @@
+what = "Rescan spatial indexes with outer parameters and stream large UNION ALL inserts"
+why = "SP-GiST probes use per-row boxes and load more than one arm of a generated key distribution."
+how = "Bind outer names as typed parameters for dependent EXISTS predicates, recompute index keys per scan, and collect full-width projected union rows."
+backup = "Keep the materialization limit on sorted or deduplicating unions and cap dependent calls."
+[context]
+id = "186-spatial-rescan"
+status = "complete"
+branch = "feature/spatial-rescan"
+depends_on = ["181-region-spgist","173-unqualified-exists","011b145-union-arm-limits"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/spgist.sql"]
+acceptance = ["Compare hits, misses and NULL probes as well as writes spanning the ordinary result limit."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/spatial_rescan.py"]
+evidence = ["docs/SPATIAL-RESCAN.md"]

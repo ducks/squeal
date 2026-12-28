@@ -2281,6 +2281,13 @@ impl Parser<'_> {
                         }
                         ExprKind::UnaryPlus(expr) | ExprKind::UnaryMinus(expr) => inner = expr,
                         ExprKind::Literal(_, literal) => break cast.unwrap_or(literal),
+                        ExprKind::Call(name, args)
+                            if name == "point"
+                                && args.len() == 2
+                                && args.iter().all(|e| matches!(e.kind, ExprKind::Literal(..))) =>
+                        {
+                            break cast.unwrap_or(&super::geometry::spatial::POINT);
+                        }
                         _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
                     }
                 };

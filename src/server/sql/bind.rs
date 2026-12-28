@@ -2974,7 +2974,7 @@ fn evaluate_scalar(
             context
                 .memberships
                 .ok_or_else(|| SqlError::new("XX000", "missing EXISTS scope"))?
-                .exists(*slot, &keys, parameters, context)?
+                .exists(*slot, &keys, row, parameters, context)?
         }
         Kind::CorrelatedScalar(slot, probes, filter) => {
             let values = probes

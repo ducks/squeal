@@ -3052,14 +3052,15 @@ fn prepare_select_arm<'a>(
         let scalar = select.items.iter().any(|item| {
             matches!(item, Item::Expr(Expr { kind: super::parser::ExprKind::ScalarSelect(i), .. }, _) if *i == slot)
         });
-        let outer_parameters = if !array
-            && query.exists_keys.is_none()
-            && select
-                .items
-                .iter()
-                .any(|item| correlated::scalar_slot(item, slot))
+        let outer_parameters = if query.exists_keys == Some(0) && query.filter.is_some()
+            || !array
+                && query.exists_keys.is_none()
+                && select
+                    .items
+                    .iter()
+                    .any(|item| correlated::scalar_slot(item, slot))
         {
-            correlated::series_parameters(
+            correlated::outer_parameters(
                 &mut query,
                 catalog,
                 &columns,
