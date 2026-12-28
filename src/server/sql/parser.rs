@@ -1573,43 +1573,10 @@ impl Parser<'_> {
             .ok_or_else(|| self.fail("expected expression"))?;
         self.cursor += 1;
         let position = token.position;
-        if matches!(&token.kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
-        {
-            let after = self.cursor;
-            self.cursor -= 1;
-            let op = self.operator_name()?;
-            if self.cursor > after || op == "!" {
-                return Ok(Expr {
-                    position,
-                    kind: ExprKind::Call(format!("\0prefix.{op}"), vec![self.expr(7)?]),
-                });
-            }
+        if !matches!(token.kind, TokenKind::Word(_)) {
+            return self.nonword_atom(token);
         }
         let kind = match token.kind {
-            TokenKind::Quoted(s) => self.quoted_expression(s)?,
-            TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
-            TokenKind::Number(s) => Self::integer(&s)?,
-            TokenKind::Decimal(s) => {
-                ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
-            }
-            TokenKind::Parameter(index) if self.eat(".") => ExprKind::Field(
-                Box::new(Expr {
-                    kind: ExprKind::Parameter(index, None),
-                    position,
-                }),
-                self.identifier()?,
-            ),
-            TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
-            TokenKind::Symbol(s) if s == "@@" => {
-                ExprKind::Call("center".into(), vec![self.expr(7)?])
-            }
-            TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
-            TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
-            TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
-            TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
-                self.subquery_expression(false)?
-            }
-            TokenKind::Symbol(s) if s == "(" => return self.parenthesized(position),
             TokenKind::Word(s)
                 if matches!(s.as_str(), "b" | "x")
                     && self.tokens.get(self.cursor).is_some_and(|t| {
@@ -1737,6 +1704,50 @@ impl Parser<'_> {
                     ExprKind::Column(None, s)
                 }
             }
+            _ => unreachable!(),
+        };
+        Ok(Expr { kind, position })
+    }
+
+    fn nonword_atom(&mut self, token: Token) -> Result<Expr> {
+        let position = token.position;
+        if matches!(&token.kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
+        {
+            let after = self.cursor;
+            self.cursor -= 1;
+            let op = self.operator_name()?;
+            if self.cursor > after || op == "!" {
+                return Ok(Expr {
+                    position,
+                    kind: ExprKind::Call(format!("\0prefix.{op}"), vec![self.expr(7)?]),
+                });
+            }
+        }
+        let kind = match token.kind {
+            TokenKind::Quoted(s) => self.quoted_expression(s)?,
+            TokenKind::String(s) => ExprKind::Literal(Value::Text(s), Type::Unknown),
+            TokenKind::Number(s) => Self::integer(&s)?,
+            TokenKind::Decimal(s) => {
+                ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
+            }
+            TokenKind::Parameter(index) if self.eat(".") => ExprKind::Field(
+                Box::new(Expr {
+                    kind: ExprKind::Parameter(index, None),
+                    position,
+                }),
+                self.identifier()?,
+            ),
+            TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "@@" => {
+                ExprKind::Call("center".into(), vec![self.expr(7)?])
+            }
+            TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
+            TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
+            TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
+            TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
+                self.subquery_expression(false)?
+            }
+            TokenKind::Symbol(s) if s == "(" => return self.parenthesized(position),
             TokenKind::Symbol(s) if s == ";" => {
                 return Err(SqlError::new("42601", "syntax error at or near \";\"").at(position));
             }
