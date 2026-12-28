@@ -37,6 +37,7 @@ pub(super) struct Plan<'a> {
     covering: bool,
     bitmap: bool,
     count_rows: bool,
+    spatial: Option<gist::Probe<'a>>,
     pair: Option<bitmap::Pair<'a>>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
@@ -158,7 +159,7 @@ fn simple(expr: &Bound) -> bool {
         Kind::Binary(op, a, b)
             if matches!(
                 op.as_str(),
-                "and" | "or" | "=" | "<" | ">" | "<=" | ">=" | "<>" | "!="
+                "~=" | "<@" | "and" | "or" | "=" | "<" | ">" | "<=" | ">=" | "<>" | "!="
             ) =>
         {
             simple(a) && simple(b)
@@ -224,6 +225,7 @@ impl<'a> Plan<'a> {
             covering: false,
             bitmap: false,
             count_rows,
+            spatial: None,
             pair: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
@@ -236,6 +238,16 @@ impl<'a> Plan<'a> {
             || (!scans.indexscan && !scans.bitmapscan)
         {
             return Some(plan);
+        }
+        if scans.indexscan {
+            if let [term] = plan.filters.as_slice() {
+                if let Some(probe) = gist::Probe::resolve(table, term) {
+                    plan.spatial = Some(probe);
+                    plan.disabled = false;
+                    plan.conditions = std::mem::take(&mut plan.filters);
+                    return Some(plan);
+                }
+            }
         }
         if scans.bitmapscan && !scans.indexscan {
             if let Some(pair) = query
@@ -350,7 +362,8 @@ impl<'a> Plan<'a> {
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
         }
-        let recheck = self.bitmap
+        let recheck = self.spatial.is_some()
+            || self.bitmap
             || self
                 .index
                 .as_ref()
@@ -369,6 +382,9 @@ impl<'a> Plan<'a> {
             }
             visit(row)
         };
+        if let Some(probe) = &self.spatial {
+            return probe.scan(self.table, &mut emit);
+        }
         let Some(index) = &self.index else {
             for row in rows {
                 if !emit(row)? {
@@ -569,7 +585,9 @@ impl<'a> Plan<'a> {
             )?;
             return Ok(explain::output(lines));
         }
-        let scan = if let Some(index) = &self.index {
+        let scan = if let Some(probe) = &self.spatial {
+            format!("Index Scan using {} on {target}", quote(probe.name()))
+        } else if let Some(index) = &self.index {
             let kind = if self.covering {
                 "Index Only Scan"
             } else {

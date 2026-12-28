@@ -80,6 +80,11 @@ impl Table {
                 .map(triggers::Definition::bytes)
                 .sum::<usize>()
             + self
+                .gist_indexes
+                .iter()
+                .map(|idx| idx.bytes(self.rows.len()))
+                .sum::<usize>()
+            + self
                 .brin_indexes
                 .iter()
                 .map(brin::Definition::bytes)

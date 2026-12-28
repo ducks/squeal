@@ -448,6 +448,7 @@ impl Catalog {
             triggers: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
+            gist_indexes: Vec::new(),
             brin_indexes: Vec::new(),
             gin_indexes: Vec::new(),
             columns: fields

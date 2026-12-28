@@ -10,6 +10,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let mut referenced = std::collections::BTreeSet::new();
     for table in catalog.tables.values() {
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
+        for index in &table.gist_indexes {
+            methods.insert(index.name.as_str(), 783);
+        }
         for index in &table.brin_indexes {
             methods.insert(index.name.as_str(), 3580);
         }
@@ -24,6 +27,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 || !t.unique_indexes.is_empty()
                 || !t.ordered_indexes.is_empty()
                 || !t.gin_indexes.is_empty()
+                || !t.gist_indexes.is_empty()
                 || !t.brin_indexes.is_empty()
         });
         let method = match kind {
@@ -160,6 +164,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -260,6 +265,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 triggers: Vec::new(),
                 unique_indexes: Vec::new(),
                 ordered_indexes: Vec::new(),
+                gist_indexes: Vec::new(),
                 brin_indexes: Vec::new(),
                 gin_indexes: Vec::new(),
                 checks: Default::default(),
@@ -378,6 +384,7 @@ fn collations() -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -426,6 +433,7 @@ fn type_catalog() -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -662,6 +670,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -731,6 +740,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),

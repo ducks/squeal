@@ -165,6 +165,7 @@ pub enum NumericKey {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin,
+    Gist,
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -562,7 +563,13 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         } else {
             let mut symbol = chars[i].to_string();
             i += 1;
-            if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '=']) {
+            if symbol == "|" && chars.get(i..i + 2) == Some(&['>', '>']) {
+                symbol.push_str(">>");
+                i += 2;
+            } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '|']) {
+                symbol.push_str("<|");
+                i += 2;
+            } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '=']) {
                 symbol.push_str("<=");
                 i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['-', '>']) {
@@ -571,7 +578,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else if i < chars.len()
                 && [
                     "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
-                    "~~", "!~", "^+", "^-",
+                    "~~", "!~", "~=", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1795,8 +1802,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-",
-                "/", "%", "*", "^",
+                "<@", "<->", "<<|", "|>>", "~=", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<",
+                ">>", "+", "-", "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1816,7 +1823,7 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" | "#" => 6,
+                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -3767,8 +3774,8 @@ impl Parser<'_> {
                 };
                 match method.as_str() {
                     "btree" => (),
-                    "hash" | "brin" | "gin" if !unique => (),
-                    "hash" | "brin" | "gin" => {
+                    "hash" | "brin" | "gin" | "gist" if !unique => (),
+                    "hash" | "brin" | "gin" | "gist" => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("{method} does not support unique indexes"),
@@ -4055,6 +4062,8 @@ impl Parser<'_> {
                         }
                     } else if method == "gin" {
                         IndexKind::Gin
+                    } else if method == "gist" {
+                        IndexKind::Gist
                     } else if method == "brin" {
                         IndexKind::Brin
                     } else if unique {
