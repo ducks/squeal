@@ -309,6 +309,10 @@ mod tests {
             "CREATE VIEW both_rows AS SELECT 1 AS a UNION SELECT 2",
             &mut catalog,
         );
-        assert_eq!(view.err().unwrap().code, "0A000");
+        view.unwrap();
+        let rows = run("SELECT a FROM both_rows ORDER BY a", &mut catalog)
+            .unwrap()
+            .rows;
+        assert_eq!(rows, [vec![Value::Integer(1)], vec![Value::Integer(2)]]);
     }
 }
