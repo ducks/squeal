@@ -39,6 +39,7 @@ mod generated;
 mod gin_array;
 mod grouping;
 mod login;
+mod parallel_group;
 mod window;
 use super::parser::Generation;
 mod btree_class;

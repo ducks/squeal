@@ -308,7 +308,7 @@ pub enum CursorCommand {
 #[derive(Clone, Debug)]
 pub enum Materialize {
     Create(Box<Select>),
-    Refresh,
+    Refresh(bool),
     Drop,
 }
 #[derive(Clone, Debug)]
@@ -2824,6 +2824,9 @@ impl Parser<'_> {
     }
 
     fn select_arm(&mut self) -> Result<Select> {
+        self.project(None)
+    }
+    fn project(&mut self, into: Option<&mut Option<RelationName>>) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
         let distinct_on = if distinct && self.eat("on") {
@@ -2940,6 +2943,23 @@ impl Parser<'_> {
             }
             if !self.eat(",") {
                 break;
+            }
+        }
+        if let Some(target) = into {
+            if self.eat("into") {
+                let temp = self.eat("temp") || self.eat("temporary");
+                self.eat("table");
+                let mut name = self.relation_name()?;
+                if temp {
+                    if name.schema.is_some() {
+                        return Err(SqlError::new(
+                            "42P16",
+                            "temporary table cannot specify a schema",
+                        ));
+                    }
+                    name.schema = Some("pg_temp".into());
+                }
+                *target = Some(name);
             }
         }
         let mut sources = Vec::new();
@@ -3846,15 +3866,27 @@ impl Parser<'_> {
             if !(self.eat("(")
                 && self.eat("costs")
                 && (self.eat("off") || self.eat("false"))
-                && self.eat(")")
-                && self.eat("select"))
+                && self.eat(")"))
             {
                 return Err(SqlError::new(
                     "0A000",
                     "only EXPLAIN (COSTS OFF) SELECT is supported",
                 ));
             }
-            return self.select().map(Statement::Explain);
+            if self.eat("select") {
+                let q = self.project(Some(&mut None))?;
+                return self.select_tail(q).map(Statement::Explain);
+            }
+            if self.is("create") {
+                match self.statement()? {
+                    Statement::CreateAs(_, _, q, _)
+                    | Statement::Materialized(_, Materialize::Create(q)) => {
+                        return Ok(Statement::Explain(*q));
+                    }
+                    _ => {}
+                }
+            }
+            return Err(SqlError::new("0A000", "unsupported EXPLAIN target"));
         }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
@@ -3866,7 +3898,13 @@ impl Parser<'_> {
                 .map(Statement::Select);
         }
         if self.eat("select") {
-            return Ok(Statement::Select(self.select()?));
+            let mut target = None;
+            let q = self.project(Some(&mut target))?;
+            let q = self.select_tail(q)?;
+            return Ok(match target {
+                Some(name) => Statement::CreateAs(name, Vec::new(), Box::new(q), true),
+                None => Statement::Select(q),
+            });
         }
         if self.eat("comment") {
             self.expect("on")?;
@@ -5005,12 +5043,10 @@ impl Parser<'_> {
         if self.eat("refresh") {
             self.expect("materialized")?;
             self.expect("view")?;
-            if self.is("concurrently") {
-                return Err(SqlError::new("0A000", "concurrent refresh is unsupported"));
-            }
+            let concurrent = self.eat("concurrently");
             return Ok(Statement::Materialized(
                 self.relation_name()?,
-                Materialize::Refresh,
+                Materialize::Refresh(concurrent),
             ));
         }
         if self.eat("drop") {

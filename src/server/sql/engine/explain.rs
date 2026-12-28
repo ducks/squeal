@@ -5,6 +5,9 @@ pub(super) fn plan(
     query: &PreparedSelect<'_>,
     scans: crate::sql::settings::ScanSettings,
 ) -> Result<Output> {
+    if let Some(workers) = parallel_group::workers(query, scans) {
+        return parallel_group::explain(query, workers);
+    }
     if folding::empty(query)? {
         let mut lines = Vec::new();
         node(&mut lines, 0, "Result");

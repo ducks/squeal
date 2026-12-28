@@ -1,0 +1,15 @@
+what = "Plan and execute parallel grouping for table and materialized view creation."
+why = "Parallel aggregate plans must retain result types and transactional visibility when writing results."
+how = "Group disjoint row slices with bounded workers and finalize keys before writing a snapshot."
+backup = "Keep other aggregates serial and reject unsupported concurrent refresh targets."
+[context]
+id = "217-parallel-writes"
+status = "in_progress"
+branch = "feature/parallel-writes"
+depends_on = ["179-materialized-views"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/optimizer/plan/planner.c","src/backend/commands/matview.c","src/test/regress/sql/write_parallel.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/parallel_writes.py"]
+evidence = ["docs/PARALLEL-WRITES.md"]

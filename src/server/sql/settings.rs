@@ -19,6 +19,10 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScanSettings {
+    pub gather_workers: u16,
+    pub min_table_blocks: u32,
+    pub setup_cost: u64,
+    pub tuple_cost: u64,
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
     pub work_mem_kb: u32,
@@ -32,6 +36,10 @@ pub(crate) struct ScanSettings {
 impl ScanSettings {
     pub(super) fn value(self, name: &str) -> Option<String> {
         let kb = match name {
+            "max_parallel_workers_per_gather" => return Some(self.gather_workers.to_string()),
+            "min_parallel_table_scan_size" => u64::from(self.min_table_blocks) * 8,
+            "parallel_setup_cost" => return Some(f64::from_bits(self.setup_cost).to_string()),
+            "parallel_tuple_cost" => return Some(f64::from_bits(self.tuple_cost).to_string()),
             "max_parallel_maintenance_workers" => {
                 return Some(self.maintenance_workers.to_string());
             }
@@ -55,6 +63,10 @@ impl ScanSettings {
 impl Default for ScanSettings {
     fn default() -> Self {
         Self {
+            gather_workers: 2,
+            min_table_blocks: 1024,
+            setup_cost: 1000f64.to_bits(),
+            tuple_cost: 0.1f64.to_bits(),
             maintenance_workers: 2,
             min_index_blocks: 64,
             work_mem_kb: 4096,
@@ -201,6 +213,10 @@ impl Settings {
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
             "allow_in_place_tablespaces" => Ok("allow_in_place_tablespaces"),
+            "max_parallel_workers_per_gather" => Ok("max_parallel_workers_per_gather"),
+            "min_parallel_table_scan_size" => Ok("min_parallel_table_scan_size"),
+            "parallel_setup_cost" => Ok("parallel_setup_cost"),
+            "parallel_tuple_cost" => Ok("parallel_tuple_cost"),
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "work_mem" => Ok("work_mem"),
@@ -247,7 +263,13 @@ impl Settings {
                     "off"
                 }
             }
-            "max_parallel_maintenance_workers" | "min_parallel_index_scan_size" | "work_mem" => {
+            "max_parallel_workers_per_gather"
+            | "min_parallel_table_scan_size"
+            | "parallel_setup_cost"
+            | "parallel_tuple_cost"
+            | "max_parallel_maintenance_workers"
+            | "min_parallel_index_scan_size"
+            | "work_mem" => {
                 return Ok((
                     canonical,
                     self.scans.value(canonical).expect("planner parameter"),
@@ -353,19 +375,34 @@ impl Settings {
                 }
                 .into();
             }
-            "max_parallel_maintenance_workers" => {
+            "parallel_setup_cost" | "parallel_tuple_cost" => {
+                let n = value.trim().parse::<f64>().map_err(|_| invalid())?;
+                if !(0.0..=f64::from(f32::MAX)).contains(&n) {
+                    return Err(invalid());
+                }
+                if name == "parallel_setup_cost" {
+                    self.scans.setup_cost = n.to_bits()
+                } else {
+                    self.scans.tuple_cost = n.to_bits()
+                }
+            }
+            "max_parallel_workers_per_gather" | "max_parallel_maintenance_workers" => {
                 let workers = value.trim().parse::<i64>().map_err(|_| invalid())?;
                 if !(0..=1024).contains(&workers) {
                     return Err(SqlError::new(
                         "22023",
                         format!(
-                            "{workers} is outside the valid range for parameter \"max_parallel_maintenance_workers\" (0 .. 1024)"
+                            "{workers} is outside the valid range for parameter \"{name}\" (0 .. 1024)"
                         ),
                     ));
                 }
-                self.scans.maintenance_workers = workers as u16;
+                if name == "max_parallel_workers_per_gather" {
+                    self.scans.gather_workers = workers as u16
+                } else {
+                    self.scans.maintenance_workers = workers as u16;
+                }
             }
-            "min_parallel_index_scan_size" | "work_mem" => {
+            "min_parallel_table_scan_size" | "min_parallel_index_scan_size" | "work_mem" => {
                 let value = value.trim();
                 let (digits, multiplier) = if let Some(n) = value.strip_suffix("MB") {
                     (n, 1024)
@@ -375,7 +412,7 @@ impl Settings {
                     let suffix = value.strip_suffix("kB");
                     (
                         suffix.unwrap_or(value),
-                        if name == "min_parallel_index_scan_size" && suffix.is_none() {
+                        if name != "work_mem" && suffix.is_none() {
                             8
                         } else {
                             1
@@ -388,11 +425,16 @@ impl Settings {
                     .ok()
                     .and_then(|n| n.checked_mul(multiplier))
                     .ok_or_else(invalid)?;
-                if name == "min_parallel_index_scan_size" {
+                if name != "work_mem" {
                     if !(0..=2147483647i64 * 8).contains(&kb) {
                         return Err(invalid());
                     }
-                    self.scans.min_index_blocks = (kb as f64 / 8.0).round_ties_even() as u32;
+                    let blocks = (kb as f64 / 8.0).round_ties_even() as u32;
+                    if name == "min_parallel_table_scan_size" {
+                        self.scans.min_table_blocks = blocks
+                    } else {
+                        self.scans.min_index_blocks = blocks
+                    }
                     return Ok(());
                 }
                 if !(64..=2147483647).contains(&kb) {
