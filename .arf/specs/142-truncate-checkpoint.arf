@@ -1,0 +1,15 @@
+what = "Truncate tables atomically and checkpoint committed state on demand"
+why = "Upstream hash index cleanup relies on table reuse and explicit checkpoint boundaries."
+how = "Validate the relation set and incoming foreign keys before replacing row sets and rebuilding indexes. Share automatic checkpoint encoding, synchronization, health and WAL reset with CHECKPOINT."
+backup = "Reject RESTART IDENTITY and CASCADE. Preserve failed-store fencing and avoid publishing transaction-local data in snapshots."
+[context]
+id = "142-truncate-checkpoint"
+status = "complete"
+branch = "feature/truncate-checkpoint"
+depends_on = ["019-preallocated-wal","036-temp-tables","045-analyze-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/hash_index.sql","src/backend/commands/tablecmds.c","src/backend/access/transam/xlog.c"]
+acceptance = ["Compare command tags, rows, rollback, foreign keys and identity continuation with PostgreSQL.", "Verify that forced checkpoints reset both WAL layouts and recover committed data on process restart."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/truncate_checkpoint.py"]
+evidence = ["docs/TRUNCATE-CHECKPOINT.md"]

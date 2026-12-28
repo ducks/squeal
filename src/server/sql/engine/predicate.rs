@@ -1,0 +1,322 @@
+use super::explain::{detail, expression, node, unsupported};
+use super::*;
+use crate::sql::{parser::JoinType, regclass::quote};
+
+fn column_test(expr: &Bound) -> Option<(usize, bool)> {
+    let Kind::Is(operand, None, negate) = &expr.kind else {
+        return None;
+    };
+    let Kind::Column(i) = operand.kind else {
+        return None;
+    };
+    Some((i, *negate))
+}
+
+fn proof(expr: &Bound, required: &[bool]) -> Option<bool> {
+    if let Some((i, negate)) = column_test(expr) {
+        return required.get(i).copied().unwrap_or(false).then_some(negate);
+    }
+    if let Kind::Binary(op, l, r) = &expr.kind {
+        if op == "or" {
+            return match (proof(l, required), proof(r, required)) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (Some(false), Some(false)) => Some(false),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn simplify(source: &mut SourcePlan<'_>) -> Vec<bool> {
+    let len = source.columns.len();
+    match &mut source.kind {
+        SourceKind::Table(t, _) => (0..len).map(|i| t.not_null.contains(&i)).collect(),
+        SourceKind::Join(left, right, on, join) => {
+            let mut required = simplify(left);
+            required.extend(simplify(right));
+            if let Some(v) = proof(on, &required) {
+                on.kind = Kind::Literal(Value::Bool(v));
+            }
+            // ON sees both inputs before null extension. Only downstream
+            // joins and restrictions lose these proofs.
+            match join {
+                JoinType::Left => required[left.columns.len()..].fill(false),
+                JoinType::Full => required.fill(false),
+                JoinType::Inner => {}
+            }
+            required
+        }
+        _ => vec![false; len],
+    }
+}
+
+pub(super) fn optimize(query: &mut PreparedSelect<'_>) {
+    let [source] = query.plans.as_mut_slice() else {
+        return;
+    };
+    let required = simplify(source);
+    if let Some(f) = &mut query.filter {
+        if let (SourceKind::Inherited(parts), Some((column, negate))) =
+            (&mut source.kind, column_test(f))
+        {
+            parts.retain_mut(|part| {
+                if part.table.not_null.contains(&part.indexes[column]) {
+                    return negate;
+                }
+                part.restriction = Some((column, negate));
+                true
+            });
+            query.filter = None;
+        } else if let Some(v) = proof(f, &required) {
+            if v {
+                query.filter = None;
+            } else {
+                f.kind = Kind::Literal(Value::Bool(false));
+            }
+        }
+    }
+    associate(source);
+}
+
+// Move an independent chain to the inner side of a Cartesian left
+// join. A nonempty input is necessary: otherwise null extension could
+// create a row matching another join whose predicate accepts NULL.
+fn associate(source: &mut SourcePlan<'_>) {
+    let SourceKind::Join(left, right, on, JoinType::Left) = &mut source.kind else {
+        return;
+    };
+    associate(left);
+    let SourceKind::Join(first, second, initial, JoinType::Left) = &left.kind else {
+        return;
+    };
+    if !matches!(initial.kind, Kind::Literal(Value::Bool(true)))
+        || !nonempty(second)
+        || !matches!(right.kind, SourceKind::Table(..))
+        || !matches!(first.kind, SourceKind::Table(..))
+    {
+        return;
+    }
+    let mut shifted = on.clone();
+    if !shift(&mut shifted, first.columns.len()) {
+        return;
+    }
+    let old = std::mem::replace(&mut source.kind, SourceKind::Working);
+    let SourceKind::Join(left, right, _, _) = old else {
+        unreachable!()
+    };
+    let SourceKind::Join(first, second, initial, _) = left.kind else {
+        unreachable!()
+    };
+    let columns = source.columns[first.columns.len()..].to_vec();
+    let inner = SourcePlan {
+        columns,
+        kind: SourceKind::Join(second, right, shifted, JoinType::Left),
+    };
+    source.kind = SourceKind::Join(first, Box::new(inner), initial, JoinType::Left);
+}
+
+fn nonempty(source: &SourcePlan<'_>) -> bool {
+    match &source.kind {
+        SourceKind::Table(table, _) => !table.rows.is_empty(),
+        SourceKind::Join(left, _, _, JoinType::Left) => nonempty(left),
+        _ => false,
+    }
+}
+
+fn shift(expr: &mut Bound, width: usize) -> bool {
+    match &mut expr.kind {
+        Kind::Column(i) if *i >= width => {
+            *i -= width;
+            true
+        }
+        Kind::Literal(_) => true,
+        Kind::Is(e, None, _) => shift(e, width),
+        Kind::Binary(op, a, b) if matches!(op.as_str(), "=" | "and" | "or") => {
+            shift(a, width) && shift(b, width)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn empty(lines: &mut Vec<String>, depth: usize) {
+    node(lines, depth, "Result");
+    detail(lines, depth, "One-Time Filter", "false");
+}
+
+fn scan(lines: &mut Vec<String>, depth: usize, name: &str, alias: &str) {
+    let mut target = quote(name);
+    if name != alias {
+        target.push(' ');
+        target.push_str(&quote(alias));
+    }
+    node(lines, depth, &format!("Seq Scan on {target}"));
+}
+
+fn explain_source(source: &SourcePlan<'_>, lines: &mut Vec<String>, depth: usize) -> Result<()> {
+    let sources = std::slice::from_ref(source);
+    let alias = || {
+        source
+            .columns
+            .first()
+            .and_then(|c| c.qualifier.as_deref())
+            .ok_or_else(unsupported)
+    };
+    match &source.kind {
+        SourceKind::Table(_, name) => scan(lines, depth, name, alias()?),
+        SourceKind::Inherited(parts) => {
+            if parts.is_empty() {
+                empty(lines, depth);
+                return Ok(());
+            }
+            let append = parts.len() > 1;
+            if append {
+                node(lines, depth, "Append");
+            }
+            let depth = depth + usize::from(append);
+            for (i, p) in parts.iter().enumerate() {
+                let name = if append {
+                    format!("{}_{}", alias()?, i + 1)
+                } else {
+                    alias()?.to_owned()
+                };
+                scan(lines, depth, &p.name, &name);
+                if let Some((slot, negate)) = p.restriction {
+                    let key = quote(&source.columns[slot].name);
+                    let test = if negate { "IS NOT NULL" } else { "IS NULL" };
+                    detail(lines, depth, "Filter", &format!("({key} {test})"));
+                }
+            }
+        }
+        SourceKind::Join(a, b, on, JoinType::Left) => {
+            node(lines, depth, "Nested Loop Left Join");
+            let never = matches!(on.kind, Kind::Literal(Value::Bool(false)));
+            if !matches!(on.kind, Kind::Literal(Value::Bool(true))) {
+                let filter = if never {
+                    "false".into()
+                } else {
+                    expression(on, sources, true)?
+                };
+                detail(lines, depth, "Join Filter", &filter);
+            }
+            explain_source(a, lines, depth + 1)?;
+            if never && matches!(b.kind, SourceKind::Table(..)) {
+                empty(lines, depth + 1);
+            } else {
+                node(lines, depth + 1, "Materialize");
+                explain_source(b, lines, depth + 2)?;
+            }
+        }
+        SourceKind::Join(a, b, on, JoinType::Full) => {
+            node(lines, depth, "Merge Full Join");
+            detail(lines, depth, "Merge Cond", &expression(on, sources, true)?);
+            let (x, y) = equality_pair(on, a.columns.len()).ok_or_else(unsupported)?;
+            for (side, i) in [(a, x), (b, y)] {
+                let col = &side.columns[i];
+                let key = format!(
+                    "{}.{}",
+                    quote(col.qualifier.as_deref().ok_or_else(unsupported)?),
+                    quote(&col.name)
+                );
+                node(lines, depth + 1, "Sort");
+                detail(lines, depth + 1, "Sort Key", &key);
+                explain_source(side, lines, depth + 2)?;
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
+}
+
+pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Option<Output>> {
+    let [source] = query.plans.as_slice() else {
+        return Ok(None);
+    };
+    if !matches!(
+        source.kind,
+        SourceKind::Join(..) | SourceKind::Inherited(..)
+    ) || query.distinct
+        || query.window.is_some()
+        || query.filter.is_some()
+        || !query.order.is_empty()
+        || !query.aggregates.is_empty()
+        || !query.group_by.is_empty()
+        || query.having.is_some()
+        || query.offset.is_some()
+        || query.count.is_some()
+        || query.union.is_some()
+        || !query.memberships.is_empty()
+    {
+        return Ok(None);
+    }
+    let mut lines = vec![];
+    explain_source(source, &mut lines, 0)?;
+    Ok(Some(explain::output(lines)))
+}
+
+pub(super) fn full_join(
+    left: &SourcePlan<'_>,
+    right: &SourcePlan<'_>,
+    on: &Bound,
+    context: EvaluationContext,
+) -> Result<Vec<Vec<Value>>> {
+    let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) else {
+        return Err(unsupported());
+    };
+    let (x, y) = equality_pair(on, left.columns.len()).ok_or_else(unsupported)?;
+    if a.rows.len().max(b.rows.len()) > MAX_ROWS {
+        return Err(limit("full join row limit exceeded"));
+    }
+    let mut lhs: Vec<_> = a.rows.iter().collect();
+    let mut rhs: Vec<_> = b.rows.iter().collect();
+    lhs.sort_by(|a, b| super::super::order::compare(&a[x], &b[x]));
+    rhs.sort_by(|a, b| super::super::order::compare(&a[y], &b[y]));
+    let lnull = vec![Value::Null; left.columns.len()];
+    let rnull = vec![Value::Null; right.columns.len()];
+    let mut rows = Vec::new();
+    let mut bytes = 0usize;
+    let mut emit = |l: &[Value], r: &[Value]| -> Result<()> {
+        context.check_timeout()?;
+        if rows.len() == MAX_ROWS {
+            return Err(limit("full join row limit exceeded"));
+        }
+        for value in l.iter().chain(r) {
+            bytes = bytes
+                .checked_add(value.bytes())
+                .filter(|n| *n <= MAX_BYTES)
+                .ok_or_else(|| limit("full join memory limit exceeded"))?;
+        }
+        rows.push(l.iter().chain(r).cloned().collect());
+        Ok(())
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < lhs.len() && j < rhs.len() {
+        let key = &lhs[i][x];
+        let ord = super::super::order::compare(key, &rhs[j][y]);
+        if ord.is_lt() || *key == Value::Null && ord.is_eq() {
+            emit(lhs[i], &rnull)?;
+            i += 1;
+        } else if ord.is_gt() {
+            emit(&lnull, rhs[j])?;
+            j += 1;
+        } else {
+            let start = j;
+            while j < rhs.len() && rhs[j][y] == *key {
+                j += 1;
+            }
+            while i < lhs.len() && lhs[i][x] == *key {
+                for row in &rhs[start..j] {
+                    emit(lhs[i], row)?;
+                }
+                i += 1;
+            }
+        }
+    }
+    for l in &lhs[i..] {
+        emit(l, &rnull)?;
+    }
+    for r in &rhs[j..] {
+        emit(&lnull, r)?;
+    }
+    Ok(rows)
+}

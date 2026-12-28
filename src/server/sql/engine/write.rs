@@ -1060,7 +1060,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Drop(names) = &statement {
+    if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
         for name in names {
             require_writable(name)?;
         }
@@ -1069,6 +1069,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
+    | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
     | Statement::AddForeignKey(name, ..)
     | Statement::AddCheck(name, ..)
@@ -1114,6 +1115,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AddEnumValue(_)
         | Statement::CreateEnum(..)
         | Statement::CreateRange(..)
+        | Statement::AlterNotNull(..)
         | Statement::AlterDefault(..)
         | Statement::AddForeignKey(..)
         | Statement::AddCheck(..)
@@ -1122,10 +1124,13 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
+        | Statement::Truncate(..)
+        | Statement::Checkpoint
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(_)
+        | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::Vacuum(..)
         | Statement::Savepoint(_)

@@ -486,14 +486,34 @@ impl Store {
         catalog: &Catalog,
         trace: &mut crate::commit_profile::Trace,
     ) -> Result<()> {
+        self.with_health(|store| {
+            trace.mark("storage_lock");
+            store.append_commit(before, catalog, trace)
+        })
+    }
+
+    pub fn force_checkpoint(&mut self, catalog: &Catalog) -> Result<()> {
+        self.with_health(|store| {
+            let mut trace = crate::commit_profile::Trace::new();
+            // Checkpoints require a positive WAL sequence even on a new database.
+            if store.sequence == 0 {
+                store.append_commit(catalog, catalog, &mut trace)?;
+                if store.since_checkpoint == 0 {
+                    return Ok(());
+                }
+            }
+            store.write_snapshot(catalog, &mut trace)
+        })
+    }
+
+    fn with_health(&mut self, write: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         // Serialize disk commits across the directory; a failed sync forbids later checkpoints.
         let health = self.failed.clone();
         let mut failed = health
             .lock()
             .map_err(|_| anyhow::anyhow!("storage lock poisoned"))?;
         ensure!(!*failed, "data directory unavailable after storage failure");
-        trace.mark("storage_lock");
-        let result = self.append_commit(before, catalog, trace);
+        let result = write(self);
         if result.is_err() {
             *failed = true;
         }
@@ -580,12 +600,21 @@ impl Store {
         self.sequence = next;
         self.since_checkpoint += 1;
         if self.since_checkpoint >= self.checkpoint_every {
-            trace.checkpoint();
-            let checkpoint = encode(next, catalog)?;
-            trace.mark("checkpoint_encode");
-            self.checkpoint(&checkpoint, trace)?;
-            self.since_checkpoint = 0;
+            self.write_snapshot(catalog, trace)?;
         }
+        Ok(())
+    }
+
+    fn write_snapshot(
+        &mut self,
+        catalog: &Catalog,
+        trace: &mut crate::commit_profile::Trace,
+    ) -> Result<()> {
+        trace.checkpoint();
+        let checkpoint = encode(self.sequence, catalog)?;
+        trace.mark("checkpoint_encode");
+        self.checkpoint(&checkpoint, trace)?;
+        self.since_checkpoint = 0;
         Ok(())
     }
 
