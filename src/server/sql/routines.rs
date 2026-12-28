@@ -263,6 +263,7 @@ fn scalar(expr: &Bound) -> bool {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Cast(a, _)
             | Kind::Size(_, a)
+            | Kind::Floor(a)
             | Kind::Abs(a)
             | Kind::UnaryPlus(a)
             | Kind::UnaryMinus(a)

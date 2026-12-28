@@ -85,7 +85,7 @@ fn scalar(expr: &Bound) -> bool {
 }
 
 impl<'a> Plan<'a> {
-    pub(super) fn build(query: &'a PreparedSelect<'_>) -> Option<Self> {
+    pub(super) fn build(query: &'a PreparedSelect<'_>, hashagg: bool) -> Option<Self> {
         if !(1..=3).contains(&query.plans.len())
             || query.union.is_some()
             || !query.memberships.is_empty()
@@ -128,6 +128,9 @@ impl<'a> Plan<'a> {
                 .any(|(key, _)| matches!(key, Key::Output(j) if *j == i))
         });
         let hash = query.distinct && (!covered || scans.len() > 1);
+        if hash && !hashagg {
+            return None;
+        }
         if hash
             && (query.projections.len() > 16
                 || query
@@ -221,8 +224,8 @@ fn nested(
     Ok(true)
 }
 
-pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Output> {
-    let plan = Plan::build(query).ok_or_else(unsupported)?;
+pub(super) fn explain(query: &PreparedSelect<'_>, hashagg: bool) -> Result<Output> {
+    let plan = Plan::build(query, hashagg).ok_or_else(unsupported)?;
     let mut lines = Vec::new();
     let mut depth = 0;
     if query.distinct && !plan.hash {

@@ -1,0 +1,16 @@
+what = "Return the first ordered row in each DISTINCT ON group."
+why = "The upstream select_distinct_on regression depends on prefix validation, volatile target identity, btree ordering and incremental sorts."
+how = "Bind group keys against outputs and inputs. Reorder only group keys that match input order, sort within presorted runs, remove adjacent duplicates and restore any remaining requested output order. Use the same physical decisions for EXPLAIN."
+backup = "Keep grouping, unions, ordered windows and stored DISTINCT ON views outside this subset. Retain scan and projection budgets. Require create_index and test_setup for schedule qualification."
+
+[context]
+id = "140-select-distinct-on"
+status = "complete"
+branch = "feature/select-distinct-on"
+depends_on = ["005f-select-distinct", "011b87-btree-indexes", "108-table-plans", "118-planner-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_clause.c", "src/backend/optimizer/plan/planner.c", "src/backend/executor/nodeUnique.c", "src/backend/executor/nodeIncrementalSort.c", "src/test/regress/sql/test_setup.sql", "src/test/regress/sql/create_index.sql", "src/test/regress/sql/select_distinct_on.sql", "src/test/regress/expected/select_distinct_on.out"]
+acceptance = ["Compare order, duplicate elimination, diagnostics, covering scans, early limits, rollback and restart. Match unchanged select_distinct_on with setup tables and its btree prerequisite."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/select_distinct_on.py", "python3 tests/planner_settings.py", "python3 tests/explain_series.py"]
+evidence = ["docs/SELECT-DISTINCT-ON.md"]

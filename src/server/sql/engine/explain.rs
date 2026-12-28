@@ -14,10 +14,13 @@ pub(super) fn plan(
     if let Some(plan) = predicate::explain(query)? {
         return Ok(plan);
     }
+    if let Some(keys) = query.distinct_on {
+        return distinct_on::Plan::build(query, keys, scans).explain();
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
-        series_plan::explain(query)
+        series_plan::explain(query, scans.hashagg)
     }
 }
 

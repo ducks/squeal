@@ -210,6 +210,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
                             count: None,
                             group_by: Vec::new(),
                             having: None,
+                            distinct_on: None,
                             distinct: false,
                         })),
                     };
@@ -407,6 +408,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                         count: None,
                         group_by: Vec::new(),
                         having: None,
+                        distinct_on: None,
                         distinct: false,
                     })),
                 };
@@ -650,6 +652,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -784,6 +787,7 @@ fn rewrite(
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)

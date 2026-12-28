@@ -28,6 +28,7 @@ pub enum Kind {
     Literal(Value),
     Column(usize),
     Cast(Box<Bound>, bool),
+    Floor(Box<Bound>),
     Abs(Box<Bound>),
     Size(super::functions::Function, Box<Bound>),
     UnaryPlus(Box<Bound>),
@@ -185,6 +186,7 @@ pub(super) fn validate_enum_references(
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -290,6 +292,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
+        | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -936,6 +939,16 @@ fn array_eq(
     )?;
     result.label = "array_eq".into();
     Ok(result)
+}
+fn floor(input: Bound, position: usize) -> Result<Bound> {
+    if !matches!(input.ty, Type::Float8 | Type::Float4 | Type::Unknown) {
+        return Err(SqlError::new("0A000", "floor supports double precision").at(position));
+    }
+    Ok(Bound {
+        kind: Kind::Floor(Box::new(coerce(input, Type::Float8)?)),
+        ty: Type::Float8,
+        label: "floor".into(),
+    })
 }
 
 fn bind_depth(
@@ -2204,6 +2217,9 @@ fn bind_scalar(
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::dbsize::bind(function, name, inputs, expr.position, context);
             }
+            if named(name) == Some(Function::Floor) && args.len() == 1 {
+                return floor(child(&args[0])?, expr.position);
+            }
             if named(name) == Some(Function::Abs) {
                 let invalid =
                     || SqlError::new("42883", "abs requires a numeric argument").at(expr.position);
@@ -2694,6 +2710,11 @@ fn evaluate_scalar(
             evaluate(inner, row, parameters, context)?,
             context,
         )?,
+        Kind::Floor(inner) => match evaluate(inner, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Float8(x) => Value::Float8(super::float8::Float8::new(x.get().floor())),
+            _ => unreachable!("bound floor input"),
+        },
         Kind::Abs(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(value) => {
