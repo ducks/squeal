@@ -97,6 +97,7 @@ mod recursive;
 mod relation_identity;
 mod reloptions;
 mod routines;
+mod scoped;
 pub(super) use routines::builtin_signatures;
 mod rows;
 pub(super) mod rules;

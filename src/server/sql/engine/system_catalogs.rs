@@ -57,8 +57,12 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         };
         vec![
             Value::Integer(oid.into()),
-            Value::Text(name.into()),
-            Value::Integer(namespace),
+            Value::Text(
+                super::scoped::unpack(name)
+                    .map_or(name, |(_, name)| name)
+                    .into(),
+            ),
+            Value::Integer(super::scoped::unpack(name).map_or(namespace, |(oid, _)| oid.into())),
             Value::Byte(kind),
             Value::Integer(
                 catalog

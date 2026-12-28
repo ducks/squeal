@@ -22,6 +22,12 @@ pub struct RelationName {
     pub name: String,
 }
 
+pub(crate) fn unqualified(key: &str) -> &str {
+    key.strip_prefix('\u{1f}')
+        .and_then(|k| k.split_once(':'))
+        .map_or(key, |(_, n)| n)
+}
+
 impl RelationName {
     pub fn new(schema: Option<String>, name: String) -> Self {
         Self { schema, name }
@@ -52,6 +58,9 @@ impl RelationName {
 
 impl std::fmt::Display for RelationName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.name.starts_with('\u{1f}') {
+            return f.write_str(unqualified(&self.name));
+        }
         if let Some(schema) = &self.schema {
             write!(f, "{schema}.")?;
         }

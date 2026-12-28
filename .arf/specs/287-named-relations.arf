@@ -1,0 +1,16 @@
+what = "Resolve ordinary tables and views in named schemas and ordered search paths."
+why = "Duplicate relation names must coexist without overwriting public tables. A selected schema and its object identities must survive rollback, restart, and independent sessions."
+how = "Use schema OIDs in internal storage keys, retain native relation labels for query binding, expose names and namespace IDs in pg_class, and apply staged drops to dependent views and tables."
+backup = "Limit paths to two ordinary schemas and require supported relation widths. Keep catalog and temporary schema routing separate. Reject unsupported schema dependencies."
+
+[context]
+id = "287-named-relations"
+status = "complete"
+branch = "feature/named-relations"
+depends_on = ["283-typed-tables","286-hash-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/namespace.c","src/backend/commands/schemacmds.c","src/test/regress/sql/namespace.sql"]
+acceptance = ["Match ordinary qualified and search-path SELECT, INSERT, UPDATE, CREATE VIEW, CTAS and DROP SCHEMA CASCADE against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/named_relations.py","python3 tests/settings_wire.py"]
+evidence = ["docs/NAMED-RELATIONS.md"]
