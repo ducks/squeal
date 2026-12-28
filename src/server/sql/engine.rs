@@ -82,6 +82,7 @@ mod read_perf_tests;
 mod recursive;
 mod relation_identity;
 mod routines;
+pub(super) use routines::builtin_signatures;
 mod rows;
 mod sequence_catalog;
 mod sequence_ownership;
@@ -1010,6 +1011,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Uuid(_), Type::Uuid)
         | (Value::Int4Range(_), Type::Int4Range)
         | (Value::Bytes(_), Type::Bytea) => true,
+        (Value::Registered(k, _), Type::Registered(other)) => *k == other,
         (v, Type::Domain(d)) => stored_value_valid(v, d.base()) && d.check(v).is_ok(),
         (Value::Hstore(id, value), Type::Hstore(oid)) => *id == oid && value.valid(),
         (Value::Enum(value), Type::Enum(oid)) => {
@@ -2763,7 +2765,12 @@ fn source_rows(
                     let result =
                         cast_context(Value::Text(input), Type::Unknown, ty, false, context);
                     // pgvector input raises hard errors instead of using ErrorSaveContext.
-                    if matches!(ty, Type::Halfvec(_) | Type::Vector(_)) {
+                    if matches!(ty, Type::Halfvec(_) | Type::Vector(_))
+                        || ty == Type::Regtype
+                            && result
+                                .as_ref()
+                                .is_err_and(|e| matches!(e.code, "42601" | "22023"))
+                    {
                         result?;
                         None
                     } else {

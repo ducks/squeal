@@ -13,6 +13,13 @@ pub(super) struct Role {
 }
 
 impl Privileges {
+    pub(in crate::sql::engine) fn role_oids(&self) -> std::collections::BTreeMap<String, u32> {
+        self.roles
+            .iter()
+            .map(|(n, r)| (n.clone(), r.oid))
+            .chain([(self.owner().to_owned(), 10)])
+            .collect()
+    }
     pub(in crate::sql::engine) fn owner_id(&self, oid: u32) -> u32 {
         self.owners.get(&oid).copied().unwrap_or(10)
     }

@@ -292,6 +292,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Registered(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)

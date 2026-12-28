@@ -67,6 +67,7 @@ impl Catalog {
                 .map(|state| state.names.clone())
                 .unwrap_or_default(),
             names: self.relation_oids.clone(),
+            role_oids: self.namespaces.acls.role_oids(),
             schema_oids: schema_grants
                 .keys()
                 .filter_map(|n| self.namespaces.oid(n).map(|id| (n.clone(), id)))

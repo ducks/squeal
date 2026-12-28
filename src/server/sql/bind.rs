@@ -28,6 +28,7 @@ pub enum Kind {
     Parameter(usize),
     Literal(Value),
     Column(usize),
+    Registered(Box<Bound>, bool, usize),
     Cast(Box<Bound>, bool),
     Floor(Box<Bound>),
     Abs(Box<Bound>),
@@ -176,6 +177,7 @@ pub(super) fn validate_enum_references(
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Registered(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -291,6 +293,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Registered(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -413,7 +416,7 @@ pub fn coerce_mode_with_context(
     }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
-    if target == Type::Regnamespace
+    if matches!(target, Type::Regnamespace | Type::Registered(_))
         && expr.ty == Type::Unknown
         && matches!(expr.kind, Kind::Literal(Value::Text(_)))
     {
@@ -652,6 +655,7 @@ pub fn common_type(
             }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (Type::Regclass, Type::Oid) | (Type::Oid, Type::Regclass) => target,
+            (Type::Registered(_), Type::Oid) | (Type::Oid, Type::Registered(_)) => target,
             (Type::Regnamespace, Type::Oid) | (Type::Oid, Type::Regnamespace) => target,
             (Type::Regtype, Type::Oid) | (Type::Oid, Type::Regtype) => target,
             (t, Type::Unknown) => t,
@@ -841,6 +845,11 @@ pub(super) fn comparison(
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regtype) => {
             Type::Oid
         }
+        (
+            Type::Registered(_),
+            Type::Registered(_) | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8,
+        )
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Registered(_)) => Type::Oid,
         (Type::Regnamespace, Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regnamespace) => Type::Oid,
         (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
@@ -1901,6 +1910,36 @@ fn bind_scalar(
                     expr.position,
                     context,
                 );
+            }
+            if let Some((ty, soft)) = super::reg_alias::lookup(name) {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function {name} requires one argument"),
+                    ));
+                };
+                let input = child(arg)?;
+                if !matches!(
+                    input.ty,
+                    Type::Text | Type::Name | Type::Unknown | Type::Varchar(_)
+                ) {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!(
+                            "function {name}({}) does not exist",
+                            input.ty.display_name()
+                        ),
+                    ));
+                }
+                return Ok(Bound {
+                    kind: Kind::Registered(
+                        Box::new(coerce(input, Type::Text)?),
+                        soft,
+                        arg.position,
+                    ),
+                    ty,
+                    label: local.into(),
+                });
             }
             if name == "float8" && args.len() == 1 {
                 let input = child(&args[0])?;
@@ -2980,6 +3019,13 @@ fn evaluate_scalar(
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,
         Kind::Column(index) => row[*index].clone(),
+        Kind::Registered(inner, soft, pos) => super::reg_alias::resolve(
+            evaluate(inner, row, parameters, context)?,
+            expr.ty,
+            *soft,
+            context,
+        )
+        .map_err(|e| e.at(*pos))?,
         Kind::Cast(inner, explicit) => cast_context(
             evaluate(inner, row, parameters, context)?,
             inner.ty,
