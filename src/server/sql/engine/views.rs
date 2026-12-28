@@ -44,7 +44,14 @@ impl Catalog {
                         .iter()
                         .find(|(_, o)| **o == id)
                         .ok_or_else(|| limit("view lock dependency is missing"))?;
-                    todo.push((key, owner));
+                    todo.push((
+                        key,
+                        if stored.security_invoker {
+                            actor
+                        } else {
+                            owner
+                        },
+                    ));
                 }
             } else if !only {
                 locked.extend(
@@ -161,6 +168,7 @@ impl Catalog {
         query: Select,
         aliases: Vec<String>,
         replace: bool,
+        security_invoker: bool,
         context: BindingContext,
     ) -> Result<()> {
         if name.schema.is_none() && context.search_path == super::super::SearchPath::Empty {
@@ -203,6 +211,7 @@ impl Catalog {
             ));
         }
         let mut stored = view_query::StoredQuery::capture(query, self, context)?;
+        stored.security_invoker = security_invoker;
         stored.set_column_names(&aliases)?;
         let mut names = BTreeSet::new();
         for column in stored.columns() {
@@ -253,6 +262,8 @@ impl Catalog {
         &mut self,
         name: RelationName,
         path: super::super::SearchPath,
+        cascade: bool,
+        notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<()> {
         require_writable_with_path(&name, path, "view")?;
         if self.tables.contains_key(&name.name) || self.sequences.contains_key(&name.name) {
@@ -267,12 +278,60 @@ impl Catalog {
                 format!("view \"{name}\" does not exist"),
             ));
         }
-        self.require_no_view_dependents(&name.name)?;
+        let mut targets = BTreeSet::from([name.name.clone()]);
+        if cascade {
+            let mut edges: BTreeMap<u32, Vec<&String>> = BTreeMap::new();
+            for (view, def) in &self.views {
+                for oid in view_query::StoredQuery::decode(def.as_bytes())?.dependency_oids() {
+                    edges.entry(oid).or_default().push(view);
+                }
+            }
+            let mut todo = vec![&name.name];
+            while let Some(current) = todo.pop() {
+                for child in edges
+                    .get(&self.relation_oids[current])
+                    .into_iter()
+                    .flatten()
+                {
+                    if targets.insert((*child).clone()) {
+                        todo.push(*child);
+                    }
+                }
+            }
+            for def in self.materializations.values() {
+                if view_query::StoredQuery::decode(def.as_bytes())?
+                    .dependency_oids()
+                    .any(|id| targets.iter().any(|n| self.relation_oids[n] == id))
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "cannot cascade to a materialized view",
+                    ));
+                }
+            }
+        } else {
+            self.require_no_view_dependents(&name.name)?;
+        }
         let mut candidate = self.clone();
-        candidate.views.remove(&name.name);
-        if let Some(oid) = candidate.relation_oids.remove(&name.name) {
-            candidate.namespaces.acls.remove(oid);
-            candidate.relation_comments.remove(&oid);
+        for view in &targets {
+            candidate.views.remove(view);
+            if let Some(oid) = candidate.relation_oids.remove(view) {
+                candidate.namespaces.acls.remove(oid);
+                candidate.relation_comments.remove(&oid);
+            }
+        }
+        candidate.class_catalog.take();
+        if targets.len() > 1 {
+            targets.remove(&name.name);
+            let message = if targets.len() == 1 {
+                format!(
+                    "drop cascades to view {}",
+                    targets.first().expect("single view")
+                )
+            } else {
+                format!("drop cascades to {} other objects", targets.len())
+            };
+            notices.push(SqlError::new("00000", message));
         }
         candidate.description_catalog.take();
         candidate.validate()?;
@@ -352,7 +411,19 @@ impl Catalog {
                 }
             }
             // Preparation validates bindings but never evaluates expressions or rows.
-            query.prepare(self, BindingContext::default())?;
+            if let Err(error) = query.prepare(self, BindingContext::default()) {
+                if error.code != "42P17" {
+                    return Err(error);
+                }
+                // A recursive rule has a valid descriptor but cannot be expanded.
+                query.prepare(
+                    self,
+                    BindingContext {
+                        view_descriptors: true,
+                        ..BindingContext::default()
+                    },
+                )?;
+            }
         }
         Ok(())
     }

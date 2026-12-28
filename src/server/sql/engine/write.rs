@@ -1177,7 +1177,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::Materialized(name, ..)
-    | Statement::DropView(name)
+    | Statement::DropView(name, _)
     | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
     | Statement::AddForeignKey(name, ..)

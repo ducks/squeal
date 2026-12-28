@@ -7,6 +7,8 @@ const MAX_QUERY_BYTES: usize = 256 * 1024;
 #[serde(deny_unknown_fields)]
 pub(super) struct StoredQuery {
     version: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) security_invoker: bool,
     query: Select,
     dependencies: BTreeMap<String, u32>,
     columns: Vec<Column>,
@@ -172,7 +174,14 @@ impl StoredQuery {
                 "grouped view definitions are not supported",
             ));
         }
-        Self::capture_materialized(query, catalog, context)
+        Self::capture_materialized(
+            query,
+            catalog,
+            BindingContext {
+                view_descriptors: true,
+                ..context
+            },
+        )
     }
     pub(super) fn capture_materialized(
         mut query: Select,
@@ -396,6 +405,7 @@ impl StoredQuery {
         }
         let stored = Self {
             version: 1,
+            security_invoker: false,
             query,
             dependencies,
             columns,
@@ -464,7 +474,9 @@ impl StoredQuery {
         catalog: &'a Catalog,
         context: BindingContext,
     ) -> Result<PreparedSelect<'a>> {
-        self.validate_source_graph(catalog)?;
+        if !context.view_descriptors {
+            self.validate_source_graph(catalog)?;
+        }
         let query = self.resolved_query(catalog)?;
         let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;
         if !plan.aggregates.is_empty() {
@@ -511,8 +523,8 @@ impl StoredQuery {
             }
             if path.contains(&name) {
                 return Err(SqlError::new(
-                    "0A000",
-                    "recursive view sources are not supported",
+                    "42P17",
+                    format!("infinite recursion detected in rules for relation \"{name}\""),
                 ));
             }
             path.push(name);

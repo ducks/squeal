@@ -107,8 +107,8 @@ impl Session {
             }
             Drop(names) => names.iter().all(|n| !self.is_temporary(n) || owned(n)),
             CreateIndex(_, n, ..) => !self.is_temporary(n) || owned(n),
-            DropIndex(_) | DropView(_) | LockTable(..) => true,
-            CreateView(_, q, _, false) => {
+            DropIndex(_) | DropView(..) | LockTable(..) => true,
+            CreateView(_, q, _, false, _) => {
                 let mut names = std::collections::BTreeSet::new();
                 engine::collect_query_sources(q, &mut names)?;
                 names
