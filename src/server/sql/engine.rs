@@ -2681,6 +2681,11 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     let safe_operand = |expr: &Bound| {
         integer_column(expr).is_some()
             || matches!(expr.kind, Kind::Literal(Value::Integer(_) | Value::Text(_)))
+            // An absent element yields NULL. Both operands are side-effect free.
+            || matches!(&expr.kind,Kind::Binary(op, array, index) if op=="[]"
+                && matches!(array.kind,Kind::Column(_))
+                && matches!(array.ty,Type::Array(_))
+                && matches!(index.kind,Kind::Literal(Value::Integer(_))))
     };
     for (first, other) in [(a, b), (b, a)] {
         if let Some((l, r)) = equality_pair(first, width) {
