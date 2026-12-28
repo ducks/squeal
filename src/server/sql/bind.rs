@@ -74,6 +74,7 @@ pub enum Kind {
     XmlMapping(super::xml_mapping::Operation, Vec<Bound>),
     HashValue(bool, Vec<Bound>),
     AclCall(bool, Vec<Bound>),
+    FloatMath(super::float_math::Op, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -237,6 +238,7 @@ pub(super) fn validate_enum_references(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -357,6 +359,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -884,6 +887,11 @@ pub(super) fn arithmetic(
             a = coerce_with_context(a, ty, context)?;
             b = coerce_with_context(b, ty, context)?;
             ty
+        }
+        ("^", left, right) if super::product::result_type(left, right) == Some(Type::Numeric) => {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::Numeric
         }
         (
             "^",
@@ -2124,6 +2132,13 @@ fn bind_scalar(
                     args.iter().map(child).collect::<Result<_>>()?,
                 );
             }
+            if let Some(op) = super::float_math::named(name) {
+                return super::float_math::bind_call(
+                    name,
+                    op,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                );
+            }
             if let Some(target) = super::hash_functions::target(name) {
                 return super::hash_functions::bind_call(
                     name,
@@ -2565,7 +2580,16 @@ fn bind_scalar(
                 let [arg] = args.as_slice() else {
                     return Err(SqlError::new("42883", "expected a MAC address").at(expr.position));
                 };
-                return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
+                let input = child(arg)?;
+                if function == Function::MacTrunc && matches!(input.ty, Type::Float4 | Type::Float8)
+                {
+                    return super::float_math::bind_call(
+                        name,
+                        super::float_math::Op::Trunc,
+                        vec![input],
+                    );
+                }
+                return super::mac::bind_unary(Some(function), input, name, expr.position);
             }
             if named(name) == Some(Function::Publishable) {
                 let [arg] = args.as_slice() else {
@@ -3663,6 +3687,13 @@ fn evaluate_scalar(
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
                 "*" => super::product::evaluate(a, evaluate(b, row, parameters, context)?)?,
+                "^" if expr.ty == Type::Numeric => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Numeric(x), Value::Numeric(y)) => Value::Numeric(x.power(&y)?),
+                        _ => return Err(SqlError::new("XX000", "invalid numeric power operands")),
+                    }
+                }
                 "^" if expr.ty == Type::Float8 => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -3955,6 +3986,9 @@ fn evaluate_scalar(
                 *variadic,
                 context,
             )?
+        }
+        Kind::FloatMath(op, args) => {
+            super::float_math::evaluate(*op, args, row, parameters, context)?
         }
         Kind::AclCall(fill, args) => {
             super::acl_functions::evaluate(*fill, args, row, parameters, context)?

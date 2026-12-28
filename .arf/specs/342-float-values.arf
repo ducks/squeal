@@ -1,0 +1,15 @@
+what = "Infer double precision across mixed VALUES rows."
+why = "Numeric literals with a float8 row need a common type before UNION ALL planning."
+how = "Promote compatible arithmetic types and coerce before combining rows."
+backup = "Keep incompatible values rejected."
+[context]
+id = "342-float-values"
+status = "complete"
+branch = "feature/float-values"
+depends_on = ["323-constant-values","340-float-math"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/float8.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/float_values.py"]
+evidence = ["docs/FLOAT-VALUES.md"]
