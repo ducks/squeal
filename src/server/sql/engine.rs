@@ -23,6 +23,7 @@ mod explain;
 mod folding;
 mod gist;
 mod heap;
+mod index_attribute;
 mod index_definition;
 mod join_using;
 mod mutation;

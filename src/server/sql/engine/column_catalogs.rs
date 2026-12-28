@@ -393,11 +393,15 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             catalog.tables.get(name)
         };
         let view;
+        let index;
         let columns = if let Some(t) = table {
             t.columns.as_slice()
         } else if let Some(definition) = catalog.views.get(name) {
             view = view_query::StoredQuery::decode(definition.as_bytes())?;
             view.columns()
+        } else if let Some(attrs) = index_attribute::columns(catalog, name) {
+            index = attrs;
+            &index
         } else {
             continue;
         };
@@ -591,6 +595,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 Value::Scalar(Int2Vector, cols),
                 B(false),
                 B(false),
+                Value::Null,
+                index_attribute::bootstrap(p.rel, p.key),
             ],
         )?;
     }
@@ -641,6 +647,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Scalar(Int2Vector, vector),
                     B(false),
                     B(false),
+                    index_attribute::predicate(table, index),
+                    index_attribute::classes(table, index, &attributes[..keys]),
                 ],
             )
         };
@@ -697,6 +705,11 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indkey", Type::Scalar(Int2Vector)),
             ("indisclustered", Type::Bool),
             ("indisreplident", Type::Bool),
+            ("indpred", Type::PgNodeTree),
+            (
+                "indclass",
+                Type::Scalar(crate::sql::discovery::Kind::OidVector),
+            ),
         ],
         rows,
     ))
