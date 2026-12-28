@@ -1263,6 +1263,17 @@ impl Session {
             }
         }
         let context = self.command_context();
+        if let Some(commands) = parser::table_commands(body, context)? {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            for stmt in commands {
+                self.execute_statement(stmt).await?;
+            }
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(Output::command("DO"));
+        }
         if let Some(block) = parser::portal::anonymous(body, context)? {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;
@@ -1847,7 +1858,7 @@ impl Session {
         {
             user.clone_from(&self.user);
         }
-        let write = matches!(
+        let mut write = matches!(
             statement,
             Statement::CreateTablespace(..)
                 | Statement::DropTablespace(_)
@@ -1902,8 +1913,8 @@ impl Session {
                 | Statement::DropSequence(..)
         );
         let context = self.command_context();
-        let notice_for = |catalog: &Catalog| {
-            if let Statement::CreateExtension(name, _, true) = &statement {
+        let notice_for = |catalog: &Catalog, statement: &Statement| {
+            if let Statement::CreateExtension(name, _, true) = statement {
                 if catalog.enum_types().extension_installed(name) {
                     return Some(SqlError::new(
                         "42710",
@@ -1951,10 +1962,16 @@ impl Session {
             }
             Ok::<_, SqlError>(output)
         };
+        let mut void_label = None;
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
-                notice = notice_for(&tx.working);
+                if let Some((command, label)) = table_call(&statement, &tx.working, context)? {
+                    statement = command;
+                    write = true;
+                    void_label = Some(label);
+                }
+                notice = notice_for(&tx.working, &statement);
                 if let Statement::Select(select) = statement {
                     if tx.dirty {
                         tx.identity.assign();
@@ -1989,7 +2006,13 @@ impl Session {
                     },
                 );
                 notices.extend(tx.identity.take_notices());
-                let output = result?;
+                let output = match result {
+                    Err(e) if void_label.is_some() => {
+                        *failure = Some(e);
+                        return Ok((void_result(void_label.unwrap(), false), notice));
+                    }
+                    result => result?,
+                };
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -2006,7 +2029,12 @@ impl Session {
             }
             Ownership::Idle => {
                 let mut catalog = self.lock().await?;
-                notice = notice_for(&catalog.catalog);
+                if let Some((command, label)) = table_call(&statement, &catalog.catalog, context)? {
+                    statement = command;
+                    write = true;
+                    void_label = Some(label);
+                }
+                notice = notice_for(&catalog.catalog, &statement);
                 if let Statement::Select(select) = statement {
                     let mut identity = super::txid::Transaction::default();
                     let output = select_rows(
@@ -2036,7 +2064,15 @@ impl Session {
                             txid: Some(&identity),
                             ..context
                         },
-                    )?;
+                    );
+                    let output = match output {
+                        Err(e) if void_label.is_some() => {
+                            identity.complete(false);
+                            *failure = Some(e);
+                            return Ok((void_result(void_label.unwrap(), false), notice));
+                        }
+                        result => result?,
+                    };
                     notices.extend(identity.take_notices());
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
@@ -2059,6 +2095,63 @@ impl Session {
                     .filter_map(|n| self.settings.warning(n)),
             );
         }
+        if let Some(name) = void_label {
+            let result = void_result(name, true);
+            return Ok((result, notice));
+        }
         Ok((output, notice))
     }
+}
+
+fn table_call(
+    stmt: &Statement,
+    catalog: &Catalog,
+    context: super::EvaluationContext,
+) -> Result<Option<(Statement, String)>, SqlError> {
+    let Statement::Select(query) = stmt else {
+        return Ok(None);
+    };
+    let [parser::Item::Expr(expr, alias)] = query.items.as_slice() else {
+        return Ok(None);
+    };
+    let parser::ExprKind::Call(name, args) = &expr.kind else {
+        return Ok(None);
+    };
+    if !args.is_empty()
+        || !query.sources.is_empty()
+        || !query.memberships.is_empty()
+        || !query.unions.is_empty()
+        || query.distinct
+        || query.filter.is_some()
+        || !query.order.is_empty()
+        || query.limit.is_some()
+        || query.offset.is_some()
+        || query.having.is_some()
+        || !query.group_by.is_empty()
+        || context.search_path != super::SearchPath::Public
+        || context.role_oid.is_some_and(|id| id != 10)
+    {
+        return Ok(None);
+    }
+    let registry = catalog.routine_registry();
+    let Some(oid) = registry.resolve_signature("public", name, &[]) else {
+        return Ok(None);
+    };
+    let command = registry.definitions[&oid]
+        .table_command(Some(catalog.enum_types()), context.search_path)?;
+    Ok(command.map(|stmt| (stmt, alias.clone().unwrap_or_else(|| name.clone()))))
+}
+
+fn void_result(name: String, success: bool) -> Output {
+    let mut result = Output::command("SELECT 1");
+    result.is_query = true;
+    result.columns.push(super::bind::Column {
+        qualifier: None,
+        name,
+        ty: super::Type::Void,
+    });
+    if success {
+        result.rows.push(vec![super::Value::Null]);
+    }
+    result
 }

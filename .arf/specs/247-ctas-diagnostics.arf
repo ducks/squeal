@@ -1,0 +1,15 @@
+what = "Check CTAS targets before execution and explain series projections"
+why = "Duplicate destinations must prevent evaluation even for prepared and analyzed queries."
+how = "Carry CTAS options through PREPARE and execute series plans with actual created row counts. Reject nested INTO at its target."
+backup = "Analyzed CTAS supports simple series projections with timing, summary and costs disabled."
+[context]
+id = "247-ctas-diagnostics"
+status = "complete"
+branch = "feature/ctas-diagnostics"
+depends_on = ["178-temp-ctas"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/select_into.sql"]
+acceptance = ["Compare twelve observations including skipped plans, no-data projections and restart."]
+validation = ["cargo build --bin squeal && python3 tests/ctas_diagnostics.py"]
+evidence = ["docs/CTAS-DIAGNOSTICS.md"]

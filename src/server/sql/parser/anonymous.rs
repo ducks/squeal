@@ -195,3 +195,48 @@ pub(in crate::sql) fn execute(
     }
     Ok(None)
 }
+
+// Dynamic statements without an INTO target discard their plan result. Keep
+// this path limited to literal CTAS commands and analyzed CTAS commands.
+pub(in crate::sql) fn table_commands(
+    body: &str,
+    ctx: EvaluationContext,
+) -> Result<Option<Vec<Statement>>> {
+    if body.len() > MAX_BODY_BYTES {
+        return Ok(None);
+    }
+    let mut p = statement_parser(body, ctx.enums, ctx.search_path)?;
+    if !p.eat("begin") || !p.is("execute") {
+        return Ok(None);
+    }
+    let mut commands = vec![];
+    while p.eat("execute") {
+        let sql = string(&mut p)?;
+        if p.is("into") {
+            return Ok(None);
+        }
+        p.expect(";")?;
+        if commands.len() >= MAX_STATEMENTS {
+            return Err(SqlError::new("54000", "too many block statements"));
+        }
+        let mut inner = statement_parser(&sql, ctx.enums, ctx.search_path)?;
+        if inner.eat("explain") {
+            inner.expect("analyze")?;
+        }
+        let command = inner.statement()?;
+        inner.eat(";");
+        if !matches!(command, Statement::CreateAs(..)) || inner.cursor != inner.tokens.len() {
+            return Err(SqlError::new(
+                "0A000",
+                "expected a single dynamic table command",
+            ));
+        }
+        commands.push(command);
+    }
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() {
+        return Err(p.fail("trailing anonymous block clauses"));
+    }
+    Ok(Some(commands))
+}

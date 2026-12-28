@@ -151,7 +151,18 @@ impl Session {
             return Err(Self::aborted());
         }
         if self.switched_role().is_some() {
-            return Err(temporary::outside_role_scope());
+            let allowed = match &cmd {
+                SqlPrepared::Prepare(_, types, stmt) if types.is_empty() => {
+                    matches!(&**stmt,Statement::Select(q) if q.simple_series())
+                }
+                SqlPrepared::Execute(name, args, Some(_)) if args.is_empty() => {
+                    self.prepared_select(name)?.simple_series()
+                }
+                _ => false,
+            };
+            if !allowed {
+                return Err(temporary::outside_role_scope());
+            }
         }
         let idle = matches!(self.ownership, Ownership::Idle);
         let result = match cmd {
