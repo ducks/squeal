@@ -1,0 +1,16 @@
+what = "Integrate cursor, conditional expression, maintenance and reconnect behavior."
+why = "Verify independent cases and the exact setup dependency of the thirteen-cursor test."
+how = "Run both engines in fresh standalone databases, then rerun the full unmodified schedule."
+backup = "Keep unverified dependencies and early exits blocked."
+
+[context]
+id = "146-upstream-cursors-maintenance"
+status = "in_progress"
+branch = "feature/upstream-cursors-maintenance"
+depends_on = ["143-catalog-budget","144-cursor-movement","137-domain-equality","138-login-events","136-aborted-subtransactions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/portals_p2.sql","src/test/regress/sql/test_setup.sql"]
+acceptance = ["Verify all scripts and record qualified passes on the clean merged revision."]
+validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

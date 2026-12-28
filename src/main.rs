@@ -178,6 +178,15 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "case" => {
+            "standalone: creates all tables, functions, operators and types used in conditional expressions"
+        }
+        "mvcc" => "standalone: rolls back all changes to a new table and index",
+        "maintain_every" => "standalone: uses its own role and temporary inheritance hierarchy",
+        "vacuum_parallel" => "standalone: builds and vacuums a new indexed table",
+        "event_trigger_login" => {
+            "standalone: creates a local event trigger and reconnects to the current database"
+        }
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
         "psql_crosstab" => "standalone: client pivots use only locally created tables",
@@ -237,6 +246,22 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
     })
 }
 
+fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
+    if let Some(audit) = standalone_audit(name) {
+        return (audit, vec![]);
+    }
+    if name == "portals_p2" {
+        return (
+            "requires test_setup: SELECT reads only onek and onek2 from setup",
+            vec!["test_setup".into()],
+        );
+    }
+    (
+        "conservative: all prior schedule stages required; minimal standalone prerequisites not established",
+        prior.to_vec(),
+    )
+}
+
 fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
     let mut tests = Vec::new();
     let mut prior: Vec<String> = Vec::new();
@@ -270,15 +295,18 @@ fn inventory(source: &Path, schedule: &str) -> Result<Vec<TestResult>> {
                 if name.starts_with("xml") {
                     blockers.push("XML facilities unsupported".into());
                 }
+                let (audit, prerequisite_tests) = dependencies(name, &prior);
                 tests.push(TestResult {
-                    name: name.into(), status: "not_run".into(), raw_status: "not_run".into(),
-                    qualified_pass: false, unmet_prerequisites: vec![], score_exclusion_reason: None,
-                    dependency_audit: standalone_audit(name).unwrap_or(
-                        "conservative: all prior schedule stages required; minimal standalone prerequisites not established"
-                    ).into(),
+                    name: name.into(),
+                    status: "not_run".into(),
+                    raw_status: "not_run".into(),
+                    qualified_pass: false,
+                    unmet_prerequisites: vec![],
+                    score_exclusion_reason: None,
+                    dependency_audit: audit.into(),
                     possible_c_dependency: c_module,
                     schedule_stage: stage,
-                    prerequisite_tests: if standalone_audit(name).is_some() { vec![] } else { prior.clone() },
+                    prerequisite_tests,
                     squeal_blockers: blockers,
                 });
             }
@@ -931,6 +959,14 @@ mod tests {
         qualify_results(&mut report);
         assert_eq!(report.tests[0].unmet_prerequisites, ["omitted"]);
         assert_eq!(report.squeal_upstream_passes, 0);
+    }
+
+    #[test]
+    fn fixture_audits_preserve_required_setup() {
+        let prior = vec!["test_setup".to_string(), "create_index".to_string()];
+        assert_eq!(dependencies("portals_p2", &prior).1, ["test_setup"]);
+        assert_eq!(dependencies("select_distinct_on", &prior).1, prior);
+        assert!(dependencies("case", &prior).1.is_empty());
     }
 
     #[test]

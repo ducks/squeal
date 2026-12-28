@@ -340,6 +340,15 @@ test-core-release:
 test-upstream-sql:
 	cargo build --bin squeal
 	python3 tests/regress_module.py
+	python3 tests/case_queries.py
+	python3 tests/domain_functions.py
+	python3 tests/int_array_domains.py
+	python3 tests/domain_equality.py
+	python3 tests/sql_cursors.py
+	python3 tests/vacuum_parallel.py
+	python3 tests/maintain_every.py
+	python3 tests/aborted_subtransactions.py
+	python3 tests/login_events.py
 	python3 tests/bitmap_ops.py
 	python3 tests/security_labels.py
 	python3 tests/psql_crosstab.py
