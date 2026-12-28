@@ -30,6 +30,8 @@ pub enum Kind {
     Literal(Value),
     Column(usize),
     Registered(Box<Bound>, bool, usize),
+    Txid(super::txid::Function, Vec<Bound>),
+    Perform(Box<Bound>, Box<(String, String, String)>),
     Cast(Box<Bound>, bool),
     Floor(Box<Bound>),
     Abs(Box<Bound>),
@@ -180,6 +182,7 @@ pub(super) fn validate_enum_references(
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Registered(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -218,7 +221,8 @@ pub(super) fn validate_enum_references(
             child(a)?;
             child(b)?;
         }
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
         | Kind::Row(args)
@@ -298,6 +302,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Registered(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -333,7 +338,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
         | Kind::Row(args)
@@ -2021,6 +2027,13 @@ fn bind_scalar(
                     context,
                 );
             }
+            if let Some(f) = super::txid::Function::named(name) {
+                return f.bind(
+                    name,
+                    args.iter().map(child).collect::<Result<Vec<_>>>()?,
+                    context,
+                );
+            }
             if matches!(name.as_str(), "circle" | "polygon" | "box") {
                 return super::geometry::polygon::constructor(
                     name,
@@ -3162,6 +3175,25 @@ fn evaluate_scalar(
             context,
         )
         .map_err(|e| e.at(*pos))?,
+        Kind::Txid(function, args) => function.evaluate(
+            &args
+                .iter()
+                .map(|e| evaluate(e, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?,
+            context,
+        )?,
+        Kind::Perform(inner, handler) => {
+            let (raise, code, notice) = handler.as_ref();
+            match evaluate(inner, row, parameters, context) {
+                Ok(_) => return Err(SqlError::new("P0001", raise)),
+                Err(e) if e.code == code => context
+                    .txid
+                    .ok_or_else(|| SqlError::new("0A000", "routine notices require a session"))?
+                    .notice(notice)?,
+                Err(e) => return Err(e),
+            }
+            Value::Text(String::new())
+        }
         Kind::Cast(inner, explicit) => cast_context(
             evaluate(inner, row, parameters, context)?,
             inner.ty,

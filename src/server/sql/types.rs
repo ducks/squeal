@@ -17,6 +17,7 @@ pub struct EvaluationContext<'a> {
     pub(crate) role_oid: Option<u32>,
     pub(crate) scans: super::settings::ScanSettings,
     pub(crate) sql_depth: u8,
+    pub(crate) txid: Option<&'a super::txid::Transaction>,
     pub(crate) sql_calls: Option<&'a std::sync::atomic::AtomicUsize>,
     pub(crate) row_number: Option<i64>,
     pub(crate) working_rows: Option<&'a [Vec<Value>]>,
@@ -46,6 +47,7 @@ impl Default for EvaluationContext<'_> {
             role_oid: None,
             working_rows: None,
             sql_depth: 0,
+            txid: None,
             sql_calls: None,
             row_number: None,
             memberships: None,
@@ -102,6 +104,7 @@ impl<'a> EvaluationContext<'a> {
             role_oid: self.role_oid,
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,
+            txid: self.txid,
             sql_calls: self.sql_calls,
             row_number: self.row_number,
             memberships: self.memberships,
@@ -269,6 +272,7 @@ pub enum Type {
     NumericModified { precision: u16, scale: i16 },
     TsVector,
     TsQuery,
+    TxidSnapshot,
     PgLsn,
     Uuid,
     Oid,
@@ -341,6 +345,7 @@ impl Type {
             "numeric" | "decimal" => Ok(Self::Numeric),
             "tsvector" => Ok(Self::TsVector),
             "tsquery" => Ok(Self::TsQuery),
+            "txid_snapshot" => Ok(Self::TxidSnapshot),
             "pg_lsn" => Ok(Self::PgLsn),
             "uuid" => Ok(Self::Uuid),
             "text" => Ok(Self::Text),
@@ -397,6 +402,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::TxidSnapshot => "txid_snapshot",
             Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
@@ -453,6 +459,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::TxidSnapshot => "txid_snapshot",
             Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
@@ -513,6 +520,7 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => 1700,
             Self::TsVector => 3614,
             Self::TsQuery => 3615,
+            Self::TxidSnapshot => 2970,
             Self::PgLsn => 3220,
             Self::Uuid => 2950,
             Self::Oid => 26,
@@ -972,6 +980,17 @@ pub fn cast_context(
     }
     if source.is_bits() || target.is_bits() {
         return super::bits::cast(value, source, target, explicit, context);
+    }
+    if target == Type::TxidSnapshot || source == Type::TxidSnapshot {
+        return match (value, target) {
+            (Value::Null, _) => Ok(Value::Null),
+            (Value::Text(s), Type::TxidSnapshot) => super::txid::input(&s).map(Value::Text),
+            (Value::Text(s), Type::Text) => Ok(Value::Text(s)),
+            _ => Err(SqlError::new(
+                "42846",
+                "unsupported transaction snapshot cast",
+            )),
+        };
     }
     if source == Type::PgLsn || target == Type::PgLsn {
         return super::lsn::cast(value, source, target, explicit, context);

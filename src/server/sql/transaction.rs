@@ -313,6 +313,7 @@ struct Savepoint {
 type ReadLocks = std::collections::BTreeSet<(u32, Option<(u32, u16)>)>;
 struct Transaction {
     reads: Option<ReadLocks>,
+    identity: super::txid::Transaction,
     held: advisory::Held,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
@@ -344,6 +345,7 @@ impl Transaction {
         if let Some(delivery) = pending {
             db.notifications.publish(endpoint, delivery);
         }
+        self.identity.complete(true);
         Ok(self.temporary)
     }
 }
@@ -753,7 +755,14 @@ impl Session {
                     match &mut self.ownership {
                         Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                             let relations = tx.working.relation_names();
-                            statement
+                            if tx.dirty {
+                                tx.identity.assign();
+                            }
+                            let context = super::EvaluationContext {
+                                txid: Some(&tx.identity),
+                                ..context
+                            };
+                            let result = statement
                                 .execute_select_partial(
                                     snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
                                     values,
@@ -763,7 +772,12 @@ impl Session {
                                 .map(|(output, error)| {
                                     failure = error;
                                     (output, None)
-                                })
+                                });
+                            let messages = tx.identity.take_notices();
+                            if self.settings.allows_notice() {
+                                self.notices.extend(messages);
+                            }
+                            result
                         }
                         _ => Err(SqlError::new(
                             "XX000",
@@ -956,6 +970,7 @@ impl Session {
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
                     reads: None,
+                    identity: Default::default(),
                     held: Default::default(),
                     notifications: Vec::new(),
                     cursors: Default::default(),
@@ -1744,7 +1759,12 @@ impl Session {
                            catalog: &Catalog,
                            local: Option<&Catalog>,
                            failure: &mut Option<SqlError>,
-                           reads: Option<&mut ReadLocks>| {
+                           reads: Option<&mut ReadLocks>,
+                           identity: &super::txid::Transaction| {
+            let context = super::EvaluationContext {
+                txid: Some(identity),
+                ..context
+            };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
             let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;
@@ -1768,13 +1788,21 @@ impl Session {
                 tx.committed.available()?;
                 notice = notice_for(&tx.working);
                 if let Statement::Select(select) = statement {
+                    if tx.dirty {
+                        tx.identity.assign();
+                    }
                     let output = select_rows(
                         select,
                         &tx.working,
                         tx.temporary.as_deref(),
                         failure,
                         tx.reads.as_mut(),
+                        &tx.identity,
                     )?;
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
                     tx.executed = true;
                     return Ok((output, notice));
                 }
@@ -1806,16 +1834,21 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 notice = notice_for(&catalog.catalog);
                 if let Statement::Select(select) = statement {
-                    return Ok((
-                        select_rows(
-                            select,
-                            &catalog.catalog,
-                            self.temporary.as_deref(),
-                            failure,
-                            None,
-                        )?,
-                        notice,
-                    ));
+                    let mut identity = super::txid::Transaction::default();
+                    let output = select_rows(
+                        select,
+                        &catalog.catalog,
+                        self.temporary.as_deref(),
+                        failure,
+                        None,
+                        &identity,
+                    )?;
+                    identity.complete(failure.is_none());
+                    drop(catalog);
+                    if self.settings.allows_notice() {
+                        self.notices.extend(identity.take_notices());
+                    }
+                    return Ok((output, notice));
                 }
                 if write {
                     let mut working = catalog.catalog.clone();

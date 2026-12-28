@@ -88,6 +88,23 @@ impl PreparedSelect<'_> {
         if let Some(union) = &self.union {
             return union.visit(self, parameters, context, visit);
         }
+        if let Some(index) = self.xip.map(usize::from) {
+            let mut bytes = 0usize;
+            return self.visit_single(parameters, context, &mut |row| {
+                let mut expanded = row.to_vec();
+                for xid in crate::sql::txid::expand(&row[index])? {
+                    expanded[index] = Value::Integer(xid);
+                    bytes = bytes.saturating_add(expanded.iter().map(Value::bytes).sum::<usize>());
+                    if bytes > MAX_BYTES {
+                        return Err(limit("snapshot projection size limit exceeded"));
+                    }
+                    if !visit(&expanded)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            });
+        }
         self.visit_single(parameters, context, visit)
     }
 

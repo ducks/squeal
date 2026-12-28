@@ -394,6 +394,7 @@ fn prepare_bound(
                             target,
                             Type::Oid
                                 | Type::Uuid
+                                | Type::TxidSnapshot
                                 | Type::PgLsn
                                 | Type::Regtype
                                 | Type::Int2

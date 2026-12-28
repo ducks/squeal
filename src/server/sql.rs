@@ -102,6 +102,7 @@ mod trigram;
 mod trigram_functions;
 pub(crate) mod tsquery;
 pub(crate) mod tsvector;
+pub(crate) mod txid;
 #[cfg(test)]
 mod type_namespace_tests;
 mod types;

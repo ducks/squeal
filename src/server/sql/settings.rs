@@ -187,6 +187,7 @@ impl Settings {
                 super::SearchPath::Public
             },
             sql_depth: 0,
+            txid: None,
             sql_calls: None,
             row_number: None,
             memberships: None,
