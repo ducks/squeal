@@ -379,6 +379,7 @@ test-upstream-sql:
 	python3 tests/regtype_enums.py
 	python3 tests/enum_add_value.py
 	python3 tests/correlated_scalars.py
+	python3 tests/partition_lookup.py
 	python3 tests/index_opclasses.py
 	python3 tests/timetz.py
 	python3 tests/integer_gcd_lcm.py

@@ -151,6 +151,7 @@ pub enum Function {
     BoolNe = 84,
     InputIsValid = 6210,
     InputErrorInfo = 6211,
+    PartitionAncestors = 3425,
 }
 
 // Only executable functions belong here. PostgreSQL's pg_proc.dat supplies
@@ -309,6 +310,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
     ("pg_input_error_info", Function::InputErrorInfo),
+    ("pg_partition_ancestors", Function::PartitionAncestors),
 ];
 
 impl Function {
@@ -536,6 +538,15 @@ mod tests {
                     } else {
                         "red"
                     }
+                );
+                continue;
+            }
+            if *function == Function::PartitionAncestors {
+                assert!(
+                    run(&format!("SELECT {name}(NULL)"), &mut catalog)
+                        .unwrap()
+                        .rows
+                        .is_empty()
                 );
                 continue;
             }

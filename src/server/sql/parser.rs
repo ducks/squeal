@@ -1957,7 +1957,7 @@ impl Parser<'_> {
     }
 
     // Reuse the bounded UNION ALL executor for literal VALUES tables.
-    fn values_source(&mut self) -> Result<Source> {
+    fn values_query(&mut self) -> Result<Select> {
         let mut rows = Vec::new();
         let mut types = Vec::new();
         loop {
@@ -2012,12 +2012,10 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(")")?;
-        let alias = self.optional_relation_alias()?;
         let mut rows = rows.into_iter();
         let mut query = rows.next().unwrap();
         query.unions = rows.map(|row| (true, row)).collect();
-        self.derived_source(query, alias)
+        Ok(query)
     }
 
     fn derived_source(&mut self, query: Select, alias: Option<String>) -> Result<Source> {
@@ -2037,7 +2035,10 @@ impl Parser<'_> {
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
             if self.eat("values") {
-                return self.values_source();
+                let query = self.values_query()?;
+                self.expect(")")?;
+                let alias = self.optional_relation_alias()?;
+                return self.derived_source(query, alias);
             }
             if self.is("select") || self.is("table") {
                 let query = if self.eat("table") {
@@ -2088,6 +2089,13 @@ impl Parser<'_> {
                     RelationName::new(Some("pg_catalog".into()), super::regclass::NUMA_VIEW.into()),
                     Some(alias),
                 ));
+            }
+            if name.catalog_visible() && name.name == "pg_partition_ancestors" {
+                let source = Source::Function(name.name, self.arguments()?);
+                if let Some(alias) = self.optional_relation_alias()? {
+                    return self.derived_source(Self::all_columns(source), Some(alias));
+                }
+                return Ok(source);
             }
             if name.catalog_visible() && name.name == "generate_series" {
                 let args = self.arguments()?;
@@ -2495,6 +2503,30 @@ impl Parser<'_> {
         } else {
             None
         };
+        // A sole set-returning target projects the rows of its function scan.
+        if sources.is_empty() && filter.is_none() {
+            if let [
+                Item::Expr(
+                    Expr {
+                        kind: ExprKind::Call(name, args),
+                        position,
+                    },
+                    alias,
+                ),
+            ] = items.as_mut_slice()
+            {
+                if name == "pg_partition_ancestors" {
+                    sources.push(Source::Function(name.clone(), std::mem::take(args)));
+                    items[0] = Item::Expr(
+                        Expr {
+                            kind: ExprKind::Column(None, "relid".into()),
+                            position: *position,
+                        },
+                        Some(alias.take().unwrap_or_else(|| name.clone())),
+                    );
+                }
+            }
+        }
         let mut group_by = Vec::new();
         if self.eat("group") {
             self.expect("by")?;
@@ -2586,7 +2618,14 @@ impl Parser<'_> {
             if !all {
                 self.eat("distinct");
             }
-            let arm = if self.eat("(") {
+            let arm = if self.eat("values") {
+                let values = self.values_query()?;
+                if values.unions.is_empty() {
+                    values
+                } else {
+                    Self::all_columns(Source::Derived(Box::new(values), None, false, vec![]))
+                }
+            } else if self.eat("(") {
                 self.parenthesized_arm()?
             } else {
                 self.expect("select")?;

@@ -43,6 +43,7 @@ pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
 mod ordered_index;
+mod partition_lookup;
 mod primary_key;
 mod table_like;
 #[cfg(test)]
@@ -368,6 +369,10 @@ pub(super) fn collect_query_sources<'a>(
             Source::Working(_) => {}
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
+            }
+            Source::Function(name, _) if name == "pg_partition_ancestors" => {
+                names.insert(&partition_lookup::CLASS);
+                names.insert(&partition_lookup::INHERITS);
             }
             Source::Function(..) | Source::Series(..) | Source::Subscripts(..) => {}
             Source::Join(left, right, _, _) | Source::Using(left, right, ..) => {
@@ -1972,6 +1977,7 @@ enum SourceKind<'a> {
     Recursive(Box<recursive::Plan<'a>>),
     Working,
     NumaAllocations,
+    PartitionAncestors(Box<Bound>, &'a Table, &'a Table),
     InputErrorInfo(Box<[Bound; 2]>),
     Series(Vec<Bound>),
     Join(
@@ -2121,6 +2127,10 @@ fn bind_source_columns<'a>(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
         )),
+        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+            add_qualifier(qualifiers, &name)?;
+            partition_lookup::plan(name, args, catalog, context)
+        }
         Source::Function(name, args) => {
             if super::functions::named(&name) != Some(super::functions::Function::InputErrorInfo)
                 || args.len() != 2
@@ -2488,6 +2498,11 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
+        SourceKind::PartitionAncestors(arg, classes, parents) => partition_lookup::rows(
+            bind::evaluate(arg, &[], parameters, context)?,
+            classes,
+            parents,
+        ),
         SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
             let failure = match (
@@ -3151,6 +3166,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
+        SourceKind::PartitionAncestors(arg, ..) => super::inference::finish(arg)?,
         SourceKind::Series(args) => {
             for arg in args {
                 super::inference::finish(arg)?;
