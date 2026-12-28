@@ -5,17 +5,26 @@ pub(super) fn plan(
     query: &PreparedSelect<'_>,
     scans: crate::sql::settings::ScanSettings,
 ) -> Result<Output> {
+    if let Some(workers) = parallel_group::workers(query, scans) {
+        return parallel_group::explain(query, workers);
+    }
     if folding::empty(query)? {
         let mut lines = Vec::new();
         node(&mut lines, 0, "Result");
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
     }
+    if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
+        return plan.explain(query);
+    }
     if let Some(plan) = predicate::explain(query)? {
         return Ok(plan);
     }
     if let Some(keys) = query.distinct_on {
         return distinct_on::Plan::build(query, keys, scans).explain();
+    }
+    if let Some(scan) = tid_plan::Scan::plan(query, scans) {
+        return scan.explain(query);
     }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
@@ -114,11 +123,14 @@ fn typed_expression(
             }
         }
         Kind::Literal(Value::Scalar(
-            crate::sql::discovery::Kind::Point | crate::sql::discovery::Kind::Box,
+            crate::sql::discovery::Kind::Point
+            | crate::sql::discovery::Kind::Box
+            | crate::sql::discovery::Kind::Polygon,
             value,
         )) => {
             format!("'{value}'::{}", expr.ty.name())
         }
+        Kind::Literal(Value::Tid(b, o)) => format!("'({b},{o})'::tid"),
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
@@ -165,6 +177,22 @@ fn typed_expression(
             render(arg)?,
             if *negate { "NOT " } else { "" }
         ),
+        Kind::In(_) | Kind::ScalarArray(_) => {
+            let (left, op, values) = super::tid_plan::alternatives(expr).ok_or_else(unsupported)?;
+            let elements = values
+                .iter()
+                .map(|v| match v {
+                    Value::Null => Ok(String::from("NULL")),
+                    Value::Tid(b, o) => Ok(format!(r#""({b},{o})""#)),
+                    _ => Err(unsupported()),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            format!(
+                "({} {op} ANY ('{{{}}}'::tid[]))",
+                render(left)?,
+                elements.join(",")
+            )
+        }
         Kind::Cast(arg, _) => format!("({})::{}", render(arg)?, expr.ty.display_name()),
         _ => return Err(unsupported()),
     })

@@ -265,6 +265,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Random
         | Kind::RandomUuid(_)
         | Kind::Parameter(_)
+        | Kind::BackendPid
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
@@ -292,6 +293,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Registered(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -302,7 +305,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
-        | Kind::CircleFunction(_, e)
+        | Kind::GeometryProperty(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -330,7 +333,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             finish(a)?;
             finish(b)?;
         }
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
         | Kind::Row(args)
@@ -341,6 +345,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::IndexDefinition(args)
         | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
+        | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)

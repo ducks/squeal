@@ -1,5 +1,6 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
 pub(super) mod circle;
+pub(super) mod polygon;
 pub(super) mod spatial;
 use super::bind::{self, Bound};
 use super::discovery::Kind;
@@ -374,4 +375,99 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
         }
         _ => Err(SqlError::new("XX000", "invalid geometric operands")),
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Property {
+    Circle(Function),
+    Width,
+    Height,
+    Area,
+    Center,
+}
+
+pub(in crate::sql) fn box_property(name: &str, arg: Bound, pos: usize) -> Result<Bound> {
+    let target = Type::Scalar(Kind::Box);
+    if arg.ty != target && arg.ty != Type::Unknown {
+        return Err(SqlError::new("42883", format!("{name} requires a box argument")).at(pos));
+    }
+    let property = match name {
+        "width" => Property::Width,
+        "height" => Property::Height,
+        "area" => Property::Area,
+        "center" => Property::Center,
+        _ => unreachable!(),
+    };
+    Ok(Bound {
+        label: name.into(),
+        ty: if property == Property::Center {
+            Type::Scalar(Kind::Point)
+        } else {
+            Type::Float8
+        },
+        kind: bind::Kind::GeometryProperty(property, Box::new(bind::coerce(arg, target)?)),
+    })
+}
+
+fn dimension([lo, hi]: polygon::Rect, i: usize) -> Result<Float8> {
+    Float8::new(hi[i]).subtract(Float8::new(lo[i]))
+}
+fn box_area(rect: polygon::Rect) -> Result<Float8> {
+    let w = dimension(rect, 0)?.get();
+    let h = dimension(rect, 1)?.get();
+    crate::sql::product::check(w, h, w * h)?;
+    Ok(Float8::new(w * h))
+}
+
+pub(in crate::sql) fn property(op: Property, arg: Value) -> Result<Value> {
+    if let Property::Circle(f) = op {
+        return circle::property(f, arg);
+    }
+    if arg == Value::Null {
+        return Ok(Value::Null);
+    }
+    let rect = polygon::bounds(&arg)?;
+    Ok(Value::Float8(match op {
+        Property::Area => box_area(rect)?,
+        Property::Width => dimension(rect, 0)?,
+        Property::Height => dimension(rect, 1)?,
+        Property::Center => {
+            let mean = |i: usize| {
+                Float8::new(rect[1][i])
+                    .subtract(Float8::new(-rect[0][i]))
+                    .map(|v| Float8::new(v.get() / 2.))
+            };
+            return Ok(Value::Scalar(Kind::Point, point([mean(0)?, mean(1)?])));
+        }
+        _ => unreachable!(),
+    }))
+}
+
+pub(in crate::sql) fn box_compare(op: &str, a: Value, b: Value) -> Result<Value> {
+    if a == Value::Null || b == Value::Null {
+        return Ok(Value::Null);
+    }
+    let (x, y) = (
+        box_area(polygon::bounds(&a)?)?.get(),
+        box_area(polygon::bounds(&b)?)?.get(),
+    );
+    Ok(Value::Bool(match op {
+        "=" => close(x, y),
+        "<" => x + EPSILON < y,
+        ">" => x > y + EPSILON,
+        "<=" => x <= y + EPSILON,
+        ">=" => x + EPSILON >= y,
+        _ => unreachable!(),
+    }))
+}
+
+pub(in crate::sql) fn box_value([lo, hi]: polygon::Rect) -> Value {
+    Value::Scalar(
+        Kind::Box,
+        format!(
+            "{},{}",
+            point(hi.map(Float8::new)),
+            point(lo.map(Float8::new))
+        ),
+    )
 }

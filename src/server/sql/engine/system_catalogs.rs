@@ -6,12 +6,16 @@ pub(super) fn is_reserved(name: &str) -> bool {
 }
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
+    let unlogged = catalog.unlogged_names();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
     for table in catalog.tables.values() {
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
         for index in &table.gist_indexes {
-            methods.insert(index.name.as_str(), 783);
+            methods.insert(
+                index.name.as_str(),
+                if index.partitioned { 4000 } else { 783 },
+            );
         }
         for index in &table.brin_indexes {
             methods.insert(index.name.as_str(), 3580);
@@ -77,10 +81,17 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
             Value::Integer(0), // No typed tables.
             Value::Integer(method),
-            Value::Integer(0), // No separate TOAST relations.
+            Value::Integer(
+                crate::sql::regclass::bootstrap::TOAST
+                    .iter()
+                    .find_map(|&(id, toast)| (id == oid).then_some(i64::from(toast)))
+                    .unwrap_or(0),
+            ),
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
             Value::Byte(if namespace != 11 && catalog.temporary.is_some() {
                 b't'
+            } else if namespace != 11 && unlogged.contains(name) {
+                b'u'
             } else {
                 b'p'
             }),
@@ -97,7 +108,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 b'n'
             }),
-            Value::Bool(false), // No declarative partitions.
+            Value::Bool(catalog.partitions.children.contains_key(name)),
             if table.is_some_and(|t| t.autovacuum_disabled) {
                 use crate::sql::array::{Array, Dimension, Element};
                 Value::Array(Box::new(Array {
@@ -135,11 +146,15 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             },
         )
     });
-    let indexes = super::super::regclass::OID_INDEXES
+    let indexes = crate::sql::regclass::bootstrap::PRIMARY
         .iter()
-        .map(|&(_, name, oid)| row(name, oid, 11, b'i'));
+        .map(|p| row(p.name, p.index, 11, b'i'));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
-        let kind = if catalog.tables.contains_key(name) {
+        let kind = if catalog.materialized(name) {
+            b'm'
+        } else if catalog.partitioned(name) {
+            b'p'
+        } else if catalog.tables.contains_key(name) {
             b'r'
         } else if catalog.sequences.contains_key(name) {
             b'S'
@@ -160,6 +175,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     });
     Table {
         tablespace: None,
+        heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -317,6 +334,8 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_range" => Some(RANGES.get_or_init(|| {
             Table {
                 tablespace: None,
+                heap: None,
+                unlogged: false,
                 autovacuum_disabled: false,
                 estimated_rows: None,
                 null_counts: None,
@@ -403,7 +422,7 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
-        Type::Domain(Domain::UserText(_))
+        Type::Domain(Domain::UserVarchar(_) | Domain::UserText(_))
         | Type::Text
         | Type::Character(_)
         | Type::Varchar(_)
@@ -436,6 +455,8 @@ fn collations() -> Table {
     };
     Table {
         tablespace: None,
+        heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -485,6 +506,8 @@ fn type_catalog() -> Table {
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
         tablespace: None,
+        heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -533,6 +556,7 @@ fn type_catalog() -> Table {
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
+                    | Type::RegtypeArray
                     | Type::AclArray
                     | Type::PgNodeTree
                     | Type::Json
@@ -560,11 +584,13 @@ fn type_catalog() -> Table {
                     | Type::Halfvec(_)
                     | Type::Vector(_)
                     | Type::Hstore(_)
+                    | Type::TxidSnapshot
                     | Type::PgLsn
                     | Type::Uuid
                     | Type::Oid
                     | Type::Regproc
                     | Type::Regclass
+                    | Type::Registered(_)
                     | Type::Regnamespace
                     | Type::Regtype
                     | Type::Text => b'b',
@@ -664,7 +690,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
     for (&oid, definition) in &registry.definitions {
         if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
-        } else if definition.text_domain
+        } else if definition.varchar_domain
+            || definition.text_domain
             || definition.int_array_domain
             || definition.enum_domain.is_some()
         {
@@ -693,7 +720,11 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 Value::Procedure(750),
                 Value::Byte(b'b'),
                 Value::Integer(0),
-                Value::Integer(if def.text_domain { 100 } else { 0 }),
+                Value::Integer(if def.text_domain || def.varchar_domain {
+                    100
+                } else {
+                    0
+                }),
             ]);
         }
     }
@@ -729,6 +760,8 @@ pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
+        heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -799,6 +832,8 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
+        heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -881,7 +916,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 121);
+        assert_eq!(types.rows.len(), 131);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -931,15 +966,15 @@ mod tests {
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 114, 142, 143, 199, 600, 601,
-                602, 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775, 790, 791, 829,
-                869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1013, 1014, 1015, 1016,
-                1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083,
-                1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561, 1562, 1563,
-                1700, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615,
-                3643, 3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912,
-                3913, 3926, 3927, 4072, 4073, 4089, 12436, 12437, 12439, 12440, 12441, 12442,
-                12447, 12448, 12449, 12450
+                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 114, 142, 143, 199, 600,
+                601, 602, 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775, 790, 791,
+                829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1012, 1013, 1014,
+                1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043,
+                1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561,
+                1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951,
+                2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802, 3807, 3831, 3904,
+                3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927, 4072, 4073, 4089,
+                4096, 4191, 12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -962,7 +997,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            104
+            114
         );
         assert_eq!(
             types

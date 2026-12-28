@@ -275,8 +275,8 @@ pub(super) fn scalar_slot(item: &Item, slot: usize) -> bool {
 }
 
 // Series arguments are evaluated before a local row exists. Capture references
-// to the outer row as typed parameters and execute the scalar plan per row.
-pub(super) fn series_parameters(
+// to the outer row as typed parameters and rescan scalar or EXISTS plans per row.
+pub(super) fn outer_parameters(
     query: &mut Select,
     catalog: &Catalog,
     columns: &[Column],
@@ -285,10 +285,11 @@ pub(super) fn series_parameters(
     offset: usize,
 ) -> Result<Vec<(usize, Type)>> {
     if columns.is_empty()
-        || !query
-            .sources
-            .iter()
-            .any(|s| matches!(s, Source::Series(..)))
+        || query.exists_keys != Some(0)
+            && !query
+                .sources
+                .iter()
+                .any(|s| matches!(s, Source::Series(..)))
         || !query.memberships.is_empty()
         || !query.unions.is_empty()
     {

@@ -84,7 +84,8 @@ impl Session {
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
         let allowed = match statement {
-            Setting(_) | Begin | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
+            Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
+            | Analyze(_) => true,
             CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
                 superuser
             }
@@ -137,6 +138,14 @@ impl Session {
 
     // Route the entire statement to one catalog. A cross-catalog operation
     // must never silently target a shadowed permanent relation.
+    pub(super) fn local_cursor(&self, query: &mut Select) -> Result<bool, SqlError> {
+        let mut sources = Sources::default();
+        sources.select(self, query);
+        if sources.local && sources.persistent {
+            return Err(unsupported());
+        }
+        Ok(sources.local)
+    }
     pub(super) fn uses_temporary(&self, statement: &mut Statement) -> Result<bool, SqlError> {
         use Statement::*;
         let mut sources = Sources::default();
@@ -176,6 +185,7 @@ impl Session {
             Vacuum(Some(name), ..) | Analyze(Some(name)) | Insert(name, ..) => {
                 sources.table(self, name)
             }
+            LockRows(query) => sources.select(self, query),
             Explain(query) | Select(query) => sources.select(self, query),
             InsertSelect(name, _, query, ..) => {
                 sources.table(self, name);
@@ -190,8 +200,18 @@ impl Session {
                     sources.select(self, query);
                 }
             }
-            CreateAs(_, _, query, _) => {
+            CreateAs(name, _, query, ..) => {
                 sources.select(self, query);
+                if name.schema.as_deref() == Some("pg_temp") {
+                    if sources.local && sources.persistent {
+                        return Err(unsupported());
+                    }
+                    // Preserve the target qualifier until execution when we need a shared snapshot.
+                    if sources.local {
+                        name.schema = None;
+                    }
+                    return Ok(true);
+                }
                 if sources.local {
                     return Err(unsupported());
                 }
@@ -201,6 +221,16 @@ impl Session {
                 if sources.local {
                     return Err(unsupported());
                 }
+            }
+            DropIndex(name)
+                if name.schema.as_deref() == Some("pg_temp")
+                    || name.schema.is_none()
+                        && self
+                            .local_catalog()
+                            .is_some_and(|c| c.has_temp_relation(&name.name)) =>
+            {
+                name.schema = None;
+                return Ok(true);
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
             AddCheck(name, ..)
@@ -225,36 +255,83 @@ impl Session {
             _ => {}
         }
         if sources.local && sources.persistent {
-            return Err(unsupported());
+            let Select(query) = statement else {
+                return Err(unsupported());
+            };
+            let [Source::Join(left, right, ..)] = query.sources.as_mut_slice() else {
+                return Err(unsupported());
+            };
+            let (Source::Table(a, _), Source::Table(b, _)) = (&mut **left, &mut **right) else {
+                return Err(unsupported());
+            };
+            if !query.memberships.is_empty()
+                || !query.unions.is_empty()
+                || a.name == b.name
+                || self.is_temporary(a) == self.is_temporary(b)
+                || [&*a, &*b].iter().any(|n| {
+                    n.schema.is_some()
+                        && self
+                            .local_catalog()
+                            .is_some_and(|c| c.contains_table(&n.name))
+                })
+            {
+                return Err(unsupported());
+            }
+            let shared = if self.is_temporary(a) { b } else { a };
+            if shared.schema.is_none()
+                && self.evaluation_context().search_path == SearchPath::Public
+            {
+                shared.schema = Some("public".into());
+            }
+            if shared.schema.as_deref() != Some("public") {
+                return Err(unsupported());
+            }
         }
         Ok(sources.local)
     }
 
+    fn shared_join_input<'a>(&self, statement: &'a Statement) -> Option<&'a RelationName> {
+        let Statement::Select(query) = statement else {
+            return None;
+        };
+        let [Source::Join(left, right, ..)] = query.sources.as_slice() else {
+            return None;
+        };
+        let (Source::Table(a, _), Source::Table(b, _)) = (&**left, &**right) else {
+            return None;
+        };
+        [a, b]
+            .into_iter()
+            .find(|n| n.schema.as_deref() == Some("public") && !self.is_temporary(n))
+    }
+
     pub(super) async fn execute_temporary(
         &mut self,
-        statement: Statement,
+        mut statement: Statement,
     ) -> Result<Output, SqlError> {
+        let shared = self.shared_join_input(&statement);
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
         let encoding = self.client_encoding();
         let idle = matches!(self.ownership, Ownership::Idle);
         let mut idle_guard = if idle { Some(self.lock().await?) } else { None };
-        let (slot, db) = match &mut self.ownership {
+        let (slot, db, snapshot) = match &mut self.ownership {
             Ownership::Idle => (
                 &mut self.temporary,
                 idle_guard.as_deref_mut().expect("idle command"),
+                None,
             ),
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
                 tx.committed.available()?;
                 tx.executed = true;
-                (&mut tx.temporary, &mut *tx.committed)
+                (&mut tx.temporary, &mut *tx.committed, Some(&tx.working))
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),
         };
         let mut working = slot.clone().unwrap_or_default();
         let allocating = matches!(
             statement,
-            Statement::Create(..) | Statement::CreateIndex(..)
+            Statement::Create(..) | Statement::CreateIndex(..) | Statement::CreateAs(..)
         );
         let delete = match &statement {
             Statement::Create(name, _, _, options) if options.delete_on_commit => {
@@ -263,7 +340,34 @@ impl Session {
             _ => None,
         };
         working.start_temporary(&db.catalog)?;
-        let output = engine::execute_with_context(statement, &mut working, context)?;
+        if let Some(shared) = shared {
+            working.include_join_table(snapshot.unwrap_or(&db.catalog), shared)?;
+            let output =
+                engine::execute_from(statement, &mut working, context, &mut Vec::new(), None)?;
+            crate::sql::encoding::check_output(&output, encoding, context)?;
+            context.check_timeout()?;
+            return Ok(output);
+        }
+        let source = match &mut statement {
+            Statement::CreateAs(name, ..) if name.schema.as_deref() == Some("pg_temp") => {
+                name.schema = None;
+                Some(snapshot.unwrap_or(&db.catalog))
+            }
+            _ => None,
+        };
+        let command = match &statement {
+            Statement::CreateAs(name, ..)
+            | Statement::Insert(name, ..)
+            | Statement::InsertSelect(name, ..)
+            | Statement::Mutation(name, ..) => Some(Some(name.name.clone())),
+            Statement::LockRows(_) => Some(None),
+            _ => None,
+        };
+        let output =
+            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
+        if let Some(target) = command {
+            working.temp_command(slot.as_deref(), target.as_deref())?
+        }
         crate::sql::encoding::check_output(&output, encoding, context)?;
         context.check_timeout()?;
         working.update_temporary(context.role_oid.unwrap_or(10), delete.as_deref());

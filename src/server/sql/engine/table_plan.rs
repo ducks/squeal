@@ -37,7 +37,10 @@ pub(super) struct Plan<'a> {
     covering: bool,
     bitmap: bool,
     count_rows: bool,
+    dependent_exists: bool,
     spatial: Option<gist::Probe<'a>>,
+    window: bool,
+    spatial_order: Option<&'a Bound>,
     pair: Option<bitmap::Pair<'a>>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
@@ -152,19 +155,59 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         .chain(hashes)
 }
 
+fn spatial_key(expr: &Bound) -> bool {
+    match &expr.kind {
+        Kind::Parameter(_) | Kind::Literal(_) => true,
+        Kind::Cast(a, _) => spatial_key(a),
+        Kind::Geometry(crate::sql::functions::Function::Point, a, b) => {
+            spatial_key(a) && spatial_key(b)
+        }
+        Kind::Binary(op, a, b) if op == "box" || op == "single_box" => {
+            spatial_key(a) && spatial_key(b)
+        }
+        _ => false,
+    }
+}
+
 fn simple(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::Cast(arg, _)
+            if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>
+        {
+            simple(arg)
+        }
         Kind::Binary(op, a, b)
             if matches!(
                 op.as_str(),
-                "~=" | "<@" | "and" | "or" | "=" | "<" | ">" | "<=" | ">=" | "<>" | "!="
+                "<->"
+                    | "~="
+                    | "<@"
+                    | "@>"
+                    | "&&"
+                    | "<<"
+                    | ">>"
+                    | "<<|"
+                    | "|>>"
+                    | "&<|"
+                    | "|&>"
+                    | "&<"
+                    | "&>"
+                    | "and"
+                    | "or"
+                    | "="
+                    | "<"
+                    | ">"
+                    | "<="
+                    | ">="
+                    | "<>"
+                    | "!="
             ) =>
         {
             simple(a) && simple(b)
         }
-        _ => false,
+        _ => spatial_key(expr),
     }
 }
 
@@ -190,7 +233,10 @@ impl<'a> Plan<'a> {
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
             || query.having.is_some()
-            || !query.projections.iter().all(simple)
+            || !query
+                .projections
+                .iter()
+                .all(|p| simple(p) || query.window.is_some() && matches!(p.kind, Kind::RowNumber))
             || query.filter.as_ref().is_some_and(|f| !simple(f))
             || query
                 .order
@@ -225,7 +271,10 @@ impl<'a> Plan<'a> {
             covering: false,
             bitmap: false,
             count_rows,
+            dependent_exists: query.projections.is_empty() && !query.outer_parameters.is_empty(),
             spatial: None,
+            window: query.window.is_some(),
+            spatial_order: None,
             pair: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
@@ -239,9 +288,29 @@ impl<'a> Plan<'a> {
         {
             return Some(plan);
         }
-        if scans.indexscan {
+        if scans.indexscan && plan.filters.len() <= 1 {
+            if let Some(key) = query
+                .window
+                .as_ref()
+                .and_then(|w| w.spatial_key(&query.projections))
+            {
+                if let Some(probe) = gist::Probe::ordered(table, plan.filters.first().copied(), key)
+                {
+                    plan.spatial = Some(probe);
+                    plan.spatial_order = Some(key);
+                    plan.disabled = false;
+                    plan.conditions = std::mem::take(&mut plan.filters);
+                    return Some(plan);
+                }
+            }
+        }
+        if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
                 if let Some(probe) = gist::Probe::resolve(table, term) {
+                    if !scans.indexscan && !probe.partitioned() {
+                        return Some(plan);
+                    }
+                    plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
                     plan.spatial = Some(probe);
                     plan.disabled = false;
                     plan.conditions = std::mem::take(&mut plan.filters);
@@ -324,7 +393,7 @@ impl<'a> Plan<'a> {
     ) -> Result<()> {
         let rows = &self.table.rows;
         if rows.len()
-            > if self.count_rows {
+            > if self.count_rows || self.window || self.dependent_exists {
                 MAX_TABLE_ROWS
             } else {
                 MAX_ROWS
@@ -347,6 +416,40 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         self.scan_input(parameters, context, visit)
+    }
+
+    // Construct a search box once per rescan using the current outer row.
+    fn rescan_key(
+        &self,
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Option<Bound>> {
+        if self.index.is_some()
+            || self.table.gist_indexes.is_empty()
+            || !(context.scans.indexscan || context.scans.bitmapscan)
+        {
+            return Ok(None);
+        }
+        let [term] = self.filters.as_slice() else {
+            return Ok(None);
+        };
+        let Kind::Binary(_, a, b) = &term.kind else {
+            return Ok(None);
+        };
+        if !matches!(a.kind, Kind::Column(_))
+            || !matches!(
+                b.kind,
+                Kind::Binary(..) | Kind::Geometry(..) | Kind::Parameter(_)
+            )
+            || !spatial_key(b)
+        {
+            return Ok(None);
+        }
+        let mut condition = (*term).clone();
+        if let Kind::Binary(_, _, key) = &mut condition.kind {
+            key.kind = Kind::Literal(bind::evaluate(b, &[], parameters, context)?);
+        }
+        Ok(Some(condition))
     }
 
     fn scan_input(
@@ -383,7 +486,14 @@ impl<'a> Plan<'a> {
             visit(row)
         };
         if let Some(probe) = &self.spatial {
-            return probe.scan(self.table, &mut emit);
+            return probe.scan(self.table, self.bitmap, &mut emit);
+        }
+        if let Some(condition) = self.rescan_key(parameters, context)? {
+            if let Some(probe) = gist::Probe::resolve(self.table, &condition) {
+                if context.scans.indexscan || probe.partitioned() {
+                    return probe.scan(self.table, !context.scans.indexscan, &mut emit);
+                }
+            }
         }
         let Some(index) = &self.index else {
             for row in rows {
@@ -534,6 +644,18 @@ impl<'a> Plan<'a> {
             explain::node(&mut lines, depth, "Aggregate");
             depth += 1;
         }
+        if self.window {
+            let key = self.spatial_order.ok_or_else(explain::unsupported)?;
+            explain::node(&mut lines, depth, "WindowAgg");
+            let expr = explain::expression(key, &query.plans, false)?;
+            explain::detail(
+                &mut lines,
+                depth,
+                "Window",
+                &format!("w1 AS (ORDER BY {expr} ROWS UNBOUNDED PRECEDING)"),
+            );
+            depth += 1;
+        }
         if self.empty() {
             predicate::empty(&mut lines, depth);
             return Ok(explain::output(lines));
@@ -552,7 +674,13 @@ impl<'a> Plan<'a> {
             pair.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
-        if let Some(index) = self.index.as_ref().filter(|_| self.bitmap) {
+        if let Some(name) = self
+            .index
+            .as_ref()
+            .map(|i| i.name)
+            .or_else(|| self.spatial.as_ref().map(|s| s.name()))
+            .filter(|_| self.bitmap)
+        {
             explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
             explain::clauses(
                 &mut lines,
@@ -573,7 +701,7 @@ impl<'a> Plan<'a> {
             explain::node(
                 &mut lines,
                 depth + 1,
-                &format!("Bitmap Index Scan on {}", quote(index.name)),
+                &format!("Bitmap Index Scan on {}", quote(name)),
             );
             explain::clauses(
                 &mut lines,
@@ -586,7 +714,12 @@ impl<'a> Plan<'a> {
             return Ok(explain::output(lines));
         }
         let scan = if let Some(probe) = &self.spatial {
-            format!("Index Scan using {} on {target}", quote(probe.name()))
+            let kind = if probe.covers(self.table) {
+                "Index Only Scan"
+            } else {
+                "Index Scan"
+            };
+            format!("{kind} using {} on {target}", quote(probe.name()))
         } else if let Some(index) = &self.index {
             let kind = if self.covering {
                 "Index Only Scan"
@@ -614,6 +747,14 @@ impl<'a> Plan<'a> {
             &query.plans,
             Some(&query.relations.enums),
         )?;
+        if let Some(key) = self.spatial_order {
+            explain::detail(
+                &mut lines,
+                depth,
+                "Order By",
+                &explain::expression(key, &query.plans, false)?,
+            );
+        }
         explain::clauses(
             &mut lines,
             depth,

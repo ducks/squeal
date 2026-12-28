@@ -10,6 +10,8 @@ pub(crate) struct Mutation {
     filter: Option<Bound>,
     returning: Vec<(usize, Option<String>)>,
     target_len: usize,
+    tid: bool,
+    current: Option<super::super::parser::CurrentOf>,
     from: Option<Box<Source>>,
     pub(in super::super) parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
@@ -66,6 +68,7 @@ impl Mutation {
             unreachable!("expected UPDATE or DELETE")
         };
         require_writable_with_path(&target, binding.search_path, "relation")?;
+        catalog.require_ordinary(&target.name)?;
         let table = table_with_path(catalog, &target, binding.search_path)?;
         target.schema = Some("public".into());
         let mut binding = binding.with_enums(catalog.enum_types());
@@ -163,6 +166,17 @@ impl Mutation {
                 binding,
             )?)
         };
+        let mut predicates = predicates;
+        let tid = !conflict
+            && scope.from.is_none()
+            && predicates
+                .first_mut()
+                .map(heap::requested)
+                .transpose()?
+                .unwrap_or(false);
+        if tid {
+            schema.push(heap::system_column(Some(qualifier.clone())))
+        }
         let mut filter = predicates
             .first()
             .map(|expr| {
@@ -170,6 +184,9 @@ impl Mutation {
                     .and_then(bind::boolean_expr)
             })
             .transpose()?;
+        if tid {
+            schema.pop();
+        }
         let parameter_types = if let Some(context) = inference {
             for (_, bound) in assignments.iter_mut().flatten() {
                 inference::finish(bound)?;
@@ -185,7 +202,22 @@ impl Mutation {
         if conflict {
             schema.truncate(target_len);
         }
-        let returning = scope
+        if let Some(c) = &scope.current {
+            let (oid, _, _) = c.address.ok_or_else(|| {
+                SqlError::new("0A000", "positioned update requires an active cursor")
+            })?;
+            if catalog.relation_oids.get(&target.name) != Some(&oid) || catalog.temporary.is_some()
+            {
+                return Err(SqlError::new(
+                    "24000",
+                    format!(
+                        "cursor \"{}\" is not a simply updatable scan of table \"{}\"",
+                        c.cursor, target.name
+                    ),
+                ));
+            }
+        }
+        let mut returning = scope
             .returning
             .into_iter()
             .map(|(expr, alias)| {
@@ -199,11 +231,16 @@ impl Mutation {
                 Ok((i, alias))
             })
             .collect::<Result<_>>()?;
+        if scope.current.as_ref().is_some_and(|c| c.returning_all) {
+            returning = (0..target_len).map(|i| (i, None)).collect();
+        }
         Ok(Self {
+            current: scope.current,
             oid: catalog.relation_oids.get(&target.name).copied(),
             target,
             schema,
             target_len,
+            tid,
             from: scope.from.map(Box::new),
             assignments,
             filter,
@@ -365,6 +402,23 @@ impl Mutation {
         let checks = checks::compile(&target.checks, &target.columns)?;
         let mut rows = Vec::with_capacity(target.rows.len());
         let mut updated = Vec::new();
+        let mut layout = target.layout().into_owned();
+        let locations = std::mem::take(&mut layout.live);
+        let mut scanned = 0;
+        let positioned = if let Some(c) = &self.current {
+            let (_, block, offset) = c.address.expect("bound cursor");
+            let mut directory = locations.iter().copied().enumerate().collect::<Vec<_>>();
+            directory.sort_unstable_by_key(|p| p.1);
+            Some(
+                directory
+                    .binary_search_by_key(&(block, offset), |p| p.1)
+                    .ok()
+                    .map(|i| directory[i].0),
+            )
+        } else {
+            None
+        };
+        let mut appended = Vec::new();
         let mut output = Output::command("");
         output.columns = self.describe();
         let mut count = 0;
@@ -381,8 +435,16 @@ impl Mutation {
                 generation.project(projected_old.to_mut(), true)?;
             }
             let old = projected_old.as_ref();
-            let input = if only.is_none_or(|i| i == position) {
-                self.matching_input(old, &sources, values, context)?
+            let mut input_row = Cow::Borrowed(old);
+            let input = if only.is_none_or(|i| i == position)
+                && positioned.is_none_or(|i| i == Some(position))
+            {
+                scanned += 1;
+                if self.tid {
+                    let (b, o) = locations[position];
+                    input_row.to_mut().push(Value::Tid(b, o));
+                }
+                self.matching_input(&input_row, &sources, values, context)?
             } else {
                 None
             };
@@ -437,6 +499,18 @@ impl Mutation {
                 retained = write::budget(retained, value.bytes())?;
             }
             let append = self.from.is_some() && replacement.is_some();
+            let tid = if let Some(new) = &replacement {
+                let tid = layout.allocate(&target.columns, new);
+                layout.links.push((locations[position], tid));
+                tid
+            } else {
+                locations[position]
+            };
+            if append {
+                appended.push(tid)
+            } else {
+                layout.live.push(tid)
+            }
             let mut stored = replacement.unwrap_or_else(|| old.to_vec());
             generation.clear_virtual(&mut stored);
             if append {
@@ -464,10 +538,34 @@ impl Mutation {
                 .tables
                 .get_mut(name)
                 .expect("validated public table");
+            layout.live.append(&mut appended);
+            table.heap = Some(Box::new(layout));
             table.rows = rows.into();
             table.rebuild_indexes()?;
             candidate.validate()?;
             *catalog = candidate;
+        }
+        if let Some(c) = self.current.as_ref().filter(|c| c.analyze) {
+            let mut lines = Vec::new();
+            let relation = regclass::quote(name);
+            let returned = output.rows.len();
+            explain::node(
+                &mut lines,
+                0,
+                &format!("Update on {relation} (actual rows={returned}.00 loops=1)"),
+            );
+            explain::node(
+                &mut lines,
+                1,
+                &format!("Tid Scan on {relation} (actual rows={scanned}.00 loops=1)"),
+            );
+            explain::detail(
+                &mut lines,
+                1,
+                "TID Cond",
+                &format!("CURRENT OF {}", regclass::quote(&c.cursor)),
+            );
+            return Ok(explain::output(lines));
         }
         Ok(output)
     }

@@ -37,6 +37,7 @@ def observe(port, restored=False, native=False):
             check("CREATE FUNCTION forever(int) RETURNS int STRICT LANGUAGE SQL AS 'SELECT 1+forever($1)'")
         check("SELECT walk(1), walk(2), walk(3), walk(4), walk(NULL)")
         check("SELECT bounce()", '54001')
+        check("SELECT 1 + bounce()", '54001')
         check("SELECT 1")
         check("SELECT forever(NULL)")
         check("SELECT forever(7)", '54001')

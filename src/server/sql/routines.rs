@@ -321,6 +321,7 @@ fn scalar(expr: &Bound) -> bool {
     (supported(expr.ty) || expr.ty == Type::Unknown)
         && match &expr.kind {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
+            Kind::Txid(_, args) => args.iter().all(scalar),
             Kind::Cast(a, _)
             | Kind::Size(_, a)
             | Kind::Floor(a)
@@ -484,6 +485,37 @@ impl Signature {
     ) -> Result<Bound> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
+        if self.result == Type::Void && self.plpgsql {
+            let (expr, message, code, notice) = parser::function::perform_handler(body, enums)?;
+            let mut row = vec![expr];
+            super::parameters::resolve_rows(std::slice::from_mut(&mut row), &self.types())?;
+            let columns = self
+                .args
+                .iter()
+                .map(|(name, ty)| Column {
+                    qualifier: None,
+                    name: name.clone().unwrap_or_default(),
+                    ty: *ty,
+                })
+                .collect::<Vec<_>>();
+            let bound = bind::bind_with_context(
+                &row[0],
+                &columns,
+                BindingContext {
+                    routines: Some(registry),
+                    enums,
+                    ..Default::default()
+                },
+            )?;
+            if !scalar(&bound) || self.args.iter().any(|(_, ty)| !supported(*ty)) {
+                return Err(unsupported());
+            }
+            return Ok(Bound {
+                ty: Type::Void,
+                kind: Kind::Perform(Box::new(bound), Box::new((message, code, notice))),
+                label: String::new(),
+            });
+        }
         let (columns, expr) = self.shape(body, enums)?;
         let mut row = vec![expr];
         super::parameters::resolve_rows(std::slice::from_mut(&mut row), &self.types())?;
@@ -659,6 +691,13 @@ pub(super) fn domain_equality(
 }
 
 impl Call {
+    pub(super) fn hash(oid: u32, ty: Type) -> Self {
+        Self {
+            oid,
+            arg_types: vec![ty, Type::Int8],
+            volatile: false,
+        }
+    }
     pub(super) fn invoke(&self, values: &[Value], context: EvaluationContext) -> Result<Value> {
         let missing = || SqlError::new("42704", "SQL function identity no longer exists");
         let definition = context

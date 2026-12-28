@@ -1,0 +1,16 @@
+what = "Reuse parameterized SQL statements by name within a session."
+why = "Applications prepare statements, inspect result types, execute repeatedly and use prepared selects for CTAS."
+how = "Parse PREPARE, EXECUTE and DEALLOCATE. Use the native prepared plan machinery, an isolated bounded statement registry and a session-specific pg_prepared_statements catalog."
+backup = "Limit statement sizes and counts, reject unsupported plans and expressions and keep protocol statements separate."
+
+[context]
+id = "203-sql-prepare"
+status = "complete"
+branch = "feature/sql-prepare"
+depends_on = ["178-temp-ctas"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/prepare.c", "src/test/regress/sql/prepare.sql"]
+acceptance = ["Compare metadata, repeated and parameterized execution, names, deallocation and CTAS with PostgreSQL and probe prepare.sql after test_setup."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/sql_prepare.py"]
+evidence = ["docs/SQL-PREPARE.md"]

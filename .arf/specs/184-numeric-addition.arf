@@ -1,0 +1,15 @@
+what = "Add and subtract bounded numeric decimals with exact display scale"
+why = "Coordinates near SP-GiST boundaries combine integers and small decimal exponents before float conversion."
+how = "Align base-ten digits by exponent, propagate carries or borrows and normalize the significant digits independently of the larger input scale."
+backup = "Preserve NaN and NULL behavior and enforce the numeric rendering limit before returning."
+[context]
+id = "184-numeric-addition"
+status = "complete"
+branch = "feature/numeric-addition"
+depends_on = ["011b170-numeric-product"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/spgist.sql","src/backend/utils/adt/numeric.c"]
+acceptance = ["Compare mixed integer and decimal values, exponent alignment, cancellation, NaN and NULL against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/numeric_product.py"]
+evidence = ["docs/NUMERIC-ADDITION.md"]

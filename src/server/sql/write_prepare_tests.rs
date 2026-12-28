@@ -445,27 +445,29 @@ fn insertion_observes_catalog_payload_added_after_preparation() {
         &mut catalog,
     )
     .unwrap();
+    run(
+        "CREATE TABLE write_third_payload (label text)",
+        &mut catalog,
+    )
+    .unwrap();
     let rows = vec!["($1)"; 31].join(",");
-    prepare(
-        &format!("INSERT INTO write_other_payload VALUES {rows}"),
-        &catalog,
-        &[Type::Text],
-    )
-    .unwrap()
-    .execute_with_parameters(&mut catalog, &[Value::Text("z".repeat(1024 * 1024))])
-    .unwrap();
-    let existing = prepare(
-        &format!("INSERT INTO write_existing_payload VALUES {rows}"),
-        &catalog,
-        &[Type::Text],
-    )
-    .unwrap();
-    existing
+    for table in [
+        "write_existing_payload",
+        "write_other_payload",
+        "write_third_payload",
+    ] {
+        prepare(
+            &format!("INSERT INTO {table} VALUES {rows}"),
+            &catalog,
+            &[Type::Text],
+        )
+        .unwrap()
         .execute_with_parameters(&mut catalog, &[Value::Text("x".repeat(1024 * 1024))])
         .unwrap();
+    }
     assert_eq!(
         pending
-            .execute_with_parameters(&mut catalog, &[Value::Text("y".repeat(512 * 1024))])
+            .execute_with_parameters(&mut catalog, &[Value::Text("y".repeat(1024 * 1024))])
             .err()
             .unwrap()
             .code,

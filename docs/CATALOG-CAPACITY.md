@@ -5,7 +5,8 @@ The captured Discourse schema contains 401 tables and 367 sequences, so its
 768 relations can now coexist. This is a general limit, not a fixture exception.
 The same bound applies to CREATE TABLE, CREATE SEQUENCE and recovery validation.
 
-Slice 143 allows 64 MiB across the catalog. Individual table payloads and
+Slice 224 raises the aggregate budget from 64 to 96 MiB so index builds
+can coexist with populated heaps in the shared regression database. Individual table payloads and
 metadata retain 32 MiB limits. Insert staging and validation charge every
 table, including rows shared through a validated snapshot. The former
 aggregate limit rejected index creation after a large successful insert.
@@ -73,3 +74,10 @@ Slice 143 validation used `make lint test` and
 `cargo build && python3 tests/bitmap_ops.py`. Both storage layouts matched
 74 observations each. Tests cover the 32 MiB per-table limit, aggregate
 overflow across three relations, late inserts after preparation and recovery.
+
+For slice 224, `nix-shell --run 'make lint test'` verified validation of
+shared bytea and text payloads and rejection of a prepared insert after
+three 31 MiB inserts. The rejected target stays empty.
+`nix-shell --run 'cargo build --bin squeal && python3 tests/bitmap_ops.py'`
+matched 74 PostgreSQL observations in each WAL mode. A larger aggregate
+budget can increase memory use. The separate storage limits still apply.

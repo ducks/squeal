@@ -14,6 +14,7 @@ pub(in crate::sql) struct Program {
 enum Action {
     Insert(Box<Statement>),
     Raise(SqlError),
+    Notice(Vec<String>),
     Exists(Box<Select>, bool, Vec<Action>),
     Protected(Vec<Action>, &'static str, Vec<Action>),
 }
@@ -53,7 +54,7 @@ pub(super) fn compile(parser: &mut Parser<'_>) -> Result<Program> {
     }
     parser.expect("loop")?;
     let mut budget = MAX_STATEMENTS;
-    let actions = actions(parser, 0, false, &mut budget)?;
+    let actions = actions(parser, &variable, 0, false, &mut budget)?;
     parser.expect("end")?;
     parser.expect("loop")?;
     parser.expect(";")?;
@@ -72,6 +73,7 @@ pub(super) fn compile(parser: &mut Parser<'_>) -> Result<Program> {
 
 fn actions(
     parser: &mut Parser<'_>,
+    variable: &str,
     depth: usize,
     protected: bool,
     budget: &mut usize,
@@ -107,16 +109,37 @@ fn actions(
             }
             Action::Insert(Box::new(statement))
         } else if parser.eat("raise") {
-            let (code, message) = if parser.eat("exception") {
-                ("P0001", string(parser)?)
+            if parser.eat("notice") {
+                let format = string(parser)?;
+                let mut fragments = vec![String::new()];
+                let mut chars = format.chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c != '%' || chars.next_if_eq(&'%').is_some() {
+                        fragments.last_mut().unwrap().push(c);
+                    } else {
+                        parser.expect(",")?;
+                        if parser.identifier()? != variable {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "expected the integer loop variable",
+                            ));
+                        }
+                        fragments.push(String::new());
+                    }
+                }
+                Action::Notice(fragments)
             } else {
-                let code = condition(&parser.identifier()?)?;
-                parser.expect("using")?;
-                parser.expect("message")?;
-                parser.expect("=")?;
-                (code, string(parser)?)
-            };
-            Action::Raise(SqlError::new(code, message))
+                let (code, message) = if parser.eat("exception") {
+                    ("P0001", string(parser)?)
+                } else {
+                    let code = condition(&parser.identifier()?)?;
+                    parser.expect("using")?;
+                    parser.expect("message")?;
+                    parser.expect("=")?;
+                    (code, string(parser)?)
+                };
+                Action::Raise(SqlError::new(code, message))
+            }
         } else if parser.eat("if") {
             let negate = parser.eat("not");
             parser.expect("exists")?;
@@ -155,17 +178,17 @@ fn actions(
                 kind: ExprKind::Literal(Value::Integer(1), Type::Int4),
             });
             parser.expect("then")?;
-            let body = actions(parser, depth + 1, protected, budget)?;
+            let body = actions(parser, variable, depth + 1, protected, budget)?;
             parser.expect("end")?;
             parser.expect("if")?;
             Action::Exists(Box::new(query), negate, body)
         } else if !protected && parser.eat("begin") {
-            let body = actions(parser, depth + 1, true, budget)?;
+            let body = actions(parser, variable, depth + 1, true, budget)?;
             parser.expect("exception")?;
             parser.expect("when")?;
             let code = condition(&parser.identifier()?)?;
             parser.expect("then")?;
-            let handler = actions(parser, depth + 1, true, budget)?;
+            let handler = actions(parser, variable, depth + 1, true, budget)?;
             parser.expect("end")?;
             Action::Protected(body, code, handler)
         } else {
@@ -208,6 +231,7 @@ impl Program {
         &self,
         catalog: &mut Catalog,
         context: EvaluationContext,
+        notices: &mut Vec<SqlError>,
         check: impl Fn(&mut Statement) -> Result<()>,
     ) -> Result<bool> {
         let mut dirty = false;
@@ -217,6 +241,8 @@ impl Program {
             variable: &self.variable,
             iteration: self.first,
             steps: MAX_STEPS,
+            notices,
+            notice_bytes: 0,
         };
         for n in self.first..=self.last {
             context.check_timeout()?;
@@ -233,6 +259,8 @@ struct Executor<'a> {
     variable: &'a str,
     iteration: i32,
     steps: usize,
+    notices: &'a mut Vec<SqlError>,
+    notice_bytes: usize,
 }
 
 impl Executor<'_> {
@@ -245,6 +273,17 @@ impl Executor<'_> {
                 .checked_sub(1)
                 .ok_or_else(|| SqlError::new("54000", "anonymous execution step limit exceeded"))?;
             match action {
+                Action::Notice(parts) => {
+                    let message = parts.join(&self.iteration.to_string());
+                    self.notice_bytes += message.len();
+                    if self.notice_bytes > 8 * 1024 * 1024 {
+                        return Err(SqlError::new(
+                            "54000",
+                            "anonymous block memory limit exceeded",
+                        ));
+                    }
+                    self.notices.push(SqlError::new("00000", message));
+                }
                 Action::Raise(error) => return Err(error.clone()),
                 Action::Insert(statement) => {
                     let mut statement = (**statement).clone();

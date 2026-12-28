@@ -1,0 +1,15 @@
+what = "Compute membership for hash partition keys and bounds."
+why = "Partition membership must use the registered extended hash support procedures."
+how = "Resolve key types and hash operators and combine seeded hashes for scalar and variadic inputs."
+backup = "Reject unsupported key expressions and access methods."
+[context]
+id = "212-hash-partitions"
+status = "complete"
+branch = "feature/hash-partitions"
+depends_on = ["210-partition-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/partitioning/partbounds.c","src/backend/access/hash/hashfunc.c","src/test/regress/sql/hash_part.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/hash_partitions.py"]
+evidence = ["docs/HASH-PARTITIONS.md"]

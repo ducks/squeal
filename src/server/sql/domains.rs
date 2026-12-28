@@ -8,6 +8,7 @@ use super::types::*;
 pub enum Domain {
     UserEnum(u32, u32),
     UserText(u32),
+    UserVarchar(u32),
     UserIntArray(u32),
     CardinalNumber,
     CharacterData,
@@ -32,18 +33,20 @@ impl Domain {
             SqlIdentifier => 12442,
             TimeStamp => 12448,
             YesOrNo => 12450,
-            UserEnum(oid, _) | UserText(oid) | UserIntArray(oid) => oid as i32,
+            UserEnum(oid, _) | UserVarchar(oid) | UserText(oid) | UserIntArray(oid) => oid as i32,
         }
     }
     pub fn array_oid(self) -> i32 {
         match self {
-            UserEnum(oid, _) | UserText(oid) | UserIntArray(oid) => oid.wrapping_add(1) as i32,
+            UserEnum(oid, _) | UserVarchar(oid) | UserText(oid) | UserIntArray(oid) => {
+                oid.wrapping_add(1) as i32
+            }
             _ => self.oid() - 1,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserText(_) | UserIntArray(_) => "domain",
+            UserEnum(..) | UserVarchar(_) | UserText(_) | UserIntArray(_) => "domain",
             CardinalNumber => "cardinal_number",
             CharacterData => "character_data",
             SqlIdentifier => "sql_identifier",
@@ -53,7 +56,7 @@ impl Domain {
     }
     pub fn array_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserText(_) | UserIntArray(_) => "_domain",
+            UserEnum(..) | UserVarchar(_) | UserText(_) | UserIntArray(_) => "_domain",
             CardinalNumber => "_cardinal_number",
             CharacterData => "_character_data",
             SqlIdentifier => "_sql_identifier",
@@ -63,7 +66,7 @@ impl Domain {
     }
     pub fn array_display_name(self) -> &'static str {
         match self {
-            UserEnum(..) | UserText(_) | UserIntArray(_) => "domain[]",
+            UserEnum(..) | UserVarchar(_) | UserText(_) | UserIntArray(_) => "domain[]",
             CardinalNumber => "information_schema.cardinal_number[]",
             CharacterData => "information_schema.character_data[]",
             SqlIdentifier => "information_schema.sql_identifier[]",
@@ -75,6 +78,7 @@ impl Domain {
         match self {
             UserEnum(_, base) => Type::Enum(base),
             UserText(_) => Type::Text,
+            UserVarchar(_) => Type::Varchar(None),
             UserIntArray(_) => Type::Array(super::array::Element::Int4),
             CardinalNumber => Type::Int4,
             CharacterData => Type::Varchar(None),

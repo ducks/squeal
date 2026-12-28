@@ -88,6 +88,23 @@ impl PreparedSelect<'_> {
         if let Some(union) = &self.union {
             return union.visit(self, parameters, context, visit);
         }
+        if let Some(index) = self.xip.map(usize::from) {
+            let mut bytes = 0usize;
+            return self.visit_single(parameters, context, &mut |row| {
+                let mut expanded = row.to_vec();
+                for xid in crate::sql::txid::expand(&row[index])? {
+                    expanded[index] = Value::Integer(xid);
+                    bytes = bytes.saturating_add(expanded.iter().map(Value::bytes).sum::<usize>());
+                    if bytes > MAX_BYTES {
+                        return Err(limit("snapshot projection size limit exceeded"));
+                    }
+                    if !visit(&expanded)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            });
+        }
         self.visit_single(parameters, context, visit)
     }
 
@@ -101,10 +118,18 @@ impl PreparedSelect<'_> {
             return Ok(());
         }
         let inputs = membership::Inputs::new(&self.memberships, context.memberships);
+        let work = std::sync::atomic::AtomicUsize::new(0);
         let context = EvaluationContext {
+            resolver: context.resolver.or_else(|| {
+                self.lookup_catalog
+                    .map(|catalog| currtid::Resolver(catalog, &work))
+            }),
             memberships: Some(&inputs),
             ..context
         };
+        if let Some(join) = tid_join::Plan::build(self, context.scans.hashjoin) {
+            return join.execute(self, parameters, context, visit);
+        }
         let table = table_plan::Plan::build(self, context.scans);
         if self.distinct
             || self.window.is_some()
@@ -131,12 +156,13 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let physical = series_plan::Plan::build(self, context.scans.hashagg);
+        let tid = tid_plan::Scan::plan(self, context.scans);
         let mut project = |row: &[Value]| {
-            if let Some(filter) = self
-                .filter
-                .as_ref()
-                .filter(|_| physical.is_none() && table.is_none())
-            {
+            if let Some(filter) = self.filter.as_ref().filter(|_| {
+                physical.is_none()
+                    && table.is_none()
+                    && tid.as_ref().is_none_or(tid_plan::Scan::recheck)
+            }) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -157,6 +183,9 @@ impl PreparedSelect<'_> {
             }
             Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
         };
+        if let Some(plan) = &tid {
+            return plan.scan(context, &mut project);
+        }
         if let Some(plan) = &table {
             return plan.scan(parameters, context, &mut project);
         }

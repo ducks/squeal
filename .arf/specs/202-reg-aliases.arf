@@ -1,0 +1,16 @@
+what = "Resolve PostgreSQL object identifier aliases and soft lookups in SQL."
+why = "Catalog queries use registered names and signatures, role and namespace lookups, type modifiers and error reporting."
+how = "Use snapshot role and namespace names, typed OIDs, PostgreSQL built-in signatures and normal cast and input validation paths."
+backup = "Limit supported alias catalogs and report unknown objects and unsupported types explicitly."
+
+[context]
+id = "202-reg-aliases"
+status = "complete"
+branch = "feature/reg-aliases"
+depends_on = ["007i2g-regproc-type","107-regtype-enums","157-psql-policies","168-schema-roles"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/regproc.c", "src/include/catalog/pg_type.dat", "src/test/regress/sql/regproc.sql"]
+acceptance = ["Verify typed and soft names, role lifetime, signatures, type modifiers and errors with pinned PostgreSQL and probe unchanged regproc.sql."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/reg_aliases.py"]
+evidence = ["docs/REG-ALIASES.md"]

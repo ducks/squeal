@@ -1,0 +1,15 @@
+what = "Evaluate box measures and compare ranked indexes with composite merge keys"
+why = "PostgreSQL box.sql exercises area comparisons, center projection, index-only access, temporary index ownership and large FULL JOIN peer groups."
+how = "Compute measures from normalized bounds. Return covered box keys directly from partitions, route temporary index drops to the session, and merge integer key tuples before residual checks."
+backup = "Bound full join inputs, candidate pairs, output rows and bytes. Limit covering scans to single-column box relations."
+[context]
+id = "183-box-regression"
+status = "complete"
+branch = "feature/box-regression"
+depends_on = ["182-spatial-rank","213-mixed-joins"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/box.sql","src/backend/utils/adt/geo_ops.c"]
+acceptance = ["Compare box operators, projected coordinates and temporary index access to PostgreSQL. Pass unchanged box and polygon."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/box_regression.py && python3 tests/geometry_circles.py && python3 tests/full_join_conditions.py && python3 tests/mixed_joins.py"]
+evidence = ["docs/BOX-REGRESSION.md"]

@@ -185,6 +185,7 @@ impl Tail<'_> {
             return Ok(());
         }
         let stream = self.order.is_empty() && self.arms.iter().all(|(all, _)| *all);
+        let max_input = if stream { MAX_TABLE_ROWS } else { MAX_ROWS };
         let mut rows = Vec::new();
         let mut seen = 0u64;
         let mut bytes = relations.bytes();
@@ -195,7 +196,7 @@ impl Tail<'_> {
             arm.visit_single(parameters, context, &mut |row| {
                 seen += 1;
                 bytes += row.iter().map(Value::bytes).sum::<usize>();
-                if seen > MAX_ROWS as u64 || bytes > MAX_BYTES {
+                if seen > max_input as u64 || bytes > MAX_BYTES {
                     return Err(limit("UNION input limit exceeded"));
                 }
                 if stream {

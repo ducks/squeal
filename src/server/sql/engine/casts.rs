@@ -63,7 +63,11 @@ impl Catalog {
         }
         for (&id, def) in &reg.types {
             let ty = types.definitions.get(&id).ok_or_else(invalid)?;
-            if !ty.labels.is_empty() || ty.text_domain || ty.int_array_domain || ty.range.is_some()
+            if !ty.labels.is_empty()
+                || ty.varchar_domain
+                || ty.text_domain
+                || ty.int_array_domain
+                || ty.range.is_some()
             {
                 return Err(invalid());
             }

@@ -1,0 +1,15 @@
+what = "Rank peer groups and order SP-GiST candidates by distance"
+why = "The polygon regression compares index and sequential rank results including ties and missing values."
+how = "Bind one ascending or descending key. Assign peers the first position of their group and reorder spatial candidates on the true distance before projection. Bound query materialization by bytes and table size."
+backup = "Reject unsupported window frames, partitions and multiple window orders. Keep exact rechecks for lossy keys."
+[context]
+id = "182-spatial-rank"
+status = "complete"
+branch = "feature/spatial-rank"
+depends_on = ["181-region-spgist","178-temp-ctas","211-full-join-conditions","011b169-row-number"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/polygon.sql","src/backend/utils/adt/windowfuncs.c"]
+acceptance = ["Compare rank ties, NULL order, projected expressions, plan output and spatial probes with PostgreSQL. Pass unchanged polygon.sql."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/spatial_rank.py && python3 tests/row_number.py"]
+evidence = ["docs/SPATIAL-RANK.md"]

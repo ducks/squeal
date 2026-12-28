@@ -1,0 +1,16 @@
+what = "Provide transaction ID snapshots, visibility checks and transaction status."
+why = "Clients inspect the legacy snapshot interface and depend on assigned IDs retaining commit or abort status."
+how = "Parse bounded sorted snapshots, use live transaction guards and a bounded process history, and support snapshot projection and scalar PL/pgSQL exception handling."
+backup = "Explicit limits on history, snapshot cardinality, set projection shape and expression programs. No restart-surviving transaction history."
+
+[context]
+id = "204-txid"
+status = "complete"
+branch = "feature/txid"
+depends_on = ["003-transactions","107-regtype-enums"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/xid8funcs.c","src/test/regress/sql/txid.sql"]
+acceptance = ["Compare snapshot input and output, visible IDs, projection and live transaction state transitions with PostgreSQL 18.7 and probe unchanged txid.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/txid.py"]
+evidence = ["docs/TXID.md"]

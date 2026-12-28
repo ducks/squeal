@@ -184,6 +184,60 @@ impl Numeric {
         }
     }
 
+    pub(super) fn combine(self, other: Self, subtract: bool) -> Result<Self> {
+        let (Some(mut a), Some(mut b)) = (self.0, other.0) else {
+            return Ok(Self(None));
+        };
+        let mut sign = a.negative;
+        let rhs_sign = b.negative ^ subtract;
+        let difference = sign != rhs_sign;
+        a.negative = false;
+        b.negative = false;
+        if difference && a.compare(&b).is_lt() {
+            std::mem::swap(&mut a, &mut b);
+            sign = rhs_sign;
+        }
+        // Align significant digits by decimal exponent and leave room for a carry.
+        let scale = a.scale.max(b.scale);
+        let point = a.point.max(b.point).max(0) + 1;
+        let width = point as usize + usize::from(scale);
+        let mut columns = vec![0i8; width];
+        for (n, factor) in [(&a, 1), (&b, if difference { -1 } else { 1 })] {
+            for (slot, digit) in columns[(point - n.point) as usize..]
+                .iter_mut()
+                .zip(n.digits.bytes())
+            {
+                *slot += factor * (digit - b'0') as i8;
+            }
+        }
+        for i in (1..width).rev() {
+            columns[i - 1] += columns[i].div_euclid(10);
+            columns[i] = columns[i].rem_euclid(10);
+        }
+        let mut result = Number {
+            negative: false,
+            point: 0,
+            digits: String::new(),
+            scale,
+        };
+        if let Some(first) = columns.iter().position(|&d| d != 0) {
+            result.point = point - first as i32;
+            result.negative = sign;
+            while columns.last() == Some(&0) {
+                columns.pop();
+            }
+            result.digits = columns[first..]
+                .iter()
+                .map(|&d| char::from(b'0' + d as u8))
+                .collect();
+        }
+        let value = Self(Some(result));
+        if !value.valid() {
+            return Err(SqlError::new("54000", "numeric result limit exceeded"));
+        }
+        Ok(value)
+    }
+
     pub(super) fn multiply(&self, other: &Self) -> Result<Self> {
         let (Some(a), Some(b)) = (&self.0, &other.0) else {
             return Ok(Numeric(None));
@@ -590,6 +644,22 @@ mod tests {
                 "22003"
             );
         }
+    }
+
+    #[test]
+    fn sums_keep_scale_and_reject_unrepresentable_results() {
+        let big = input("1e4095").unwrap();
+        let tiny = input("1e-4094").unwrap();
+        assert_eq!(big.clone().combine(tiny, false).unwrap_err().code, "54000");
+        assert_eq!(big.clone().combine(big, true).unwrap().output(), "0");
+        assert_eq!(
+            input("0.100")
+                .unwrap()
+                .combine(input("0.01").unwrap(), true)
+                .unwrap()
+                .output(),
+            "0.090"
+        );
     }
 
     #[test]

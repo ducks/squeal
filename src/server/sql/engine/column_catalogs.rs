@@ -1,32 +1,52 @@
 use super::*;
 use std::sync::OnceLock;
 
+// A portal carries a slot for every catalog. Keep diagnostics out of empty slots.
+type CachedResult = std::result::Result<Box<Table>, Box<SqlError>>;
+#[derive(Clone, Default)]
+struct CachedTable(OnceLock<CachedResult>);
+impl CachedTable {
+    fn get_or_init(&self, make: impl FnOnce() -> Result<Box<Table>>) -> &CachedResult {
+        self.0.get_or_init(|| make().map_err(Box::new))
+    }
+}
+impl From<Table> for CachedTable {
+    fn from(table: Table) -> Self {
+        Self(OnceLock::from(Ok(Box::new(table))))
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
-    spaces: OnceLock<Result<Box<Table>>>,
-    initial: OnceLock<Result<Box<Table>>>,
-    roles: OnceLock<Result<Box<Table>>>,
-    policy: OnceLock<Result<Box<Table>>>,
-    extended: OnceLock<Result<Box<Table>>>,
-    casts: OnceLock<Result<Box<Table>>>,
-    depends: OnceLock<Result<Box<Table>>>,
-    authid: OnceLock<Result<Box<Table>>>,
-    stats: OnceLock<Result<Box<Table>>>,
-    opclass: OnceLock<Result<Box<Table>>>,
-    opfamily: OnceLock<Result<Box<Table>>>,
-    operators: OnceLock<Result<Box<Table>>>,
-    amproc: OnceLock<Result<Box<Table>>>,
-    amop: OnceLock<Result<Box<Table>>>,
-    attributes: OnceLock<Result<Box<Table>>>,
-    inherits: OnceLock<Result<Box<Table>>>,
-    indexes: OnceLock<Result<Box<Table>>>,
-    constraints: OnceLock<Result<Box<Table>>>,
-    locks: OnceLock<Result<Box<Table>>>,
-    database: OnceLock<Result<Box<Table>>>,
-    events: OnceLock<Result<Box<Table>>>,
+    spaces: CachedTable,
+    initial: CachedTable,
+    roles: CachedTable,
+    policy: CachedTable,
+    extended: CachedTable,
+    casts: CachedTable,
+    pg_shdepend: CachedTable,
+    pg_largeobject: CachedTable,
+    pg_largeobject_metadata: CachedTable,
+    pg_replication_origin: CachedTable,
+    depends: CachedTable,
+    authid: CachedTable,
+    stats: CachedTable,
+    opclass: CachedTable,
+    opfamily: CachedTable,
+    operators: CachedTable,
+    amproc: CachedTable,
+    amop: CachedTable,
+    attributes: CachedTable,
+    inherits: CachedTable,
+    indexes: CachedTable,
+    constraints: CachedTable,
+    locks: CachedTable,
+    database: CachedTable,
+    events: CachedTable,
+    prepared: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
-    defaults: OnceLock<Result<Box<Table>>>,
+    defaults: CachedTable,
 }
 
 impl ColumnCatalogs {
@@ -79,6 +99,18 @@ impl ColumnCatalogs {
             "pg_cast" => self
                 .casts
                 .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
+            "pg_shdepend" => self
+                .pg_shdepend
+                .get_or_init(|| Ok(Box::new(extra_catalog(catalog, name)))),
+            "pg_largeobject" => self
+                .pg_largeobject
+                .get_or_init(|| Ok(Box::new(extra_catalog(catalog, name)))),
+            "pg_largeobject_metadata" => self
+                .pg_largeobject_metadata
+                .get_or_init(|| Ok(Box::new(extra_catalog(catalog, name)))),
+            "pg_replication_origin" => self
+                .pg_replication_origin
+                .get_or_init(|| Ok(Box::new(extra_catalog(catalog, name)))),
             "pg_depend" => self
                 .depends
                 .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
@@ -117,22 +149,38 @@ impl ColumnCatalogs {
             "pg_locks" => {
                 return self
                     .locks
+                    .0
                     .get()
-                    .map(|entry| entry.as_deref().map_err(Clone::clone));
+                    .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_prepared_statements" => return self.prepared.as_deref().map(Ok),
             "pg_database" => self.database.get_or_init(|| {
+                let mut rows = vec![vec![
+                    Value::Integer(catalog.database_oid.into()),
+                    Value::Text(catalog.database_name.clone()),
+                    Value::Bool(false),
+                    Value::Bool(true),
+                    Value::Bool(catalog.login_flag()),
+                ]];
+                if catalog.database_name != "postgres" {
+                    rows.push(vec![
+                        Value::Integer(5),
+                        Value::Text("postgres".into()),
+                        Value::Bool(false),
+                        Value::Bool(true),
+                        Value::Bool(false),
+                    ]);
+                }
                 Ok(Box::new(relation(
                     "pg_database",
                     &[
                         ("oid", Type::Oid),
                         ("datname", Type::Name),
+                        ("datistemplate", Type::Bool),
+                        ("datallowconn", Type::Bool),
                         ("dathasloginevt", Type::Bool),
                     ],
-                    vec![vec![
-                        Value::Integer(catalog.database_oid.into()),
-                        Value::Text(catalog.database_name.clone()),
-                        Value::Bool(catalog.login_flag()),
-                    ]],
+                    rows,
                 )))
             }),
             "pg_event_trigger" => self
@@ -147,7 +195,7 @@ impl ColumnCatalogs {
                 .get_or_init(|| defaults(catalog).map(Box::new)),
             _ => return None,
         };
-        Some(entry.as_deref().map_err(Clone::clone))
+        Some(entry.as_deref().map_err(|e| (**e).clone()))
     }
 
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
@@ -157,6 +205,10 @@ impl ColumnCatalogs {
             "pg_policy" => &mut self.policy,
             "pg_statistic_ext" => &mut self.extended,
             "pg_cast" => &mut self.casts,
+            "pg_shdepend" => &mut self.pg_shdepend,
+            "pg_largeobject" => &mut self.pg_largeobject,
+            "pg_largeobject_metadata" => &mut self.pg_largeobject_metadata,
+            "pg_replication_origin" => &mut self.pg_replication_origin,
             "pg_depend" => &mut self.depends,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
@@ -176,13 +228,15 @@ impl ColumnCatalogs {
             "pg_inherits" => &mut self.inherits,
             _ => unreachable!(),
         };
-        *slot = OnceLock::from(Ok(Box::new(table.clone())));
+        *slot = CachedTable::from(table.clone());
     }
 }
 
 pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
     Table {
         tablespace: None,
+        heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -284,21 +338,36 @@ pub(super) fn oid_key(table: &Table, index: &str) -> Result<primary_key::Definit
 fn attributes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
-    let builtin = super::super::regclass::OID_INDEXES
+    use Value::{Bool as B, Byte as C, Integer as I};
+    for &(rel, name, ty, len, num, dims, modifier, required, default, coll, storage) in
+        crate::sql::regclass::bootstrap::ATTRIBUTES
+    {
+        append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                I(rel),
+                Value::Text(name.into()),
+                I(ty),
+                I(len),
+                I(num),
+                I(dims),
+                I(modifier),
+                B(required),
+                B(default),
+                C(0),
+                C(0),
+                B(false),
+                I(coll),
+                catalog.namespaces.acls.column(rel as u32, num as i16),
+                C(storage),
+            ],
+        )?;
+    }
+    for (name, oid) in catalog
+        .relation_oids
         .iter()
-        .map(|&(name, _, _)| {
-            (
-                name,
-                super::super::regclass::catalog_oid(name).expect("registered system relation"),
-            )
-        });
-    for (name, oid) in builtin
-        .chain(
-            catalog
-                .relation_oids
-                .iter()
-                .map(|(name, oid)| (name.as_str(), *oid)),
-        )
+        .map(|(name, oid)| (name.as_str(), *oid))
         .chain(
             catalog
                 .namespaces
@@ -362,6 +431,13 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(false),
                     Value::Integer(system_catalogs::collation(ty).into()),
                     catalog.namespaces.acls.column(oid, number),
+                    Value::Byte(if ty.size() != -1 {
+                        b'p'
+                    } else if matches!(ty, Type::Numeric) {
+                        b'm'
+                    } else {
+                        b'x'
+                    }),
                 ],
             )?;
         }
@@ -383,6 +459,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
             ("attisdropped", Type::Bool),
             ("attcollation", Type::Oid),
             ("attacl", Type::AclArray),
+            ("attstorage", Type::Char),
         ],
         rows,
     ))
@@ -435,25 +512,42 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
     use super::super::regclass;
-    let builtin = regclass::OID_INDEXES.iter().map(|&(name, index, _)| {
-        let name = RelationName::new(None, name.into());
-        let table = super::lookup_table(catalog, &name, super::super::SearchPath::Public)?;
-        let key = oid_key(table, index)?;
-        Ok((name.name, table, Some(key)))
-    });
-    let public = catalog
-        .tables
-        .iter()
-        .map(|(name, table)| Ok((name.clone(), table, None)));
+    use Value::{Bool as B, Integer as I};
+    for p in regclass::bootstrap::PRIMARY {
+        let count = p.key.len() as i64;
+        let cols = p
+            .key
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                I(p.index.into()),
+                I(p.rel.into()),
+                I(count),
+                I(count),
+                B(true),
+                B(false),
+                B(true),
+                B(true),
+                B(true),
+                B(true),
+                B(true),
+                Value::Scalar(Int2Vector, cols),
+            ],
+        )?;
+    }
     let identity = |name: &str| {
         regclass::catalog_oid(name)
             .or_else(|| catalog.relation_oids.get(name).copied())
             .ok_or_else(|| limit("missing index or table identity"))
     };
-    for entry in builtin.chain(public) {
-        let (name, table, key) = entry?;
-        let primary_key = key.as_ref().or(table.primary_key.as_ref());
-        let oid = identity(&name)?;
+    for (name, table) in &catalog.tables {
+        let primary_key = table.primary_key.as_ref();
+        let oid = identity(name)?;
         let mut add = |index: &str,
                        attributes: &[usize],
                        keys: usize,
@@ -571,7 +665,7 @@ fn inherits(catalog: &Catalog) -> Result<Table> {
 
 impl Catalog {
     pub(in crate::sql) fn set_lock_snapshot(&mut self, rows: Vec<Vec<Value>>) {
-        self.column_catalogs.locks = OnceLock::from(Ok(Box::new(relation(
+        self.column_catalogs.locks = CachedTable::from(relation(
             "pg_locks",
             &[
                 ("locktype", Type::Text),
@@ -582,8 +676,85 @@ impl Catalog {
                 ("pid", Type::Int4),
                 ("mode", Type::Text),
                 ("granted", Type::Bool),
+                ("relation", Type::Oid),
+                ("page", Type::Int4),
+                ("tuple", Type::Int2),
             ],
             rows,
-        ))));
+        ));
+    }
+}
+
+fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
+    use Type::{AclArray, Bytea, Int4, Oid, Text};
+    use Value::Integer as I;
+    match name {
+        "pg_largeobject" => relation(
+            name,
+            &[("loid", Oid), ("pageno", Int4), ("data", Bytea)],
+            vec![],
+        ),
+        "pg_largeobject_metadata" => relation(
+            name,
+            &[("oid", Oid), ("lomowner", Oid), ("lomacl", AclArray)],
+            vec![],
+        ),
+        "pg_replication_origin" => relation(name, &[("roident", Oid), ("roname", Text)], vec![]),
+        "pg_shdepend" => {
+            let rows = catalog
+                .tables
+                .keys()
+                .filter_map(|n| {
+                    let oid = *catalog.relation_oids.get(n)?;
+                    let owner = catalog.relation_owner(oid);
+                    (owner >= 16384).then(|| {
+                        vec![
+                            I(catalog.database_oid.into()),
+                            I(1259),
+                            I(oid.into()),
+                            I(0),
+                            I(1260),
+                            I(owner.into()),
+                            Value::Byte(b'o'),
+                        ]
+                    })
+                })
+                .collect();
+            relation(
+                name,
+                &[
+                    ("dbid", Oid),
+                    ("classid", Oid),
+                    ("objid", Oid),
+                    ("objsubid", Int4),
+                    ("refclassid", Oid),
+                    ("refobjid", Oid),
+                    ("deptype", Type::Char),
+                ],
+                rows,
+            )
+        }
+        _ => unreachable!(),
+    }
+}
+
+impl Catalog {
+    pub(in crate::sql) fn with_sql_prepared(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.prepared = Some(Box::new(relation(
+            "pg_prepared_statements",
+            &[
+                ("name", Type::Text),
+                ("statement", Type::Text),
+                ("prepare_time", Type::Timestamptz(None)),
+                ("parameter_types", Type::RegtypeArray),
+                ("result_types", Type::RegtypeArray),
+                ("from_sql", Type::Bool),
+                ("generic_plans", Type::Int8),
+                ("custom_plans", Type::Int8),
+            ],
+            rows,
+        )));
+        catalog
     }
 }

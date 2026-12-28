@@ -2,14 +2,14 @@ use super::*;
 
 use super::super::routines::conflicts_with_public_function;
 
-fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
-    use super::super::functions::{Function, name_for_oid};
+type BuiltinSignature = (u32, &'static str, Type, &'static [Type], u8);
+pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
     use Type::{
         AnyArray, AnyEnum, Bool, Float4, Float8, Int2, Int4, Int8, Numeric, Oid, PgNodeTree,
         Record, Regclass, Text,
     };
     // Keep the SQL name tied to the executable inventory, including overloads.
-    let signatures: &[(u32, &str, Type, &[Type], u8)] = &[
+    &[
         (1394, "float4abs", Float4, &[Float4], b'i'),
         (1395, "float8abs", Float8, &[Float8], b'i'),
         (1396, "int8abs", Int8, &[Int8], b'i'),
@@ -42,8 +42,11 @@ fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
             b's',
         ),
         (3531, "enum_range_all", AnyArray, &[AnyEnum], b's'),
-    ];
-    signatures
+    ]
+}
+fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
+    use super::super::functions::{Function, name_for_oid};
+    builtin_signatures()
         .iter()
         .map(|&(oid, src, result, args, volatility)| {
             let name = name_for_oid(oid).expect("registered builtin procedure");
@@ -124,6 +127,14 @@ fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
             | Function::MoneyIn
             | Function::RegprocIn
             | Function::RegclassIn
+            | Function::RegnamespaceIn
+            | Function::RegoperIn
+            | Function::RegoperatorIn
+            | Function::RegprocedureIn
+            | Function::RegroleIn
+            | Function::RegdictionaryIn
+            | Function::RegconfigIn
+            | Function::RegcollationIn
             | Function::RegtypeIn
             | Function::DateIn => (ty, 1, b's'),
             Function::TimeIn
@@ -451,6 +462,8 @@ impl Catalog {
         ];
         Table {
             tablespace: None,
+            heap: None,
+            unlogged: false,
             autovacuum_disabled: false,
             estimated_rows: None,
             null_counts: None,

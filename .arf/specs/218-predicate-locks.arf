@@ -1,0 +1,15 @@
+what = "Track direct tuple reads in serializable transactions."
+why = "A CTID lookup protects one tuple and exposes that read through pg_locks."
+how = "Retain transaction-local read identities under the existing database mutex and publish lock metadata with backend IDs."
+backup = "Only expose direct heap read predicates without claiming a concurrent SSI implementation."
+[context]
+id = "218-predicate-locks"
+status = "complete"
+branch = "feature/predicate-locks"
+depends_on = ["193-combocid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/storage/lmgr/predicate.c","src/test/regress/sql/tidscan.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/predicate_locks.py"]
+evidence = ["docs/PREDICATE-LOCKS.md"]

@@ -171,6 +171,38 @@ fn action(action: &DeleteAction) -> (u8, &'static str) {
 pub(super) fn table(catalog: &Catalog) -> Result<Table> {
     let mut rows = Vec::new();
     let mut bytes = 0;
+    for p in crate::sql::regclass::bootstrap::PRIMARY {
+        use Value::{Bool as B, Byte as C, Integer as I};
+        let cols: Vec<_> = p.key.iter().map(|i| i - 1).collect();
+        column_catalogs::append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                I(p.oid.into()),
+                Value::Text(p.name.into()),
+                I(11),
+                C(b'p'),
+                B(false),
+                B(false),
+                B(true),
+                B(true),
+                I(p.rel.into()),
+                I(0),
+                I(p.index.into()),
+                I(0),
+                I(0),
+                C(b' '),
+                C(b' '),
+                C(b' '),
+                B(true),
+                I(0),
+                B(true),
+                B(false),
+                keys(&cols),
+                Value::Null,
+            ],
+        )?;
+    }
     for (name, t) in &catalog.tables {
         let Some(&relid) = catalog.relation_oids.get(name) else {
             return Err(limit("missing constraint relation identity"));

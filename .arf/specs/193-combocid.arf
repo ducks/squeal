@@ -1,0 +1,16 @@
+what = "Track command identifiers and combined command headers for temporary heap tuples."
+why = "Savepoint rollback restores tuple visibility while physical command header writes and previously allocated addresses can remain visible to a cursor."
+how = "Record insert and delete command numbers, intern same-transaction command pairs, retain raw tuple headers through rollback and refresh exposed headers on temporary cursor fetch. Use transaction catalog locking for direct FOR UPDATE reads."
+backup = "Bound temporary metadata and cursor snapshots, reject cross-catalog cursors and limit command headers to native temporary heaps."
+
+[context]
+id = "193-combocid"
+status = "complete"
+branch = "feature/combocid"
+depends_on = ["036-temp-tables","139-sql-cursors","190-tidscan","184-numeric-addition"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/time/combocid.c","src/backend/access/heap/heapam.c","src/backend/access/transam/xact.c","src/test/regress/sql/combocid.sql"]
+acceptance = ["Pass unchanged combocid.sql. Compare repeated command pairs, subtransaction abort, tuple locking, cursor visibility and subsequent transactions against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/command_ids.py","python3 tests/temp_tables.py","python3 tests/sql_cursors.py","python3 tests/ctid.py"]
+evidence = ["docs/COMMAND-IDS.md"]

@@ -294,11 +294,12 @@ impl Catalog {
             for idx in &table.gist_indexes {
                 add(
                     &idx.name,
-                    "gist",
+                    if idx.partitioned { "spgist" } else { "gist" },
                     false,
                     vec![column(idx.column)],
                     vec![column(idx.column).into()],
-                    String::new(),
+                    idx.fillfactor
+                        .map_or_else(String::new, |n| format!(" WITH (fillfactor='{n}')")),
                 );
             }
             for idx in &table.brin_indexes {

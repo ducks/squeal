@@ -488,13 +488,23 @@ impl Store {
     ) -> Result<()> {
         self.with_health(|store| {
             trace.mark("storage_lock");
-            store.append_commit(before, catalog, trace)
+            let before = before
+                .durable_catalog()
+                .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            let after = catalog
+                .durable_catalog()
+                .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            store.append_commit(&before, &after, trace)
         })
     }
 
     pub fn force_checkpoint(&mut self, catalog: &Catalog) -> Result<()> {
         self.with_health(|store| {
             let mut trace = crate::commit_profile::Trace::new();
+            let durable = catalog
+                .durable_catalog()
+                .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            let catalog = &*durable;
             // Checkpoints require a positive WAL sequence even on a new database.
             if store.sequence == 0 {
                 store.append_commit(catalog, catalog, &mut trace)?;

@@ -97,6 +97,36 @@ pub(in super::super) fn prepare_insert_select(
         &[],
         context.into(),
     )?;
+    if plan.union.is_some()
+        && conflict.is_none()
+        && empty.indexes.iter().copied().eq(0..empty.schema.len())
+        && empty.schema.len() == plan.projections.len()
+        && empty
+            .schema
+            .iter()
+            .zip(&plan.projections)
+            .all(|((_, ty), expr)| {
+                matches!(
+                    ty,
+                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Bool | Type::Text
+                ) && *ty == expr.ty
+            })
+    {
+        let mut bytes = 0;
+        empty.rows.clear();
+        plan.visit_rows(&[], context.with_relations(&plan.relations), &mut |row| {
+            if empty.projected.len() == MAX_TABLE_ROWS {
+                return Err(limit("INSERT source row limit exceeded"));
+            }
+            bytes = budget(bytes, std::mem::size_of::<Vec<Value>>())?;
+            for value in row {
+                bytes = budget(bytes, value.bytes().max(std::mem::size_of::<Value>()))?;
+            }
+            empty.projected.push(row.to_vec());
+            Ok(true)
+        })?;
+        return Ok(empty);
+    }
     // For a type-identical, full-width series projection retain just the
     // produced values. Binding a new expression tree per cell would exceed
     // the statement budget even when all the rows fit easily in the table.
@@ -268,6 +298,16 @@ fn prepare_bound(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
+    catalog.require_ordinary(&name.name)?;
+    if catalog.partitions.children.contains_key(&name.name) {
+        return Err(SqlError::new("0A000", "partition writes are not supported"));
+    }
+    if catalog.partitioned(&name.name) {
+        return Err(SqlError::new(
+            "23514",
+            format!("no partition of relation \"{}\" found for row", name.name),
+        ));
+    }
     let table = table_with_path(catalog, &name, binding.search_path)?;
     // A prepared write targets the resolved relation, even after a path change.
     if name.schema.is_none() {
@@ -354,6 +394,7 @@ fn prepare_bound(
                             target,
                             Type::Oid
                                 | Type::Uuid
+                                | Type::TxidSnapshot
                                 | Type::PgLsn
                                 | Type::Regtype
                                 | Type::Int2
@@ -366,6 +407,8 @@ fn prepare_bound(
                                         | Scalar::Tid
                                         | Scalar::OidVector
                                         | Scalar::Point
+                                        | Scalar::Box
+                                        | Scalar::Polygon
                                         | Scalar::Line
                                         | Scalar::Lseg
                                         | Scalar::Circle
@@ -473,7 +516,11 @@ fn default_bound(table: &Table, index: usize, bytes: &mut usize) -> Result<Bound
     )
 }
 
-pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usize) -> Result<()> {
+pub(in crate::sql) fn validate_assignment(
+    bound: &Bound,
+    column: &Column,
+    position: usize,
+) -> Result<()> {
     let target = column.ty.domain_base();
     if bound.ty.domain_base() != target
         && bound.ty != Type::Unknown
@@ -979,11 +1026,19 @@ impl PreparedInsert {
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
         }
+        if table.heap.is_some() {
+            available = available
+                .checked_sub(staged.len() * 8)
+                .ok_or_else(|| limit("tuple directory memory limit exceeded"))?;
+        }
         gin_array::append(table, &staged, available)?;
         for idx in &mut table.gist_indexes {
             idx.invalidate();
         }
         table.brin_indexes = brin;
+        if let Some(heap) = &mut table.heap {
+            heap.append(&table.columns, &staged)
+        }
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
         Ok(output)
@@ -1080,6 +1135,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     if let Statement::Create(name, ..)
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
+    | Statement::Materialized(name, ..)
     | Statement::DropView(name)
     | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
@@ -1111,6 +1167,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         Statement::Create(..)
         | Statement::CreateAs(..)
         | Statement::CreateView(..)
+        | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
@@ -1150,6 +1207,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
+        | Statement::Serializable
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback

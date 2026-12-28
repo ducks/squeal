@@ -5,6 +5,7 @@ mod cursors;
 mod lock_timeout_tests;
 mod login;
 mod maintenance;
+mod sql_prepare;
 mod temporary;
 use super::notify;
 use super::parser::Statement;
@@ -216,6 +217,7 @@ impl Database {
                 )
                 | Statement::AddEnumValue(_)
                 | Statement::Create(..)
+                | Statement::Materialized(..)
                 | Statement::CreateAs(..)
                 | Statement::AlterNotNull(..)
                 | Statement::AddPrimaryKey(..)
@@ -308,7 +310,10 @@ struct Savepoint {
     settings: super::settings_state::SettingsState,
 }
 
+type ReadLocks = std::collections::BTreeSet<(u32, Option<(u32, u16)>)>;
 struct Transaction {
+    reads: Option<ReadLocks>,
+    identity: super::txid::Transaction,
     held: advisory::Held,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
@@ -340,8 +345,22 @@ impl Transaction {
         if let Some(delivery) = pending {
             db.notifications.publish(endpoint, delivery);
         }
+        self.identity.complete(true);
         Ok(self.temporary)
     }
+}
+
+type SequenceChanges = BTreeMap<u64, super::sequence::State>;
+
+fn publish_sequences(db: &mut Database, changes: SequenceChanges) -> Result<(), SqlError> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut published = db.catalog.clone();
+    for (id, state) in changes {
+        published.set_sequence_state(id, state)?;
+    }
+    db.publish(published)
 }
 
 fn mutate_sequence(
@@ -351,6 +370,7 @@ fn mutate_sequence(
     last: &mut Option<u64>,
     id: u64,
     setting: Option<(i64, bool)>,
+    changes: Option<&mut SequenceChanges>,
 ) -> Result<i64, SqlError> {
     committed.available()?;
     let (name, definition, provisional) = working.sequence(id).ok_or_else(|| {
@@ -368,16 +388,23 @@ fn mutate_sequence(
             "session sequence cache limit exceeded",
         ));
     }
-    let committed_state = committed.catalog.sequence(id).map(|(_, _, state)| state);
+    let committed_state = changes
+        .as_ref()
+        .and_then(|map| map.get(&id).copied())
+        .or_else(|| committed.catalog.sequence(id).map(|(_, _, state)| state));
     let state = if let Some((value, called)) = setting {
         definition.set(&name, value, called)?
     } else {
         definition.next(&name, committed_state.unwrap_or(provisional))?
     };
     if committed_state.is_some() {
-        let mut published = committed.catalog.clone();
-        published.set_sequence_state(id, state)?;
-        committed.publish(published)?;
+        if let Some(changes) = changes {
+            changes.insert(id, state);
+        } else {
+            let mut published = committed.catalog.clone();
+            published.set_sequence_state(id, state)?;
+            committed.publish(published)?;
+        }
     }
     working.set_sequence_state(id, state)?;
     if update_currval {
@@ -402,6 +429,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    prepared: BTreeMap<String, sql_prepare::Entry>,
     lock_owner: Arc<()>,
     pub(crate) user: String,
     pub(crate) endpoint: notify::Endpoint,
@@ -481,6 +509,7 @@ impl Session {
                         &mut self.sequence_last,
                         id,
                         setting,
+                        None,
                     )?)
                 }
             }
@@ -526,6 +555,7 @@ impl Session {
 
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         let mut context = self.settings.evaluation_context();
+        context.backend_pid = self.endpoint.id;
         context.statement_deadline = self.statement_deadline;
         context.statement_timestamp = self.message_time.map(super::clock::MessageTime::micros);
         context.transaction_timestamp = match &self.ownership {
@@ -675,7 +705,6 @@ impl Session {
         })
     }
 
-    #[cfg(test)]
     pub async fn execute_bound(
         &mut self,
         statement: &super::PreparedStatement,
@@ -748,7 +777,14 @@ impl Session {
                     match &mut self.ownership {
                         Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                             let relations = tx.working.relation_names();
-                            statement
+                            if tx.dirty {
+                                tx.identity.assign();
+                            }
+                            let context = super::EvaluationContext {
+                                txid: Some(&tx.identity),
+                                ..context
+                            };
+                            let result = statement
                                 .execute_select_partial(
                                     snapshot.map_or(&tx.working, |snapshot| snapshot.catalog()),
                                     values,
@@ -758,7 +794,12 @@ impl Session {
                                 .map(|(output, error)| {
                                     failure = error;
                                     (output, None)
-                                })
+                                });
+                            let messages = tx.identity.take_notices();
+                            if self.settings.allows_notice() {
+                                self.notices.extend(messages);
+                            }
+                            result
                         }
                         _ => Err(SqlError::new(
                             "XX000",
@@ -792,6 +833,7 @@ impl Session {
             ownership: Ownership::Idle,
             transaction_ended: false,
             snapshot_leases: Vec::new(),
+            prepared: Default::default(),
             settings: super::settings_state::SettingsState::new(defaults),
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
@@ -949,6 +991,8 @@ impl Session {
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    reads: None,
+                    identity: Default::default(),
                     held: Default::default(),
                     notifications: Vec::new(),
                     cursors: Default::default(),
@@ -995,6 +1039,7 @@ impl Session {
             Ok(()) => match &mut self.ownership {
                 Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                     context.transaction_timestamp = Some(tx.started_at.micros());
+                    let mut changes = SequenceChanges::new();
                     let mut allocate = |working: &mut Catalog, id| {
                         mutate_sequence(
                             &mut tx.committed,
@@ -1003,6 +1048,7 @@ impl Session {
                             &mut self.sequence_last,
                             id,
                             None,
+                            Some(&mut changes),
                         )
                         .map(super::Value::Integer)
                     };
@@ -1017,6 +1063,9 @@ impl Session {
                             context.check_timeout()?;
                             Ok(output)
                         });
+                    // The transaction owns the database lock through publication.
+                    // An INSERT error rolls back rows but still consumes its defaults.
+                    let result = publish_sequences(&mut tx.committed, changes).and(result);
                     if result.is_ok() {
                         tx.dirty = true;
                         tx.executed = true;
@@ -1098,6 +1147,7 @@ impl Session {
             Err(Self::unsynchronized_query())
         } else {
             match self.parse_statement(sql).await {
+                Ok(Statement::Prepared(cmd)) => Box::pin(self.sql_prepared(*cmd, sql)).await,
                 Ok(Statement::Do(body)) => {
                     self.execute_block(&body).await.map(|output| (output, None))
                 }
@@ -1148,12 +1198,17 @@ impl Session {
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.working.clone(),
             _ => unreachable!(),
         };
-        let dirty = program.run(&mut working, context, |statement| {
+        let mut notices = Vec::new();
+        let result = program.run(&mut working, context, &mut notices, |statement| {
             if self.uses_temporary(statement)? {
                 return Err(temporary::unsupported());
             }
             Ok(())
-        })?;
+        });
+        if self.settings.allows_notice() {
+            self.notices.extend(notices);
+        }
+        let dirty = result?;
         let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
             unreachable!()
         };
@@ -1279,6 +1334,9 @@ impl Session {
                         self.settings.finish(result.is_ok());
                         self.temporary = result?;
                     } else {
+                        if let (Some(base), Some(aborted)) = (&mut self.temporary, &tx.temporary) {
+                            base.restore_headers(aborted, true)
+                        }
                         self.settings.finish(false);
                     }
                     Ok((
@@ -1388,7 +1446,10 @@ impl Session {
             tx.notifications.truncate(point.notification_count);
             tx.held.clone_from(&point.held);
             tx.cursors.rollback(point.cursor_mark);
-            tx.temporary = point.temporary.clone();
+            let aborted = std::mem::replace(&mut tx.temporary, point.temporary.clone());
+            if let (Some(base), Some(aborted)) = (&mut tx.temporary, aborted) {
+                base.restore_headers(&aborted, false)
+            }
             tx.working = point.working.clone();
             tx.working.merge_sequence_state(&tx.committed.catalog);
             tx.working.merge_relation_allocator(&tx.committed.catalog);
@@ -1397,13 +1458,12 @@ impl Session {
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
         }
-        if let Statement::Cursor(command) = statement {
+        if let Statement::Cursor(mut command) = statement {
             let context = self.command_context();
-            if matches!(&*command, super::parser::CursorCommand::Declare(..))
-                && self.has_temporary_tables()
-            {
-                return Err(temporary::unsupported());
-            }
+            let local = match &mut *command {
+                super::parser::CursorCommand::Declare(_, query) => self.local_cursor(query)?,
+                _ => self.has_temporary_tables(),
+            };
             let Ownership::Explicit(tx) = &mut self.ownership else {
                 return match *command {
                     super::parser::CursorCommand::Declare(..) => Err(SqlError::new(
@@ -1423,7 +1483,15 @@ impl Session {
             tx.executed = true;
             return tx
                 .cursors
-                .run(*command, &tx.working, context)
+                .run(
+                    *command,
+                    if local {
+                        tx.temporary.as_deref().ok_or_else(temporary::unsupported)?
+                    } else {
+                        &tx.working
+                    },
+                    context,
+                )
                 .map(|out| (out, None));
         }
         if let Statement::Load(path) = &statement {
@@ -1451,6 +1519,22 @@ impl Session {
                 .execute_temporary(statement)
                 .await
                 .map(|out| (out, None));
+        }
+        if let Statement::Mutation(_, _, _, scope, _) = &mut statement {
+            if let Some(current) = &mut scope.current {
+                let Ownership::Explicit(tx) = &self.ownership else {
+                    return Err(SqlError::new(
+                        "34000",
+                        format!("cursor \"{}\" does not exist", current.cursor),
+                    ));
+                };
+                current.address = Some(tx.cursors.current(&current.cursor)?);
+            }
+        }
+        // Explicit transactions already hold the database mutex for their
+        // lifetime. A locking read retains that lock through commit.
+        if let Statement::LockRows(query) = statement {
+            statement = Statement::Select(*query)
         }
         if matches!(
             statement,
@@ -1524,7 +1608,7 @@ impl Session {
                 return Ok((output, None));
             }
         }
-        if matches!(statement, Statement::Begin) {
+        if matches!(statement, Statement::Begin | Statement::Serializable) {
             if matches!(self.ownership, Ownership::Explicit(_)) {
                 return Ok((
                     Output::command("BEGIN"),
@@ -1537,10 +1621,14 @@ impl Session {
             if matches!(self.ownership, Ownership::Idle) {
                 self.start_extended_command().await?;
             }
-            let Ownership::Implicit(tx) = std::mem::replace(&mut self.ownership, Ownership::Idle)
+            let Ownership::Implicit(mut tx) =
+                std::mem::replace(&mut self.ownership, Ownership::Idle)
             else {
                 unreachable!()
             };
+            if matches!(statement, Statement::Serializable) {
+                tx.reads = Some(Default::default())
+            }
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
@@ -1646,6 +1734,7 @@ impl Session {
                 | Statement::Create(..)
                 | Statement::CreateAs(..)
                 | Statement::CreateView(..)
+                | Statement::Materialized(..)
                 | Statement::DropView(..)
                 | Statement::CommentView(..)
                 | Statement::Administration(..)
@@ -1693,28 +1782,54 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows =
-            |select, catalog: &Catalog, local: Option<&Catalog>, failure: &mut Option<SqlError>| {
-                let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
-                let catalog = combined.as_ref().unwrap_or(catalog);
-                let mut plan = engine::prepare_select_with_parameters_with_context(
-                    select,
-                    catalog,
-                    &[],
-                    context.into(),
-                )?;
-                plan.fold_cases()?;
-                let (output, error) = plan.execute_partial(&[], context);
-                *failure = error;
-                Ok::<_, SqlError>(output)
+        let select_rows = |select,
+                           catalog: &Catalog,
+                           local: Option<&Catalog>,
+                           failure: &mut Option<SqlError>,
+                           reads: Option<&mut ReadLocks>,
+                           identity: &super::txid::Transaction| {
+            let context = super::EvaluationContext {
+                txid: Some(identity),
+                ..context
             };
+            let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+            let catalog = combined.as_ref().unwrap_or(catalog);
+            let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;
+            let catalog = session_catalog.as_ref().unwrap_or(catalog);
+            let mut plan = engine::prepare_select_with_parameters_with_context(
+                select,
+                catalog,
+                &[],
+                context.into(),
+            )?;
+            plan.fold_cases()?;
+            if let Some(locks) = reads {
+                plan.record_reads(catalog, context.scans, locks)?
+            }
+            let (output, error) = plan.execute_partial(&[], context);
+            *failure = error;
+            Ok::<_, SqlError>(output)
+        };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
                 notice = notice_for(&tx.working);
                 if let Statement::Select(select) = statement {
-                    let output =
-                        select_rows(select, &tx.working, tx.temporary.as_deref(), failure)?;
+                    if tx.dirty {
+                        tx.identity.assign();
+                    }
+                    let output = select_rows(
+                        select,
+                        &tx.working,
+                        tx.temporary.as_deref(),
+                        failure,
+                        tx.reads.as_mut(),
+                        &tx.identity,
+                    )?;
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
                     tx.executed = true;
                     return Ok((output, notice));
                 }
@@ -1746,10 +1861,21 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 notice = notice_for(&catalog.catalog);
                 if let Statement::Select(select) = statement {
-                    return Ok((
-                        select_rows(select, &catalog.catalog, self.temporary.as_deref(), failure)?,
-                        notice,
-                    ));
+                    let mut identity = super::txid::Transaction::default();
+                    let output = select_rows(
+                        select,
+                        &catalog.catalog,
+                        self.temporary.as_deref(),
+                        failure,
+                        None,
+                        &identity,
+                    )?;
+                    identity.complete(failure.is_none());
+                    drop(catalog);
+                    if self.settings.allows_notice() {
+                        self.notices.extend(identity.take_notices());
+                    }
+                    return Ok((output, notice));
                 }
                 if write {
                     let mut working = catalog.catalog.clone();
@@ -1767,6 +1893,13 @@ impl Session {
         };
         if self.settings.allows_notice() {
             self.notices.extend(notices);
+        } else {
+            self.notices.extend(
+                notices
+                    .into_iter()
+                    .filter(|n| n.code.starts_with("01"))
+                    .filter_map(|n| self.settings.warning(n)),
+            );
         }
         Ok((output, notice))
     }

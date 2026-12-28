@@ -1,0 +1,15 @@
+what = "Report recursive SQL depth limits without exhausting the worker stack."
+why = "The expanded scalar evaluator consumed its entire frame on every SQL call in debug builds."
+how = "Evaluate SQL calls before entering the scalar dispatch frame and keep the existing expression depth limit."
+backup = "Verify direct, mutual and expression recursion on a default stack."
+[context]
+id = "220-sql-call-stack"
+status = "complete"
+branch = "feature/sql-call-stack"
+depends_on = ["203-sql-prepare","204-txid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/fmgr/fmgr.c","src/test/regress/sql/infinite_recurse.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/sql_recursion.py"]
+evidence = ["docs/SQL-CALL-STACK.md"]

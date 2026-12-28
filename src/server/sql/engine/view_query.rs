@@ -115,6 +115,7 @@ fn query_expressions(
     for expr in query
         .filter
         .iter_mut()
+        .chain(query.group_by.iter_mut())
         .chain(query.limit.iter_mut())
         .chain(query.offset.iter_mut())
     {
@@ -128,6 +129,19 @@ fn query_expressions(
 
 impl StoredQuery {
     pub(super) fn capture(
+        query: Select,
+        catalog: &Catalog,
+        context: BindingContext,
+    ) -> Result<Self> {
+        if !query.group_by.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "grouped view definitions are not supported",
+            ));
+        }
+        Self::capture_materialized(query, catalog, context)
+    }
+    pub(super) fn capture_materialized(
         mut query: Select,
         catalog: &Catalog,
         context: BindingContext,
@@ -144,7 +158,7 @@ impl StoredQuery {
                 "IN subqueries in stored views are not supported",
             ));
         }
-        if query.having.is_some() || !query.group_by.is_empty() || !query.unions.is_empty() {
+        if query.having.is_some() || !query.unions.is_empty() {
             return Err(SqlError::new(
                 "0A000",
                 "grouped or compound view definitions are not supported",
@@ -190,6 +204,19 @@ impl StoredQuery {
                 .columns,
             );
         }
+        let system = if matches!(
+            initial.plans.as_slice(),
+            [SourcePlan {
+                kind: SourceKind::Heap(..),
+                ..
+            }]
+        ) {
+            let column = heap::system_column(all_columns.first().and_then(|c| c.qualifier.clone()));
+            all_columns.push(column);
+            Some(all_columns.len() - 1)
+        } else {
+            None
+        };
         let attribute = |index: usize, position| -> Result<Expr> {
             let column = &all_columns[index];
             let qualifier = column
@@ -210,6 +237,9 @@ impl StoredQuery {
             match item {
                 Item::Star(qualifier) => {
                     for (index, column) in all_columns.iter().enumerate() {
+                        if system == Some(index) {
+                            continue;
+                        }
                         if qualifier
                             .as_ref()
                             .is_none_or(|q| column.qualifier.as_ref() == Some(q))
@@ -252,7 +282,12 @@ impl StoredQuery {
                 ));
             }
             if let Kind::Column(index) = bound.kind {
-                *expr = attribute(index, expr.position)?;
+                if system == Some(index) {
+                    expr.kind =
+                        ExprKind::Column(all_columns[index].qualifier.clone(), "ctid".into());
+                } else {
+                    *expr = attribute(index, expr.position)?;
+                }
             } else if let Kind::Literal(value) = bound.kind {
                 expr.kind = ExprKind::Literal(value, bound.ty);
             }
@@ -326,7 +361,7 @@ impl StoredQuery {
         }
         let stored: Self = serde_json::from_slice(bytes)
             .map_err(|_| limit("invalid stored view query encoding"))?;
-        if stored.query.having.is_some() || !stored.query.group_by.is_empty() {
+        if stored.query.having.is_some() {
             return Err(limit("unsupported grouped view definition"));
         }
         if stored.version != 1 || !stored.query.unions.is_empty() {
@@ -480,6 +515,9 @@ impl StoredQuery {
                 {
                     return Err(limit("invalid typed literal in stored view query"));
                 }
+            }
+            if matches!(&expr.kind,ExprKind::Column(Some(_),name) if name=="ctid") {
+                return Ok(());
             }
             if matches!(
                 expr.kind,

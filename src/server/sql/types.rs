@@ -12,9 +12,12 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
+    pub(crate) backend_pid: i32,
     pub(crate) role_oid: Option<u32>,
     pub(crate) scans: super::settings::ScanSettings,
     pub(crate) sql_depth: u8,
+    pub(crate) txid: Option<&'a super::txid::Transaction>,
     pub(crate) sql_calls: Option<&'a std::sync::atomic::AtomicUsize>,
     pub(crate) row_number: Option<i64>,
     pub(crate) working_rows: Option<&'a [Vec<Value>]>,
@@ -33,14 +36,18 @@ pub struct EvaluationContext<'a> {
     pub extra_float_digits: i8,
     pub allow_in_place_tablespaces: bool,
     pub check_function_bodies: bool,
+    pub(crate) password_policy: super::password::Policy,
     pub routines: Option<&'a super::routines::Registry>,
 }
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            resolver: None,
+            backend_pid: 0,
             role_oid: None,
             working_rows: None,
             sql_depth: 0,
+            txid: None,
             sql_calls: None,
             row_number: None,
             memberships: None,
@@ -59,6 +66,7 @@ impl Default for EvaluationContext<'_> {
             allow_in_place_tablespaces: false,
             scans: Default::default(),
             check_function_bodies: true,
+            password_policy: Default::default(),
             routines: None,
         }
     }
@@ -91,9 +99,12 @@ impl<'a> EvaluationContext<'a> {
         'a: 'b,
     {
         EvaluationContext {
+            resolver: self.resolver,
+            backend_pid: self.backend_pid,
             role_oid: self.role_oid,
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,
+            txid: self.txid,
             sql_calls: self.sql_calls,
             row_number: self.row_number,
             memberships: self.memberships,
@@ -112,6 +123,7 @@ impl<'a> EvaluationContext<'a> {
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             scans: self.scans,
             check_function_bodies: self.check_function_bodies,
+            password_policy: self.password_policy,
             routines: Some(&relations.routines),
         }
     }
@@ -226,6 +238,7 @@ impl SqlError {
 #[serde(deny_unknown_fields)]
 pub enum Type {
     AclArray,
+    RegtypeArray,
     Record,
     Array(super::array::Element),
     AnyArray,
@@ -259,11 +272,13 @@ pub enum Type {
     NumericModified { precision: u16, scale: i16 },
     TsVector,
     TsQuery,
+    TxidSnapshot,
     PgLsn,
     Uuid,
     Oid,
     Regproc,
     Regclass,
+    Registered(super::reg_alias::Alias),
     Regnamespace,
     Regtype,
     Text,
@@ -305,6 +320,9 @@ impl Type {
                 return Ok(Self::Array(*element));
             }
         }
+        if let Some(k) = super::reg_alias::named(name) {
+            return Ok(Self::Registered(k));
+        }
         match name {
             "anyarray" => Ok(Self::AnyArray),
             "anyrange" => Ok(Self::AnyRange),
@@ -327,6 +345,7 @@ impl Type {
             "numeric" | "decimal" => Ok(Self::Numeric),
             "tsvector" => Ok(Self::TsVector),
             "tsquery" => Ok(Self::TsQuery),
+            "txid_snapshot" => Ok(Self::TxidSnapshot),
             "pg_lsn" => Ok(Self::PgLsn),
             "uuid" => Ok(Self::Uuid),
             "text" => Ok(Self::Text),
@@ -383,16 +402,19 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::TxidSnapshot => "txid_snapshot",
             Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
             Self::Name => "name",
             Self::Char => "char",
             Self::AclArray => "_aclitem",
+            Self::RegtypeArray => "_regtype",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Record => "record",
@@ -437,11 +459,13 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => "numeric",
             Self::TsVector => "tsvector",
             Self::TsQuery => "tsquery",
+            Self::TxidSnapshot => "txid_snapshot",
             Self::PgLsn => "pg_lsn",
             Self::Uuid => "uuid",
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
             Self::Text => "text",
@@ -457,6 +481,7 @@ impl Type {
             Self::Name => "name",
             Self::Unknown => "unknown",
             Self::AclArray => "aclitem[]",
+            Self::RegtypeArray => "regtype[]",
             Self::PgNodeTree => "pg_node_tree",
             Self::Cstring => "cstring",
             Self::Record => "record",
@@ -495,16 +520,19 @@ impl Type {
             Self::Numeric | Self::NumericModified { .. } => 1700,
             Self::TsVector => 3614,
             Self::TsQuery => 3615,
+            Self::TxidSnapshot => 2970,
             Self::PgLsn => 3220,
             Self::Uuid => 2950,
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
+            Self::Registered(k) => k as i32,
             Self::Regnamespace => 4089,
             Self::Regtype => 2206,
             Self::Name => 19,
             Self::Char => 18,
             Self::AclArray => 1034,
+            Self::RegtypeArray => 2211,
             Self::PgNodeTree => 194,
             Self::Cstring => 2275,
             Self::Record => 2249,
@@ -539,6 +567,7 @@ impl Type {
             | Self::Oid
             | Self::Regproc
             | Self::Regclass
+            | Self::Registered(_)
             | Self::Regnamespace
             | Self::Regtype
             | Self::Date
@@ -652,6 +681,7 @@ pub enum Value {
     Text(String),
     Byte(u8),
     Procedure(u32),
+    Registered(super::reg_alias::Alias, u32),
     Namespace(u32),
     TypeOid(u32),
     Relation(u32),
@@ -715,6 +745,7 @@ impl Value {
             Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
+            Self::Registered(k, v) => Some(k.output(*v, context)),
             Self::Namespace(v) => Some(super::regtype::namespace_output(*v, context)),
             Self::TypeOid(v) => Some(super::regtype::output(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
@@ -803,6 +834,9 @@ pub fn cast_context(
     context: EvaluationContext,
 ) -> Result<Value> {
     super::column_functions::validate_cast(source, target)?;
+    if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
+        return Ok(value);
+    }
     if source == Type::AclArray && matches!(target, Type::Text | Type::AclArray) {
         return Ok(value);
     }
@@ -947,6 +981,17 @@ pub fn cast_context(
     if source.is_bits() || target.is_bits() {
         return super::bits::cast(value, source, target, explicit, context);
     }
+    if target == Type::TxidSnapshot || source == Type::TxidSnapshot {
+        return match (value, target) {
+            (Value::Null, _) => Ok(Value::Null),
+            (Value::Text(s), Type::TxidSnapshot) => super::txid::input(&s).map(Value::Text),
+            (Value::Text(s), Type::Text) => Ok(Value::Text(s)),
+            _ => Err(SqlError::new(
+                "42846",
+                "unsupported transaction snapshot cast",
+            )),
+        };
+    }
     if source == Type::PgLsn || target == Type::PgLsn {
         return super::lsn::cast(value, source, target, explicit, context);
     }
@@ -960,6 +1005,9 @@ pub fn cast_context(
     }
     if source.is_numeric() || target.is_numeric() {
         return super::numeric::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Registered(_)) || matches!(target, Type::Registered(_)) {
+        return super::reg_alias::cast(value, target, context);
     }
     if matches!(source, Type::Regtype | Type::Regnamespace)
         || matches!(target, Type::Regtype | Type::Regnamespace)
@@ -1111,6 +1159,7 @@ pub fn cast_context(
                 Value::Range(v) => v.output(context),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output_with_context(value, context),
+                Value::Registered(k, v) => k.output(v, context),
                 Value::Namespace(value) => super::regtype::namespace_output(value, context),
                 Value::TypeOid(value) => super::regtype::output(value, context),
                 Value::Relation(value) => {
@@ -1239,6 +1288,14 @@ pub fn compare_values(
     }
     if left_type == super::money::TYPE && right_type == super::money::TYPE {
         return Ok(Some(super::order::compare(left, right)));
+    }
+    if let (
+        Value::Scalar(super::discovery::Kind::Path, a),
+        Value::Scalar(super::discovery::Kind::Path, b),
+    ) = (left, right)
+    {
+        // PostgreSQL compares paths by vertex count. Canonical paths have 2n-1 commas.
+        return Ok(Some(a.matches(',').count().cmp(&b.matches(',').count())));
     }
     if let (
         Value::Scalar(super::discovery::Kind::OidVector, a),

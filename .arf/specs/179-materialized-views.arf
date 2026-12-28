@@ -1,0 +1,15 @@
+what = "Store and refresh materialized query results."
+why = "TID and maintenance queries need durable storage with a stable relation identity."
+how = "Use the view dependency binder and stage refreshed rows before publishing."
+backup = "Reject concurrent refresh and direct writes."
+[context]
+id = "179-materialized-views"
+status = "complete"
+branch = "feature/materialized-views"
+depends_on = ["175-upstream-schema-enum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/matview.c","src/test/regress/sql/tid.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/materialized_views.py"]
+evidence = ["docs/MATERIALIZED-VIEWS.md"]

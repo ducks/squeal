@@ -1,0 +1,15 @@
+what = "Reject unsupported binary operators before comparison binding."
+why = "The geometry grammar also recognizes operators used on unrelated scalar types."
+how = "Allow only comparison operators in the generic comparer and verify limits for expanded FULL JOIN capacity."
+backup = "Retain specialized dispatch for supported overloads."
+[context]
+id = "219-operator-dispatch"
+status = "complete"
+branch = "feature/operator-dispatch"
+depends_on = ["183-box-regression"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_oper.c","src/test/regress/sql/tstypes.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/predicate_plans.py"]
+evidence = ["docs/OPERATOR-DISPATCH.md"]

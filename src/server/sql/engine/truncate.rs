@@ -7,6 +7,7 @@ pub(super) fn execute(
 ) -> Result<()> {
     let mut targets = BTreeSet::new();
     for name in names {
+        catalog.require_ordinary(&name.name)?;
         require_writable_with_path(name, path, "relation")?;
         if catalog.views.contains_key(&name.name) || catalog.sequences.contains_key(&name.name) {
             return Err(SqlError::new(
@@ -54,6 +55,7 @@ pub(super) fn execute(
     for name in &targets {
         let table = candidate.tables.get_mut(name).expect("validated table");
         table.rows = Default::default();
+        table.heap = None;
         table.estimated_rows = None;
         table.rebuild_indexes()?;
     }

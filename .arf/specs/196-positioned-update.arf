@@ -1,0 +1,16 @@
+what = "Support UPDATE WHERE CURRENT OF from a direct cursor projecting CTID."
+why = "A cursor identifies its current tuple independently of later table changes, and update analysis must execute the write."
+how = "Retain the projected locator and relation identity, resolve the current cursor position, seek the address in the live directory and run normal staged update checks. Render actual scanned and returned row counts for analyzed updates."
+backup = "Reject missing, unpositioned and mismatched cursors and unsupported shapes. Keep normal write, transaction and cursor bounds."
+
+[context]
+id = "196-positioned-update"
+status = "complete"
+branch = "feature/positioned-update"
+depends_on = ["193-combocid","194-tid-probes","195-tid-join","218-predicate-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/execCurrent.c","src/backend/executor/nodeTidscan.c","src/test/regress/sql/tidscan.sql"]
+acceptance = ["Compare positioned updates, actual row counts, cursor movement, transaction rollback and wrong-target errors. Pass test_setup followed by unchanged tidscan."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/positioned_update.py","python3 tests/predicate_locks.py","python3 tests/sql_cursors.py"]
+evidence = ["docs/POSITIONED-UPDATE.md"]

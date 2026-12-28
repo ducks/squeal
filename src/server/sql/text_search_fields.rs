@@ -151,6 +151,8 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
                 if optional {
                     terms[before] = Term::Open(terms.len() + 1);
                     terms.push(Term::Close(before));
+                } else {
+                    terms.push(Term::Boundary);
                 }
                 continue;
             }
@@ -278,6 +280,61 @@ fn endpoints(text: &str, branch: Branch, longest: &mut [usize]) {
     }
 }
 
+// A required group with fixed-width context can be sliced from the longest
+// match without changing the endpoint automaton used for replacement.
+pub(super) fn substring(text: &str, pattern: &str) -> Result<Option<String>> {
+    if pattern.len() > MAX_PATTERN
+        || text.len() > 256 * 1024
+        || (pattern.len() + 1).saturating_mul(text.len() + 1) > MAX_STEPS
+    {
+        return Err(SqlError::new(
+            "54000",
+            "regular expression match work limit exceeded",
+        ));
+    }
+    let mut pattern = pattern.chars().peekable();
+    let matcher = branch(&mut pattern)?;
+    let unsupported = || SqlError::new("0A000", "unsupported substring capture shape");
+    if pattern.peek().is_some()
+        || matcher
+            .terms
+            .iter()
+            .any(|term| matches!(term, Term::Open(_)))
+    {
+        return Err(unsupported());
+    }
+    let mut marks = matcher
+        .terms
+        .iter()
+        .enumerate()
+        .filter_map(|(i, term)| matches!(term, Term::Boundary).then_some(i));
+    let (prefix, suffix) = match (marks.next(), marks.next(), marks.next()) {
+        (None, None, None) => (0, 0),
+        (Some(a), Some(b), None)
+            if matcher.terms[..a]
+                .iter()
+                .chain(&matcher.terms[b + 1..])
+                .all(|term| matches!(term, Term::Consume(_, None))) =>
+        {
+            (a, matcher.terms.len() - b - 1)
+        }
+        _ => return Err(unsupported()),
+    };
+    let mut longest = vec![0; text.len() + 1];
+    endpoints(text, matcher, &mut longest);
+    let Some((start, end)) = longest.into_iter().enumerate().find(|(_, end)| *end != 0) else {
+        return Ok(None);
+    };
+    let mut chars = text[start..end - 1].chars();
+    if prefix > 0 {
+        chars.nth(prefix - 1);
+    }
+    if suffix > 0 {
+        chars.nth_back(suffix - 1);
+    }
+    Ok(Some(chars.as_str().to_owned()))
+}
+
 pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -> Result<String> {
     let mut global = false;
     for flag in flags.chars() {
@@ -298,12 +355,6 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
             }
         }
     }
-    if to.contains('\\') {
-        return Err(SqlError::new(
-            "0A000",
-            "replacement escapes are unsupported",
-        ));
-    }
     if pattern.len() > MAX_PATTERN
         || text.len() > 256 * 1024
         || (pattern.len() + 1).saturating_mul(text.len() + 1) > MAX_STEPS
@@ -314,6 +365,15 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
         ));
     }
 
+    if to.contains('\\') {
+        if global {
+            return Err(SqlError::new(
+                "0A000",
+                "global replacement escapes are unsupported",
+            ));
+        }
+        return replace_captures(text, pattern, to);
+    }
     let mut pattern = pattern.chars().peekable();
     let mut longest = vec![0; text.len() + 1];
     loop {
@@ -345,6 +405,52 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
         return Err(SqlError::new("54000", "replacement result too large"));
     }
     result.push_str(&text[copied..]);
+    Ok(result)
+}
+
+fn replace_captures(text: &str, pattern: &str, to: &str) -> Result<String> {
+    // Restrict the capture engine to a single greedy branch in the C locale.
+    let unsupported = || SqlError::new("0A000", "unsupported capture replacement syntax");
+    let mut chars = pattern.chars().peekable();
+    branch(&mut chars)?;
+    if chars.next().is_some()
+        || !text.is_ascii()
+        || !pattern.is_ascii()
+        || ["&&", "~~", "--"].iter().any(|s| pattern.contains(s))
+    {
+        return Err(unsupported());
+    }
+    let re = regex::RegexBuilder::new(pattern)
+        .dot_matches_new_line(true)
+        .size_limit(MAX_STEPS)
+        .build()
+        .map_err(|_| unsupported())?;
+    let Some(groups) = re.captures(text) else {
+        return Ok(text.to_owned());
+    };
+    let matched = groups.get(0).unwrap();
+    let mut result = String::from(&text[..matched.start()]);
+    let mut replacement = to.chars();
+    while let Some(c) = replacement.next() {
+        if c == '\\' {
+            match replacement.next() {
+                Some(n @ '1'..='9') => {
+                    if let Some(v) = groups.get(n as usize - '0' as usize) {
+                        result.push_str(v.as_str())
+                    }
+                }
+                Some('&') => result.push_str(matched.as_str()),
+                Some('\\') => result.push('\\'),
+                _ => return Err(unsupported()),
+            }
+        } else {
+            result.push(c);
+        }
+        if result.len() + text.len() - matched.end() > MAX_BYTES {
+            return Err(SqlError::new("54000", "replacement result too large"));
+        }
+    }
+    result.push_str(&text[matched.end()..]);
     Ok(result)
 }
 

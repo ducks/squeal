@@ -3,7 +3,8 @@ use super::types::*;
 mod administration;
 mod anonymous;
 mod casts;
-pub use administration::{Administration, SchemaCommand};
+mod number;
+pub use administration::{Administration, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -80,6 +81,7 @@ pub enum Item {
 }
 #[derive(Clone, Debug)]
 pub struct WindowOrder {
+    pub rank: bool,
     pub key: Expr,
     pub descending: bool,
     pub nulls_first: bool,
@@ -96,7 +98,7 @@ pub enum Source {
     Table(RelationName, Option<String>),
     Only(RelationName, Option<String>),
     #[serde(skip)]
-    Derived(Box<Select>, Option<String>, bool, Vec<String>),
+    Derived(Box<Select>, Option<String>, DerivedMode, Vec<String>),
     #[serde(skip)]
     Recursive(Box<Select>, Vec<String>, String),
     #[serde(skip)]
@@ -109,6 +111,12 @@ pub enum Source {
     Join(Box<Source>, Box<Source>, Expr, JoinType),
     #[serde(skip)]
     Using(Box<Source>, Box<Source>, Vec<String>, JoinType),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DerivedMode {
+    Table,
+    Scalar,
+    Lateral,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +179,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    SpGist(Option<u8>),
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -248,8 +257,17 @@ pub enum Conflict {
     Update(Vec<String>, Vec<(String, Expr)>, Option<Expr>),
 }
 
+#[derive(Clone, Debug)]
+pub struct CurrentOf {
+    pub cursor: String,
+    pub address: Option<(u32, u32, u16)>,
+    pub analyze: bool,
+    pub returning_all: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MutationScope {
+    pub current: Option<CurrentOf>,
     pub alias: Option<String>,
     pub from: Option<Source>,
     pub returning: Vec<(Expr, Option<String>)>,
@@ -265,7 +283,12 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub hash_ops: Vec<Option<String>>,
+    pub hash_bound: Option<(i64, i64)>,
+    pub if_not_exists: bool,
+    pub range_keys: Vec<String>,
     pub references: Vec<Reference>,
+    pub unlogged: bool,
     pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
@@ -299,6 +322,7 @@ pub enum CursorCommand {
     Fetch {
         name: String,
         count: usize,
+        boundary: bool,
         backward: bool,
         move_only: bool,
     },
@@ -306,7 +330,22 @@ pub enum CursorCommand {
 }
 
 #[derive(Clone, Debug)]
+pub enum Materialize {
+    Create(Box<Select>),
+    Refresh(bool),
+    Drop,
+}
+#[derive(Clone, Debug)]
+pub enum SqlPrepared {
+    Explain(String),
+    Prepare(String, Vec<Type>, Box<Statement>),
+    Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, bool)>),
+    Deallocate(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    Prepared(Box<SqlPrepared>),
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
     ChangeEnum(RelationName, EnumChange),
@@ -332,6 +371,7 @@ pub enum Statement {
     DropFunction(RelationName, Option<Vec<Type>>),
     CreateView(RelationName, Select, Vec<String>, bool),
     DropView(RelationName),
+    Materialized(RelationName, Materialize),
     CommentView(RelationName, Option<String>),
     CreateExtension(String, Option<String>, bool),
     CommentExtension(String, Option<String>),
@@ -340,12 +380,14 @@ pub enum Statement {
     Load(String),
     Notify(super::notify::Command),
     Begin,
+    Serializable,
     Savepoint(String),
     Release(String),
     RollbackTo(String),
     Commit,
     Rollback,
     Empty,
+    LockRows(Box<Select>),
     Select(Select),
     Explain(Select),
     Create(
@@ -354,7 +396,13 @@ pub enum Statement {
         Vec<(String, String)>,
         Box<CreateOptions>,
     ),
-    CreateAs(RelationName, Vec<String>, Box<Select>, bool),
+    CreateAs(
+        RelationName,
+        Vec<String>,
+        Box<Select>,
+        bool,
+        Vec<(Type, Value)>,
+    ),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
@@ -513,17 +561,24 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 1;
             }
             if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
-                return Err(SqlError::new("42601", "trailing junk after parameter").at(position));
+                return Err(number::junk(&chars, start - 1, i, "parameter"));
             }
             let number: String = chars[start..i].iter().collect();
-            let index = number
-                .parse::<i32>()
-                .map_err(|_| SqlError::new("42601", "parameter number too large").at(position))?
-                as usize;
+            let index = number.parse::<i32>().map_err(|_| {
+                SqlError::new(
+                    "42601",
+                    format!("parameter number too large at or near \"${number}\""),
+                )
+                .at(position)
+            })? as usize;
             if index > super::parameters::MAX_PARAMETERS {
                 return Err(SqlError::new("54000", "parameter index limit exceeded").at(position));
             }
             TokenKind::Parameter(index)
+        } else if chars[i] == '0'
+            && matches!(chars.get(i + 1), Some('x' | 'X' | 'o' | 'O' | 'b' | 'B'))
+        {
+            TokenKind::Number(number::radix(&chars, &mut i)?)
         } else if chars[i].is_ascii_digit()
             || chars[i] == '.' && chars.get(i + 1).is_some_and(char::is_ascii_digit)
         {
@@ -555,20 +610,16 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 let exponent = i;
                 digits(&mut i);
                 if exponent == i {
-                    return Err(SqlError::new("42601", "invalid numeric exponent").at(position));
+                    let token = if matches!(chars[i - 1], '+' | '-') {
+                        &chars[..i]
+                    } else {
+                        &chars[..]
+                    };
+                    return Err(number::junk(token, start, i, "numeric literal"));
                 }
             }
             if chars.get(i).is_some_and(|c| c.is_alphabetic() || *c == '_') {
-                let end = i + chars[i..]
-                    .iter()
-                    .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '$')
-                    .count();
-                let token = chars[start..end].iter().collect::<String>();
-                return Err(SqlError::new(
-                    "42601",
-                    format!("trailing junk after numeric literal at or near \"{token}\""),
-                )
-                .at(position));
+                return Err(number::junk(&chars, start, i, "numeric literal"));
             }
             let value = chars[start..i].iter().filter(|c| **c != '_').collect();
             if decimal {
@@ -586,7 +637,13 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         } else {
             let mut symbol = chars[i].to_string();
             i += 1;
-            if symbol == "|" && chars.get(i..i + 2) == Some(&['>', '>']) {
+            if symbol == "&" && chars.get(i..i + 2) == Some(&['<', '|']) {
+                symbol.push_str("<|");
+                i += 2;
+            } else if symbol == "|" && chars.get(i..i + 2) == Some(&['&', '>']) {
+                symbol.push_str("&>");
+                i += 2;
+            } else if symbol == "|" && chars.get(i..i + 2) == Some(&['>', '>']) {
                 symbol.push_str(">>");
                 i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '|']) {
@@ -601,7 +658,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else if i < chars.len()
                 && [
                     "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
-                    "~~", "!~", "~=", "^+", "^-",
+                    "~~", "!~", "~=", "&&", "&<", "&>", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -846,6 +903,7 @@ impl Parser<'_> {
             | Type::Enum(_)
             | Type::Domain(
                 super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserVarchar(_)
                 | super::domains::Domain::UserText(_)
                 | super::domains::Domain::UserIntArray(_),
             )
@@ -994,6 +1052,8 @@ impl Parser<'_> {
         if schema.is_none() && !quoted {
             if name == "bit" && self.eat("varying") {
                 name = "varbit".into();
+            } else if name == "float" {
+                name = "float8".into();
             } else if name == "double" {
                 self.expect("precision")?;
                 name = "float8".into();
@@ -1474,6 +1534,9 @@ impl Parser<'_> {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "@@" => {
+                ExprKind::Call("center".into(), vec![self.expr(7)?])
+            }
             TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
@@ -1921,8 +1984,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "<<|", "|>>", "~=", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<",
-                ">>", "+", "-", "/", "%", "*", "^",
+                "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
+                "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1942,7 +2005,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" => 6,
+                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&" | "&<" | "&>"
+                | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -2125,7 +2189,11 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         // These internal names contain NUL and cannot be SQL identifiers.
-        if matches!(name.as_str(), "format" | "concat" | "concat_ws") && !self.is(")") {
+        if matches!(
+            name.as_str(),
+            "format" | "concat" | "concat_ws" | "satisfies_hash_partition"
+        ) && !self.is(")")
+        {
             let mut args = Vec::new();
             loop {
                 let variadic = self.eat("variadic");
@@ -2267,6 +2335,13 @@ impl Parser<'_> {
                         }
                         ExprKind::UnaryPlus(expr) | ExprKind::UnaryMinus(expr) => inner = expr,
                         ExprKind::Literal(_, literal) => break cast.unwrap_or(literal),
+                        ExprKind::Call(name, args)
+                            if name == "point"
+                                && args.len() == 2
+                                && args.iter().all(|e| matches!(e.kind, ExprKind::Literal(..))) =>
+                        {
+                            break cast.unwrap_or(&super::geometry::spatial::POINT);
+                        }
                         _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
                     }
                 };
@@ -2331,7 +2406,12 @@ impl Parser<'_> {
             }
             self.expect(")")?;
         }
-        Ok(Source::Derived(Box::new(query), alias, false, labels))
+        Ok(Source::Derived(
+            Box::new(query),
+            alias,
+            DerivedMode::Table,
+            labels,
+        ))
     }
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
@@ -2444,7 +2524,7 @@ impl Parser<'_> {
                         offset: None,
                     }),
                     Some(alias),
-                    false,
+                    DerivedMode::Table,
                     Vec::new(),
                 ));
             }
@@ -2559,7 +2639,7 @@ impl Parser<'_> {
                             *source = Source::Derived(
                                 Box::new(values),
                                 Some(alias.take().unwrap_or(name)),
-                                false,
+                                DerivedMode::Table,
                                 labels,
                             );
                             break;
@@ -2604,7 +2684,7 @@ impl Parser<'_> {
                 outer.sources.push(Source::Derived(
                     Box::new(query),
                     Some(alias),
-                    false,
+                    DerivedMode::Table,
                     Vec::new(),
                 ));
                 return Ok(outer);
@@ -2615,7 +2695,7 @@ impl Parser<'_> {
             sources.push(Source::Derived(
                 Box::new(query),
                 Some(name),
-                true,
+                DerivedMode::Scalar,
                 Vec::new(),
             ));
             if !self.eat(",") {
@@ -2789,7 +2869,7 @@ impl Parser<'_> {
         }
         self.expect("by")?;
         let key = self.expr(0)?;
-        if !matches!(key.kind, ExprKind::Column(..)) {
+        if !matches!(key.kind, ExprKind::Column(..) | ExprKind::Binary(..)) {
             return Err(unsupported());
         }
         let descending = self.eat("desc");
@@ -2810,6 +2890,7 @@ impl Parser<'_> {
             return Err(unsupported());
         }
         Ok(Some(Box::new(WindowOrder {
+            rank: false,
             key,
             descending,
             nulls_first,
@@ -2817,6 +2898,9 @@ impl Parser<'_> {
     }
 
     fn select_arm(&mut self) -> Result<Select> {
+        self.project(None)
+    }
+    fn project(&mut self, into: Option<&mut Option<RelationName>>) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
         let distinct_on = if distinct && self.eat("on") {
@@ -2885,16 +2969,28 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                if matches!(&expr.kind, ExprKind::Call(name, args) if name == "row_number" && args.is_empty())
+                if matches!(&expr.kind, ExprKind::Call(name, args) if matches!(name.as_str(),"row_number"|"rank") && args.is_empty())
                 {
+                    let rank = matches!(&expr.kind,ExprKind::Call(name,_) if name=="rank");
                     if !self.eat("over") {
                         return Err(SqlError::new(
                             "42809",
-                            "window function row_number requires an OVER clause",
+                            format!(
+                                "window function {} requires an OVER clause",
+                                if rank { "rank" } else { "row_number" }
+                            ),
                         )
                         .at(expr.position));
                     }
-                    let window = self.window_order()?;
+                    let mut window = self.window_order()?;
+                    if rank {
+                        window
+                            .as_mut()
+                            .ok_or_else(|| {
+                                SqlError::new("0A000", "rank requires one ordering expression")
+                            })?
+                            .rank = true;
+                    }
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,
@@ -2935,10 +3031,42 @@ impl Parser<'_> {
                 break;
             }
         }
+        if let Some(target) = into {
+            if self.eat("into") {
+                let temp = self.eat("temp") || self.eat("temporary");
+                self.eat("table");
+                let mut name = self.relation_name()?;
+                if temp {
+                    if name.schema.is_some() {
+                        return Err(SqlError::new(
+                            "42P16",
+                            "temporary table cannot specify a schema",
+                        ));
+                    }
+                    name.schema = Some("pg_temp".into());
+                }
+                *target = Some(name);
+            }
+        }
         let mut sources = Vec::new();
         if self.eat("from") {
             loop {
-                sources.push(self.joined_source(0)?);
+                if self.is("lateral")
+                    && self
+                        .tokens
+                        .get(self.cursor + 1)
+                        .is_some_and(|t| matches!(&t.kind,TokenKind::Symbol(s) if s=="("))
+                {
+                    self.cursor += 2;
+                    let mut derived = self.subquery_source()?;
+                    let Source::Derived(_, _, mode, _) = &mut derived else {
+                        unreachable!()
+                    };
+                    *mode = DerivedMode::Lateral;
+                    sources.push(derived);
+                } else {
+                    sources.push(self.joined_source(0)?);
+                }
                 if !self.eat(",") {
                     break;
                 }
@@ -3035,7 +3163,7 @@ impl Parser<'_> {
         Ok(Self::all_columns(Source::Derived(
             Box::new(query),
             None,
-            false,
+            DerivedMode::Table,
             Vec::new(),
         )))
     }
@@ -3073,7 +3201,12 @@ impl Parser<'_> {
                 if values.unions.is_empty() {
                     values
                 } else {
-                    Self::all_columns(Source::Derived(Box::new(values), None, false, vec![]))
+                    Self::all_columns(Source::Derived(
+                        Box::new(values),
+                        None,
+                        DerivedMode::Table,
+                        vec![],
+                    ))
                 }
             } else if self.eat("(") {
                 self.parenthesized_arm()?
@@ -3381,9 +3514,134 @@ impl Parser<'_> {
         Ok((format.unwrap_or(false), encoding))
     }
 
+    fn execution(&mut self) -> Result<(String, Vec<Expr>)> {
+        let name = self.identifier()?;
+        let args = if self.eat("(") {
+            self.arguments()?
+        } else {
+            Vec::new()
+        };
+        Ok((name, args))
+    }
+    fn update_statement(&mut self, analyze: bool) -> Result<Statement> {
+        let name = self.relation_name()?;
+        let alias = if self.is("set") {
+            None
+        } else {
+            self.optional_relation_alias()?
+        };
+        self.expect("set")?;
+        self.memberships = Some(Vec::new());
+        let assignments = self.assignments()?;
+        let from = self
+            .eat("from")
+            .then(|| self.joined_source(0))
+            .transpose()?;
+        let start = self.cursor;
+        let mut current = if self.eat("where") && self.eat("current") && self.eat("of") {
+            if from.is_some() || alias.is_some() {
+                return Err(SqlError::new(
+                    "0A000",
+                    "positioned update requires a single unaliased table",
+                ));
+            }
+            Some(CurrentOf {
+                cursor: self.identifier()?,
+                address: None,
+                analyze,
+                returning_all: false,
+            })
+        } else {
+            self.cursor = start;
+            None
+        };
+        if analyze && current.is_none() {
+            return Err(SqlError::new(
+                "0A000",
+                "analyzed UPDATE requires CURRENT OF",
+            ));
+        }
+        let filter = if current.is_none() {
+            self.mutation_filter()?
+        } else {
+            None
+        };
+        let start = self.cursor;
+        let returning = if let Some(c) = &mut current {
+            if self.eat("returning") && self.eat("*") {
+                c.returning_all = true;
+                Vec::new()
+            } else {
+                self.cursor = start;
+                self.mutation_returning()?
+            }
+        } else {
+            self.mutation_returning()?
+        };
+        Ok(Statement::Mutation(
+            name,
+            Some(assignments),
+            filter,
+            Box::new(MutationScope {
+                alias,
+                from,
+                returning,
+                current,
+            }),
+            self.memberships.take().unwrap(),
+        ))
+    }
+
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("prepare") {
+            let name = self.identifier()?;
+            let mut types = Vec::new();
+            if self.eat("(") {
+                loop {
+                    let at = self.tokens.get(self.cursor).map_or(1, |t| t.position);
+                    types.push(if self.eat("unknown") {
+                        Type::Unknown
+                    } else {
+                        self.datatype().map_err(|e| e.at(at))?.base_type()
+                    });
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                }
+            }
+            self.expect("as")?;
+            if !["select", "insert", "update", "delete", "values", "with"]
+                .iter()
+                .any(|word| self.is(word))
+            {
+                return Err(SqlError::new("0A000", "unsupported SQL prepared statement"));
+            }
+            let stmt = self.statement()?;
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Prepare(
+                name,
+                types,
+                Box::new(stmt),
+            ))));
+        }
+        if self.eat("execute") {
+            let (name, args) = self.execution()?;
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
+                name, args, None,
+            ))));
+        }
+        if self.eat("deallocate") {
+            self.eat("prepare");
+            let name = if self.eat("all") {
+                None
+            } else {
+                Some(self.identifier()?)
+            };
+            return Ok(Statement::Prepared(Box::new(SqlPrepared::Deallocate(name))));
+        }
         if self.eat("declare") {
             let name = self.identifier()?;
+            self.eat("scroll");
             self.expect("cursor")?;
             self.expect("for")?;
             self.expect("select")?;
@@ -3394,11 +3652,17 @@ impl Parser<'_> {
         }
         let move_only = self.eat("move");
         if move_only || self.eat("fetch") {
-            let backward = self.eat("backward");
-            if !backward {
+            let first = self.eat("first");
+            let last = !first && self.eat("last");
+            let boundary = first || last;
+            let prior = !boundary && self.eat("prior");
+            let backward = last || prior || (!first && self.eat("backward"));
+            if !backward && !first {
                 self.eat("forward");
             }
-            let count = if self.eat("all") {
+            let count = if boundary || prior {
+                1
+            } else if self.eat("all") {
                 usize::MAX
             } else if let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind)
             {
@@ -3419,6 +3683,7 @@ impl Parser<'_> {
             return Ok(Statement::Cursor(Box::new(CursorCommand::Fetch {
                 name: self.identifier()?,
                 count,
+                boundary,
                 backward,
                 move_only,
             })));
@@ -3609,6 +3874,9 @@ impl Parser<'_> {
             return self.security_label();
         }
         if self.eat("alter") {
+            if self.is("role") || self.is("user") {
+                return self.role_statement(true);
+            }
             if self.eat("event") {
                 return self.login_trigger("alter");
             }
@@ -3617,7 +3885,7 @@ impl Parser<'_> {
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
-                    Some(self.hash_fillfactor()?),
+                    Some(self.index_fillfactor()?),
                 ));
             }
             if self.eat("type") {
@@ -3822,6 +4090,11 @@ impl Parser<'_> {
             if !self.eat("work") {
                 self.eat("transaction");
             }
+            if matches!(control, Statement::Begin) && self.eat("isolation") {
+                self.expect("level")?;
+                self.expect("serializable")?;
+                return Ok(Statement::Serializable);
+            }
             if matches!(control, Statement::Rollback) && self.eat("to") {
                 self.eat("savepoint");
                 return Ok(Statement::RollbackTo(self.identifier()?));
@@ -3836,18 +4109,67 @@ impl Parser<'_> {
             return self.select_tail(query).map(Statement::Select);
         }
         if self.eat("explain") {
+            let start = self.cursor;
+            if self.eat("(") && self.eat("analyze") {
+                let mut options = std::collections::BTreeSet::new();
+                while self.eat(",") {
+                    let key = self.identifier()?;
+                    if !matches!(key.as_str(), "costs" | "timing" | "summary" | "buffers")
+                        || !options.insert(key)
+                        || !(self.eat("off") || self.eat("false"))
+                    {
+                        return Err(SqlError::new("0A000", "unsupported EXPLAIN ANALYZE option"));
+                    }
+                }
+                self.expect(")")?;
+                if options.len() != 4 || !self.eat("update") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only analyzed positioned updates with costs, timing, summary and buffers disabled are supported",
+                    ));
+                }
+                return self.update_statement(true);
+            }
+            self.cursor = start;
             if !(self.eat("(")
                 && self.eat("costs")
                 && (self.eat("off") || self.eat("false"))
-                && self.eat(")")
-                && self.eat("select"))
+                && self.eat(")"))
             {
                 return Err(SqlError::new(
                     "0A000",
                     "only EXPLAIN (COSTS OFF) SELECT is supported",
                 ));
             }
-            return self.select().map(Statement::Explain);
+            if self.eat("declare") {
+                self.identifier()?;
+                self.eat("scroll");
+                self.expect("cursor")?;
+                self.expect("for")?;
+            }
+            if self.eat("select") {
+                let q = self.project(Some(&mut None))?;
+                return self.select_tail(q).map(Statement::Explain);
+            }
+            if self.is("create") {
+                match self.statement()? {
+                    Statement::CreateAs(_, _, q, ..)
+                    | Statement::Materialized(_, Materialize::Create(q)) => {
+                        return Ok(Statement::Explain(*q));
+                    }
+                    Statement::Prepared(cmd) => {
+                        if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
+                            if args.is_empty() {
+                                return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
+                                    name,
+                                ))));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Err(SqlError::new("0A000", "unsupported EXPLAIN target"));
         }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
@@ -3859,7 +4181,46 @@ impl Parser<'_> {
                 .map(Statement::Select);
         }
         if self.eat("select") {
-            return Ok(Statement::Select(self.select()?));
+            let mut target = None;
+            let q = self.project(Some(&mut target))?;
+            let select = self.select_tail(q)?;
+            if let Some(name) = target {
+                return Ok(Statement::CreateAs(
+                    name,
+                    Vec::new(),
+                    Box::new(select),
+                    true,
+                    Vec::new(),
+                ));
+            }
+            if self.eat("for") {
+                self.expect("update")?;
+                if !matches!(
+                    select.sources.as_slice(),
+                    [Source::Table(..) | Source::Only(..)]
+                ) || select.distinct
+                    || !select.unions.is_empty()
+                    || !select.group_by.is_empty()
+                    || select.having.is_some()
+                    || !select.items.iter().all(|i| {
+                        matches!(
+                            i,
+                            Item::Star(_)
+                                | Item::Expr(
+                                    Expr {
+                                        kind: ExprKind::Column(..),
+                                        ..
+                                    },
+                                    _
+                                )
+                        )
+                    })
+                {
+                    return Err(SqlError::new("0A000", "unsupported locking read"));
+                }
+                return Ok(Statement::LockRows(Box::new(select)));
+            }
+            return Ok(Statement::Select(select));
         }
         if self.eat("comment") {
             self.expect("on")?;
@@ -3918,7 +4279,7 @@ impl Parser<'_> {
                 return self.login_trigger("create");
             }
             if self.is("role") || self.is("user") {
-                return self.create_role();
+                return self.role_statement(false);
             }
             if self.eat("domain") {
                 let name = self.relation_name()?;
@@ -3939,10 +4300,13 @@ impl Parser<'_> {
                     }
                     self.expect(")")?;
                     self.expect(")")?;
-                } else if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
+                } else if !matches!(
+                    base,
+                    Type::Varchar(None) | Type::Text | Type::Array(super::array::Element::Int4)
+                ) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text and integer array domains are supported",
+                        "only unconstrained text, varchar and integer array domains are supported",
                     ));
                 }
                 return Ok(Administration::CreateDomain(name, base, labels).statement());
@@ -3991,8 +4355,8 @@ impl Parser<'_> {
                 };
                 match method.as_str() {
                     "btree" => (),
-                    "hash" | "brin" | "gin" | "gist" if !unique => (),
-                    "hash" | "brin" | "gin" | "gist" => {
+                    "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
+                    "hash" | "brin" | "gin" | "gist" | "spgist" => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("{method} does not support unique indexes"),
@@ -4239,8 +4603,9 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if method == "hash" && self.eat("with") {
-                    Some(self.hash_fillfactor()?)
+                let fillfactor = if matches!(method.as_str(), "hash" | "spgist") && self.eat("with")
+                {
+                    Some(self.index_fillfactor()?)
                 } else {
                     None
                 };
@@ -4279,6 +4644,8 @@ impl Parser<'_> {
                         }
                     } else if method == "gin" {
                         IndexKind::Gin
+                    } else if method == "spgist" {
+                        IndexKind::SpGist(fillfactor)
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
@@ -4302,6 +4669,16 @@ impl Parser<'_> {
                             expressions,
                         }
                     },
+                ));
+            }
+            if !replace && self.eat("materialized") {
+                self.expect("view")?;
+                let name = self.relation_name()?;
+                self.expect("as")?;
+                self.expect("select")?;
+                return Ok(Statement::Materialized(
+                    name,
+                    Materialize::Create(Box::new(self.select()?)),
                 ));
             }
             if self.eat("view") {
@@ -4427,14 +4804,14 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 return Ok(Statement::CreateSequence(name, self.sequence_options()?));
             }
-            if self.is("unlogged") {
-                return Err(SqlError::new(
-                    "0A000",
-                    "unlogged relations are not supported",
-                ));
-            }
-            let temporary = self.eat("temp") || self.eat("temporary");
+            let unlogged = self.eat("unlogged");
+            let temporary = !unlogged && (self.eat("temp") || self.eat("temporary"));
             self.expect("table")?;
+            let if_not_exists = self.eat("if");
+            if if_not_exists {
+                self.expect("not")?;
+                self.expect("exists")?
+            }
             let mut name = self.relation_name()?;
             if temporary {
                 if name
@@ -4448,6 +4825,28 @@ impl Parser<'_> {
                     ));
                 }
                 name.schema = Some("pg_temp".into());
+            }
+            if !temporary && self.eat("partition") {
+                self.expect("of")?;
+                let parent = self.relation_name()?;
+                for token in ["for", "values", "with", "(", "modulus"] {
+                    self.expect(token)?
+                }
+                let modulus = self.sequence_integer()?;
+                self.expect(",")?;
+                self.expect("remainder")?;
+                let remainder = self.sequence_integer()?;
+                self.expect(")")?;
+                return Ok(Statement::Create(
+                    name,
+                    Vec::new(),
+                    Vec::new(),
+                    Box::new(CreateOptions {
+                        parents: vec![parent],
+                        hash_bound: Some((modulus, remainder)),
+                        ..Default::default()
+                    }),
+                ));
             }
             // A CTAS column list gives names without data types.
             let mut aliases = Vec::new();
@@ -4465,13 +4864,28 @@ impl Parser<'_> {
                 }
             }
             if !aliases.is_empty() || self.is("as") {
-                if name.schema.as_deref() == Some("pg_temp") {
+                if if_not_exists {
                     return Err(SqlError::new(
                         "0A000",
-                        "temporary CREATE TABLE AS is not supported",
+                        "IF NOT EXISTS on CTAS is unsupported",
                     ));
                 }
                 self.expect("as")?;
+                if self.eat("execute") {
+                    let (id, args) = self.execution()?;
+                    let data = if self.eat("with") {
+                        let data = !self.eat("no");
+                        self.expect("data")?;
+                        data
+                    } else {
+                        true
+                    };
+                    return Ok(Statement::Prepared(Box::new(SqlPrepared::Execute(
+                        id,
+                        args,
+                        Some((name, aliases, data)),
+                    ))));
+                }
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
                     let values = self.values_query()?;
@@ -4490,15 +4904,23 @@ impl Parser<'_> {
                 } else {
                     true
                 };
+                if unlogged {
+                    return Err(SqlError::new("0A000", "unlogged CTAS is unsupported"));
+                }
                 return Ok(Statement::CreateAs(
                     name,
                     aliases,
                     Box::new(query),
                     with_data,
+                    Vec::new(),
                 ));
             }
             self.expect("(")?;
-            let mut options = CreateOptions::default();
+            let mut options = CreateOptions {
+                unlogged,
+                if_not_exists,
+                ..Default::default()
+            };
             let mut columns = Vec::new();
             let mut checks = Vec::new();
             loop {
@@ -4807,6 +5229,38 @@ impl Parser<'_> {
                 };
                 self.expect("rows")?;
             }
+            if self.eat("partition") {
+                self.expect("by")?;
+                let hash = self.eat("hash");
+                if !hash {
+                    self.expect("range")?;
+                }
+                self.expect("(")?;
+                loop {
+                    options.range_keys.push(self.identifier()?);
+                    if hash {
+                        options.hash_ops.push(if self.is(",") || self.is(")") {
+                            None
+                        } else {
+                            Some(self.identifier()?)
+                        });
+                    }
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+                if temporary
+                    || !options.parents.is_empty()
+                    || !options.like.is_empty()
+                    || options.primary.is_some()
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported partitioned table options",
+                    ));
+                }
+            }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
             } else {
@@ -4858,30 +5312,7 @@ impl Parser<'_> {
             return Ok(Statement::CopyFrom(name, columns, path, csv, encoding));
         }
         if self.eat("update") {
-            let name = self.relation_name()?;
-            let alias = if self.is("set") {
-                None
-            } else {
-                self.optional_relation_alias()?
-            };
-            self.expect("set")?;
-            self.memberships = Some(Vec::new());
-            let assignments = self.assignments()?;
-            let from = self
-                .eat("from")
-                .then(|| self.joined_source(0))
-                .transpose()?;
-            return Ok(Statement::Mutation(
-                name,
-                Some(assignments),
-                self.mutation_filter()?,
-                Box::new(MutationScope {
-                    alias,
-                    from,
-                    returning: self.mutation_returning()?,
-                }),
-                self.memberships.take().unwrap(),
-            ));
+            return self.update_statement(false);
         }
         if self.eat("insert") {
             self.expect("into")?;
@@ -4985,7 +5416,23 @@ impl Parser<'_> {
                 conflict,
             ));
         }
+        if self.eat("refresh") {
+            self.expect("materialized")?;
+            self.expect("view")?;
+            let concurrent = self.eat("concurrently");
+            return Ok(Statement::Materialized(
+                self.relation_name()?,
+                Materialize::Refresh(concurrent),
+            ));
+        }
         if self.eat("drop") {
+            if self.eat("materialized") {
+                self.expect("view")?;
+                return Ok(Statement::Materialized(
+                    self.relation_name()?,
+                    Materialize::Drop,
+                ));
+            }
             if self.eat("schema") {
                 let name = self.identifier()?;
                 let cascade = self.eat("cascade");
@@ -5107,7 +5554,7 @@ impl Parser<'_> {
         Err(SqlError::new("0A000", "statement is not supported"))
     }
 
-    fn hash_fillfactor(&mut self) -> Result<u8> {
+    fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
         self.expect("=")?;
@@ -5775,6 +6222,17 @@ pub fn parse_with_path(
     let result = parser.statement()?;
     parser.eat(";");
     if parser.cursor != parser.tokens.len() {
+        let token = &parser.tokens[parser.cursor];
+        if matches!(token.kind, TokenKind::Decimal(_)) {
+            let literal = parser.source[token.position - 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '_'))
+                .collect::<String>();
+            return Err(
+                SqlError::new("42601", format!("syntax error at or near \"{literal}\""))
+                    .at(token.position),
+            );
+        }
         return Err(SqlError::new(
             "0A000",
             "trailing clauses or multiple statements are not supported",
@@ -5811,7 +6269,9 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
-        Statement::CreateAs(_, _, select, _) | Statement::InsertSelect(_, _, select, _, _) => {
+        Statement::LockRows(select)
+        | Statement::CreateAs(_, _, select, ..)
+        | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
         Statement::Select(select)
@@ -5852,11 +6312,13 @@ pub(super) fn validate_enum_references(
         }
         Statement::Setting(_)
         | Statement::Cursor(_)
+        | Statement::Prepared(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)
         | Statement::Release(_)
         | Statement::RollbackTo(_)
+        | Statement::Serializable
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
@@ -5877,6 +6339,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
         | Statement::DropTrigger(..)
+        | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::CreateExtension(..)

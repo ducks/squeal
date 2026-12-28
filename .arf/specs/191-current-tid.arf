@@ -1,0 +1,16 @@
+what = "Follow tuple updates from currtid2 using the statement catalog and heap."
+why = "The upstream tid regression resolves table, view, materialized, sequence, index and partition-root names and checks visibility after refresh."
+how = "Carry a statement-local lookup into volatile scalar evaluation, follow the ordered update links, validate the source block and resolve directly exposed CTIDs through stored view dependencies."
+backup = "Reject unsupported views, storage-free relations, system catalogs and unsupported execution contexts."
+
+[context]
+id = "191-current-tid"
+status = "complete"
+branch = "feature/current-tid"
+depends_on = ["190-tidscan","179-materialized-views","210-partition-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/tid.c","src/backend/access/table/tableam.c","src/backend/access/heap/heapam.c","src/test/regress/sql/tid.sql"]
+acceptance = ["Pass unchanged tid.sql. Compare chains of updates, view lineage, invalid inputs, physical relation kinds and recovery with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/current_tid.py","python3 tests/materialized_views.py","python3 tests/partition_keys.py"]
+evidence = ["docs/CTID.md"]

@@ -2,6 +2,7 @@ use super::*;
 use crate::sql::parser::CursorCommand;
 
 struct Cursor {
+    headers: Option<(u32, usize, Vec<usize>)>,
     serial: u64,
     output: Output,
     bytes: usize,
@@ -16,6 +17,30 @@ pub(super) struct Cursors {
 }
 
 impl Cursors {
+    pub(super) fn current(&self, name: &str) -> Result<(u32, u32, u16), SqlError> {
+        let cursor = self
+            .entries
+            .get(name)
+            .ok_or_else(|| SqlError::new("34000", format!("cursor \"{name}\" does not exist")))?;
+        let Some((oid, slot, _)) = &cursor.headers else {
+            return Err(SqlError::new(
+                "24000",
+                format!("cursor \"{name}\" is not a simply updatable scan"),
+            ));
+        };
+        let Some(crate::sql::types::Value::Tid(b, o)) = cursor
+            .output
+            .rows
+            .get(cursor.position.wrapping_sub(1))
+            .and_then(|r| r.get(*slot))
+        else {
+            return Err(SqlError::new(
+                "24000",
+                format!("cursor \"{name}\" is not positioned on a row"),
+            ));
+        };
+        Ok((*oid, *b, *o))
+    }
     pub(super) fn mark(&self) -> u64 {
         self.serial
     }
@@ -73,6 +98,7 @@ impl Cursors {
                 self.entries.insert(
                     name,
                     Cursor {
+                        headers: plan.cursor_headers(catalog),
                         serial: self.serial,
                         output,
                         bytes,
@@ -84,13 +110,21 @@ impl Cursors {
             CursorCommand::Fetch {
                 name,
                 count,
+                boundary,
                 backward,
                 move_only,
             } => {
                 let cursor = self.entries.get_mut(&name).ok_or_else(|| missing(&name))?;
                 let output = &cursor.output;
                 let len = output.rows.len();
-                let pos = cursor.position;
+                let pos_before = cursor.position;
+                let pos = if !boundary {
+                    cursor.position
+                } else if backward {
+                    len + 1
+                } else {
+                    0
+                };
                 let (start, end) = if backward {
                     let end = pos.saturating_sub(1);
                     cursor.position = pos.saturating_sub(count);
@@ -101,9 +135,17 @@ impl Cursors {
                 };
                 let n = end - start;
                 if move_only {
-                    return Ok(Output::command(format!("MOVE {n}")));
+                    let moved = if boundary && cursor.position == pos_before {
+                        0
+                    } else {
+                        n
+                    };
+                    return Ok(Output::command(format!("MOVE {moved}")));
                 }
                 let mut rows = output.rows[start..end].to_vec();
+                if let Some((oid, tid, fields)) = &cursor.headers {
+                    catalog.refresh_cids(*oid, *tid, fields, &mut rows)
+                }
                 if backward {
                     rows.reverse();
                 }

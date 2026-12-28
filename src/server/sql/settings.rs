@@ -19,10 +19,15 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScanSettings {
+    pub gather_workers: u16,
+    pub min_table_blocks: u32,
+    pub setup_cost: u64,
+    pub tuple_cost: u64,
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
     pub work_mem_kb: u32,
     pub hashagg: bool,
+    pub hashjoin: bool,
     pub seqscan: bool,
     pub indexscan: bool,
     pub indexonlyscan: bool,
@@ -32,6 +37,10 @@ pub(crate) struct ScanSettings {
 impl ScanSettings {
     pub(super) fn value(self, name: &str) -> Option<String> {
         let kb = match name {
+            "max_parallel_workers_per_gather" => return Some(self.gather_workers.to_string()),
+            "min_parallel_table_scan_size" => u64::from(self.min_table_blocks) * 8,
+            "parallel_setup_cost" => return Some(f64::from_bits(self.setup_cost).to_string()),
+            "parallel_tuple_cost" => return Some(f64::from_bits(self.tuple_cost).to_string()),
             "max_parallel_maintenance_workers" => {
                 return Some(self.maintenance_workers.to_string());
             }
@@ -55,10 +64,15 @@ impl ScanSettings {
 impl Default for ScanSettings {
     fn default() -> Self {
         Self {
+            gather_workers: 2,
+            min_table_blocks: 1024,
+            setup_cost: 1000f64.to_bits(),
+            tuple_cost: 0.1f64.to_bits(),
             maintenance_workers: 2,
             min_index_blocks: 64,
             work_mem_kb: 4096,
             hashagg: true,
+            hashjoin: true,
             seqscan: true,
             indexscan: true,
             indexonlyscan: true,
@@ -77,6 +91,9 @@ pub struct Settings {
     row_security: bool,
     allow_in_place_tablespaces: bool,
     check_function_bodies: bool,
+    password_encryption: &'static str,
+    scram_iterations: String,
+    md5_password_warnings: bool,
     client_encoding: &'static str,
     client_min_messages: String,
     standard_conforming_strings: String,
@@ -102,6 +119,9 @@ impl Default for Settings {
             row_security: true,
             allow_in_place_tablespaces: false,
             check_function_bodies: true,
+            password_encryption: "scram-sha-256",
+            scram_iterations: "4096".into(),
+            md5_password_warnings: true,
             client_encoding: "UTF8",
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
@@ -158,6 +178,8 @@ impl Settings {
     }
     pub fn evaluation_context(&self) -> super::types::EvaluationContext<'static> {
         super::types::EvaluationContext {
+            backend_pid: 0,
+            resolver: None,
             role_oid: self.role.as_ref().map(|r| r.1).filter(|oid| *oid != 10),
             search_path: if matches!(self.search_path.as_str(), "" | "\"\"") {
                 super::SearchPath::Empty
@@ -165,6 +187,7 @@ impl Settings {
                 super::SearchPath::Public
             },
             sql_depth: 0,
+            txid: None,
             sql_calls: None,
             row_number: None,
             memberships: None,
@@ -175,6 +198,14 @@ impl Settings {
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             scans: self.scans,
             check_function_bodies: self.check_function_bodies,
+            password_policy: super::password::Policy {
+                md5: self.password_encryption == "md5",
+                warn: self.md5_password_warnings,
+                iterations: self
+                    .scram_iterations
+                    .parse()
+                    .expect("validated SCRAM iteration count"),
+            },
             statement_deadline: None,
             statement_timestamp: None,
             transaction_timestamp: None,
@@ -201,10 +232,15 @@ impl Settings {
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
             "allow_in_place_tablespaces" => Ok("allow_in_place_tablespaces"),
+            "max_parallel_workers_per_gather" => Ok("max_parallel_workers_per_gather"),
+            "min_parallel_table_scan_size" => Ok("min_parallel_table_scan_size"),
+            "parallel_setup_cost" => Ok("parallel_setup_cost"),
+            "parallel_tuple_cost" => Ok("parallel_tuple_cost"),
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "work_mem" => Ok("work_mem"),
             "enable_hashagg" => Ok("enable_hashagg"),
+            "enable_hashjoin" => Ok("enable_hashjoin"),
             "enable_seqscan" => Ok("enable_seqscan"),
             "enable_indexscan" => Ok("enable_indexscan"),
             "enable_indexonlyscan" => Ok("enable_indexonlyscan"),
@@ -215,6 +251,9 @@ impl Settings {
             "timezone" => Ok("TimeZone"),
             "datestyle" => Ok("DateStyle"),
             "search_path" => Ok("search_path"),
+            "password_encryption" => Ok("password_encryption"),
+            "scram_iterations" => Ok("scram_iterations"),
+            "md5_password_warnings" => Ok("md5_password_warnings"),
             "extra_float_digits" => Ok("extra_float_digits"),
             "bytea_output" => Ok("bytea_output"),
             "statement_timeout" => Ok("statement_timeout"),
@@ -247,11 +286,24 @@ impl Settings {
                     "off"
                 }
             }
-            "max_parallel_maintenance_workers" | "min_parallel_index_scan_size" | "work_mem" => {
+            "max_parallel_workers_per_gather"
+            | "min_parallel_table_scan_size"
+            | "parallel_setup_cost"
+            | "parallel_tuple_cost"
+            | "max_parallel_maintenance_workers"
+            | "min_parallel_index_scan_size"
+            | "work_mem" => {
                 return Ok((
                     canonical,
                     self.scans.value(canonical).expect("planner parameter"),
                 ));
+            }
+            "enable_hashjoin" => {
+                if self.scans.hashjoin {
+                    "on"
+                } else {
+                    "off"
+                }
             }
             "enable_hashagg" => {
                 if self.scans.hashagg {
@@ -307,6 +359,15 @@ impl Settings {
             "TimeZone" => &self.timezone,
             "DateStyle" => &self.date_style,
             "search_path" => &self.search_path,
+            "password_encryption" => self.password_encryption,
+            "scram_iterations" => &self.scram_iterations,
+            "md5_password_warnings" => {
+                if self.md5_password_warnings {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "extra_float_digits" => &self.extra_float_digits,
             "bytea_output" => &self.bytea_output,
             "statement_timeout" => &self.statement_timeout.display,
@@ -353,19 +414,34 @@ impl Settings {
                 }
                 .into();
             }
-            "max_parallel_maintenance_workers" => {
+            "parallel_setup_cost" | "parallel_tuple_cost" => {
+                let n = value.trim().parse::<f64>().map_err(|_| invalid())?;
+                if !(0.0..=f64::from(f32::MAX)).contains(&n) {
+                    return Err(invalid());
+                }
+                if name == "parallel_setup_cost" {
+                    self.scans.setup_cost = n.to_bits()
+                } else {
+                    self.scans.tuple_cost = n.to_bits()
+                }
+            }
+            "max_parallel_workers_per_gather" | "max_parallel_maintenance_workers" => {
                 let workers = value.trim().parse::<i64>().map_err(|_| invalid())?;
                 if !(0..=1024).contains(&workers) {
                     return Err(SqlError::new(
                         "22023",
                         format!(
-                            "{workers} is outside the valid range for parameter \"max_parallel_maintenance_workers\" (0 .. 1024)"
+                            "{workers} is outside the valid range for parameter \"{name}\" (0 .. 1024)"
                         ),
                     ));
                 }
-                self.scans.maintenance_workers = workers as u16;
+                if name == "max_parallel_workers_per_gather" {
+                    self.scans.gather_workers = workers as u16
+                } else {
+                    self.scans.maintenance_workers = workers as u16;
+                }
             }
-            "min_parallel_index_scan_size" | "work_mem" => {
+            "min_parallel_table_scan_size" | "min_parallel_index_scan_size" | "work_mem" => {
                 let value = value.trim();
                 let (digits, multiplier) = if let Some(n) = value.strip_suffix("MB") {
                     (n, 1024)
@@ -375,7 +451,7 @@ impl Settings {
                     let suffix = value.strip_suffix("kB");
                     (
                         suffix.unwrap_or(value),
-                        if name == "min_parallel_index_scan_size" && suffix.is_none() {
+                        if name != "work_mem" && suffix.is_none() {
                             8
                         } else {
                             1
@@ -388,11 +464,16 @@ impl Settings {
                     .ok()
                     .and_then(|n| n.checked_mul(multiplier))
                     .ok_or_else(invalid)?;
-                if name == "min_parallel_index_scan_size" {
+                if name != "work_mem" {
                     if !(0..=2147483647i64 * 8).contains(&kb) {
                         return Err(invalid());
                     }
-                    self.scans.min_index_blocks = (kb as f64 / 8.0).round_ties_even() as u32;
+                    let blocks = (kb as f64 / 8.0).round_ties_even() as u32;
+                    if name == "min_parallel_table_scan_size" {
+                        self.scans.min_table_blocks = blocks
+                    } else {
+                        self.scans.min_index_blocks = blocks
+                    }
                     return Ok(());
                 }
                 if !(64..=2147483647).contains(&kb) {
@@ -436,9 +517,11 @@ impl Settings {
                 self.xmloption = mode;
             }
             "allow_in_place_tablespaces"
+            | "md5_password_warnings"
             | "check_function_bodies"
             | "row_security"
             | "enable_hashagg"
+            | "enable_hashjoin"
             | "enable_seqscan"
             | "enable_indexscan"
             | "enable_indexonlyscan"
@@ -457,9 +540,11 @@ impl Settings {
                 };
                 match name {
                     "allow_in_place_tablespaces" => self.allow_in_place_tablespaces = parsed,
+                    "md5_password_warnings" => self.md5_password_warnings = parsed,
                     "check_function_bodies" => self.check_function_bodies = parsed,
                     "row_security" => self.row_security = parsed,
                     "enable_hashagg" => self.scans.hashagg = parsed,
+                    "enable_hashjoin" => self.scans.hashjoin = parsed,
                     "enable_seqscan" => self.scans.seqscan = parsed,
                     "enable_indexscan" => self.scans.indexscan = parsed,
                     "enable_indexonlyscan" => self.scans.indexonlyscan = parsed,
@@ -493,6 +578,24 @@ impl Settings {
                     return Err(invalid().hint("Available values: escape, hex."));
                 }
                 self.bytea_output = lower;
+            }
+            "password_encryption" => {
+                self.password_encryption = match lower.as_str() {
+                    "md5" => "md5",
+                    "scram-sha-256" => "scram-sha-256",
+                    _ => return Err(invalid().hint("Available values: md5, scram-sha-256.")),
+                }
+            }
+            "scram_iterations" => {
+                let n = value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(invalid)?;
+                if n > super::password::MAX_ITERATIONS {
+                    return Err(SqlError::new("54000", "SCRAM iteration limit exceeded"));
+                }
+                self.scram_iterations = n.to_string();
             }
             "extra_float_digits" => {
                 let number: i32 = value.trim().parse().map_err(|_| {

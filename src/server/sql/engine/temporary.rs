@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct Temporary {
+    pub(super) ids: command_ids::Commands,
     pub(super) namespace: u32,
     pub(super) names: BTreeMap<String, u32>,
     pub(super) owners: BTreeMap<u32, u32>,
@@ -10,6 +11,18 @@ pub(super) struct Temporary {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn include_join_table(
+        &mut self,
+        public: &Catalog,
+        name: &RelationName,
+    ) -> Result<()> {
+        let source = table(public, name)?;
+        self.tables.insert(name.name.clone(), source.clone());
+        self.relation_oids
+            .insert(name.name.clone(), public.relation_oids[&name.name]);
+        self.column_catalogs = Default::default();
+        Ok(())
+    }
     pub(in crate::sql) fn start_temporary(&mut self, public: &Catalog) -> Result<()> {
         self.merge_relation_allocator(public);
         if self.temporary.is_none() {
@@ -37,6 +50,9 @@ impl Catalog {
             .unwrap_or_else(|| self.namespaces.acls.owner_id(oid))
     }
 
+    pub(in crate::sql) fn has_temp_relation(&self, name: &str) -> bool {
+        self.relation_oids.contains_key(name)
+    }
     pub(in crate::sql) fn owns_temporary(&self, role: u32, name: &str) -> bool {
         self.relation_oids
             .get(name)
@@ -83,10 +99,12 @@ impl Catalog {
     }
 
     pub(in crate::sql) fn finish_temporary(&mut self) -> Result<()> {
+        self.end_commands();
         if let Some(state) = &self.temporary {
             for (name, t) in &mut self.tables {
                 if state.delete_rows.contains(&self.relation_oids[name]) {
                     t.rows = Default::default();
+                    t.heap = None;
                     t.rebuild_indexes()?;
                 }
             }

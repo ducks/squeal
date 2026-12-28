@@ -59,9 +59,15 @@ def observe(port, restart=False, native=False):
         if native:
             assert error_code(query(client, 'SELECT * FROM items FULL JOIN second ON true')) == '0A000'
             assert error_code(query(client, 'SELECT * FROM items FULL JOIN second USING (k)')) == '0A000'
+            for sql in ["SELECT 'foo & bar'::tsquery && 'asd'", "SELECT 3 && 1", "SELECT 42 &< 1"]:
+                assert error_code(query(client, sql)) == '42883'
             if not restart:
                 assert error_code(query(client, 'CREATE TABLE copies (k int)')) is None
                 assert error_code(query(client, 'INSERT INTO copies SELECT 1 FROM generate_series(1,101) x')) is None
+                small = 'SELECT * FROM copies a FULL JOIN copies b ON a.k=b.k LIMIT 1 OFFSET 10200'
+                sample = query(client, small)
+                assert rows(sample) == [['1', '1']], sample[:3]
+                assert error_code(query(client, 'INSERT INTO copies SELECT 1 FROM generate_series(1,216) x')) is None
             large = 'SELECT * FROM copies a FULL JOIN copies b ON a.k=b.k'
             assert error_code(query(client, large)) == '54000'
     return results

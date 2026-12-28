@@ -239,6 +239,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Numeric | Type::NumericModified { .. }, Value::Numeric(_))
             | (Type::TsVector, Value::TsVector(_))
             | (Type::TsQuery, Value::TsQuery(_))
+            | (Type::TxidSnapshot, Value::Text(_))
             | (Type::PgLsn, Value::PgLsn(_))
             | (Type::Uuid, Value::Uuid(_))
             | (Type::Int4Range | Type::AnyRange, Value::Int4Range(_))
@@ -249,6 +250,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Regnamespace, Value::Namespace(_))
             | (Type::Regtype, Value::TypeOid(_))
             | (Type::Char, Value::Byte(_)) => {}
+            (Type::Registered(k), Value::Registered(other, _)) if k == other => {}
             (Type::Range(kind), Value::Range(v)) if v.kind == *kind => {}
             (Type::AnyRange, Value::Range(_)) => {}
             (Type::Hstore(oid), Value::Hstore(id, value)) if oid == id && value.valid() => {}

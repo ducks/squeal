@@ -49,7 +49,9 @@ impl Parser<'_> {
         let args = self.function_arguments(true)?;
         self.expect("returns")?;
         let event = self.eat("event_trigger");
-        let result = if event || self.eat("trigger") {
+        let result = if self.eat("void") {
+            Some(Type::Void)
+        } else if event || self.eat("trigger") {
             None
         } else {
             Some(self.datatype()?)
@@ -247,4 +249,39 @@ pub(in crate::sql) fn scalar_body(
         return Err(unsupported());
     }
     Ok(result)
+}
+
+pub(in crate::sql) fn perform_handler(
+    source: &str,
+    enums: Option<&crate::sql::enums::Registry>,
+) -> Result<(Expr, String, String, String)> {
+    let mut p = statement_parser(source, enums, crate::sql::SearchPath::Public)?;
+    p.expect("begin")?;
+    p.expect("perform")?;
+    let expr = p.expr(0)?;
+    p.expect(";")?;
+    p.expect("raise")?;
+    p.expect("exception")?;
+    let message = p.string_literal()?;
+    p.expect(";")?;
+    p.expect("exception")?;
+    p.expect("when")?;
+    let code = match p.identifier()?.as_str() {
+        "invalid_parameter_value" => "22023",
+        "division_by_zero" => "22012",
+        "numeric_value_out_of_range" => "22003",
+        "invalid_text_representation" => "22P02",
+        _ => return Err(SqlError::new("0A000", "unsupported exception condition")),
+    };
+    p.expect("then")?;
+    p.expect("raise")?;
+    p.expect("notice")?;
+    let notice = p.string_literal()?;
+    p.expect(";")?;
+    p.expect("end")?;
+    p.eat(";");
+    if p.cursor != p.tokens.len() || message.contains('%') || notice.contains('%') {
+        return Err(SqlError::new("0A000", "unsupported exception handler"));
+    }
+    Ok((expr, message, code.into(), notice))
 }

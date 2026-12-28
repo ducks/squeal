@@ -93,6 +93,9 @@ fn type_oid(oid: i32) -> Result<Type> {
     if let Some(d) = sql::domains::ALL.into_iter().find(|d| d.oid() == oid) {
         return Ok(Type::Domain(d));
     }
+    if let Some(k) = sql::reg_alias::alias(oid) {
+        return Ok(Type::Registered(k));
+    }
     if let Some(k) = sql::discovery::KINDS.into_iter().find(|k| k.oid() == oid) {
         return Ok(Type::Scalar(k));
     }
@@ -117,6 +120,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         3615 => Ok(Type::TsQuery),
         1560 => Ok(Type::Bit(None)),
         1562 => Ok(Type::Varbit(None)),
+        2970 => Ok(Type::TxidSnapshot),
         3220 => Ok(Type::PgLsn),
         2950 => Ok(Type::Uuid),
         3904 => Ok(Type::Int4Range),
@@ -230,7 +234,7 @@ fn decode_with_relations(
             context.timezone,
         )?));
     }
-    if (matches!(ty, Type::Regtype | Type::Regnamespace) && format == 0)
+    if (matches!(ty, Type::Registered(_) | Type::Regtype | Type::Regnamespace) && format == 0)
         || matches!(ty, Type::Array(sql::array::Element::Enum(..)))
     {
         let context = if let Some(relations) = relations {
@@ -245,6 +249,11 @@ fn decode_with_relations(
             return Ok(Value::Array(Box::new(sql::array::decode_with_context(
                 bytes, element, context,
             )?)));
+        }
+        if let Type::Registered(k) = ty {
+            return k
+                .input(text(bytes)?, context)
+                .map(|oid| Value::Registered(k, oid));
         }
         if ty == Type::Regnamespace {
             return Ok(Value::Namespace(sql::regtype::namespace_input(
@@ -351,6 +360,10 @@ fn decode_with_relations(
         (Type::Oid, 4) => Ok(Value::Integer(u32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ) as i64)),
+        (Type::Registered(k), 4) => Ok(Value::Registered(
+            k,
+            u32::from_be_bytes(bytes.try_into().unwrap()),
+        )),
         (Type::Regnamespace, 4) => Ok(Value::Namespace(u32::from_be_bytes(
             bytes.try_into().unwrap(),
         ))),
@@ -367,6 +380,7 @@ fn decode_with_relations(
             bytes.try_into().expect("checked width"),
         ))),
         (Type::Bit(_) | Type::Varbit(_), _) => sql::bits::decode(bytes),
+        (Type::TxidSnapshot, _) => sql::txid::decode(bytes),
         (Type::PgLsn, 8) => Ok(Value::PgLsn(u64::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -476,6 +490,7 @@ pub(super) fn encode(
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
         (Value::Byte(value), Type::Char) => Some(vec![*value]),
         (Value::Relation(value), Type::Regclass) => Some(value.to_be_bytes().to_vec()),
+        (Value::Registered(_, value), Type::Registered(_)) => Some(value.to_be_bytes().to_vec()),
         (Value::Namespace(value), Type::Regnamespace) => Some(value.to_be_bytes().to_vec()),
         (Value::TypeOid(value), Type::Regtype) => Some(value.to_be_bytes().to_vec()),
         (Value::Procedure(value), Type::Regproc) => Some(value.to_be_bytes().to_vec()),
@@ -498,6 +513,7 @@ pub(super) fn encode(
         (Value::TsVector(value), Type::TsVector) => Some(value.binary()),
         (Value::TsQuery(value), Type::TsQuery) => Some(value.binary()),
         (Value::Bits(value), Type::Bit(_) | Type::Varbit(_)) => Some(sql::bits::encode(value)),
+        (Value::Text(text), Type::TxidSnapshot) => Some(sql::txid::encode(text)?),
         (Value::PgLsn(value), Type::PgLsn) => Some(value.to_be_bytes().to_vec()),
         (Value::Uuid(value), Type::Uuid) => Some(value.binary()),
         (Value::Halfvec(value), Type::Halfvec(_)) => Some(value.encode()),
@@ -869,6 +885,7 @@ impl State {
                     matches!(
                         ty,
                         Type::Regclass
+                            | Type::Registered(_)
                             | Type::Regnamespace
                             | Type::Regtype
                             | Type::Enum(_)

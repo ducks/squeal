@@ -17,6 +17,7 @@ pub struct Bound {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    BackendPid,
     RowNumber,
     Lag(Box<Bound>),
     TransactionTimestamp(Option<u8>),
@@ -28,6 +29,9 @@ pub enum Kind {
     Parameter(usize),
     Literal(Value),
     Column(usize),
+    Registered(Box<Bound>, bool, usize),
+    Txid(super::txid::Function, Vec<Bound>),
+    Perform(Box<Bound>, Box<(String, String, String)>),
     Cast(Box<Bound>, bool),
     Floor(Box<Bound>),
     Abs(Box<Bound>),
@@ -42,7 +46,7 @@ pub enum Kind {
     ExtractEpoch(Box<Bound>),
     CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
-    CircleFunction(super::functions::Function, Box<Bound>),
+    GeometryProperty(super::geometry::Property, Box<Bound>),
     ScalarOutput(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
@@ -62,6 +66,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    HashPartition(Vec<Bound>, bool),
     Identifier(super::functions::Function, Vec<Bound>, bool),
     BitString(super::bits::Op, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
@@ -176,6 +181,8 @@ pub(super) fn validate_enum_references(
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Registered(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -186,7 +193,7 @@ pub(super) fn validate_enum_references(
         | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
-        | Kind::CircleFunction(_, e)
+        | Kind::GeometryProperty(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -214,7 +221,8 @@ pub(super) fn validate_enum_references(
             child(a)?;
             child(b)?;
         }
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
         | Kind::Row(args)
@@ -225,6 +233,7 @@ pub(super) fn validate_enum_references(
         | Kind::IndexDefinition(args)
         | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
+        | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -284,6 +293,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random
         | Kind::RandomUuid(_)
+        | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
         | Kind::UuidFunction(super::functions::Function::UuidV7, _)
         | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
@@ -291,6 +301,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
+        | Kind::Registered(e, ..)
+        | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
@@ -301,7 +313,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
-        | Kind::CircleFunction(_, e)
+        | Kind::GeometryProperty(_, e)
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
@@ -326,7 +338,8 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
-        Kind::ArrayConstructor(_, args, _)
+        Kind::Txid(_, args)
+        | Kind::ArrayConstructor(_, args, _)
         | Kind::Exists(_, args)
         | Kind::RowCompare(_, args)
         | Kind::Row(args)
@@ -337,6 +350,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::IndexDefinition(args)
         | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
+        | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -374,6 +388,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TransactionTimestamp(_)
         | Kind::InferredParameter(_)
         | Kind::Parameter(_)
+        | Kind::BackendPid
         | Kind::RowNumber
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
@@ -413,7 +428,7 @@ pub fn coerce_mode_with_context(
     }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
-    if target == Type::Regnamespace
+    if matches!(target, Type::Regnamespace | Type::Registered(_))
         && expr.ty == Type::Unknown
         && matches!(expr.kind, Kind::Literal(Value::Text(_)))
     {
@@ -427,6 +442,17 @@ pub fn coerce_mode_with_context(
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
     {
+        if matches!(
+            expr.ty,
+            Type::Domain(super::domains::Domain::UserVarchar(_))
+        ) && target == Type::Text
+        {
+            return Ok(Bound {
+                ty: target,
+                label: expr.label.clone(),
+                kind: Kind::Cast(Box::new(expr), explicit),
+            });
+        }
         let base = expr.ty.domain_base();
         let source = if base != expr.ty {
             Bound {
@@ -652,6 +678,7 @@ pub fn common_type(
             }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (Type::Regclass, Type::Oid) | (Type::Oid, Type::Regclass) => target,
+            (Type::Registered(_), Type::Oid) | (Type::Oid, Type::Registered(_)) => target,
             (Type::Regnamespace, Type::Oid) | (Type::Oid, Type::Regnamespace) => target,
             (Type::Regtype, Type::Oid) | (Type::Oid, Type::Regtype) => target,
             (t, Type::Unknown) => t,
@@ -798,6 +825,140 @@ pub fn bind_with_context(
 ) -> Result<Bound> {
     bind_depth(expr, columns, 0, None, None, context)
 }
+
+pub(super) fn arithmetic(
+    op: &str,
+    mut a: Bound,
+    mut b: Bound,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
+        return super::money::bind_binary(op, a, b, position, context);
+    }
+    if op == "+" && matches!((a.ty, b.ty), (Type::Timetz(_), Type::Timetz(_))) {
+        return Err(SqlError::new("42883","operator does not exist: time with time zone + time with time zone").at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+    }
+    if op == "+"
+        && [a.ty, b.ty]
+            .iter()
+            .all(|t| t.string_cast_type() == Type::Scalar(super::discovery::Kind::Time))
+    {
+        return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
+    }
+    if matches!(op, "-" | "*") {
+        match (a.ty, b.ty) {
+            (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
+                a = coerce_with_context(a, ty, context)?
+            }
+            (ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
+                b = coerce_with_context(b, ty, context)?
+            }
+            _ => {}
+        }
+    }
+    let ty = match (op, a.ty, b.ty) {
+        ("+" | "-", left, right)
+            if super::product::result_type(left, right) == Some(Type::Numeric) =>
+        {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::Numeric
+        }
+        ("+" | "-" | "/", left, right)
+            if [left, right]
+                .iter()
+                .any(|ty| matches!(ty, Type::Float4 | Type::Float8))
+                && super::product::result_type(left, right).is_some() =>
+        {
+            let ty = super::product::result_type(left, right).unwrap();
+            a = coerce_with_context(a, ty, context)?;
+            b = coerce_with_context(b, ty, context)?;
+            ty
+        }
+        (
+            "^",
+            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+            Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
+        ) => {
+            a = coerce_with_context(a, Type::Float8, context)?;
+            b = coerce_with_context(b, Type::Float8, context)?;
+            Type::Float8
+        }
+        ("-", Type::PgLsn, Type::PgLsn | Type::Unknown) | ("-", Type::Unknown, Type::PgLsn) => {
+            a = coerce_with_context(a, Type::PgLsn, context)?;
+            b = coerce_with_context(b, Type::PgLsn, context)?;
+            Type::Numeric
+        }
+        ("+" | "-", Type::PgLsn, ty)
+            if ty.is_numeric()
+                || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown) =>
+        {
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::PgLsn
+        }
+        ("+", ty, Type::PgLsn)
+            if ty.is_numeric()
+                || matches!(ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown) =>
+        {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            Type::PgLsn
+        }
+        ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
+        | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
+            a = coerce_with_context(a, ty, context)?;
+            b = coerce_with_context(b, ty, context)?;
+            ty
+        }
+        (
+            "+" | "/" | "-" | "*" | "%",
+            left @ (Type::Int2 | Type::Int4 | Type::Int8),
+            right @ (Type::Int2 | Type::Int4 | Type::Int8),
+        ) => {
+            if left == Type::Int8 || right == Type::Int8 {
+                Type::Int8
+            } else if left == Type::Int4 || right == Type::Int4 {
+                Type::Int4
+            } else {
+                Type::Int2
+            }
+        }
+        (
+            "-",
+            Type::Timestamp(_) | Type::Timestamptz(_),
+            Type::Timestamp(_) | Type::Timestamptz(_),
+        ) => Type::Scalar(super::discovery::Kind::Interval),
+        (
+            "*",
+            interval @ Type::Scalar(super::discovery::Kind::Interval),
+            Type::Int2 | Type::Int4,
+        ) => interval,
+        ("*", left, right) => {
+            let ty = super::product::result_type(left, right).ok_or_else(|| {
+                SqlError::new("0A000", "unsupported multiplication operands").at(position)
+            })?;
+            a = coerce_with_context(a, ty, context)?;
+            b = coerce_with_context(b, ty, context)?;
+            ty
+        }
+        ("+", Type::Timestamptz(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+            Type::Timestamptz(None)
+        }
+        ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+            Type::Timestamp(None)
+        }
+        ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => Type::Numeric,
+        _ => {
+            return Err(SqlError::new("0A000", "unsupported arithmetic operands").at(position));
+        }
+    };
+    Ok(Bound {
+        kind: Kind::Binary(op.to_owned(), Box::new(a), Box::new(b)),
+        ty,
+        label: "?column?".into(),
+    })
+}
+
 pub(super) fn comparison(
     op: &str,
     mut a: Bound,
@@ -805,10 +966,29 @@ pub(super) fn comparison(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
+    if !matches!(
+        op,
+        "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "is distinct from" | "is not distinct from"
+    ) {
+        return Err(SqlError::new(
+            "42883",
+            format!(
+                "operator does not exist: {} {op} {}",
+                a.ty.display_name(),
+                b.ty.display_name()
+            ),
+        )
+        .at(position));
+    }
     if a.ty == Type::Record || b.ty == Type::Record {
         return super::record::bind_comparison(op, a, b, position, context);
     }
     for ty in [a.ty, b.ty] {
+        if ty == Type::Scalar(super::discovery::Kind::Path)
+            && matches!(op, "=" | "<" | ">" | "<=" | ">=")
+        {
+            continue;
+        }
         if !matches!(
             ty,
             Type::Scalar(
@@ -833,7 +1013,14 @@ pub(super) fn comparison(
             "operator does not exist for cstring",
         ));
     }
-    let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
+    let comparison_type = |ty: Type| {
+        if matches!(ty, Type::Domain(super::domains::Domain::UserVarchar(_))) {
+            Type::Text
+        } else {
+            ty.string_cast_type()
+        }
+    };
+    let target = match (comparison_type(a.ty), comparison_type(b.ty)) {
         (
             Type::Regtype,
             Type::Regtype | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
@@ -841,6 +1028,11 @@ pub(super) fn comparison(
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regtype) => {
             Type::Oid
         }
+        (
+            Type::Registered(_),
+            Type::Registered(_) | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8,
+        )
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Registered(_)) => Type::Oid,
         (Type::Regnamespace, Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regnamespace) => Type::Oid,
         (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
@@ -1293,6 +1485,30 @@ fn bind_scalar(
                 });
             }
             let b_expr = b;
+            if a.ty == Type::Scalar(super::discovery::Kind::Box)
+                && matches!(op.as_str(), "=" | "<" | ">" | "<=" | ">=")
+            {
+                return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
+            }
+            if super::geometry::polygon::region(a.ty)
+                && matches!(
+                    op.as_str(),
+                    "<<" | ">>"
+                        | "&<"
+                        | "&>"
+                        | "&<|"
+                        | "|&>"
+                        | "&&"
+                        | "~="
+                        | "<<|"
+                        | "|>>"
+                        | "<@"
+                        | "@>"
+                        | "<->"
+                )
+            {
+                return super::geometry::polygon::bind_op(op, a, child(b_expr)?, expr.position);
+            }
             if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
                 return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
             }
@@ -1324,134 +1540,7 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
-                if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
-                    return super::money::bind_binary(op, a, b, expr.position, context);
-                }
-                if op == "+" && matches!((a.ty, b.ty), (Type::Timetz(_), Type::Timetz(_))) {
-                    return Err(SqlError::new("42883","operator does not exist: time with time zone + time with time zone").at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
-                }
-                if op == "+"
-                    && [a.ty, b.ty]
-                        .iter()
-                        .all(|t| t.string_cast_type() == Type::Scalar(super::discovery::Kind::Time))
-                {
-                    return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(expr.position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
-                }
-                if matches!(op.as_str(), "-" | "*") {
-                    match (a.ty, b.ty) {
-                        (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
-                            a = coerce_with_context(a, ty, context)?
-                        }
-                        (ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
-                            b = coerce_with_context(b, ty, context)?
-                        }
-                        _ => {}
-                    }
-                }
-                let ty = match (op.as_str(), a.ty, b.ty) {
-                    ("+" | "-" | "/", left, right)
-                        if [left, right]
-                            .iter()
-                            .any(|ty| matches!(ty, Type::Float4 | Type::Float8))
-                            && super::product::result_type(left, right).is_some() =>
-                    {
-                        let ty = super::product::result_type(left, right).unwrap();
-                        a = coerce_with_context(a, ty, context)?;
-                        b = coerce_with_context(b, ty, context)?;
-                        ty
-                    }
-                    (
-                        "^",
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                    ) => {
-                        a = coerce_with_context(a, Type::Float8, context)?;
-                        b = coerce_with_context(b, Type::Float8, context)?;
-                        Type::Float8
-                    }
-                    ("-", Type::PgLsn, Type::PgLsn | Type::Unknown)
-                    | ("-", Type::Unknown, Type::PgLsn) => {
-                        a = coerce_with_context(a, Type::PgLsn, context)?;
-                        b = coerce_with_context(b, Type::PgLsn, context)?;
-                        Type::Numeric
-                    }
-                    ("+" | "-", Type::PgLsn, ty)
-                        if ty.is_numeric()
-                            || matches!(
-                                ty,
-                                Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
-                            ) =>
-                    {
-                        b = coerce_with_context(b, Type::Numeric, context)?;
-                        Type::PgLsn
-                    }
-                    ("+", ty, Type::PgLsn)
-                        if ty.is_numeric()
-                            || matches!(
-                                ty,
-                                Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown
-                            ) =>
-                    {
-                        a = coerce_with_context(a, Type::Numeric, context)?;
-                        Type::PgLsn
-                    }
-                    ("%", Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8))
-                    | ("%", ty @ (Type::Int2 | Type::Int4 | Type::Int8), Type::Unknown) => {
-                        a = coerce_with_context(a, ty, context)?;
-                        b = coerce_with_context(b, ty, context)?;
-                        ty
-                    }
-                    (
-                        "+" | "/" | "-" | "*" | "%",
-                        left @ (Type::Int2 | Type::Int4 | Type::Int8),
-                        right @ (Type::Int2 | Type::Int4 | Type::Int8),
-                    ) => {
-                        if left == Type::Int8 || right == Type::Int8 {
-                            Type::Int8
-                        } else if left == Type::Int4 || right == Type::Int4 {
-                            Type::Int4
-                        } else {
-                            Type::Int2
-                        }
-                    }
-                    (
-                        "-",
-                        Type::Timestamp(_) | Type::Timestamptz(_),
-                        Type::Timestamp(_) | Type::Timestamptz(_),
-                    ) => Type::Scalar(super::discovery::Kind::Interval),
-                    (
-                        "*",
-                        interval @ Type::Scalar(super::discovery::Kind::Interval),
-                        Type::Int2 | Type::Int4,
-                    ) => interval,
-                    ("*", left, right) => {
-                        let ty = super::product::result_type(left, right).ok_or_else(|| {
-                            SqlError::new("0A000", "unsupported multiplication operands")
-                                .at(expr.position)
-                        })?;
-                        a = coerce_with_context(a, ty, context)?;
-                        b = coerce_with_context(b, ty, context)?;
-                        ty
-                    }
-                    ("+", Type::Timestamptz(_), Type::Scalar(super::discovery::Kind::Interval)) => {
-                        Type::Timestamptz(None)
-                    }
-                    ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
-                        Type::Timestamp(None)
-                    }
-                    ("/", ty, Type::Int2 | Type::Int4 | Type::Int8) if ty.is_numeric() => {
-                        Type::Numeric
-                    }
-                    _ => {
-                        return Err(SqlError::new("0A000", "unsupported arithmetic operands")
-                            .at(expr.position));
-                    }
-                };
-                return Ok(Bound {
-                    kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
-                    ty,
-                    label: "?column?".into(),
-                });
+                return arithmetic(op, a, b, expr.position, context);
             }
             if matches!(op.as_str(), "@@" | "|" | "&" | "#") {
                 let b = child(b_expr)?;
@@ -1866,6 +1955,28 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if matches!(
+                name.as_str(),
+                "satisfies_hash_partition" | "\0variadic.satisfies_hash_partition"
+            ) {
+                let variadic = name.starts_with('\0');
+                if args.len() < 4 || (variadic && args.len() != 4) {
+                    return Err(SqlError::new("42883", "invalid hash partition arguments"));
+                }
+                let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return Ok(Bound {
+                    kind: Kind::HashPartition(values, variadic),
+                    ty: Type::Bool,
+                    label: "satisfies_hash_partition".into(),
+                });
+            }
+            if name == "pg_backend_pid" && args.is_empty() {
+                return Ok(Bound {
+                    kind: Kind::BackendPid,
+                    ty: Type::Int4,
+                    label: name.clone(),
+                });
+            }
             if name == "current_database" && args.is_empty() {
                 let db = context.database.ok_or_else(|| {
                     SqlError::new("0A000", "current_database needs a database context")
@@ -1891,6 +2002,20 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if name == "substring" && args.len() == 2 {
+                let source = child(&args[0])?;
+                if matches!(
+                    source.ty.string_cast_type(),
+                    Type::Text | Type::Unknown | Type::Name
+                ) {
+                    let pattern = coerce(child(&args[1])?, Type::Text)?;
+                    return Ok(Bound {
+                        kind: Kind::Replace(vec![coerce(source, Type::Text)?, pattern]),
+                        ty: Type::Text,
+                        label: name.clone(),
+                    });
+                }
+            }
             if matches!(
                 name.as_str(),
                 "get_bit" | "set_bit" | "bit_count" | "overlay" | "substring"
@@ -1902,7 +2027,51 @@ fn bind_scalar(
                     context,
                 );
             }
-            if name == "float8" && args.len() == 1 {
+            if let Some(f) = super::txid::Function::named(name) {
+                return f.bind(
+                    name,
+                    args.iter().map(child).collect::<Result<Vec<_>>>()?,
+                    context,
+                );
+            }
+            if matches!(name.as_str(), "circle" | "polygon" | "box") {
+                return super::geometry::polygon::constructor(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                );
+            }
+            if let Some((ty, soft)) = super::reg_alias::lookup(name) {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!("function {name} requires one argument"),
+                    ));
+                };
+                let input = child(arg)?;
+                if !matches!(
+                    input.ty,
+                    Type::Text | Type::Name | Type::Unknown | Type::Varchar(_)
+                ) {
+                    return Err(SqlError::new(
+                        "42883",
+                        format!(
+                            "function {name}({}) does not exist",
+                            input.ty.display_name()
+                        ),
+                    ));
+                }
+                return Ok(Bound {
+                    kind: Kind::Registered(
+                        Box::new(coerce(input, Type::Text)?),
+                        soft,
+                        arg.position,
+                    ),
+                    ty,
+                    label: local.into(),
+                });
+            }
+            if matches!(name.as_str(), "float8" | "int2" | "int4") && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
                     input.ty.numeric_base(),
@@ -1914,7 +2083,12 @@ fn bind_scalar(
                         | Type::Numeric
                         | Type::Unknown
                 ) {
-                    let mut result = coerce_mode(input, Type::Float8, true)?;
+                    let ty = match name.as_str() {
+                        "int2" => Type::Int2,
+                        "int4" => Type::Int4,
+                        _ => Type::Float8,
+                    };
+                    let mut result = coerce_mode(input, ty, true)?;
                     result.label = name.clone();
                     return Ok(result);
                 }
@@ -2291,6 +2465,15 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if named(name) == Some(Function::CurrTid) && args.len() == 2 {
+                let relation = coerce(child(&args[0])?, Type::Text)?;
+                let tid = super::tid::argument(child(&args[1])?, expr.position)?;
+                return Ok(Bound {
+                    kind: Kind::ColumnFunction(Function::CurrTid, vec![relation, tid]),
+                    ty: super::tid::TYPE,
+                    label: local.into(),
+                });
+            }
             if named(name) == Some(Function::StatisticsColumns) && args.len() == 1 {
                 let id = coerce(child(&args[0])?, Type::Oid)?;
                 return Ok(Bound {
@@ -2393,6 +2576,9 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if matches!(name.as_str(), "width" | "height") && args.len() == 1 {
+                return super::geometry::box_property(name, child(&args[0])?, expr.position);
+            }
             if let Some(
                 function @ (Function::CircleArea
                 | Function::Center
@@ -2407,12 +2593,13 @@ fn bind_scalar(
                     )
                     .at(expr.position));
                 };
-                return super::geometry::circle::bind_unary(
-                    function,
-                    child(arg)?,
-                    name,
-                    arg.position,
-                );
+                let input = child(arg)?;
+                if input.ty == Type::Scalar(super::discovery::Kind::Box)
+                    && matches!(function, Function::CircleArea | Function::Center)
+                {
+                    return super::geometry::box_property(name, input, expr.position);
+                }
+                return super::geometry::circle::bind_unary(function, input, name, arg.position);
             }
             if let Some(
                 function @ (Function::IsOpen
@@ -2853,6 +3040,14 @@ pub fn evaluate(
         }
         context.sql_depth += 1;
     }
+    // Recursive SQL calls should not retain the scalar operator dispatch frame.
+    if let Kind::SqlCall(call, args) = &expr.kind {
+        let values = args
+            .iter()
+            .map(|arg| evaluate(arg, row, parameters, context))
+            .collect::<Result<Vec<_>>>()?;
+        return call.invoke(&values, context);
+    }
     if let Kind::Row(fields) = &expr.kind {
         return super::record::evaluate(fields, row, parameters, context);
     }
@@ -2901,6 +3096,7 @@ fn evaluate_scalar(
         }
         Kind::Literal(value) => value.clone(),
         Kind::Lag(input) => evaluate(input, row, parameters, context)?,
+        Kind::BackendPid => Value::Integer(context.backend_pid.into()),
         Kind::RowNumber => Value::Integer(
             context
                 .row_number
@@ -2914,7 +3110,7 @@ fn evaluate_scalar(
             context
                 .memberships
                 .ok_or_else(|| SqlError::new("XX000", "missing EXISTS scope"))?
-                .exists(*slot, &keys, parameters, context)?
+                .exists(*slot, &keys, row, parameters, context)?
         }
         Kind::CorrelatedScalar(slot, probes, filter) => {
             let values = probes
@@ -2980,6 +3176,32 @@ fn evaluate_scalar(
             SqlError::new("42P02", format!("there is no parameter ${}", index + 1))
         })?,
         Kind::Column(index) => row[*index].clone(),
+        Kind::Registered(inner, soft, pos) => super::reg_alias::resolve(
+            evaluate(inner, row, parameters, context)?,
+            expr.ty,
+            *soft,
+            context,
+        )
+        .map_err(|e| e.at(*pos))?,
+        Kind::Txid(function, args) => function.evaluate(
+            &args
+                .iter()
+                .map(|e| evaluate(e, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?,
+            context,
+        )?,
+        Kind::Perform(inner, handler) => {
+            let (raise, code, notice) = handler.as_ref();
+            match evaluate(inner, row, parameters, context) {
+                Ok(_) => return Err(SqlError::new("P0001", raise)),
+                Err(e) if e.code == code => context
+                    .txid
+                    .ok_or_else(|| SqlError::new("0A000", "routine notices require a session"))?
+                    .notice(notice)?,
+                Err(e) => return Err(e),
+            }
+            Value::Text(String::new())
+        }
         Kind::Cast(inner, explicit) => cast_context(
             evaluate(inner, row, parameters, context)?,
             inner.ty,
@@ -3073,8 +3295,37 @@ fn evaluate_scalar(
                 {
                     super::money::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
+                "+" | "-" if types.0.is_numeric() && types.1.is_numeric() => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Numeric(a), Value::Numeric(b)) => {
+                            Value::Numeric(a.combine(b, op == "-")?)
+                        }
+                        _ => return Err(SqlError::new("XX000", "invalid numeric operands")),
+                    }
+                }
                 "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
                     super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "=" | "<" | ">" | "<=" | ">="
+                    if types.0 == Type::Scalar(super::discovery::Kind::Box) =>
+                {
+                    super::geometry::box_compare(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "circle" | "polygon" | "box" | "single_box" => super::geometry::polygon::construct(
+                    op,
+                    a,
+                    evaluate(b, row, parameters, context)?,
+                )?,
+                "<<" | ">>" | "&<" | "&>" | "&<|" | "|&>" | "&&" | "~=" | "<<|" | "|>>" | "<@"
+                | "@>" | "<->"
+                    if super::geometry::polygon::region(types.0) =>
+                {
+                    super::geometry::polygon::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
                 }
                 "[]" | "<<" | ">>" | "<<|" | "|>>" | "~=" | "<->" | "<@" | "@>"
                     if types.0 == super::geometry::spatial::POINT
@@ -3289,13 +3540,7 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::hstore_functions::evaluate(*op, *oid, *function_oid, &values, context)?
         }
-        Kind::SqlCall(call, args) => {
-            let values = args
-                .iter()
-                .map(|arg| evaluate(arg, row, parameters, context))
-                .collect::<Result<Vec<_>>>()?;
-            call.invoke(&values, context)?
-        }
+        Kind::SqlCall(..) => unreachable!("SQL calls handled before scalar evaluation"),
         Kind::UnaccentCall(extension, function, args) => {
             let values = args
                 .iter()
@@ -3425,6 +3670,13 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::binary_string::evaluate(*function, &values)?
         }
+        Kind::HashPartition(args, variadic) => {
+            let values = args
+                .iter()
+                .map(|a| evaluate(a, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::engine::hash_partition::satisfies(args, &values, *variadic, context)?
+        }
         Kind::Identifier(function, args, variadic) => {
             let values = args
                 .iter()
@@ -3510,6 +3762,9 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             if values.contains(&Value::Null) {
                 Value::Null
+            } else if let [Value::Text(text), Value::Text(pattern)] = values.as_slice() {
+                super::text_search_fields::substring(text, pattern)?
+                    .map_or(Value::Null, Value::Text)
             } else if let [Value::Text(text), Value::Text(from), Value::Text(to)] =
                 values.as_slice()
             {
@@ -3709,10 +3964,9 @@ fn evaluate_scalar(
         Kind::MacFunction(function, input) => {
             super::mac::unary(*function, evaluate(input, row, parameters, context)?)?
         }
-        Kind::CircleFunction(function, input) => super::geometry::circle::property(
-            *function,
-            evaluate(input, row, parameters, context)?,
-        )?,
+        Kind::GeometryProperty(function, input) => {
+            super::geometry::property(*function, evaluate(input, row, parameters, context)?)?
+        }
         Kind::PathFunction(function, input) => {
             super::path::evaluate(*function, evaluate(input, row, parameters, context)?)?
         }

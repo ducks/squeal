@@ -215,21 +215,31 @@ pub(in crate::sql::engine) fn maintain(
     require_writable_with_path(&name, context.search_path, "index")?;
     let mut staged = catalog.clone();
     for table in staged.tables.values_mut() {
-        let Some(pos) = table
+        if let Some(index) = table
+            .gist_indexes
+            .iter_mut()
+            .find(|i| i.name == name.name && i.partitioned)
+        {
+            if fillfactor.is_some() {
+                index.fillfactor = fillfactor;
+            }
+            index.invalidate();
+        } else if let Some(pos) = table
             .gin_indexes
             .iter()
             .position(|i| i.name == name.name && i.hash)
-        else {
-            continue;
-        };
-        let mut index = table.gin_indexes[pos].clone();
-        if let Some(factor) = fillfactor {
-            index.fillfactor = Some(factor);
-            index.buckets.take();
+        {
+            let mut index = table.gin_indexes[pos].clone();
+            if let Some(factor) = fillfactor {
+                index.fillfactor = Some(factor);
+                index.buckets.take();
+            } else {
+                index = index.rebuild(table)?;
+            }
+            table.gin_indexes[pos] = index;
         } else {
-            index = index.rebuild(table)?;
+            continue;
         }
-        table.gin_indexes[pos] = index;
         staged.column_catalogs = Default::default();
         staged.validate()?;
         *catalog = staged;
@@ -242,7 +252,7 @@ pub(in crate::sql::engine) fn maintain(
     if catalog.relation_oids.contains_key(&name.name) {
         return Err(SqlError::new(
             "0A000",
-            "only hash index maintenance is supported",
+            "only hash and SP-GiST index maintenance is supported",
         ));
     }
     Err(SqlError::new(

@@ -1,0 +1,16 @@
+what = "Plan and execute bounded TID range scans and parameterized count rescans."
+why = "PostgreSQL permits open, closed and reversed CTID comparisons, including invalid offsets as range boundaries, plus scrollable cursor motion across sparse pages."
+how = "Seek endpoints in ordered live tuple addresses, use a parameterized count of the inner range for each outer TID and explain from the same scan. Support fixed-context regex substring captures and cursor boundaries."
+backup = "Retain ordinary scans when conditions cannot be lowered. Reject unsupported lateral shapes, capture patterns and EXPLAIN nodes."
+
+[context]
+id = "192-tidrangescan"
+status = "complete"
+branch = "feature/tidrangescan"
+depends_on = ["190-tidscan","139-sql-cursors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeTidrangescan.c","src/backend/executor/nodeTidscan.c","src/backend/access/heap/heapam.c","src/backend/commands/portalcmds.c","src/test/regress/sql/tidrangescan.sql"]
+acceptance = ["Pass unchanged tidrangescan.sql and compare bounded scans, nested count rescans, sparse inner tables, NULL bounds, cursor boundary operations and plans with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/tid_ranges.py","python3 tests/sql_cursors.py","python3 tests/optional_regex.py","python3 tests/ctid.py"]
+evidence = ["docs/TID-RANGES.md"]

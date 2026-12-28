@@ -1,0 +1,15 @@
+what = "Expose bootstrap attributes, toast links, shared dependencies and primary constraints."
+why = "Catalog consistency checks need accurate physical metadata independent of projected rows."
+how = "Generate static descriptors from a fresh pinned reference database for supported system relations."
+backup = "Keep unsupported objects outside the registry."
+[context]
+id = "215-catalog-sanity"
+status = "complete"
+branch = "feature/catalog-sanity"
+depends_on = ["175-upstream-schema-enum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/include/catalog/pg_attribute.h","src/include/catalog/pg_shdepend.h","src/test/regress/sql/misc_sanity.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/catalog_sanity.py"]
+evidence = ["docs/CATALOG-SANITY.md"]
