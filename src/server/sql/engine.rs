@@ -503,6 +503,9 @@ impl Catalog {
             "pg_attribute",
             "pg_init_privs",
             "pg_authid",
+            "pg_policy",
+            "pg_roles",
+            "pg_statistic_ext",
             "pg_attrdef",
             "pg_index",
             "pg_constraint",
@@ -970,6 +973,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Byte(_), Type::Char)
         | (Value::Procedure(_), Type::Regproc)
         | (Value::Relation(_), Type::Regclass)
+        | (Value::Namespace(_), Type::Regnamespace)
         | (Value::TypeOid(_), Type::Regtype)
         | (Value::Integer(_), Type::Int8)
         | (Value::Float4(_), Type::Float4)
@@ -2326,7 +2330,10 @@ fn integer_column(expr: &Bound) -> Option<usize> {
                 (inner.ty, expr.ty),
                 (Type::Int2, Type::Int4 | Type::Int8)
                     | (Type::Int4, Type::Int8)
-                    | (Type::Regproc | Type::Regclass | Type::Regtype, Type::Oid)
+                    | (
+                        Type::Regproc | Type::Regclass | Type::Regnamespace | Type::Regtype,
+                        Type::Oid
+                    )
             ) =>
         {
             inner.as_ref()
@@ -2366,9 +2373,10 @@ impl JoinKey {
     fn extract(self, row: &[Value]) -> Option<(i64, Option<i64>)> {
         let integer = |i: usize| match row[i] {
             Value::Integer(n) => Some(n),
-            Value::Procedure(oid) | Value::Relation(oid) | Value::TypeOid(oid) => {
-                Some(i64::from(oid))
-            }
+            Value::Procedure(oid)
+            | Value::Relation(oid)
+            | Value::Namespace(oid)
+            | Value::TypeOid(oid) => Some(i64::from(oid)),
             _ => None,
         };
         Some((
@@ -2892,9 +2900,10 @@ fn prepare_select_arm<'a>(
                 scalar_filters.insert(slot, filter);
             }
         }
+        let probe = query.array_probe;
         let exists_keys = query.exists_keys;
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
-        let width = if correlations.contains_key(&slot) {
+        let width = if probe || correlations.contains_key(&slot) {
             2
         } else {
             1

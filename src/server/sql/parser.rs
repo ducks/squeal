@@ -59,6 +59,8 @@ pub enum ExprKind {
     ScalarSelect(usize),
     #[serde(skip)]
     InSelect(Box<Expr>, usize, bool),
+    #[serde(skip)]
+    ArrayProbe(Box<Expr>, usize),
     ScalarArray(String, Box<Expr>, Box<Expr>, bool),
     Array(Vec<Expr>, Option<super::array::Element>),
 }
@@ -112,6 +114,8 @@ pub struct Select {
     pub unions: Vec<(bool, Select)>,
     #[serde(skip)]
     pub exists_keys: Option<usize>,
+    #[serde(skip)]
+    pub array_probe: bool,
     #[serde(skip)]
     pub memberships: Vec<Select>,
     pub items: Vec<Item>,
@@ -1242,6 +1246,71 @@ impl Parser<'_> {
         )
     }
 
+    fn nested_array_probe(&mut self) -> Result<ExprKind> {
+        self.expect("select")?;
+        let query = self.nested_select()?;
+        self.expect(")")?;
+        self.array_probe(query)
+    }
+
+    // Project both columns once, so each outer array can select from
+    // the ordered inner rows without repeating or reordering matches.
+    fn array_probe(&mut self, mut query: Select) -> Result<ExprKind> {
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "expected an ARRAY subquery with key = ANY(outer.array)",
+            )
+        };
+        let [Source::Table(name, alias)] = query.sources.as_slice() else {
+            return Err(unsupported());
+        };
+        if query.distinct
+            || !query.unions.is_empty()
+            || !query.memberships.is_empty()
+            || query.having.is_some()
+            || !query.group_by.is_empty()
+            || query.limit.is_some()
+            || query.offset.is_some()
+            || !matches!(
+                query.items.as_slice(),
+                [Item::Expr(
+                    Expr {
+                        kind: ExprKind::Column(..),
+                        ..
+                    },
+                    _
+                )]
+            )
+            || !query.order.iter().all(|(e, _)| {
+                matches!(
+                    e.kind,
+                    ExprKind::Column(..) | ExprKind::Literal(Value::Integer(1), _)
+                )
+            })
+        {
+            return Err(unsupported());
+        }
+        let ExprKind::ScalarArray(op, key, outer, false) =
+            query.filter.take().ok_or_else(unsupported)?.kind
+        else {
+            return Err(unsupported());
+        };
+        let local = alias.as_ref().unwrap_or(&name.name);
+        if op != "="
+            || !matches!(&key.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v|v==local))
+            || !matches!(&outer.kind,ExprKind::Column(Some(q),_) if q!=local)
+        {
+            return Err(unsupported());
+        }
+        query.items.push(Item::Expr(*key, None));
+        query.array_probe = true;
+        let plans = self.memberships.as_mut().ok_or_else(unsupported)?;
+        let slot = plans.len();
+        plans.push(query);
+        Ok(ExprKind::ArrayProbe(outer, slot))
+    }
+
     fn subquery_expression(&mut self, exists: bool) -> Result<ExprKind> {
         let mut query = self.nested_select()?;
         self.expect(")")?;
@@ -1342,10 +1411,11 @@ impl Parser<'_> {
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
             TokenKind::Word(s) if s == "default" => ExprKind::Default,
             TokenKind::Word(s) if s == "array" => {
-                if self.is("(") {
-                    return Err(SqlError::new("0A000", "ARRAY subqueries are not supported"));
+                if self.eat("(") {
+                    self.nested_array_probe()?
+                } else {
+                    ExprKind::Array(self.array_elements(0)?, None)
                 }
-                ExprKind::Array(self.array_elements(0)?, None)
             }
             TokenKind::Word(s) if s == "current_timestamp" => {
                 self.timestamp_expression(position)?
@@ -2072,6 +2142,7 @@ impl Parser<'_> {
                 distinct: false,
                 unions: vec![],
                 exists_keys: None,
+                array_probe: false,
                 memberships: vec![],
                 items,
                 sources: vec![],
@@ -2211,6 +2282,7 @@ impl Parser<'_> {
                         distinct: false,
                         unions: Vec::new(),
                         exists_keys: None,
+                        array_probe: false,
                         memberships: Vec::new(),
                         items: vec![Item::Expr(expr, Some(alias.clone()))],
                         sources: Vec::new(),
@@ -2384,6 +2456,7 @@ impl Parser<'_> {
             distinct: false,
             unions: vec![],
             exists_keys: None,
+            array_probe: false,
             memberships: vec![],
             items,
             sources,
@@ -2571,7 +2644,18 @@ impl Parser<'_> {
                 let query = self.nested_select()?;
                 self.expect(")")?;
                 let alias = self.optional_relation_alias()?;
-                if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
+                if matches!(
+                    query.filter.as_ref().map(|e| &e.kind),
+                    Some(ExprKind::ScalarArray(..))
+                ) {
+                    items.push(Item::Expr(
+                        Expr {
+                            kind: self.array_probe(query)?,
+                            position,
+                        },
+                        alias,
+                    ));
+                } else if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
                     items.push(Item::Subscripts(Box::new(query), alias, position));
                 } else {
                     let plans = self.memberships.as_mut().unwrap();
@@ -2684,6 +2768,7 @@ impl Parser<'_> {
             distinct,
             unions: Vec::new(),
             exists_keys: None,
+            array_probe: false,
             memberships: std::mem::replace(&mut self.memberships, outer).unwrap(),
             items,
             sources,
@@ -2726,6 +2811,7 @@ impl Parser<'_> {
             distinct: false,
             unions: Vec::new(),
             exists_keys: None,
+            array_probe: false,
             memberships: Vec::new(),
             items: vec![Item::Star(None)],
             sources: vec![source],
@@ -5537,7 +5623,9 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             }
             validate_enum_expression(fallback, enums)
         }
-        ExprKind::InSelect(left, ..) => validate_enum_expression(left, enums),
+        ExprKind::ArrayProbe(left, _) | ExprKind::InSelect(left, ..) => {
+            validate_enum_expression(left, enums)
+        }
         ExprKind::In(left, args, _) => {
             validate_enum_expression(left, enums)?;
             for arg in args {

@@ -538,6 +538,7 @@ impl StoredDefault {
                     distinct: false,
                     unions: Vec::new(),
                     exists_keys: None,
+                    array_probe: false,
                     memberships: Vec::new(),
                     items: vec![Item::Expr(expr.clone(), None)],
                     sources: vec![],

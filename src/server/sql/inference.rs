@@ -203,7 +203,9 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
             annotate(a, context, depth + 1)?;
             annotate(b, context, depth + 1)?;
         }
-        ExprKind::InSelect(left, ..) => annotate(left, context, depth + 1)?,
+        ExprKind::ArrayProbe(left, _) | ExprKind::InSelect(left, ..) => {
+            annotate(left, context, depth + 1)?
+        }
         ExprKind::In(left, args, _) => {
             annotate(left, context, depth + 1)?;
             for arg in args {
@@ -282,6 +284,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
             }
         }
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)

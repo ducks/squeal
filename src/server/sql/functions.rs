@@ -28,6 +28,7 @@ pub enum Function {
     CharLength = 1381,
     Length = 1317,
     ParseIdent = 1268,
+    ArrayToString = 395,
     Repeat = 1622,
     Format = 3539,
     ToChar = 1773,
@@ -80,6 +81,8 @@ pub enum Function {
     Int4In = 42,
     RegprocIn = 44,
     RegclassIn = 2218,
+    StatisticsColumns = 6174,
+    RegnamespaceIn = 4084,
     RegtypeIn = 2220,
     TextIn = 46,
     Int8In = 460,
@@ -190,6 +193,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("octet_length", Function::OctetLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
+    ("array_to_string", Function::ArrayToString),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
     ("to_char", Function::ToChar),
@@ -242,6 +246,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("int4in", Function::Int4In),
     ("regprocin", Function::RegprocIn),
     ("regclassin", Function::RegclassIn),
+    (
+        "pg_get_statisticsobjdef_columns",
+        Function::StatisticsColumns,
+    ),
+    ("regnamespacein", Function::RegnamespaceIn),
     ("regtypein", Function::RegtypeIn),
     ("textin", Function::TextIn),
     ("int8in", Function::Int8In),
@@ -337,6 +346,7 @@ impl Function {
             Self::Int4In => Type::Int4,
             Self::RegprocIn => Type::Regproc,
             Self::RegclassIn => Type::Regclass,
+            Self::RegnamespaceIn => Type::Regnamespace,
             Self::RegtypeIn => Type::Regtype,
             Self::TextIn => Type::Text,
             Self::Int8In => Type::Int8,
@@ -426,6 +436,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         return Some("substr");
     }
     match oid {
+        384 => return Some("array_to_string"),
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
         3166 => return Some("pg_size_pretty"),
@@ -603,6 +614,7 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::ArrayToString => format!("SELECT {name}(NULL::int[],NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::Version

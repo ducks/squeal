@@ -6,6 +6,9 @@ pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
     spaces: OnceLock<Result<Box<Table>>>,
     initial: OnceLock<Result<Box<Table>>>,
+    roles: OnceLock<Result<Box<Table>>>,
+    policy: OnceLock<Result<Box<Table>>>,
+    extended: OnceLock<Result<Box<Table>>>,
     authid: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
@@ -28,6 +31,47 @@ impl ColumnCatalogs {
             "pg_init_privs" => self
                 .initial
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.initial()))),
+            "pg_roles" => self
+                .roles
+                .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.roles_view()))),
+            // The server has no policy or extended statistics DDL. These
+            // native catalogs expose their descriptors with no objects.
+            "pg_policy" => self.policy.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_policy",
+                    &[
+                        ("oid", Type::Oid),
+                        ("polname", Type::Name),
+                        ("polrelid", Type::Oid),
+                        ("polcmd", Type::Char),
+                        ("polpermissive", Type::Bool),
+                        ("polroles", Type::Array(crate::sql::array::Element::Oid)),
+                        ("polqual", Type::PgNodeTree),
+                        ("polwithcheck", Type::PgNodeTree),
+                    ],
+                    vec![],
+                )))
+            }),
+            "pg_statistic_ext" => self.extended.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_statistic_ext",
+                    &[
+                        ("oid", Type::Oid),
+                        ("stxrelid", Type::Oid),
+                        ("stxname", Type::Name),
+                        ("stxnamespace", Type::Oid),
+                        ("stxowner", Type::Oid),
+                        (
+                            "stxkeys",
+                            Type::Scalar(crate::sql::discovery::Kind::Int2Vector),
+                        ),
+                        ("stxstattarget", Type::Int2),
+                        ("stxkind", Type::Array(crate::sql::array::Element::Char)),
+                        ("stxexprs", Type::PgNodeTree),
+                    ],
+                    vec![],
+                )))
+            }),
             "pg_authid" => self
                 .authid
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.authid()))),
@@ -85,6 +129,9 @@ impl ColumnCatalogs {
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
             "pg_tablespace" => &mut self.spaces,
+            "pg_roles" => &mut self.roles,
+            "pg_policy" => &mut self.policy,
+            "pg_statistic_ext" => &mut self.extended,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,

@@ -6,6 +6,9 @@ pub(super) const NUMA_VIEW: &str = "pg_shmem_allocations_numa";
 pub(super) const CATALOGS: &[(&str, u32)] = &[
     (NUMA_VIEW, 12138),
     ("pg_stats", 12053),
+    ("pg_roles", 12000),
+    ("pg_policy", 3256),
+    ("pg_statistic_ext", 3381),
     ("pg_tablespace", 1213),
     ("pg_type", 1247),
     ("pg_enum", 3501),
@@ -34,6 +37,8 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
 
 // Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
 pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
+    ("pg_policy", "pg_policy_oid_index", 3257),
+    ("pg_statistic_ext", "pg_statistic_ext_oid_index", 3380),
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
     ("pg_type", "pg_type_oid_index", 2703),
     ("pg_enum", "pg_enum_oid_index", 3502),
@@ -85,6 +90,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 pub struct RelationNames {
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
     pub(crate) temporary: BTreeMap<String, u32>,
+    pub(crate) schema_oids: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -141,6 +147,11 @@ impl RelationNames {
                 .comments
                 .values()
                 .map(|entries| 256 + entries.values().map(|text| 512 + text.len()).sum::<usize>())
+                .sum::<usize>()
+            + self
+                .schema_oids
+                .keys()
+                .map(|n| n.len() + 128)
                 .sum::<usize>()
             + self.sizes.len() * 64
             + self.indexes.bytes
@@ -416,7 +427,9 @@ fn resolve_expr_collect(
             }
             resolve_expr_collect(other, relations, targets, path)?;
         }
-        ExprKind::InSelect(left, ..) => resolve_expr_collect(left, relations, targets, path)?,
+        ExprKind::ArrayProbe(left, _) | ExprKind::InSelect(left, ..) => {
+            resolve_expr_collect(left, relations, targets, path)?
+        }
         ExprKind::In(left, args, _) => {
             resolve_expr_collect(left, relations, targets, path)?;
             for arg in args {

@@ -87,6 +87,7 @@ pub enum Kind {
     Field(Box<Bound>, usize),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
+    ArrayProbe(Box<Bound>, usize, super::array::Element),
     ArraySelect(Box<Bound>, usize, super::array::Element),
     Exists(usize, Vec<Bound>),
     ScalarSelect(usize),
@@ -164,6 +165,7 @@ pub(super) fn validate_enum_references(
             }
         }
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
@@ -267,6 +269,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         Kind::Random | Kind::RandomUuid(_) | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
@@ -380,6 +383,16 @@ pub fn coerce_mode_with_context(
     }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
+    if target == Type::Regnamespace
+        && expr.ty == Type::Unknown
+        && matches!(expr.kind, Kind::Literal(Value::Text(_)))
+    {
+        return Ok(Bound {
+            ty: target,
+            label: expr.label.clone(),
+            kind: Kind::Cast(Box::new(expr), explicit),
+        });
+    }
     super::timetz::validate_cast(expr.ty, target)?;
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
@@ -609,6 +622,7 @@ pub fn common_type(
             }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (Type::Regclass, Type::Oid) | (Type::Oid, Type::Regclass) => target,
+            (Type::Regnamespace, Type::Oid) | (Type::Oid, Type::Regnamespace) => target,
             (Type::Regtype, Type::Oid) | (Type::Oid, Type::Regtype) => target,
             (t, Type::Unknown) => t,
             (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => {
@@ -700,7 +714,8 @@ pub fn pagination_with_aliases(
 pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
         ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
-        ExprKind::InSelect(inner, ..)
+        ExprKind::ArrayProbe(inner, _)
+        | ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
@@ -792,6 +807,8 @@ pub(super) fn comparison(
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regtype) => {
             Type::Oid
         }
+        (Type::Regnamespace, Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regnamespace) => Type::Oid,
         (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => Type::Oid,
         (
@@ -1578,6 +1595,37 @@ fn bind_scalar(
                 .collect::<Result<_>>()?;
             (Kind::Exists(*slot, probes), Type::Bool, "exists".into())
         }
+        ExprKind::ArrayProbe(outer, slot) => {
+            let Some([ty, key]) = context.membership_types.get(*slot).map(Vec::as_slice) else {
+                return Err(SqlError::new("0A000", "ARRAY outside its SELECT"));
+            };
+            let array = child(outer)?;
+            if !matches!(array.ty,Type::Array(element) if element.ty()==*key)
+                || !matches!(
+                    key,
+                    Type::Oid
+                        | Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Text
+                        | Type::Name
+                        | Type::Uuid
+                )
+            {
+                return Err(SqlError::new(
+                    "42883",
+                    "ARRAY probe requires matching key and array element types",
+                )
+                .at(outer.position));
+            }
+            let element = super::array::Element::from_type(*ty)
+                .ok_or_else(|| SqlError::new("0A000", "unsupported ARRAY subquery element"))?;
+            (
+                Kind::ArrayProbe(Box::new(array), *slot, element),
+                Type::Array(element),
+                "array".into(),
+            )
+        }
         ExprKind::ScalarSelect(slot) => {
             let ty = *context
                 .membership_types
@@ -1995,6 +2043,7 @@ fn bind_scalar(
             }
             if let Some(
                 function @ (Function::ParseIdent
+                | Function::ArrayToString
                 | Function::Repeat
                 | Function::Format
                 | Function::ToChar),
@@ -2025,6 +2074,14 @@ fn bind_scalar(
                     kind: Kind::JsonBuildObject(fields),
                     ty: Type::Json,
                     label: name.clone(),
+                });
+            }
+            if named(name) == Some(Function::StatisticsColumns) && args.len() == 1 {
+                let id = coerce(child(&args[0])?, Type::Oid)?;
+                return Ok(Bound {
+                    ty: Type::Text,
+                    label: name.clone(),
+                    kind: Kind::ColumnFunction(Function::StatisticsColumns, vec![id]),
                 });
             }
             if named(name) == Some(Function::PgGetExpr) {
@@ -2637,6 +2694,13 @@ fn evaluate_scalar(
                 .memberships
                 .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
                 .grouped(*slot, key, parameters, context)?
+        }
+        Kind::ArrayProbe(outer, slot, element) => {
+            let probe = evaluate(outer, row, parameters, context)?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+                .probe(*slot, probe, *element, parameters, context)?
         }
         Kind::ArraySelect(key, slot, element) => {
             let key = evaluate(key, row, parameters, context)?;
@@ -3379,6 +3443,14 @@ fn evaluate_scalar(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
         )?,
+        Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {
+            // Missing statistics objects return SQL NULL. There is no CREATE
+            // STATISTICS yet, so every OID misses the pg_statistic_ext catalog.
+            match evaluate(&args[0], row, parameters, context)? {
+                Value::Null | Value::Integer(_) => Value::Null,
+                _ => return Err(SqlError::new("XX000", "expected a statistics object OID")),
+            }
+        }
         Kind::ColumnFunction(function, args) => {
             let eval = |arg| evaluate(arg, row, parameters, context);
             let a = eval(&args[0])?;

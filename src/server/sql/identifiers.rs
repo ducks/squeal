@@ -81,12 +81,16 @@ pub(super) fn bind(
     let invalid =
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
     let result = match (function, args.len()) {
+        (Function::ArrayToString, 2 | 3) => Type::Text,
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
         (Function::ToChar, 2) | (Function::Repeat, 2) | (Function::Format, 1..=64) => Type::Text,
         _ => return Err(invalid()),
     };
     for (i, arg) in args.iter_mut().enumerate() {
         let target = match (function, i) {
+            (Function::ArrayToString, 0) if matches!(arg.ty, Type::Array(_)) => continue,
+            (Function::ArrayToString, 0) => return Err(invalid()),
+            (Function::ArrayToString, _) => Type::Text,
             (Function::ToChar, 0) if arg.ty == Type::Date => Type::Date,
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
             (Function::ToChar, 0) => return Err(invalid()),
@@ -119,6 +123,29 @@ pub(super) fn evaluate(
     context: EvaluationContext,
 ) -> Result<Value> {
     match (function, values) {
+        (Function::ArrayToString, [Value::Array(array), Value::Text(delimiter), rest @ ..]) => {
+            let null = match rest {
+                [Value::Text(v)] => Some(v.as_str()),
+                _ => None,
+            };
+            let mut result = String::new();
+            let mut first = true;
+            for value in &array.values {
+                let text = value.wire_with_context(context);
+                let Some(part) = text.as_deref().or(null) else {
+                    continue;
+                };
+                if result.len() + part.len() + if first { 0 } else { delimiter.len() } > MAX_BYTES {
+                    return Err(limit());
+                }
+                if !first {
+                    result.push_str(delimiter);
+                }
+                result.push_str(part);
+                first = false;
+            }
+            Ok(Value::Text(result))
+        }
         (Function::Format, [Value::Text(fmt), args @ ..]) => {
             let mut out = String::new();
             let mut chars = fmt.chars();

@@ -101,6 +101,51 @@ impl Privileges {
             &self.owner
         }
     }
+    pub(super) fn roles_view(&self) -> Table {
+        let rows = self
+            .auth_rows()
+            .into_iter()
+            .map(|row| {
+                let [oid, name, admin, create, login]: [Value; 5] =
+                    row.try_into().expect("auth row");
+                vec![
+                    name,
+                    admin.clone(),
+                    Value::Bool(true),
+                    create,
+                    admin.clone(),
+                    login,
+                    admin.clone(),
+                    Value::Integer(-1),
+                    Value::Text("********".into()),
+                    Value::Null,
+                    admin,
+                    Value::Null,
+                    oid,
+                ]
+            })
+            .collect();
+        column_catalogs::relation(
+            "pg_roles",
+            &[
+                ("rolname", Type::Name),
+                ("rolsuper", Type::Bool),
+                ("rolinherit", Type::Bool),
+                ("rolcreaterole", Type::Bool),
+                ("rolcreatedb", Type::Bool),
+                ("rolcanlogin", Type::Bool),
+                ("rolreplication", Type::Bool),
+                ("rolconnlimit", Type::Int4),
+                ("rolpassword", Type::Text),
+                ("rolvaliduntil", Type::Timestamptz(None)),
+                ("rolbypassrls", Type::Bool),
+                ("rolconfig", Type::Array(crate::sql::array::Element::Text)),
+                ("oid", Type::Oid),
+            ],
+            rows,
+        )
+    }
+
     pub(super) fn authid(&self) -> Table {
         column_catalogs::relation(
             "pg_authid",
