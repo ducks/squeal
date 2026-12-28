@@ -29,6 +29,8 @@ pub struct Definition {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text_domain: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub int_array_domain: bool,
     pub labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     order: Vec<Order>,
@@ -122,20 +124,24 @@ impl Registry {
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
         self.definitions
             .get(&oid)
-            .filter(|d| d.range.is_none() && !d.text_domain)
+            .filter(|d| d.range.is_none() && !d.text_domain && !d.int_array_domain)
     }
     pub fn domain(&self, oid: u32) -> Option<super::domains::Domain> {
-        self.definitions
-            .get(&oid)?
-            .text_domain
-            .then_some(super::domains::Domain::UserText(oid))
+        let d = self.definitions.get(&oid)?;
+        if d.int_array_domain {
+            Some(super::domains::Domain::UserIntArray(oid))
+        } else {
+            d.text_domain
+                .then_some(super::domains::Domain::UserText(oid))
+        }
     }
     pub fn valid_domain(&self, ty: Type) -> bool {
         match ty {
-            Type::Domain(super::domains::Domain::UserText(oid))
-            | Type::Array(super::array::Element::Domain(super::domains::Domain::UserText(oid))) => {
-                self.domain(oid).is_some()
-            }
+            Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
+                super::domains::Domain::UserText(oid)
+                | super::domains::Domain::UserIntArray(oid) => self.domain(oid) == Some(d),
+                _ => true,
+            },
             _ => true,
         }
     }
@@ -246,7 +252,8 @@ impl Registry {
                 || definition.name.contains('\0')
                 || !names.insert(definition.name.clone())
                 || (definition.range.is_some() && !definition.labels.is_empty())
-                || (definition.text_domain
+                || (definition.text_domain && definition.int_array_domain)
+                || ((definition.text_domain || definition.int_array_domain)
                     && (!definition.labels.is_empty()
                         || definition.range.is_some()
                         || definition.array_oid != oid.checked_add(1)))
@@ -387,6 +394,7 @@ impl Registry {
             oid,
             Definition {
                 text_domain: false,
+                int_array_domain: false,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
                 array_oid: None,
@@ -604,6 +612,7 @@ mod tests {
             16385,
             Definition {
                 text_domain: false,
+                int_array_domain: false,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
                 array_oid: None,
@@ -619,6 +628,7 @@ mod tests {
             16390,
             Definition {
                 text_domain: false,
+                int_array_domain: false,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
                 array_oid: None,

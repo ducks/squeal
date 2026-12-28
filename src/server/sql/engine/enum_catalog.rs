@@ -1,8 +1,9 @@
 use super::*;
 
 impl Catalog {
-    pub(super) fn create_text_domain(
+    pub(super) fn create_domain(
         &mut self,
+        base: Type,
         name: RelationName,
         path: crate::sql::SearchPath,
     ) -> Result<()> {
@@ -18,17 +19,19 @@ impl Catalog {
             .enum_types()
             .resolve(Some("public"), &key)
             .expect("new type");
-        self.enums
+        let d = self
+            .enums
             .as_mut()
             .unwrap()
             .definitions
             .get_mut(&oid)
-            .unwrap()
-            .text_domain = true;
+            .unwrap();
+        d.text_domain = base == Type::Text;
+        d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
         Ok(())
     }
 
-    pub(super) fn drop_text_domain(
+    pub(super) fn drop_domain(
         &mut self,
         name: RelationName,
         path: crate::sql::SearchPath,
@@ -84,7 +87,7 @@ impl Catalog {
         let def = registry
             .definitions
             .get_mut(&oid)
-            .filter(|d| d.range.is_none() && !d.text_domain)
+            .filter(|d| d.range.is_none() && !d.text_domain && !d.int_array_domain)
             .ok_or_else(|| SqlError::new("42809", format!("\"{name}\" is not an enum")))?;
         self.check_relation_oid_capacity()?;
         let id = self.next_relation_oid.expect("checked allocator") as u32;

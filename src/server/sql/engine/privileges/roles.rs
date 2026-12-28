@@ -211,12 +211,12 @@ impl Catalog {
                 }
                 "ALTER TABLE"
             }
-            CreateDomain(name) => {
-                candidate.create_text_domain(name, path)?;
+            CreateDomain(name, base) => {
+                candidate.create_domain(base, name, path)?;
                 "CREATE DOMAIN"
             }
             DropDomain(name) => {
-                candidate.drop_text_domain(name, path)?;
+                candidate.drop_domain(name, path)?;
                 "DROP DOMAIN"
             }
             SecurityLabel(_) => unreachable!(),

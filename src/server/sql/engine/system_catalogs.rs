@@ -551,8 +551,12 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             Value::Byte(b','),
             Value::Procedure(input),
             Value::Byte(kind),
-            Value::Integer(if kind == b'd' { 25 } else { 0 }),
-            Value::Integer(if kind == b'd' { 100 } else { 0 }),
+            Value::Integer(registry.domain(oid).map_or(0, |d| d.base().oid().into())),
+            Value::Integer(
+                registry
+                    .domain(oid)
+                    .map_or(0, |d| collation(d.base()).into()),
+            ),
         ]);
     };
     for (kind, name) in [
@@ -567,7 +571,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.text_domain {
+        if definition.text_domain || definition.int_array_domain {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');
