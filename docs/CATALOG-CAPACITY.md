@@ -5,7 +5,10 @@ The captured Discourse schema contains 401 tables and 367 sequences, so its
 768 relations can now coexist. This is a general limit, not a fixture exception.
 The same bound applies to CREATE TABLE, CREATE SEQUENCE and recovery validation.
 
-The 32 MiB catalog budget remains enforced for metadata and value payloads.
+Slice 143 allows 64 MiB across the catalog. Individual table payloads and
+metadata retain 32 MiB limits. Insert staging and validation charge every
+table, including rows shared through a validated snapshot. The former
+aggregate limit rejected index creation after a large successful insert.
 Column, row, query, frame and connection limits are unchanged. A relation count
 limit is not a total process-memory guarantee: snapshots, encoded storage and
 connection state have their own bounded allocations.
@@ -65,3 +68,8 @@ setval statements are explicitly excluded. Full dump restore, restored sequence
 positions and application startup remain separate gates.
 See [milestone evidence](../evidence/milestones/011b39-catalog-capacity.json)
 for commands, hashes, checks and remaining gaps.
+
+Slice 143 validation used `make lint test` and
+`cargo build && python3 tests/bitmap_ops.py`. Both storage layouts matched
+74 observations each. Tests cover the 32 MiB per-table limit, aggregate
+overflow across three relations, late inserts after preparation and recovery.

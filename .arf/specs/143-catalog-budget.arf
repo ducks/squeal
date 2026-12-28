@@ -1,0 +1,16 @@
+what = "Separate aggregate catalog capacity from the single table and query budgets."
+why = "Building indexes after the unchanged bitmapops insert exceeded the shared 32 MiB budget."
+how = "Allow 64 MiB total across tables and indexes, checking each table and query against its existing 32 MiB limit."
+backup = "Preserve payload charges, snapshot limits and atomic rejection of oversized writes."
+
+[context]
+id = "143-catalog-budget"
+status = "complete"
+branch = "feature/catalog-budget"
+depends_on = ["133-upstream-regression-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/bitmapops.sql"]
+acceptance = ["Admit multiple bounded tables while rejecting oversized individual or aggregate payloads."]
+validation = ["make lint test","cargo build && python3 tests/bitmap_ops.py"]
+evidence = ["docs/CATALOG-CAPACITY.md"]

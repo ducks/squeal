@@ -440,7 +440,20 @@ fn insertion_observes_catalog_payload_added_after_preparation() {
         &[Type::Text],
     )
     .unwrap();
+    run(
+        "CREATE TABLE write_other_payload (label text)",
+        &mut catalog,
+    )
+    .unwrap();
     let rows = vec!["($1)"; 31].join(",");
+    prepare(
+        &format!("INSERT INTO write_other_payload VALUES {rows}"),
+        &catalog,
+        &[Type::Text],
+    )
+    .unwrap()
+    .execute_with_parameters(&mut catalog, &[Value::Text("z".repeat(1024 * 1024))])
+    .unwrap();
     let existing = prepare(
         &format!("INSERT INTO write_existing_payload VALUES {rows}"),
         &catalog,

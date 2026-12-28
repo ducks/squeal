@@ -116,13 +116,16 @@ fn proofs_do_not_bypass_metadata_or_aggregate_budget_checks() {
     let mut catalog = Catalog::default();
     run("CREATE TABLE items (value bytea)", &mut catalog).unwrap();
     run("CREATE TABLE others (value bytea)", &mut catalog).unwrap();
-    let rows: rows::Rows = vec![vec![Value::Bytes(vec![0; MAX_BYTES / 8])]].into();
+    let rows: rows::Rows = vec![vec![Value::Bytes(vec![0; MAX_BYTES / 5])]].into();
     catalog.tables.get_mut("items").unwrap().rows = rows.clone();
     catalog.validate().unwrap();
     assert!(proven(&catalog));
     // The second table shares proven values, but must pay their full logical
     // charge. No physically shared allocation may escape the catalog budget.
-    catalog.tables.get_mut("others").unwrap().rows = rows;
+    catalog.tables.get_mut("others").unwrap().rows = rows.clone();
+    catalog.validate().unwrap();
+    run("CREATE TABLE third (value bytea)", &mut catalog).unwrap();
+    catalog.tables.get_mut("third").unwrap().rows = rows;
     assert_eq!(
         catalog.validate().unwrap_err().message,
         "stored catalog exceeds memory budget"

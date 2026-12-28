@@ -87,7 +87,7 @@ pub(super) fn execute(
                     .map_or(0, defaults::StoredDefault::bytes),
             )
         })
-        .filter(|n| *n <= MAX_BYTES)
+        .filter(|n| *n <= MAX_CATALOG_BYTES)
         .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
     let target = catalog.tables.get_mut(&name.name).expect("validated table");
     if let Some(default) = replacement {

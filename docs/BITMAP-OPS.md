@@ -22,7 +22,7 @@ Recovery and subsequent writes clear that proof. Explicit
 autovacuum_enabled=false is persisted in pg_class.reloptions. There is
 no background vacuum worker.
 
-Tables can hold up to 100,000 rows within the 32 MiB catalog budget.
+Tables can hold up to 100,000 rows within a 32 MiB table payload and 64 MiB shared catalog budget.
 A full-width, type-compatible projection over one integer series can
 feed INSERT directly. Values still pass through trigger, constraint and
 index maintenance. COUNT(*) can consume the larger table. General joins,
