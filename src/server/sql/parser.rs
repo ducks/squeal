@@ -217,7 +217,16 @@ pub struct CreateOptions {
 }
 
 #[derive(Clone, Debug)]
+pub struct AddEnumValue {
+    pub name: RelationName,
+    pub label: String,
+    pub if_not_exists: bool,
+    pub neighbor: Option<(String, bool)>,
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    AddEnumValue(AddEnumValue),
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
@@ -613,6 +622,17 @@ impl Parser<'_> {
         } else {
             Err(self.fail(&format!("expected {value}")))
         }
+    }
+    fn enum_label(&mut self) -> Result<String> {
+        let Some(Token {
+            kind: TokenKind::String(label),
+            ..
+        }) = self.tokens.get(self.cursor)
+        else {
+            return Err(self.fail("expected enum label string"));
+        };
+        self.cursor += 1;
+        Ok(label.clone())
     }
     fn identifier(&mut self) -> Result<String> {
         match self.tokens.get(self.cursor).map(|t| &t.kind) {
@@ -2947,8 +2967,33 @@ impl Parser<'_> {
             return anonymous::statement(self);
         }
         if self.eat("alter") {
-            if self.is("type") {
-                return Err(SqlError::new("0A000", "ALTER TYPE is not supported"));
+            if self.eat("type") {
+                let name = self.relation_name()?;
+                if !self.eat("add") || !self.eat("value") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only ALTER TYPE ADD VALUE is supported",
+                    ));
+                }
+                let if_not_exists = self.eat("if");
+                if if_not_exists {
+                    self.expect("not")?;
+                    self.expect("exists")?;
+                }
+                let label = self.enum_label()?;
+                let neighbor = if self.eat("before") {
+                    Some((self.enum_label()?, false))
+                } else if self.eat("after") {
+                    Some((self.enum_label()?, true))
+                } else {
+                    None
+                };
+                return Ok(Statement::AddEnumValue(AddEnumValue {
+                    name,
+                    label,
+                    neighbor,
+                    if_not_exists,
+                }));
             }
             if self.eat("sequence") {
                 let name = self.relation_name()?;
@@ -3551,15 +3596,7 @@ impl Parser<'_> {
                 let mut labels = Vec::new();
                 if !self.eat(")") {
                     loop {
-                        let Some(Token {
-                            kind: TokenKind::String(label),
-                            ..
-                        }) = self.tokens.get(self.cursor)
-                        else {
-                            return Err(self.fail("expected enum label string"));
-                        };
-                        labels.push(label.clone());
-                        self.cursor += 1;
+                        labels.push(self.enum_label()?);
                         if self.eat(")") {
                             break;
                         }
@@ -4885,6 +4922,7 @@ pub(super) fn validate_enum_references(
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateRange(..)
+        | Statement::AddEnumValue(_)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
@@ -5305,7 +5343,9 @@ mod enum_tests {
             "CREATE TYPE mood AS ENUM ('ok',)",
             "CREATE TYPE mood AS ('ok')",
             "CREATE TYPE mood AS ENUM ('ok') garbage",
-            "ALTER TYPE mood ADD VALUE 'new'",
+            "ALTER TYPE mood ADD VALUE new",
+            "ALTER TYPE mood ADD VALUE 'new' AFTER",
+            "ALTER TYPE mood RENAME VALUE 'old' TO 'new'",
             "DROP TYPE mood",
         ] {
             assert!(parse(sql).is_err(), "{sql}");

@@ -1205,7 +1205,7 @@ pub(super) fn execute_with_notices(
     statement: Statement,
     catalog: &mut Catalog,
     context: EvaluationContext,
-    notices: &mut Vec<String>,
+    notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
@@ -1335,6 +1335,10 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             catalog.namespace_catalog.take();
             Ok(Output::command("CREATE SCHEMA"))
+        }
+        Statement::AddEnumValue(change) => {
+            catalog.add_enum_value(change, context.search_path, notices)?;
+            Ok(Output::command("ALTER TYPE"))
         }
         Statement::CreateEnum(name, labels) => {
             catalog.create_user_type(name, labels, None)?;

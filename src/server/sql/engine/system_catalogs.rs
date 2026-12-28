@@ -581,7 +581,7 @@ pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
             rows.push(vec![
                 Value::Integer((*id).into()),
                 Value::Integer(oid.into()),
-                Value::Float4(super::super::float4::Float4::new((i + 1) as f32)),
+                Value::Float4(def.sort_order(i)),
                 Value::Text(label.clone()),
             ]);
         }

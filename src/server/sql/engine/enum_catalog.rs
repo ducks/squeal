@@ -1,6 +1,63 @@
 use super::*;
 
 impl Catalog {
+    pub(super) fn add_enum_value(
+        &mut self,
+        change: super::super::parser::AddEnumValue,
+        path: super::super::SearchPath,
+        notices: &mut Vec<crate::sql::Notice>,
+    ) -> Result<()> {
+        let name = &change.name;
+        name.require_public_write()?;
+        let mut registry = self.enum_types().clone();
+        let oid = registry
+            .resolve(name.schema.as_deref(), &name.name)
+            .filter(|_| path.public_visible(name.schema.as_deref()))
+            .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
+        let def = registry
+            .definitions
+            .get_mut(&oid)
+            .filter(|d| d.range.is_none())
+            .ok_or_else(|| SqlError::new("42809", format!("\"{name}\" is not an enum")))?;
+        self.check_relation_oid_capacity()?;
+        let id = self.next_relation_oid.expect("checked allocator") as u32;
+        if !def.add_label(change, id, notices)? {
+            return Ok(());
+        }
+        registry.validate()?;
+        if self.metadata_bytes().saturating_add(registry.bytes() * 2) > MAX_BYTES {
+            return Err(limit("enum catalog exceeds memory budget"));
+        }
+        self.reserve_relation_oid()?;
+        self.enums = Some(registry);
+        self.enum_label_catalog.take();
+        Ok(())
+    }
+
+    pub(in super::super) fn mark_enum_additions(&mut self, oid: u32, committed: &Catalog) {
+        if let (Some(old), Some(def)) = (
+            committed.enum_types().definition(oid),
+            self.enums
+                .as_mut()
+                .and_then(|r| r.definitions.get_mut(&oid)),
+        ) {
+            def.pending.extend(
+                def.label_oids
+                    .iter()
+                    .filter(|id| !old.label_oids.contains(id))
+                    .copied(),
+            );
+        }
+    }
+
+    pub(in super::super) fn commit_enum_additions(&mut self) {
+        if let Some(registry) = self.enums.as_mut() {
+            for def in registry.definitions.values_mut() {
+                def.pending.clear();
+            }
+        }
+    }
+
     pub(crate) fn enum_types(&self) -> &super::super::enums::Registry {
         self.enums
             .as_ref()

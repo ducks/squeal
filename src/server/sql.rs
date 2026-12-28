@@ -111,6 +111,7 @@ pub use prepared::PreparedStatement;
 pub use relation::SearchPath;
 pub use settings::Settings;
 pub use transaction::{Database, Session};
+pub(crate) type Notice = (&'static str, String);
 pub use types::{BindingContext, EvaluationContext, SqlError, Type, Value};
 
 pub fn decode_text_value(
