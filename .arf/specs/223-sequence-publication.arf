@@ -4,7 +4,7 @@ how = "Track each committed sequence by identity under the transaction lock. Flu
 backup = "Keep direct sequence calls synchronous and newly created sequences provisional."
 [context]
 id = "223-sequence-publication"
-status = "in_progress"
+status = "complete"
 branch = "feature/sequence-publication"
 depends_on = ["011b20-sequence-defaults","186-spatial-rescan"]
 spec = ".arf/SPEC.md"

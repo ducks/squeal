@@ -340,6 +340,7 @@ test-core-release:
 test-upstream-sql:
 	cargo build --bin squeal
 	python3 tests/regress_module.py
+	python3 tests/sequence_publication.py
 	python3 tests/command_ids.py
 	python3 tests/numerology.py
 	python3 tests/parallel_writes.py
