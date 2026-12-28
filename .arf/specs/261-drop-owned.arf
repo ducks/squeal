@@ -1,0 +1,16 @@
+what = "Drop owned relations and grants for a checked list of roles."
+why = "DROP OWNED must discard delegated grants along with local objects and fail atomically on unauthorized roles."
+how = "Check all memberships before applying dependency-aware drops, track serial sequence ownership, and recompute remaining grant chains."
+backup = "Restrict this pass to supported relations, empty schemas and grants. Reject shared bootstrap objects and unsupported cascades."
+
+[context]
+id = "261-drop-owned"
+status = "complete"
+branch = "feature/drop-owned"
+depends_on = ["260-table-grants"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/pg_shdepend.c","src/test/regress/sql/dependency.sql"]
+acceptance = ["Compare DROP OWNED authorization, serial and sequence ownership, grant dependencies and rollback against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/drop_owned.py"]
+evidence = ["docs/DROP-OWNED.md"]

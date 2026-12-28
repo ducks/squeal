@@ -6,7 +6,9 @@ mod anonymous;
 mod casts;
 mod number;
 pub(super) mod portal;
-pub use administration::{Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand};
+pub use administration::{
+    Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand, TableGrant,
+};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -3943,6 +3945,9 @@ impl Parser<'_> {
             if !grant {
                 self.expect("revoke")?;
             }
+            if let Some(stmt) = self.table_grant(grant)? {
+                return Ok(stmt);
+            }
             if self.at_identifier()
                 && !["all", "select", "usage", "execute", "create", "update"]
                     .iter()
@@ -6136,6 +6141,15 @@ impl Parser<'_> {
         if self.eat("drop") {
             if self.eat("database") {
                 return Ok(RoleCommand::DropDatabase(self.identifier()?).statement());
+            }
+            if self.eat("owned") {
+                self.expect("by")?;
+                let mut roles = vec![self.identifier()?];
+                while self.eat(",") {
+                    roles.push(self.identifier()?);
+                }
+                self.eat("restrict");
+                return Ok(RoleCommand::DropOwned(roles).statement());
             }
             if self.eat("materialized") {
                 self.expect("view")?;

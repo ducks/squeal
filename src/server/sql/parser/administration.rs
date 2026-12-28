@@ -25,6 +25,7 @@ pub enum Administration {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoleOptions {
+    pub search_path: Option<Option<String>>,
     pub connections: Option<i32>,
     pub sysid: bool,
     pub memberships: Vec<(String, String)>,
@@ -353,6 +354,44 @@ impl Parser<'_> {
             self.expect("to")?;
             return Ok(Administration::RenameRole(name, self.identifier()?).statement());
         }
+        if alter && (self.is("set") || self.is("reset")) {
+            let reset = self.eat("reset");
+            if !reset {
+                self.expect("set")?;
+            }
+            self.expect("search_path")?;
+            let value = if reset {
+                None
+            } else {
+                if !self.eat("=") {
+                    self.expect("to")?;
+                }
+                if self.eat("default") {
+                    None
+                } else {
+                    let schema = self.identifier()?;
+                    if !schema
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                        || self.is(",")
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "role search_path requires one simple schema name",
+                        ));
+                    }
+                    Some(schema)
+                }
+            };
+            return Ok(Administration::AlterRole(
+                name,
+                Box::new(RoleOptions {
+                    search_path: Some(value),
+                    ..RoleOptions::default()
+                }),
+            )
+            .statement());
+        }
         let with = self.eat("with");
         let mut options = Box::<RoleOptions>::default();
         while let Some(Token {
@@ -574,6 +613,8 @@ pub struct MemberOptions {
 }
 #[derive(Clone, Debug)]
 pub enum RoleCommand {
+    DropOwned(Vec<String>),
+    TableGrant(TableGrant),
     Reassign(String, String),
     SchemaOwner(String, String, bool),
     ViewOwner(RelationName, String),
@@ -697,5 +738,88 @@ impl Parser<'_> {
             }
         }
         Ok(RoleCommand::Grant(role, member, opts).statement())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TableGrant {
+    pub name: RelationName,
+    pub roles: Vec<String>,
+    pub rights: u8,
+    pub grant: bool,
+    pub option: bool,
+}
+
+impl Parser<'_> {
+    pub(super) fn table_grant(&mut self, grant: bool) -> Result<Option<Statement>> {
+        let start = self.cursor;
+        let mut rights = 0;
+        const NAMES: [&str; 8] = [
+            "insert",
+            "select",
+            "update",
+            "delete",
+            "truncate",
+            "references",
+            "trigger",
+            "maintain",
+        ];
+        if self.eat("all") {
+            self.eat("privileges");
+            rights = u8::MAX;
+        } else {
+            loop {
+                let Some(index) = NAMES.iter().position(|word| self.eat(word)) else {
+                    self.cursor = start;
+                    return Ok(None);
+                };
+                rights |= 1 << index;
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        if !self.eat("on")
+            || self.is("schema")
+            || self.is("database")
+            || self.is("type")
+            || self.is("function")
+        {
+            self.cursor = start;
+            return Ok(None);
+        }
+        self.eat("table");
+        let name = self.relation_name()?;
+        self.expect(if grant { "to" } else { "from" })?;
+        if self.is("public") || self.is("current_user") {
+            self.cursor = start;
+            return Ok(None);
+        }
+        let mut roles = Vec::new();
+        loop {
+            self.eat("group");
+            roles.push(self.identifier()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        let option = grant && self.eat("with");
+        if option {
+            self.expect("grant")?;
+            self.expect("option")?;
+        }
+        if !grant {
+            self.eat("restrict");
+        }
+        Ok(Some(
+            RoleCommand::TableGrant(TableGrant {
+                name,
+                roles,
+                rights,
+                grant,
+                option,
+            })
+            .statement(),
+        ))
     }
 }

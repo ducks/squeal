@@ -87,7 +87,9 @@ impl Catalog {
         if self.sequences.remove(name).is_none() {
             return false;
         }
-        self.relation_oids.remove(name);
+        if let Some(oid) = self.relation_oids.remove(name) {
+            self.namespaces.acls.remove(oid);
+        }
         if let Some(id) = self.sequence_ids.remove(name) {
             self.sequence_values.remove(&id);
             self.sequence_owners.remove(&id);

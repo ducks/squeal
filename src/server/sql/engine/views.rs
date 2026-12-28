@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::relation::unqualified;
 
 impl Catalog {
     pub(in crate::sql) fn lock_targets(
@@ -17,7 +18,7 @@ impl Catalog {
             if view.is_none() && !self.tables.contains_key(target) {
                 return Err(SqlError::new(
                     "42P01",
-                    format!("relation \"{target}\" does not exist"),
+                    format!("relation \"{}\" does not exist", unqualified(target)),
                 ));
             }
             let oid = self.relation_oids[target];
@@ -29,7 +30,7 @@ impl Catalog {
                 let kind = if view.is_some() { "view" } else { "table" };
                 return Err(SqlError::new(
                     "42501",
-                    format!("permission denied for {kind} {target}"),
+                    format!("permission denied for {kind} {}", unqualified(target)),
                 ));
             }
             if !visited.insert(oid) {
@@ -326,7 +327,7 @@ impl Catalog {
             let message = if targets.len() == 1 {
                 format!(
                     "drop cascades to view {}",
-                    targets.first().expect("single view")
+                    unqualified(targets.first().expect("single view"))
                 )
             } else {
                 format!("drop cascades to {} other objects", targets.len())

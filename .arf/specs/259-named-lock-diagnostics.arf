@@ -1,0 +1,16 @@
+what = "Keep internal namespace keys out of explicit lock and view cascade diagnostics."
+why = "Clients expect recognizable table and view names when permissions fail or objects cascade."
+how = "Use the namespace display helper at diagnostic boundaries without changing lookup identities."
+backup = "Use the public spelling for each affected relation."
+
+[context]
+id = "259-named-lock-diagnostics"
+status = "complete"
+branch = "feature/named-lock-diagnostics"
+depends_on = ["258-atomic-export","257-role-search-path"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/lock.sql","src/backend/commands/lockcmds.c"]
+acceptance = ["Run test_setup and lock unchanged in one database and compare the output to PostgreSQL 18.7."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/recursive_view_locks.py"]
+evidence = ["docs/NAMED-LOCKS.md"]

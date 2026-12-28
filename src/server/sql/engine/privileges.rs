@@ -2,6 +2,7 @@ use super::*;
 mod objects;
 mod owned;
 mod roles;
+mod tables;
 use crate::sql::{
     array::{Array, Dimension, Element},
     regclass,
@@ -20,6 +21,8 @@ struct Grants {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Privileges {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    table_rights: BTreeMap<u32, Vec<tables::Entry>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     updates: BTreeMap<u32, BTreeSet<u32>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -88,7 +91,8 @@ fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
 
 impl Privileges {
     pub(super) fn empty(&self) -> bool {
-        self.updates.is_empty()
+        self.table_rights.is_empty()
+            && self.updates.is_empty()
             && self.rights.is_empty()
             && self.schema_rights.is_empty()
             && self.objects.is_empty()
@@ -103,10 +107,16 @@ impl Privileges {
             .sum::<usize>()
             + self.owner.len()
             + self
+                .table_rights
+                .values()
+                .map(|e| 128 + e.len() * 64)
+                .sum::<usize>()
+            + self
                 .roles
                 .values()
                 .map(|r| {
-                    256 + r.comment.as_ref().map_or(0, String::len)
+                    256 + r.search_path.as_ref().map_or(0, String::len)
+                        + r.comment.as_ref().map_or(0, String::len)
                         + r.memberships.len() * 96
                         + r.verifier.as_ref().map_or(0, String::len)
                 })
@@ -125,6 +135,7 @@ impl Privileges {
             + (self.schema_owners.len() + self.owners.len()) * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {
+        self.table_rights.remove(&oid);
         self.updates.remove(&oid);
         self.objects.remove(&oid);
         self.owners.remove(&oid);
@@ -156,6 +167,23 @@ impl Privileges {
                     _,
                     until,
                 ]: [Value; 12] = row.try_into().expect("auth row");
+                let config = match &name {
+                    Value::Text(n) => self
+                        .roles
+                        .get(n)
+                        .and_then(|r| r.search_path.as_ref())
+                        .map_or(Value::Null, |schema| {
+                            Value::Array(Box::new(Array {
+                                element: Element::Text,
+                                dimensions: vec![Dimension {
+                                    lower: 1,
+                                    length: 1,
+                                }],
+                                values: vec![Value::Text(format!("search_path={schema}"))],
+                            }))
+                        }),
+                    _ => Value::Null,
+                };
                 vec![
                     name,
                     admin,
@@ -168,7 +196,7 @@ impl Privileges {
                     Value::Text("********".into()),
                     until,
                     bypass,
-                    Value::Null,
+                    config,
                     oid,
                 ]
             })
@@ -251,6 +279,9 @@ impl Privileges {
     pub(super) fn relation(&self, oid: u32) -> Value {
         let name = regclass::catalog_name(oid);
         let select = self.objects.get(&oid).and_then(|g| g.select);
+        if let Some(entries) = self.table_rights.get(&oid) {
+            return self.table_acl(oid, entries);
+        }
         if let Some(entries) = self.updates.get(&oid) {
             let owner = role(self.owner());
             let rights = if select == Some(false) {
@@ -299,6 +330,7 @@ impl Privileges {
         }
         self.validate_roles(catalog)?;
         self.validate_rights(catalog)?;
+        self.validate_table_rights(catalog)?;
         for (&oid, grants) in &self.objects {
             let name = regclass::catalog_name(oid)
                 .or_else(|| {

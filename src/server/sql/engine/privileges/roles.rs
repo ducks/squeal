@@ -12,9 +12,11 @@ pub(super) struct Role {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) connections: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) search_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) comment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    database: Option<(u32, bool)>,
+    pub(super) database: Option<(u32, bool)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) memberships: BTreeMap<u32, membership::Membership>,
     login: bool,
@@ -41,6 +43,9 @@ impl Role {
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
     ) -> Result<()> {
+        if let Some(path) = options.search_path {
+            self.search_path = path;
+        }
         if let Some(n) = options.connections {
             self.connections = Some(n)
         }
@@ -140,6 +145,13 @@ impl Privileges {
                     || name.contains('\0')
                     || !(relation_identity::FIRST_USER_OID..catalog.next_relation_oid.unwrap_or(0))
                         .contains(&u64::from(r.oid))
+                    || r.search_path.as_ref().is_some_and(|s| {
+                        s.is_empty()
+                            || s.len() > 63
+                            || !s
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    })
                     || r.verifier.as_deref().is_some_and(|s| !password::valid(s))
                     || !ids.insert(r.oid)
             })
@@ -158,6 +170,7 @@ impl Privileges {
                         .tables
                         .keys()
                         .chain(catalog.views.keys())
+                        .chain(catalog.sequences.keys())
                         .any(|n| catalog.relation_oids.get(n) == Some(rel))
             })
         {
@@ -323,6 +336,11 @@ impl Catalog {
                         t.null_counts = None;
                         "ALTER TABLE"
                     }
+                    Command::DropOwned(roles) => {
+                        candidate.drop_owned(actor, roles)?;
+                        "DROP OWNED"
+                    }
+                    Command::TableGrant(g) => candidate.table_grant(g, actor, path)?,
                     Command::RevokeAll(n) => {
                         require_writable_with_path(&n, path, "table")?;
                         candidate.check_relation_owner(actor, &n.name, "table")?;
@@ -525,6 +543,30 @@ impl Catalog {
                 for r in acl.roles.values_mut() {
                     r.memberships.remove(&role.oid);
                 }
+                let mut dependency = Vec::new();
+                if role.database.is_some() {
+                    dependency.push(format!(
+                        "privileges for database {}",
+                        candidate.database_name
+                    ));
+                }
+                for (name, oid) in &candidate.relation_oids {
+                    if acl.table_rights.get(oid).is_some_and(|list| {
+                        list.iter()
+                            .any(|g| g.grantor == role.oid || g.grantee == role.oid)
+                    }) {
+                        dependency.push(format!("privileges for table {}", regclass::quote(name)));
+                    }
+                }
+                if !dependency.is_empty() {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    )
+                    .detail(dependency.join("\n")));
+                }
                 if acl.schema_owners.values().any(|o| *o == role.oid)
                     || candidate.databases.values().any(|db| db.owner == role.oid)
                     || role.database.is_some()
@@ -542,11 +584,22 @@ impl Catalog {
                         ),
                     ));
                 }
-                let dependent = candidate
-                    .tables
-                    .keys()
-                    .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
-                    .map(|n| format!("owner of table {}", regclass::quote(n)))
+                for (n, _) in candidate
+                    .sequences
+                    .iter()
+                    .filter(|(n, _)| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                {
+                    dependency.push(format!("owner of sequence {}", regclass::quote(n)));
+                }
+                let dependent = dependency
+                    .into_iter()
+                    .chain(
+                        candidate
+                            .tables
+                            .keys()
+                            .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                            .map(|n| format!("owner of table {}", regclass::quote(n))),
+                    )
                     .chain(
                         candidate
                             .views
@@ -586,33 +639,8 @@ impl Catalog {
             }
             Owner(name, owner) => {
                 require_writable_with_path(&name, path, "table")?;
-                if actor != 10 {
-                    candidate.change_owner(&name.name, &owner, "table", actor)?;
-                } else {
-                    let target = table_with_path(&candidate, &name, path)?;
-                    let oid = candidate.relation_oids[&name.name];
-                    if target.index_names().next().is_some()
-                        || candidate.namespaces.acls.objects.contains_key(&oid)
-                        || candidate
-                            .sequence_owners
-                            .values()
-                            .any(|s| s.table == name.name)
-                    {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "ownership transfer with indexes, grants or owned sequences is unsupported",
-                        ));
-                    }
-                    let acl = &mut candidate.namespaces.acls;
-                    if owner == user {
-                        acl.owners.remove(&oid);
-                    } else {
-                        let role = acl.roles.get(&owner).ok_or_else(|| {
-                            SqlError::new("42704", format!("role \"{owner}\" does not exist"))
-                        })?;
-                        acl.owners.insert(oid, role.oid);
-                    }
-                }
+                table_with_path(&candidate, &name, path)?;
+                candidate.change_owner(&name.name, &owner, "table", actor)?;
                 "ALTER TABLE"
             }
             CreateDomain(name, base, labels) => {

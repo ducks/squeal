@@ -1422,7 +1422,9 @@ pub(super) fn execute_with_notices(
     if let Some(actor) = context.role_oid.filter(|_| catalog.temporary.is_none()) {
         catalog.authorize_ddl(&statement, actor)?;
         let new = match &statement {
-            Statement::Create(name, ..) | Statement::CreateView(name, ..)
+            Statement::Create(name, ..)
+            | Statement::CreateSequence(name, ..)
+            | Statement::CreateView(name, ..)
                 if !catalog.relation_oids.contains_key(&name.name) =>
             {
                 Some(name.name.clone())
@@ -1646,7 +1648,16 @@ pub(super) fn execute_from(
         }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
-            candidate.namespaces.create(name)?;
+            if let Some(actor) = context.role_oid.filter(|id| *id != 10) {
+                candidate.schema_owner(
+                    &name,
+                    catalog.effective_role(Some(actor))?.0,
+                    actor,
+                    true,
+                )?;
+            } else {
+                candidate.namespaces.create(name)?;
+            }
             candidate.validate()?;
             catalog.namespaces = candidate.namespaces;
             catalog.namespace_catalog.take();

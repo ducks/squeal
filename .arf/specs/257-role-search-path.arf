@@ -1,0 +1,16 @@
+what = "Persist a named search_path default on ALTER ROLE."
+why = "Role defaults belong to pg_roles and must survive restart independently from session settings."
+how = "Handle SET and RESET on a single simple schema name with role administration checks and typed rolconfig reporting."
+backup = "Reject multi-component paths and avoid applying login defaults during SET ROLE."
+
+[context]
+id = "257-role-search-path"
+status = "complete"
+branch = "feature/role-search-path"
+depends_on = ["252-role-membership"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/user.c","src/test/regress/sql/lock.sql"]
+acceptance = ["Compare ALTER ROLE and pg_roles.rolconfig across rollback, restart and SET ROLE with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/role_search_path.py"]
+evidence = ["docs/ROLE-SEARCH-PATH.md"]
