@@ -71,6 +71,7 @@ pub enum Kind {
     BinaryString(super::functions::Function, Vec<Bound>),
     Zone(super::zone_call::Operation, Vec<Bound>),
     Network(String, Vec<Bound>),
+    XmlMapping(super::xml_mapping::Operation, Vec<Bound>),
     HashValue(bool, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
@@ -236,6 +237,7 @@ pub(super) fn validate_enum_references(
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::HashValue(_, args)
+        | Kind::XmlMapping(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -354,6 +356,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::HashValue(_, args)
+        | Kind::XmlMapping(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -2093,6 +2096,14 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if let Some(op) = super::xml_mapping::resolve(name) {
+                return super::xml_mapping::bind(
+                    name,
+                    op,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                );
+            }
+
             if name == "int4range" && args.len() == 2 {
                 return Ok(Bound {
                     ty: Type::Int4Range,
@@ -3938,6 +3949,9 @@ fn evaluate_scalar(
         }
         Kind::HashValue(trim, args) => {
             super::hash_functions::evaluate(*trim, args, row, parameters, context)?
+        }
+        Kind::XmlMapping(op, args) => {
+            super::xml_mapping::execute(*op, args, row, parameters, context)?
         }
         Kind::Network(op, args) => super::network::eval(
             op,

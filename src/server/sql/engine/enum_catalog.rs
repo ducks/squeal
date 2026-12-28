@@ -161,6 +161,7 @@ impl Catalog {
             .unwrap();
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
+        d.scalar_domain = matches!(base, Type::Bool | Type::Date).then_some(base);
         d.varchar_domain = base == Type::Varchar(None);
         d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
         Ok(())
@@ -228,6 +229,7 @@ impl Catalog {
                     && d.range.is_none()
                     && !d.text_domain
                     && !d.varchar_domain
+                    && d.scalar_domain.is_none()
                     && !d.int_array_domain
                     && d.enum_domain.is_none()
             })

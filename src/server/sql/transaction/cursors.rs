@@ -9,7 +9,7 @@ struct Cursor {
     output: Output,
     bytes: usize,
     // Rows are 1-based. Zero and len + 1 are the two boundaries.
-    position: usize,
+    position: std::sync::Arc<Mutex<usize>>,
 }
 
 #[derive(Default)]
@@ -41,7 +41,7 @@ impl Cursors {
         let Some(crate::sql::types::Value::Tid(b, o)) = cursor
             .output
             .rows
-            .get(cursor.position.wrapping_sub(1))
+            .get(cursor.position.lock().unwrap().wrapping_sub(1))
             .and_then(|r| r.get(*slot))
         else {
             return Err(SqlError::new(
@@ -114,7 +114,7 @@ impl Cursors {
                         serial: self.serial,
                         output,
                         bytes,
-                        position: 0,
+                        position: Default::default(),
                     },
                 );
                 Ok(Output::command("DECLARE CURSOR"))
@@ -129,9 +129,10 @@ impl Cursors {
                 let cursor = self.entries.get_mut(&name).ok_or_else(|| missing(&name))?;
                 let output = &cursor.output;
                 let len = output.rows.len();
-                let pos_before = cursor.position;
+                let mut position = cursor.position.lock().unwrap();
+                let pos_before = *position;
                 let pos = if !boundary {
-                    cursor.position
+                    *position
                 } else if backward {
                     len + 1
                 } else {
@@ -139,15 +140,15 @@ impl Cursors {
                 };
                 let (start, end) = if backward {
                     let end = pos.saturating_sub(1);
-                    cursor.position = pos.saturating_sub(count);
+                    *position = pos.saturating_sub(count);
                     (end.saturating_sub(count), end)
                 } else {
-                    cursor.position = pos.saturating_add(count).min(len + 1);
-                    (pos.min(len), cursor.position.min(len))
+                    *position = pos.saturating_add(count).min(len + 1);
+                    (pos.min(len), (*position).min(len))
                 };
                 let n = end - start;
                 if move_only {
-                    let moved = if boundary && cursor.position == pos_before {
+                    let moved = if boundary && *position == pos_before {
                         0
                     } else {
                         n
@@ -188,6 +189,7 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct State {
+    positions: BTreeMap<String, (std::sync::Arc<Mutex<usize>>, usize)>,
     names: BTreeSet<String>,
     held: BTreeSet<String>,
     active: BTreeSet<String>,
@@ -208,6 +210,11 @@ impl std::fmt::Debug for Frame<'_> {
 impl<'a> Frame<'a> {
     pub(super) fn new(catalog: &'a Catalog, cursors: &Cursors, active: Option<&str>) -> Self {
         let state = State {
+            positions: cursors
+                .entries
+                .iter()
+                .map(|(n, c)| (n.clone(), (c.position.clone(), c.output.rows.len())))
+                .collect(),
             held: cursors
                 .entries
                 .iter()
@@ -222,6 +229,19 @@ impl<'a> Frame<'a> {
             catalog,
             state: Mutex::new(state),
         }
+    }
+    // SPI fetch happens before XML conversion. Position changes on an existing
+    // portal survive statement errors, unlike newly opened or closed portals.
+    pub(in crate::sql) fn fetch_for_mapping(&self, name: &str, count: i64) -> Result<(), SqlError> {
+        let state = self.state.lock().unwrap();
+        let missing = || SqlError::new("34000", format!("cursor \"{name}\" does not exist"));
+        if !state.names.contains(name) {
+            return Err(missing());
+        }
+        let (position, len) = state.positions.get(name).ok_or_else(missing)?;
+        let mut pos = position.lock().unwrap();
+        *pos = pos.saturating_add_signed(count as isize).min(len + 1);
+        Ok(())
     }
     pub(in crate::sql) fn rows(&self) -> Vec<Vec<Value>> {
         let state = self.state.lock().unwrap();
@@ -318,6 +338,12 @@ impl<'a> Frame<'a> {
         let mut state = self.state.lock().unwrap();
         state.active.remove(&name);
         state.names.insert(name);
+        state.positions.extend(
+            staged
+                .entries
+                .iter()
+                .map(|(n, c)| (n.clone(), (c.position.clone(), c.output.rows.len()))),
+        );
         state.pending.entries.extend(staged.entries);
         Ok(())
     }

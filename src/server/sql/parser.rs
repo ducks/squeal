@@ -4694,11 +4694,15 @@ impl Parser<'_> {
                     self.expect(")")?;
                 } else if !matches!(
                     base,
-                    Type::Varchar(None) | Type::Text | Type::Array(super::array::Element::Int4)
+                    Type::Bool
+                        | Type::Date
+                        | Type::Varchar(None)
+                        | Type::Text
+                        | Type::Array(super::array::Element::Int4)
                 ) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text, varchar and integer array domains are supported",
+                        "only unconstrained boolean, date, text, varchar and integer array domains are supported",
                     ));
                 }
                 return Ok(Administration::CreateDomain(name, base, labels).statement());
