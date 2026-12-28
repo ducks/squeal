@@ -192,6 +192,11 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
                 | "bool_or"
                 | "json_agg"
                 | "row_number"
+                | "get_bit"
+                | "set_bit"
+                | "bit_count"
+                | "substring"
+                | "overlay"
                 | "json_build_object"
                 | "unaccent"
                 | "nextval"
@@ -278,6 +283,7 @@ fn scalar(expr: &Bound) -> bool {
             }
             Kind::ArrayConstructor(_, args, _)
             | Kind::SqlCall(_, args)
+            | Kind::BitString(_, args)
             | Kind::BinaryString(_, args)
             | Kind::Coalesce(args)
             | Kind::MinMax(_, args) => args.iter().all(scalar),

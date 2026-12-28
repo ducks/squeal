@@ -326,6 +326,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::MinMax(_, args)
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
