@@ -453,11 +453,7 @@ fn check_expansion(plan: &mut PreparedSelect<'_>, visited: &mut usize) -> Result
         .chain(plan.filter.iter_mut())
         .chain(plan.group_by.iter_mut())
         .chain(plan.having.iter_mut())
-        .chain(
-            plan.aggregates
-                .iter_mut()
-                .filter_map(|plan| plan.argument.as_mut()),
-        )
+        .chain(plan.aggregates.iter_mut().flat_map(|plan| plan.arguments()))
     {
         rewrite(expression, None, 0, visited)?;
     }
