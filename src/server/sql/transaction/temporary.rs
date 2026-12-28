@@ -192,7 +192,7 @@ impl Session {
                 if name.schema.as_deref() != Some("pg_temp") {
                     return Ok(false);
                 }
-                if options.space.is_some() || !options.serial.is_empty() {
+                if options.space.is_some() {
                     return Err(unsupported());
                 }
                 name.schema = None;
@@ -254,11 +254,11 @@ impl Session {
                 return Ok(true);
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
+            AddPrimaryKey(name, ..) | DropConstraint(name, ..) | AddKey(name, ..) => {
+                sources.table(self, name)
+            }
             AddCheck(name, ..)
-            | AddKey(name, ..)
-            | AddPrimaryKey(name, ..)
             | ChangeColumn(name, ..)
-            | DropConstraint(name, ..)
             | CommentRelation(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
@@ -388,7 +388,12 @@ impl Session {
             _ => None,
         };
         let output =
-            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
+            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source);
+        // A failed insert still consumes sequence values in this session.
+        if let Some(local) = slot.as_deref_mut() {
+            local.merge_sequence_state(&working);
+        }
+        let output = output?;
         if let Some(target) = command {
             working.temp_command(slot.as_deref(), target.as_deref())?
         }
