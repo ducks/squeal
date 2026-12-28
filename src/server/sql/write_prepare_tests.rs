@@ -359,14 +359,11 @@ fn insert_capacity_uses_current_rows_and_failures_are_atomic() {
         "54000"
     );
     let plan = prepare("INSERT INTO write_capacity VALUES (2), (3)", &catalog, &[]).unwrap();
-    let rows = vec!["(1)"; 1111].join(",");
-    for _ in 0..9 {
-        run(
-            &format!("INSERT INTO write_capacity VALUES {rows}"),
-            &mut catalog,
-        )
-        .unwrap();
-    }
+    run(
+        "INSERT INTO write_capacity SELECT n FROM generate_series(1,99999) n",
+        &mut catalog,
+    )
+    .unwrap();
     assert_eq!(
         plan.execute_with_parameters(&mut catalog, &[])
             .err()
@@ -375,8 +372,8 @@ fn insert_capacity_uses_current_rows_and_failures_are_atomic() {
         "54000"
     );
     assert_eq!(
-        values("SELECT n FROM write_capacity", &mut catalog).len(),
-        9999
+        values("SELECT count(*) FROM write_capacity", &mut catalog),
+        vec![vec![Value::Integer(99999)]]
     );
 }
 

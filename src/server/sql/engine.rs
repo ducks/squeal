@@ -104,6 +104,7 @@ const MAX_COLUMNS: usize = 128;
 const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
+const MAX_TABLE_ROWS: usize = 100_000;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -285,6 +286,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tablespace: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -758,11 +761,13 @@ impl Catalog {
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
                 || table.columns.is_empty()
                 || table.columns.len() > MAX_COLUMNS
-                || table.rows.len() > MAX_ROWS
-                || table.estimated_rows.is_some_and(|rows| rows > MAX_ROWS)
+                || table.rows.len() > MAX_TABLE_ROWS
+                || table
+                    .estimated_rows
+                    .is_some_and(|rows| rows > MAX_TABLE_ROWS)
                 || table.null_counts.as_ref().is_some_and(|(sample, counts)| {
                     *sample == 0
-                        || *sample > MAX_ROWS
+                        || *sample > MAX_TABLE_ROWS
                         || counts.len() != table.columns.len()
                         || counts.iter().any(|n| n > sample)
                 })
@@ -1462,6 +1467,7 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
             let mut generation = BTreeMap::new();
@@ -1469,6 +1475,7 @@ pub(super) fn execute_with_notices(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
                         sequences = options.sequences;
                         let definitions = table_like::columns(
@@ -1790,6 +1797,7 @@ pub(super) fn execute_with_notices(
                 name.clone(),
                 Table {
                     tablespace,
+                    autovacuum_disabled,
                     estimated_rows: None,
                     null_counts: None,
                     primary_key: None,

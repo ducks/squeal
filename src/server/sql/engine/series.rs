@@ -45,6 +45,21 @@ pub(super) fn rows(
     parameters: &[Value],
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
+    let mut rows = Vec::new();
+    visit(args, parameters, context, MAX_ROWS, |n| {
+        rows.push(vec![Value::Integer(n)]);
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+pub(super) fn visit(
+    args: &[Bound],
+    parameters: &[Value],
+    context: EvaluationContext,
+    max: usize,
+    mut emit: impl FnMut(i64) -> Result<()>,
+) -> Result<()> {
     let mut values = [1_i64; 3];
     let mut null = false;
     for (slot, arg) in values.iter_mut().zip(args) {
@@ -55,22 +70,24 @@ pub(super) fn rows(
         }
     }
     if null {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let [mut n, end, step] = values;
     if step == 0 {
         return Err(SqlError::new("22023", "step size cannot equal zero"));
     }
-    let mut rows = Vec::new();
+    let mut produced = 0;
     while if step > 0 { n <= end } else { n >= end } {
-        if rows.len() == MAX_ROWS {
+        if produced == max {
             return Err(limit("generate_series row limit exceeded"));
         }
-        rows.push(vec![Value::Integer(n)]);
+        context.check_timeout()?;
+        emit(n)?;
+        produced += 1;
         let Some(next) = n.checked_add(step) else {
             break;
         };
         n = next;
     }
-    Ok(rows)
+    Ok(())
 }

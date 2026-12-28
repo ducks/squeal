@@ -19,6 +19,7 @@ pub enum SettingsCommand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScanSettings {
+    pub work_mem_kb: u32,
     pub seqscan: bool,
     pub indexscan: bool,
     pub indexonlyscan: bool,
@@ -28,6 +29,7 @@ pub(crate) struct ScanSettings {
 impl Default for ScanSettings {
     fn default() -> Self {
         Self {
+            work_mem_kb: 4096,
             seqscan: true,
             indexscan: true,
             indexonlyscan: true,
@@ -167,6 +169,7 @@ impl Settings {
             "check_function_bodies" => Ok("check_function_bodies"),
             "xmloption" => Ok("xmloption"),
             "allow_in_place_tablespaces" => Ok("allow_in_place_tablespaces"),
+            "work_mem" => Ok("work_mem"),
             "enable_seqscan" => Ok("enable_seqscan"),
             "enable_indexscan" => Ok("enable_indexscan"),
             "enable_indexonlyscan" => Ok("enable_indexonlyscan"),
@@ -208,6 +211,17 @@ impl Settings {
                 } else {
                     "off"
                 }
+            }
+            "work_mem" => {
+                let kb = self.scans.work_mem_kb;
+                let (n, unit) = if kb % 1048576 == 0 {
+                    (kb / 1048576, "GB")
+                } else if kb % 1024 == 0 {
+                    (kb / 1024, "MB")
+                } else {
+                    (kb, "kB")
+                };
+                return Ok((canonical, format!("{n}{unit}")));
             }
             "enable_seqscan" => {
                 if self.scans.seqscan {
@@ -301,6 +315,31 @@ impl Settings {
                     }
                 }
                 .into();
+            }
+            "work_mem" => {
+                let value = value.trim();
+                let (digits, multiplier) = if let Some(n) = value.strip_suffix("MB") {
+                    (n, 1024)
+                } else if let Some(n) = value.strip_suffix("GB") {
+                    (n, 1048576)
+                } else {
+                    (value.strip_suffix("kB").unwrap_or(value), 1)
+                };
+                let kb = digits
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .and_then(|n| n.checked_mul(multiplier))
+                    .ok_or_else(invalid)?;
+                if !(64..=2147483647).contains(&kb) {
+                    return Err(SqlError::new(
+                        "22023",
+                        format!(
+                            "{kb} kB is outside the valid range for parameter \"work_mem\" (64 kB .. 2147483647 kB)"
+                        ),
+                    ));
+                }
+                self.scans.work_mem_kb = kb as u32;
             }
             "default_tablespace" => {
                 // Both choices use the database's sole native storage location.

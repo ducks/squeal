@@ -16,6 +16,12 @@ pub(super) struct Plan {
     operation: Operation,
 }
 
+impl Plan {
+    pub(super) fn counts_rows(&self) -> bool {
+        self.operation == Operation::Count && self.argument.is_none()
+    }
+}
+
 pub(super) fn bind_aggregate(
     expr: &Expr,
     columns: &[Column],

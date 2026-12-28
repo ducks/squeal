@@ -1,0 +1,16 @@
+what = "Execute two-index bitmap intersections and unions with bounded exact and lossy pages."
+why = "The upstream bitmapops test needs a 70,000-row series insert, low-memory bitmap combination, VACUUM FREEZE and accurate counts under both visibility states."
+how = "Stream full-width series projections into typed insert staging. Use a transactional work_mem budget to cap exact page masks per operand, recheck lossy pages in heap order and skip exact row fetches for counts on compacted snapshots."
+backup = "Keep existing query result and join limits. Reject unsupported storage options and fall back to the existing scan and filter executor for unsupported bitmap shapes."
+
+[context]
+id = "125-bitmapops"
+status = "complete"
+branch = "feature/bitmapops"
+depends_on = ["118-planner-settings"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/nodes/tidbitmap.c","src/backend/executor/nodeBitmapHeapscan.c","src/backend/executor/nodeBitmapAnd.c","src/backend/executor/nodeBitmapOr.c","src/test/regress/sql/bitmapops.sql"]
+acceptance = ["Pass unchanged bitmapops.sql. Compare combined predicates, repeated operands, nulls, exact and lossy counts, vacuum, rollback and storage recovery with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/bitmap_ops.py","python3 tests/planner_settings.py","python3 tests/integer_series.py","python3 tests/vacuum.py"]
+evidence = ["docs/BITMAP-OPS.md"]
