@@ -142,12 +142,11 @@ impl Database {
             && working.enum_types().unaccent.is_none();
         let new_trigram = matches!(&statement, Statement::CreateExtension(name,_,_) if name=="pg_trgm")
             && working.enum_types().pg_trgm.is_none();
-        let new_user_type =
-            if let Statement::CreateEnum(name, _) | Statement::CreateRange(name, _) = &statement {
-                Some(name.name.clone())
-            } else {
-                None
-            };
+        let new_user_type = match &statement {
+            Statement::CreateEnum(name, labels) => Some((name.name.clone(), 1 + labels.len())),
+            Statement::CreateRange(name, _) => Some((name.name.clone(), 0)),
+            _ => None,
+        };
         let new_function = if let Statement::CreateFunction(name, body, _) = &statement {
             let schema = working.function_schema(name, context.search_path)?;
             working
@@ -206,9 +205,12 @@ impl Database {
             self.publish(reserved)?;
             working.remap_hstore(&ids)?;
         }
-        if let Some(name) = new_user_type {
+        if let Some((name, extra)) = new_user_type {
             let mut reserved = self.catalog.clone();
             let oid = reserved.reserve_relation_oid()?;
+            for _ in 0..extra {
+                reserved.reserve_relation_oid()?;
+            }
             self.publish(reserved)?;
             working.remap_user_type_oid(&name, oid)?;
         }

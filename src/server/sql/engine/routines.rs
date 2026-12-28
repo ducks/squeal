@@ -54,6 +54,7 @@ fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
             | Function::MoneyIn
             | Function::RegprocIn
             | Function::RegclassIn
+            | Function::RegtypeIn
             | Function::DateIn => (ty, 1, b's'),
             Function::TimeIn
             | Function::TimetzIn

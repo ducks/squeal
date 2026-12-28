@@ -365,6 +365,7 @@ fn type_catalog() -> Table {
                     | Type::Oid
                     | Type::Regproc
                     | Type::Regclass
+                    | Type::Regtype
                     | Type::Text => b'b',
                     Type::Varchar(_)
                     | Type::Timestamp(_)
@@ -470,7 +471,47 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             b'b',
         );
     }
+    for (&oid, def) in &registry.definitions {
+        if let Some(array_oid) = def.array_oid {
+            rows.push(vec![
+                Value::Integer(array_oid.into()),
+                Value::Text(def.array_name()),
+                Value::Integer(oid.into()),
+                Value::Byte(b','),
+                Value::Procedure(750),
+                Value::Byte(b'b'),
+                Value::Integer(0),
+                Value::Integer(0),
+            ]);
+        }
+    }
     rows.sort_by(|a, b| a[0].cmp(&b[0]));
+    table.rows = rows.into();
+    table
+}
+
+pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
+    let mut table = type_catalog();
+    table.columns = columns(
+        "pg_enum",
+        &[
+            ("oid", Type::Oid),
+            ("enumtypid", Type::Oid),
+            ("enumsortorder", Type::Float4),
+            ("enumlabel", Type::Name),
+        ],
+    );
+    let mut rows = Vec::new();
+    for (&oid, def) in &registry.definitions {
+        for (i, (label, id)) in def.labels.iter().zip(&def.label_oids).enumerate() {
+            rows.push(vec![
+                Value::Integer((*id).into()),
+                Value::Integer(oid.into()),
+                Value::Float4(super::super::float4::Float4::new((i + 1) as f32)),
+                Value::Text(label.clone()),
+            ]);
+        }
+    }
     table.rows = rows.into();
     table
 }
@@ -624,7 +665,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 119);
+        assert_eq!(types.rows.len(), 120);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -679,10 +720,10 @@ mod tests {
                 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1013, 1014, 1015, 1016,
                 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083,
                 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561, 1562, 1563,
-                1700, 2205, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615, 3643,
-                3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913,
-                3926, 3927, 4072, 4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448,
-                12449, 12450
+                1700, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615,
+                3643, 3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912,
+                3913, 3926, 3927, 4072, 4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447,
+                12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -705,7 +746,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            102
+            103
         );
         assert_eq!(
             types

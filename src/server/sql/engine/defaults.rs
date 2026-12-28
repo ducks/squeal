@@ -135,6 +135,7 @@ pub(super) fn stable_cast(source: Type, target: Type) -> bool {
                 | Type::Timestamp(_)
                 | Type::Timestamptz(_)
                 | Type::Timetz(_)
+                | Type::Regtype
                 | Type::Regproc
                 | Type::Array(_)
         )

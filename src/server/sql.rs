@@ -21,6 +21,7 @@ pub(crate) mod discovery;
 pub(crate) mod domains;
 pub(crate) mod encoding;
 mod engine;
+mod enum_functions;
 pub(crate) mod enums;
 #[cfg(test)]
 mod extended_transaction_tests;
@@ -72,6 +73,7 @@ pub(crate) mod ranges;
 pub(crate) mod record;
 pub mod regclass;
 mod regproc;
+pub(crate) mod regtype;
 mod relation;
 pub(crate) mod routines;
 mod scalar_array;

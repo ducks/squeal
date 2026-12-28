@@ -8,6 +8,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_stats", 12053),
     ("pg_tablespace", 1213),
     ("pg_type", 1247),
+    ("pg_enum", 3501),
     ("pg_proc", 1255),
     ("pg_init_privs", 3394),
     ("pg_authid", 1260),
@@ -31,6 +32,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
 pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
     ("pg_type", "pg_type_oid_index", 2703),
+    ("pg_enum", "pg_enum_oid_index", 3502),
     ("pg_proc", "pg_proc_oid_index", 2690),
     ("pg_class", "pg_class_oid_index", 2662),
     ("pg_authid", "pg_authid_oid_index", 2677),

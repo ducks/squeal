@@ -332,6 +332,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
+        | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
         | Kind::SqlCall(_, args)
