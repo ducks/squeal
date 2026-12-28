@@ -55,9 +55,11 @@ impl Privileges {
         Ok(())
     }
     pub(in crate::sql::engine) fn may_lock(&self, actor: u32, oid: u32, mode: &str) -> bool {
-        self.updates
-            .get(&oid)
-            .is_some_and(|s| s.iter().any(|id| self.inherits(actor, *id)))
+        self.table_lock(actor, oid, mode)
+            || self
+                .updates
+                .get(&oid)
+                .is_some_and(|s| s.iter().any(|id| self.inherits(actor, *id)))
             || (mode == "AccessShareLock"
                 && self.objects.get(&oid).is_some_and(|g| g.public_select))
     }

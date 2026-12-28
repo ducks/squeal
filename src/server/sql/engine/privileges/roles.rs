@@ -329,6 +329,7 @@ impl Catalog {
                         t.null_counts = None;
                         "ALTER TABLE"
                     }
+                    Command::TableGrant(g) => candidate.table_grant(g, actor, path)?,
                     Command::RevokeAll(n) => {
                         require_writable_with_path(&n, path, "table")?;
                         candidate.check_relation_owner(actor, &n.name, "table")?;
@@ -530,6 +531,30 @@ impl Catalog {
                 };
                 for r in acl.roles.values_mut() {
                     r.memberships.remove(&role.oid);
+                }
+                let mut dependency = Vec::new();
+                if role.database.is_some() {
+                    dependency.push(format!(
+                        "privileges for database {}",
+                        candidate.database_name
+                    ));
+                }
+                for (name, oid) in &candidate.relation_oids {
+                    if acl.table_rights.get(oid).is_some_and(|list| {
+                        list.iter()
+                            .any(|g| g.grantor == role.oid || g.grantee == role.oid)
+                    }) {
+                        dependency.push(format!("privileges for table {}", regclass::quote(name)));
+                    }
+                }
+                if !dependency.is_empty() {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    )
+                    .detail(dependency.join("\n")));
                 }
                 if acl.schema_owners.values().any(|o| *o == role.oid)
                     || role.database.is_some()

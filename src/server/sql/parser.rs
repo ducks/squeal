@@ -6,7 +6,9 @@ mod anonymous;
 mod casts;
 mod number;
 pub(super) mod portal;
-pub use administration::{Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand};
+pub use administration::{
+    Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand, TableGrant,
+};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -3934,6 +3936,9 @@ impl Parser<'_> {
             let grant = self.eat("grant");
             if !grant {
                 self.expect("revoke")?;
+            }
+            if let Some(stmt) = self.table_grant(grant)? {
+                return Ok(stmt);
             }
             if self.at_identifier()
                 && !["all", "select", "usage", "execute", "create", "update"]

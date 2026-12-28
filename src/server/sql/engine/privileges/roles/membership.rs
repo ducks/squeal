@@ -238,6 +238,7 @@ impl Privileges {
             | RoleCommand::SchemaOwner(..)
             | RoleCommand::AddColumn(..)
             | RoleCommand::ViewOwner(..)
+            | RoleCommand::TableGrant(_)
             | RoleCommand::RevokeAll(..) => {
                 Err(SqlError::new("XX000", "object command requires a catalog"))
             }

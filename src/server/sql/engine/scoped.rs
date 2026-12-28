@@ -187,6 +187,11 @@ impl Scope<'_> {
                     self.relation(n, false)?;
                 }
             }
+            Statement::Administration(Administration::RoleCommand(cmd), _) => {
+                if let crate::sql::parser::RoleCommand::TableGrant(g) = cmd.as_mut() {
+                    self.relation(&mut g.name, false)?;
+                }
+            }
             Statement::Administration(Administration::Grant(g), _) => {
                 if let crate::sql::operator::Target::Update(n) = &mut g.object {
                     self.relation(n, false)?;
