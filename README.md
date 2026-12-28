@@ -199,7 +199,7 @@ deliberate compatibility baseline, not a claim to target the latest release.
 
 | Check | Recorded result |
 | --- | --- |
-| Complete, unchanged upstream regression files | [**39/235**](evidence/milestones/133-upstream-regression-functions.json) `test_setup`, `boolean`, `char`, `name`, `varchar`, `int2`, `int4`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `delete`, `init_privs`, `security_label`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `json_encoding`, `jsonpath_encoding`, `numa`, `compression_pglz` |
+| Complete, unchanged upstream regression files | [**46/235**](evidence/milestones/146-upstream-cursors-maintenance.json) `test_setup`, `boolean`, `char`, `name`, `varchar`, `int2`, `int4`, `oid`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `delete`, `init_privs`, `security_label`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `bitmapops`, `json_encoding`, `jsonpath_encoding`, `numa`, `compression_pglz`, `event_trigger_login` |
 | Separate PostgreSQL reference server | 235/235 upstream files |
 | SQL differential comparisons | 2,086 statements matched PostgreSQL |
 | Rust / Python unit tests | 423 / 24 passed |
