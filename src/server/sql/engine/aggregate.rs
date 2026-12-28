@@ -215,7 +215,9 @@ pub(super) fn bind_aggregate(
         }
         ("\0distinct_count", [arg]) => {
             let input = bind_arg(arg)?;
-            ordered_scalar(input.ty)?;
+            if input.ty != Type::Scalar(crate::sql::discovery::Kind::Interval) {
+                ordered_scalar(input.ty)?;
+            }
             (Operation::DistinctCount, Some(input))
         }
         ("array_agg", [arg])
@@ -454,6 +456,12 @@ impl State {
                 }
                 (_, Some(Value::Null)) => {}
                 (Operation::DistinctCount, Some(value)) => {
+                    let value = match value {
+                        Value::Scalar(crate::sql::discovery::Kind::Interval, text) => {
+                            Value::Text(crate::sql::clock_types::interval_key(&text)?)
+                        }
+                        other => other,
+                    };
                     let charge = value.bytes() + std::mem::size_of::<Value>() + 64;
                     if self.distinct.entry(index).or_default().insert(value) {
                         self.retained = write::budget(self.retained, charge)?;

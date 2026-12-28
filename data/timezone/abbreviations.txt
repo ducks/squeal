@@ -1,0 +1,202 @@
+Default EAT 10800
+Default SAST 7200
+Default WAT 3600
+Default ACT -18000
+Default AKDT -28800 D
+Default AKST -32400
+Default ART America/Argentina/Buenos_Aires
+Default ARST America/Argentina/Buenos_Aires
+Default BOT -14400
+Default BRA -10800
+Default BRST -7200 D
+Default BRT -10800
+Default COT -18000
+Default CDT -18000 D
+Default CLST -10800 D
+Default CLT America/Santiago
+Default CST -21600
+Default EDT -14400 D
+Default EGST 0 D
+Default EGT -3600
+Default EST -18000
+Default FNT -7200
+Default FNST -3600 D
+Default GFT -10800
+Default GYT America/Guyana
+Default MDT -21600 D
+Default MST -25200
+Default NDT -9000 D
+Default NFT -12600
+Default NST -12600
+Default PET -18000
+Default PDT -25200 D
+Default PMDT -7200 D
+Default PMST -10800
+Default PST -28800
+Default PYST -10800 D
+Default PYT America/Asuncion
+Default UYST -7200 D
+Default UYT -10800
+Default VET America/Caracas
+Default WGST -7200 D
+Default WGT -10800
+Default DAVT Antarctica/Davis
+Default DDUT 36000
+Default MAWT Antarctica/Mawson
+Default AFT 16200
+Default ALMT 21600
+Default ALMST 25200 D
+Default AMST Asia/Yerevan
+Default AMT -14400
+Default ANAST Asia/Anadyr
+Default ANAT Asia/Anadyr
+Default AZST Asia/Baku
+Default AZT Asia/Baku
+Default BDT 21600
+Default BNT 28800
+Default BORT 28800
+Default BTT 21600
+Default CCT 28800
+Default GEST Asia/Tbilisi
+Default GET Asia/Tbilisi
+Default HKT 28800
+Default ICT 25200
+Default IDT 10800 D
+Default IRKST Asia/Irkutsk
+Default IRKT Asia/Irkutsk
+Default IRT 12600
+Default IST 7200
+Default JAYT 32400
+Default JST 32400
+Default KDT 36000 D
+Default KGST 21600 D
+Default KGT Asia/Bishkek
+Default KRAST Asia/Krasnoyarsk
+Default KRAT Asia/Krasnoyarsk
+Default KST 32400
+Default LKT Asia/Colombo
+Default MAGST Asia/Magadan
+Default MAGT Asia/Magadan
+Default MMT 23400
+Default MYT 28800
+Default NOVST Asia/Novosibirsk
+Default NOVT Asia/Novosibirsk
+Default NPT 20700
+Default OMSST Asia/Omsk
+Default OMST Asia/Omsk
+Default PETST Asia/Kamchatka
+Default PETT Asia/Kamchatka
+Default PHT 28800
+Default PKT 18000
+Default PKST 21600 D
+Default SGT Asia/Singapore
+Default TJT 18000
+Default TMT Asia/Ashgabat
+Default ULAST 32400 D
+Default ULAT Asia/Ulaanbaatar
+Default UZST 21600 D
+Default UZT 18000
+Default VLAST Asia/Vladivostok
+Default VLAT Asia/Vladivostok
+Default XJT 21600
+Default YAKST Asia/Yakutsk
+Default YAKT Asia/Yakutsk
+Default YEKST 21600 D
+Default YEKT Asia/Yekaterinburg
+Default ADT -10800 D
+Default AST -14400
+Default AZOST 0 D
+Default AZOT -3600
+Default FKST Atlantic/Stanley
+Default FKT Atlantic/Stanley
+Default ACSST 37800 D
+Default ACDT 37800 D
+Default ACST 34200
+Default ACWST 31500
+Default AESST 39600 D
+Default AEDT 39600 D
+Default AEST 36000
+Default AWSST 32400 D
+Default AWST 28800
+Default CADT 37800 D
+Default CAST 34200
+Default LHDT Australia/Lord_Howe
+Default LHST 37800
+Default LIGT 36000
+Default NZT 43200
+Default SADT 37800 D
+Default WADT 28800 D
+Default WAST 25200
+Default WDT 32400 D
+Default GMT 0
+Default UCT 0
+Default UT 0
+Default UTC 0
+Default Z 0
+Default ZULU 0
+Default BST 3600 D
+Default BDST 7200 D
+Default CEST 7200 D
+Default CET 3600
+Default CETDST 7200 D
+Default EEST 10800 D
+Default EET 7200
+Default EETDST 10800 D
+Default FET 10800
+Default MEST 7200 D
+Default MESZ 7200 D
+Default MET 3600
+Default METDST 7200 D
+Default MEZ 3600
+Default MSD 14400 D
+Default MSK Europe/Moscow
+Default VOLT Europe/Volgograd
+Default WET 0
+Default WETDST 3600 D
+Default CXT 25200
+Default IOT Indian/Chagos
+Default MUT 14400
+Default MUST 18000 D
+Default MVT 18000
+Default RET 14400
+Default SCT 14400
+Default TFT 18000
+Default CHADT 49500 D
+Default CHAST 45900
+Default CHUT 36000
+Default CKT Pacific/Rarotonga
+Default EASST Pacific/Easter
+Default EAST Pacific/Easter
+Default FJST 46800 D
+Default FJT 43200
+Default GALT -21600
+Default GAMT -32400
+Default GILT 43200
+Default HST -36000
+Default KOST Pacific/Kosrae
+Default LINT Pacific/Kiritimati
+Default MART -34200
+Default MHT 43200
+Default MPT 36000
+Default NUT Pacific/Niue
+Default NZDT 46800 D
+Default NZST 43200
+Default PGT 36000
+Default PONT 39600
+Default PWT 32400
+Default TAHT -36000
+Default TKT Pacific/Fakaofo
+Default TOT 46800
+Default TRUT 36000
+Default TVT 43200
+Default VUT 39600
+Default WAKT 43200
+Default WFT 43200
+Default YAPT 36000
+Australia CST 34200
+Australia EAST 36000
+Australia EST 36000
+Australia SAST 34200
+Australia SAT 34200
+Australia WST 28800
+India IST 19800

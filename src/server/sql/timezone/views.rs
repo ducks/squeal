@@ -1,0 +1,154 @@
+use super::*;
+use crate::sql::{
+    clock_types::format_clock,
+    discovery::Kind,
+    types::{EvaluationContext, Value},
+};
+use std::collections::BTreeMap;
+type Rows = Vec<Vec<Value>>;
+use jiff::tz::TimeZone as Zone;
+type Zones = BTreeMap<&'static str, Entry>;
+struct Entry {
+    recorded: Zone,
+    tail: Option<(i64, Zone)>,
+}
+impl Entry {
+    fn at(&self, now: Timestamp) -> &Zone {
+        match &self.tail {
+            Some((end, rule)) if now.as_second() > *end => rule,
+            _ => &self.recorded,
+        }
+    }
+    fn parse(name: &str, data: &[u8], end: i64) -> Result<Self> {
+        if let Ok(recorded) = Zone::tzif(name, data) {
+            return Ok(Self {
+                recorded,
+                tail: None,
+            });
+        }
+        // A boundary disagreement can make Jiff reject a valid TZif file.
+        // Keep the explicit table and evaluate the footer independently.
+        let invalid = || SqlError::new("22023", format!("invalid zone data for {name}"));
+        let raw = data.strip_suffix(b"\n").ok_or_else(invalid)?;
+        let split = raw.iter().rposition(|b| *b == b'\n').ok_or_else(invalid)?;
+        let rule = std::str::from_utf8(&raw[split + 1..]).map_err(|_| invalid())?;
+        let rule = Zone::posix(rule).map_err(|_| invalid())?;
+        let mut table = raw[..=split].to_vec();
+        table.push(b'\n');
+        let recorded = Zone::tzif(name, &table).map_err(|_| invalid())?;
+        Ok(Self {
+            recorded,
+            tail: Some((end, rule)),
+        })
+    }
+}
+
+fn zones() -> Result<&'static Zones> {
+    static MAP: OnceLock<Result<Zones>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        let packed = include_bytes!("../../../../data/timezone/zones.tzif");
+        include_str!("../../../../data/timezone/zones.index")
+            .lines()
+            .map(|line| {
+                let mut fields = line.split_whitespace();
+                let name = fields.next().unwrap();
+                let start: usize = fields.next().unwrap().parse().unwrap();
+                let end: usize = fields.next().unwrap().parse().unwrap();
+                let last: i64 = fields.next().unwrap().parse().unwrap();
+                Ok((name, Entry::parse(name, &packed[start..end], last)?))
+            })
+            .collect()
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+fn offset(seconds: i32) -> Value {
+    Value::Scalar(
+        Kind::Interval,
+        format_clock(i128::from(seconds) * 1_000_000),
+    )
+}
+
+// Prefer the latest meaning at or before the transaction, including the
+// initial zone type before the first recorded transition.
+fn meanings(zone: &jiff::tz::TimeZone, now: Timestamp) -> BTreeMap<String, (i32, bool)> {
+    let mut values = BTreeMap::new();
+    let start = zone.to_offset_info(Timestamp::MIN);
+    values.insert(
+        start.abbreviation().to_string(),
+        (start.offset().seconds(), start.dst().is_dst()),
+    );
+    for t in zone
+        .following(Timestamp::MIN)
+        .take_while(|t| t.timestamp() <= now)
+    {
+        values.insert(
+            t.abbreviation().to_string(),
+            (t.offset().seconds(), t.dst().is_dst()),
+        );
+    }
+    let current = zone.to_offset_info(now);
+    values.insert(
+        current.abbreviation().to_string(),
+        (current.offset().seconds(), current.dst().is_dst()),
+    );
+    values
+}
+
+pub(in crate::sql) fn rows(context: EvaluationContext, group: &str) -> Result<(Rows, Rows)> {
+    let now = instant(
+        context
+            .transaction_timestamp
+            .or(context.statement_timestamp)
+            .ok_or_else(|| SqlError::new("0A000", "zone views need a statement timestamp"))?,
+    )?;
+    let zones = zones()?;
+    let names = zones
+        .iter()
+        .map(|(name, zone)| {
+            let info = zone.at(now).to_offset_info(now);
+            vec![
+                Value::Text((*name).into()),
+                Value::Text(info.abbreviation().into()),
+                offset(info.offset().seconds()),
+                Value::Bool(info.dst().is_dst()),
+            ]
+        })
+        .collect();
+    let mut values = BTreeMap::new();
+    for line in include_str!("../../../../data/timezone/abbreviations.txt").lines() {
+        let mut fields = line.split_whitespace();
+        let set = fields.next().unwrap();
+        if set != "Default" && set != group {
+            continue;
+        }
+        let name = fields.next().unwrap();
+        let spec = fields.next().unwrap();
+        let entry = if let Ok(seconds) = spec.parse::<i32>() {
+            (seconds, fields.next() == Some("D"))
+        } else {
+            let zone = zones[spec].at(now);
+            let current = zone.to_offset_info(now);
+            meanings(zone, now)
+                .get(name)
+                .copied()
+                .unwrap_or((current.offset().seconds(), current.dst().is_dst()))
+        };
+        values.insert(name.to_string(), entry);
+    }
+    let local = match context.timezone {
+        TimeZone::Utc => &jiff::tz::TimeZone::UTC,
+        TimeZone::LosAngeles => los_angeles(),
+    };
+    for (name, entry) in meanings(local, now) {
+        if name.bytes().all(|c| c.is_ascii_uppercase()) {
+            values.insert(name, entry);
+        }
+    }
+    let abbrevs = values
+        .into_iter()
+        .map(|(name, (seconds, dst))| vec![Value::Text(name), offset(seconds), Value::Bool(dst)])
+        .collect();
+    Ok((names, abbrevs))
+}

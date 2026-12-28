@@ -103,6 +103,7 @@ pub struct Settings {
     standard_conforming_strings: String,
     interval_style: String,
     timezone: String,
+    abbreviation_set: super::timezone::Abbreviations,
     date_style: String,
     search_path: String,
     extra_float_digits: String,
@@ -139,6 +140,7 @@ impl Default for Settings {
             standard_conforming_strings: "on".into(),
             interval_style: "postgres".into(),
             timezone: "UTC".into(),
+            abbreviation_set: Default::default(),
             date_style: "ISO, MDY".into(),
             search_path: "\"$user\", public".into(),
         }
@@ -228,6 +230,7 @@ impl Settings {
                 .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
             iso_interval: self.interval_style == "iso_8601",
+            abbreviation_set: self.abbreviation_set,
             verbose_interval: self.interval_style == "postgres_verbose",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
@@ -260,6 +263,7 @@ impl Settings {
             "standard_conforming_strings" => Ok("standard_conforming_strings"),
             "intervalstyle" => Ok("IntervalStyle"),
             "timezone" => Ok("TimeZone"),
+            "timezone_abbreviations" => Ok("timezone_abbreviations"),
             "datestyle" => Ok("DateStyle"),
             "search_path" => Ok("search_path"),
             "createrole_self_grant" => Ok("createrole_self_grant"),
@@ -382,6 +386,7 @@ impl Settings {
             "standard_conforming_strings" => &self.standard_conforming_strings,
             "IntervalStyle" => &self.interval_style,
             "TimeZone" => &self.timezone,
+            "timezone_abbreviations" => self.abbreviation_set.name(),
             "DateStyle" => &self.date_style,
             "search_path" => &self.search_path,
             "createrole_self_grant" => &self.self_grant,
@@ -690,6 +695,14 @@ impl Settings {
                     return Err(invalid());
                 }
                 self.interval_style = lower;
+            }
+            "timezone_abbreviations" => {
+                self.abbreviation_set = match value {
+                    "Default" => super::timezone::Abbreviations::Default,
+                    "Australia" => super::timezone::Abbreviations::Australia,
+                    "India" => super::timezone::Abbreviations::India,
+                    _ => return Err(invalid()),
+                };
             }
             "TimeZone" => {
                 self.timezone = match lower.as_str() {

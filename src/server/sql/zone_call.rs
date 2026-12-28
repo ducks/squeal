@@ -64,7 +64,11 @@ fn named(text: &str, context: EvaluationContext) -> Result<i32> {
     if let Some(zone) = TimeZone::from_name(text) {
         return offset(zone, context);
     }
-    if let Some(east) = super::timetz::fixed_offset(text) {
+    if let Some(east) = context
+        .abbreviation_set
+        .override_offset(text)
+        .or_else(|| super::timetz::fixed_offset(text))
+    {
         return Ok(east);
     }
     // POSIX zone names specify the displacement west of UTC.

@@ -50,6 +50,8 @@ pub(super) struct ColumnCatalogs {
     cursors: Option<Box<Table>>,
     memory: Option<Box<Table>>,
     settings: Option<Box<Table>>,
+    zones: Option<Box<Table>>,
+    abbrevs: Option<Box<Table>>,
     wal: Option<Box<Table>>,
     slru: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
@@ -165,6 +167,8 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_timezone_names" => return self.zones.as_deref().map(Ok),
+            "pg_timezone_abbrevs" => return self.abbrevs.as_deref().map(Ok),
             "pg_stat_wal" => return self.wal.as_deref().map(Ok),
             "pg_stat_slru" => return self.slru.as_deref().map(Ok),
             "pg_settings" => return self.settings.as_deref().map(Ok),
@@ -862,6 +866,31 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn with_zone_views(
+        &self,
+        context: EvaluationContext,
+        group: &str,
+    ) -> Result<Self> {
+        let mut catalog = self.clone();
+        let (zones, abbrevs) = crate::sql::timezone::views::rows(context, group)?;
+        let fields = [
+            ("name", Type::Text),
+            ("abbrev", Type::Text),
+            (
+                "utc_offset",
+                Type::Scalar(crate::sql::discovery::Kind::Interval),
+            ),
+            ("is_dst", Type::Bool),
+        ];
+        catalog.column_catalogs.zones =
+            Some(Box::new(relation("pg_timezone_names", &fields, zones)));
+        catalog.column_catalogs.abbrevs = Some(Box::new(relation(
+            "pg_timezone_abbrevs",
+            &fields[1..],
+            abbrevs,
+        )));
+        Ok(catalog)
+    }
     pub(in crate::sql) fn with_runtime_stats(&self) -> Result<Self> {
         use Value::Integer as I;
         let mut catalog = self.clone();
