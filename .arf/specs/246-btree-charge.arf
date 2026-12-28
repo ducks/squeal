@@ -1,0 +1,15 @@
+what = "Preserve legacy B-tree metadata budgets"
+why = "Layout padding from new options must not increase old catalog charges."
+how = "Charge fields individually and add metadata for active options only."
+backup = "Keep the existing legacy charge and encoding assertions unchanged."
+[context]
+id = "246-btree-charge"
+status = "complete"
+branch = "feature/btree-charge"
+depends_on = ["245-vacuum-truncate"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/reloptions.sql"]
+acceptance = ["Confirm the legacy byte budget and round-trip encoding."]
+validation = ["make lint test"]
+evidence = ["docs/BTREE-CHARGE.md"]

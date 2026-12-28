@@ -201,11 +201,16 @@ impl Definition {
     }
 
     pub(super) fn bytes(&self) -> usize {
-        // Keep the original catalog charge for stores without expression metadata.
-        let base = std::mem::size_of::<Self>() - std::mem::size_of_val(&self.statistics)
-            + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
-            - std::mem::size_of_val(&self.expressions)
-            - std::mem::size_of_val(&self.directory);
+        // Keep the persisted budget independent of struct padding introduced
+        // by optional fields. Charge new options only when present.
+        let base = std::mem::size_of_val(&self.name)
+            + std::mem::size_of_val(&self.include)
+            + std::mem::size_of_val(&self.columns)
+            + std::mem::size_of_val(&self.order)
+            + std::mem::size_of_val(&self.predicate)
+            + std::mem::size_of_val(&self.positions)
+            + self.fillfactor.map_or(0, |_| std::mem::size_of::<usize>())
+            + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32);
         self.name.len()
             + self.directory_bytes()
             + self.include.as_deref().map_or(0, Included::bytes)
