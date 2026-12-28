@@ -139,7 +139,7 @@ impl Parser<'_> {
                 language == "internal"
                     && !matches!(
                         b.as_str(),
-                        "textout" | "int4out" | "contsel" | "contjoinsel"
+                        "textout" | "int4out" | "int8out" | "contsel" | "contjoinsel"
                     )
                     && crate::sql::functions::named(b).is_none()
             }) {

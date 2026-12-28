@@ -158,9 +158,9 @@ impl Catalog {
                     .is_none()
                 {
                     notices.push(if input {
-                        SqlError::new("42704", format!("return type {ty} is only a shell"))
+                        SqlError::new("42809", format!("return type {ty} is only a shell"))
                     } else {
-                        SqlError::new("42704", format!("argument type {ty} is only a shell"))
+                        SqlError::new("42809", format!("argument type {ty} is only a shell"))
                             .at(pos)
                     });
                 }

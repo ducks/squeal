@@ -31,6 +31,7 @@ pub enum MethodSpec {
 pub enum Layout {
     Text,
     Int4,
+    Int8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -100,6 +101,7 @@ impl Registry {
                 .ok_or_else(|| SqlError::new("42704", "type is not yet defined")),
             Type::Text => Ok(Layout::Text),
             Type::Float4 | Type::Int4 => Ok(Layout::Int4),
+            Type::Float8 | Type::Int8 => Ok(Layout::Int8),
             _ => Err(SqlError::new(
                 "0A000",
                 "unsupported base type cast endpoint",
@@ -136,6 +138,8 @@ pub fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, b
     match (body, sig.types().as_slice(), sig.result) {
         ("textin", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Text, true)),
         ("textout", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Text, false)),
+        ("int8in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int8, true)),
+        ("int8out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int8, false)),
         ("int4in", [Type::Cstring], Type::Base(oid)) => Ok((oid, Layout::Int4, true)),
         ("int4out", [Type::Base(oid)], Type::Cstring) => Ok((*oid, Layout::Int4, false)),
         _ => Err(invalid()),
@@ -145,6 +149,7 @@ pub fn internal(body: &str, sig: &routines::Signature) -> Result<(u32, Layout, b
 fn input(layout: Layout, text: String) -> Result<Value> {
     Ok(match layout {
         Layout::Text => Value::Text(text),
+        Layout::Int8 => Value::Integer(super::integer::input(&text, Type::Int8)?),
         Layout::Int4 => Value::Integer(super::integer::input(&text, Type::Int4)?),
     })
 }
@@ -235,6 +240,10 @@ pub fn cast(
         .base;
     match registry.find(source, target).map(|(_, c)| c.method) {
         Some(Method::Binary) => Ok(match (value, target) {
+            (Value::Float8(v), _) => Value::Integer(v.bits() as i64),
+            (Value::Integer(v), Type::Float8) => {
+                Value::Float8(super::float8::Float8::from_bits(v as u64))
+            }
             (Value::Float4(v), _) => Value::Integer(i64::from(v.bits() as i32)),
             (Value::Integer(v), Type::Float4) => {
                 Value::Float4(super::float4::Float4::from_bits(v as u32))
