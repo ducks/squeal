@@ -4,7 +4,7 @@ how = "Parse a bounded table element, bind the effective owner and publish the s
 backup = "Reject unsupported element kinds after checking their target namespace. Restrict cascade to the owned table."
 [context]
 id = "169-schema-elements"
-status = "in_progress"
+status = "complete"
 branch = "feature/schema-elements"
 depends_on = ["146-upstream-cursors-maintenance","168-schema-roles"]
 spec = ".arf/SPEC.md"

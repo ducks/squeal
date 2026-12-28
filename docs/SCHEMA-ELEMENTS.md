@@ -13,3 +13,7 @@ cascade processing remain unsupported.
 
 Run `cargo build && python3 tests/schema_elements.py` inside nix-shell to
 compare ownership, qualification, rollback, schema cascade and metadata.
+
+On the combined branch all 14 observations and the 17 role checks matched.
+The unmodified create_schema regression passed in a fresh database,
+including table descriptions under SET ROLE and all three cascade notices.
