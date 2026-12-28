@@ -1,4 +1,4 @@
-"""Build the two TIME WITHOUT TIME ZONE name lists from pinned TZif data."""
+"""Build TIME and TIMETZ data from the pinned reference installation."""
 from pathlib import Path
 import struct
 
@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARE = ROOT / '.cache/reference/install/share/postgresql'
 
 
-def needs_date(data):
+def fixed_offset(data):
     # Skip the compatibility block. The 64-bit block includes older offsets.
     assert data[:4] == b'TZif' and data[4] in b'234'
     utc, std, leap, transitions, types, names = struct.unpack_from('>6I', data, 20)
@@ -15,21 +15,25 @@ def needs_date(data):
     transitions, types = struct.unpack_from('>2I', data, start + 32)
     first = start + 44 + transitions * 9
     offsets = {struct.unpack_from('>i', data, first + i * 6)[0] for i in range(types)}
-    return len(offsets) > 1
+    return next(iter(offsets)) if len(offsets) == 1 else None
 
 
 def main():
     zones = SHARE / 'timezone'
-    entries = {str(file.relative_to(zones)).lower(): needs_date(file.read_bytes())
+    entries = {str(file.relative_to(zones)).lower(): fixed_offset(file.read_bytes())
                for file in zones.rglob('*') if file.is_file()}
     assert entries
+    (ROOT / 'data/timezone/New_York').write_bytes((zones / 'America/New_York').read_bytes())
     for line in (SHARE / 'timezonesets/Default').read_text().splitlines():
         words = line.partition('#')[0].split()
         if words:
             assert not words[0].startswith('@')
-            entries[words[0].lower()] = False
+            entries[words[0].lower()] = words[1]
+    fixed = [f'{key} {value}\n' for key, value in sorted(entries.items())
+             if value is not None and str(value).lstrip('+-').isdigit()]
+    (ROOT / 'data/timezone/time-offsets.txt').write_text(''.join(fixed))
     for dated, name in enumerate(['time-zones.txt', 'dated-time-zones.txt']):
-        values = sorted(key for key, value in entries.items() if value == dated)
+        values = sorted(key for key, value in entries.items() if (value is None) == dated)
         (ROOT / 'data/timezone' / name).write_text(''.join(v + '\n' for v in values))
 
 

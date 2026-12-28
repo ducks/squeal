@@ -1,0 +1,16 @@
+what = "Store, compare and extract PostgreSQL time with time zone"
+why = "The first part of timetz.sql needs explicit and date-dependent offsets, precision, nonthrowing input errors and signed zone fields."
+how = "Retain local microseconds and offset seconds, order by unwrapped UTC then seconds west, and use pinned TZif data for dated clocks."
+backup = "Reject named zones without supported rules and keep AT TIME ZONE and view deparsing separate."
+
+[context]
+id = "102-timetz"
+status = "complete"
+branch = "feature/timetz"
+depends_on = ["097-time-input", "098-time-extract"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/timetz.sql", "src/backend/utils/adt/date.c", "src/backend/utils/adt/datetime.c"]
+acceptance = ["Compare timetz.sql through date_part, binary parameters, offset ties, DST transitions, negative epochs and restart reads with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/timetz.py && python3 tests/time_input.py && python3 tests/time_extract.py"]
+evidence = ["docs/TIMETZ.md"]

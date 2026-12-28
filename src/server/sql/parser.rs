@@ -882,7 +882,10 @@ impl Parser<'_> {
         }
         if matches!(
             ty,
-            Type::Timestamp(_) | Type::Timestamptz(_) | Type::Scalar(super::discovery::Kind::Time)
+            Type::Timestamp(_)
+                | Type::Timestamptz(_)
+                | Type::Timetz(_)
+                | Type::Scalar(super::discovery::Kind::Time)
         ) {
             let precision = if self.eat("(") {
                 let token = self
@@ -900,7 +903,10 @@ impl Parser<'_> {
                     .ok()
                     .filter(|&p| p <= 6)
                     .ok_or_else(|| {
-                        let kind = if ty == Type::Scalar(super::discovery::Kind::Time) {
+                        let kind = if matches!(
+                            ty,
+                            Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                        ) {
                             "time"
                         } else {
                             "timestamp"
@@ -914,24 +920,26 @@ impl Parser<'_> {
             } else {
                 None
             };
-            let mut with_timezone = matches!(ty, Type::Timestamptz(_));
+            let mut with_timezone = matches!(ty, Type::Timestamptz(_) | Type::Timetz(_));
             if self.eat("without") {
                 self.expect("time")?;
                 self.expect("zone")?;
                 if with_timezone {
-                    return Err(self.fail("timestamptz cannot specify WITHOUT TIME ZONE"));
+                    return Err(
+                        self.fail(&format!("{} cannot specify WITHOUT TIME ZONE", ty.name()))
+                    );
                 }
             } else if self.eat("with") {
                 self.expect("time")?;
                 self.expect("zone")?;
                 with_timezone = true;
             }
-            if ty == Type::Scalar(super::discovery::Kind::Time) {
+            if matches!(
+                ty,
+                Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+            ) {
                 if with_timezone {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "time with time zone is not supported",
-                    ));
+                    return Ok(Type::Timetz(precision));
                 }
                 return Ok(precision.map_or(ty, Type::TimeModified));
             }
@@ -1279,7 +1287,7 @@ impl Parser<'_> {
                                 self.tokens.get(self.cursor).map(|t| &t.kind),
                                 Some(TokenKind::String(_))
                             )))
-                    || (matches!(s.as_str(), "time" | "timestamp" | "timestamptz")
+                    || (matches!(s.as_str(), "time" | "timetz" | "timestamp" | "timestamptz")
                         && (self.is("(") || self.is("without") || self.is("with"))) =>
             {
                 self.cursor -= 1;

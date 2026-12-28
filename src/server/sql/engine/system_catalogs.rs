@@ -338,6 +338,7 @@ fn type_catalog() -> Table {
                     | Type::Json
                     | Type::Jsonb
                     | Type::Character(_)
+                    | Type::Timetz(_)
                     | Type::TimeModified(_)
                     | Type::Scalar(_)
                     | Type::Bit(_)

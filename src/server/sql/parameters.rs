@@ -277,6 +277,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
                     return Err(SqlError::new("22008", "invalid timestamp parameter"));
                 }
             }
+            (Type::Timetz(p), Value::Timetz(v)) if v.valid(*p) => {}
             (Type::Timestamptz(precision), Value::Timestamptz(value)) => {
                 super::timestamptz::validate_input(*value)?;
                 if super::timestamptz::round(*value, *precision)? != *value {

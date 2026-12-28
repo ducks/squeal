@@ -130,6 +130,7 @@ pub enum Function {
     Mac8Not = 4120,
     BpcharIn = 1044,
     TimeIn = 1143,
+    TimetzIn = 1350,
     IntervalIn = 1160,
     BitIn = 1564,
     VarbitIn = 1579,
@@ -282,6 +283,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("trunc", Function::MacTrunc),
     ("bpcharin", Function::BpcharIn),
     ("time_in", Function::TimeIn),
+    ("timetz_in", Function::TimetzIn),
     ("interval_in", Function::IntervalIn),
     ("bit_in", Function::BitIn),
     ("varbit_in", Function::VarbitIn),
@@ -344,6 +346,7 @@ impl Function {
             Self::TidIn => super::tid::TYPE,
             Self::MacaddrIn => Type::Scalar(super::discovery::Kind::Macaddr),
             Self::BpcharIn => Type::Scalar(super::discovery::Kind::Bpchar),
+            Self::TimetzIn => Type::Timetz(None),
             Self::TimeIn => Type::Scalar(super::discovery::Kind::Time),
             Self::IntervalIn => Type::Scalar(super::discovery::Kind::Interval),
             Self::BitIn => Type::Bit(None),
@@ -620,6 +623,7 @@ mod tests {
                 | Function::RangeIn
                 | Function::AnyRangeIn
                 | Function::TimeIn
+                | Function::TimetzIn
                 | Function::IntervalIn
                 | Function::BpcharIn
                 | Function::BitIn

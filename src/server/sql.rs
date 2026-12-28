@@ -86,6 +86,7 @@ mod text_search_fields;
 pub(crate) mod tid;
 pub(crate) mod timestamp;
 pub(crate) mod timestamptz;
+pub(crate) mod timetz;
 pub(crate) mod timezone;
 mod transaction;
 mod trigram;

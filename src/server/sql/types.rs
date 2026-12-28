@@ -249,6 +249,7 @@ pub enum Type {
     Varchar(Option<u32>),
     Character(u32),
     TimeModified(u8),
+    Timetz(Option<u8>),
     Timestamp(Option<u8>),
     Timestamptz(Option<u8>),
     Name,
@@ -310,6 +311,7 @@ impl Type {
             "text" => Ok(Self::Text),
             "timestamp" => Ok(Self::Timestamp(None)),
             "timestamptz" => Ok(Self::Timestamptz(None)),
+            "timetz" | "time with time zone" => Ok(Self::Timetz(None)),
             "varchar" => Ok(Self::Varchar(None)),
             "name" => Ok(Self::Name),
             "\"char\"" => Ok(Self::Char),
@@ -371,6 +373,7 @@ impl Type {
             Self::Void => "void",
             Self::Character(_) => "bpchar",
             Self::TimeModified(_) => "time",
+            Self::Timetz(_) => "timetz",
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
@@ -417,6 +420,7 @@ impl Type {
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
             Self::TimeModified(_) => "time without time zone",
+            Self::Timetz(_) => "time with time zone",
             Self::Varchar(_) => "character varying",
             Self::Timestamp(_) => "timestamp without time zone",
             Self::Timestamptz(_) => "timestamp with time zone",
@@ -476,6 +480,7 @@ impl Type {
             Self::Void => 2278,
             Self::Character(_) => 1042,
             Self::TimeModified(_) => 1083,
+            Self::Timetz(_) => 1266,
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
@@ -495,6 +500,7 @@ impl Type {
             Self::Domain(d) => d.base().size(),
             Self::Scalar(k) => k.size(),
             Self::TimeModified(_) => 8,
+            Self::Timetz(_) => 12,
             Self::Bool | Self::Char => 1,
             Self::Int2 => 2,
             Self::Int4
@@ -534,7 +540,7 @@ impl Type {
         }
     }
     pub fn valid_numeric_modifier(self) -> bool {
-        if let Self::TimeModified(p) = self {
+        if let Self::TimeModified(p) | Self::Timetz(Some(p)) = self {
             return p <= 6;
         }
         if let Self::Character(n) = self {
@@ -559,6 +565,7 @@ impl Type {
             }
             Self::Bit(Some(n)) | Self::Varbit(Some(n)) => n as i32,
             Self::TimeModified(p) => p as i32,
+            Self::Timetz(Some(p)) => p as i32,
             Self::Varchar(Some(length)) | Self::Character(length) => length as i32 + 4,
             Self::Halfvec(identity) => identity.dimensions.map_or(-1, i32::from),
             Self::Vector(identity) => identity.dimensions.map_or(-1, i32::from),
@@ -576,6 +583,7 @@ impl Type {
             Self::Varbit(_) => Self::Varbit(None),
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
+            Self::Timetz(_) => Self::Timetz(None),
             Self::Varchar(_) => Self::Varchar(None),
             Self::Halfvec(identity) => Self::Halfvec(identity.with_dimensions(None)),
             Self::Vector(identity) => Self::Vector(identity.with_dimensions(None)),
@@ -589,6 +597,7 @@ impl Type {
             Self::NumericModified { .. } => Self::Numeric,
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
+            Self::Timetz(_) => Self::Timetz(None),
             Self::Varchar(_) => Self::Text,
             _ => self,
         }
@@ -612,6 +621,7 @@ pub enum Value {
     Relation(u32),
     Timestamp(i64),
     Timestamptz(i64),
+    Timetz(super::timetz::TimeTz),
     Float4(super::float4::Float4),
     Float8(super::float8::Float8),
     Numeric(super::numeric::Numeric),
@@ -652,6 +662,7 @@ impl Value {
             Self::TsVector(v) => Some(v.output()),
             Self::TsQuery(v) => Some(v.output()),
             Self::PgLsn(v) => Some(super::lsn::output(*v)),
+            Self::Timetz(v) => Some(v.output()),
             Self::Uuid(v) => Some(v.output()),
             Self::Halfvec(v) => Some(v.output()),
             Self::Vector(v) => Some(v.output()),
@@ -785,6 +796,9 @@ pub fn cast_context(
     } else {
         source
     };
+    if matches!(source, Type::Timetz(_)) || matches!(target, Type::Timetz(_)) {
+        return super::timetz::cast(value, source, target, explicit, context);
+    }
     if let Type::TimeModified(p) = target {
         let time = super::discovery::Kind::Time;
         super::discovery::validate_cast(source, Type::Scalar(time))?;
@@ -1023,6 +1037,7 @@ pub fn cast_context(
                 Value::Timestamp(value) => {
                     super::timestamp::output(value, context.postgres_date_style)
                 }
+                Value::Timetz(value) => value.output(),
                 Value::Timestamptz(value) => {
                     super::timestamptz::output(value, context.timezone, context.postgres_date_style)
                 }
