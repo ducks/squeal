@@ -2364,6 +2364,45 @@ impl Parser<'_> {
     }
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
+        let result = self.call_arguments(name)?;
+        if !self.is("filter")
+            || !matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Symbol(s)) if s=="(")
+        {
+            return Ok(result);
+        }
+        let position = self.tokens[self.cursor].position;
+        let ExprKind::Call(name, mut args) = result else {
+            return Err(SqlError::new("0A000", "unsupported FILTER expression").at(position));
+        };
+        if !matches!(
+            name.as_str(),
+            "count"
+                | "sum"
+                | "avg"
+                | "bool_or"
+                | "min"
+                | "max"
+                | "array_agg"
+                | "string_agg"
+                | "json_agg"
+                | "\0distinct_count"
+        ) && !name.starts_with("\0array_")
+        {
+            return Err(SqlError::new(
+                "42809",
+                format!("FILTER specified, but {name} is not an aggregate function"),
+            )
+            .at(position));
+        }
+        self.cursor += 1;
+        self.expect("(")?;
+        self.expect("where")?;
+        args.push(self.expr(0)?);
+        self.expect(")")?;
+        Ok(ExprKind::Call(format!("\0filtered.{name}"), args))
+    }
+
+    fn call_arguments(&mut self, name: String) -> Result<ExprKind> {
         // These internal names contain NUL and cannot be SQL identifiers.
         if matches!(
             name.as_str(),

@@ -1,0 +1,15 @@
+what = "Evaluate FILTER before aggregate inputs"
+why = "Independent aggregates can count different rows and rejected rows must skip argument evaluation."
+how = "Bind a boolean predicate per aggregate, include it in deduplication and apply it before evaluating arguments or sort keys."
+backup = "Only supported aggregate families accept FILTER. Window aggregates remain unsupported."
+[context]
+id = "322-aggregate-filter"
+status = "complete"
+branch = "feature/aggregate-filter"
+depends_on = ["321-server-views"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/sysviews.sql"]
+acceptance = ["Compare 24 results including grouped counts, nullable predicates, DISTINCT, ordered collection, errors and guarded division."]
+validation = ["cargo build --bin squeal && python3 tests/aggregate_filter.py"]
+evidence = ["docs/AGGREGATE-FILTER.md"]
