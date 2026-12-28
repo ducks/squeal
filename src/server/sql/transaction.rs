@@ -1459,6 +1459,7 @@ impl Session {
                 | Statement::DropTablespace(_)
                 | Statement::GrantSelect(..)
                 | Statement::SchemaGrant(..)
+                | Statement::HashMaintenance(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)

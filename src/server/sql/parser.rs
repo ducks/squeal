@@ -150,11 +150,21 @@ pub struct IndexClass {
     pub options: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum NumericKey {
+    Abs,
+    Add(i32),
+}
+
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin,
     Gin,
-    Hash,
+    Hash {
+        class: Option<IndexClass>,
+        predicate: Option<String>,
+        fillfactor: Option<u8>,
+    },
     Ordinary {
         classes: Vec<IndexClass>,
         predicate: Option<String>,
@@ -166,6 +176,7 @@ pub enum IndexKind {
         nulls_not_distinct: bool,
         lower_keys: Vec<usize>,
         md5_keys: Vec<usize>,
+        numeric_keys: Vec<(usize, NumericKey)>,
         date_keys: Vec<usize>,
         coalesce_keys: Vec<(usize, i32)>,
         predicate: Option<String>,
@@ -261,6 +272,7 @@ pub enum Statement {
     SchemaGrant(String, u8, bool),
     GrantSelect(RelationName, Vec<String>, bool, String),
     ReindexTable(RelationName, bool),
+    HashMaintenance(RelationName, Option<u8>),
     LockTable(RelationName),
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
@@ -3122,6 +3134,9 @@ impl Parser<'_> {
             return Ok(Statement::LockTable(target));
         }
         if self.eat("reindex") {
+            if self.eat("index") {
+                return Ok(Statement::HashMaintenance(self.relation_name()?, None));
+            }
             self.expect("table")?;
             let concurrent = self.eat("concurrently");
             return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
@@ -3161,6 +3176,14 @@ impl Parser<'_> {
             return self.security_label();
         }
         if self.eat("alter") {
+            if self.eat("index") {
+                let name = self.relation_name()?;
+                self.expect("set")?;
+                return Ok(Statement::HashMaintenance(
+                    name,
+                    Some(self.hash_fillfactor()?),
+                ));
+            }
             if self.eat("type") {
                 let name = self.relation_name()?;
                 if !self.eat("add") || !self.eat("value") {
@@ -3479,11 +3502,9 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
-                let non_btree = match method.as_str() {
-                    "btree" => None,
-                    "hash" if !unique => Some(IndexKind::Hash),
-                    "gin" if !unique => Some(IndexKind::Gin),
-                    "brin" if !unique => Some(IndexKind::Brin),
+                match method.as_str() {
+                    "btree" => (),
+                    "hash" | "brin" | "gin" if !unique => (),
                     "hash" | "brin" | "gin" => {
                         return Err(SqlError::new(
                             "0A000",
@@ -3492,7 +3513,7 @@ impl Parser<'_> {
                     }
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
-                let ordinary = non_btree.is_none() && !unique;
+                let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
                 let mut columns = Vec::new();
@@ -3500,6 +3521,7 @@ impl Parser<'_> {
                 let mut expressions = Vec::new();
                 let mut lower_keys = Vec::new();
                 let mut md5_keys = Vec::new();
+                let mut numeric_keys = Vec::new();
                 let mut date_keys = Vec::new();
                 let mut coalesce_keys = Vec::new();
                 loop {
@@ -3532,19 +3554,32 @@ impl Parser<'_> {
                     } else if unique && self.eat("(") {
                         let key = self.expr(0)?;
                         self.expect(")")?;
-                        let ExprKind::Cast(inner, Type::Date, ..) = key.kind else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "unsupported unique index expression",
-                            ));
+                        let inner = match key.kind {
+                            ExprKind::Cast(inner, Type::Date, ..) => {
+                                date_keys.push(columns.len());
+                                inner
+                            }
+                            ExprKind::Binary(op, inner, offset) if op == "+" => {
+                                let ExprKind::Literal(Value::Integer(n), Type::Int4) = offset.kind
+                                else {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "expected an integer constant offset",
+                                    ));
+                                };
+                                numeric_keys.push((columns.len(), NumericKey::Add(n as i32)));
+                                inner
+                            }
+                            _ => {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "unsupported unique index expression",
+                                ));
+                            }
                         };
                         let ExprKind::Column(None, column) = inner.kind else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "date index keys require a timestamp column",
-                            ));
+                            return Err(SqlError::new("0A000", "expected a unique index column"));
                         };
-                        date_keys.push(columns.len());
                         columns.push(column);
                     } else {
                         let name = self.identifier()?;
@@ -3556,6 +3591,10 @@ impl Parser<'_> {
                             let (column, fallback) = self.coalesce_index_key()?;
                             coalesce_keys.push((columns.len(), fallback));
                             columns.push(column);
+                        } else if unique && name == "abs" && self.eat("(") {
+                            numeric_keys.push((columns.len(), NumericKey::Abs));
+                            columns.push(self.identifier()?);
+                            self.expect(")")?;
                         } else if ordinary && name == "left" && self.is("(") {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
@@ -3564,7 +3603,7 @@ impl Parser<'_> {
                             expressions
                                 .push((columns.len(), self.source[start..end].iter().collect()));
                             columns.push(name);
-                        } else if ((non_btree.is_none() && name == "lower")
+                        } else if ((method == "btree" && name == "lower")
                             || (unique && name == "md5"))
                             && self.eat("(")
                         {
@@ -3590,7 +3629,7 @@ impl Parser<'_> {
                             columns.push(name);
                         }
                     }
-                    if non_btree.is_none()
+                    if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
                         && !self.is("asc")
                         && !self.is("desc")
@@ -3713,7 +3752,13 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let predicate = if non_btree.is_none() && self.eat("where") {
+                let fillfactor = if method == "hash" && self.eat("with") {
+                    Some(self.hash_fillfactor()?)
+                } else {
+                    None
+                };
+                let predicate = if matches!(method.as_str(), "btree" | "hash") && self.eat("where")
+                {
                     let start = self
                         .tokens
                         .get(self.cursor)
@@ -3729,17 +3774,32 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if method == "hash" && columns.len() != 1 {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "access method \"hash\" does not support multicolumn indexes",
+                    ));
+                }
                 return Ok(Statement::CreateIndex(
                     name,
                     table,
                     columns,
-                    if let Some(kind) = non_btree {
-                        kind
+                    if method == "hash" {
+                        IndexKind::Hash {
+                            class: classes.pop(),
+                            predicate,
+                            fillfactor,
+                        }
+                    } else if method == "gin" {
+                        IndexKind::Gin
+                    } else if method == "brin" {
+                        IndexKind::Brin
                     } else if unique {
                         IndexKind::Unique {
                             classes,
                             lower_keys,
                             md5_keys,
+                            numeric_keys,
                             date_keys,
                             coalesce_keys,
                             nulls_not_distinct,
@@ -4464,10 +4524,28 @@ impl Parser<'_> {
                 }
                 names.push(self.relation_name()?);
             }
-            self.eat("restrict");
+            if !self.eat("cascade") {
+                self.eat("restrict");
+            }
             return Ok(Statement::Drop(names));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn hash_fillfactor(&mut self) -> Result<u8> {
+        self.expect("(")?;
+        self.expect("fillfactor")?;
+        self.expect("=")?;
+        let n = self.sequence_integer()?;
+        self.expect(")")?;
+        if !(10..=100).contains(&n) {
+            return Err(SqlError::new(
+                "22023",
+                format!("value {n} out of bounds for option \"fillfactor\""),
+            )
+            .detail("Valid values are between \"10\" and \"100\"."));
+        }
+        Ok(n as u8)
     }
 
     fn sequence_integer(&mut self) -> Result<i64> {
@@ -5237,6 +5315,7 @@ pub(super) fn validate_enum_references(
         | Statement::DropTablespace(_)
         | Statement::GrantSelect(..)
         | Statement::SchemaGrant(..)
+        | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)
         | Statement::Vacuum(..)

@@ -1109,6 +1109,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(_)
+        | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::Vacuum(..)
         | Statement::Savepoint(_)

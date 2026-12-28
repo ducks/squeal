@@ -141,6 +141,9 @@ impl Session {
                     return Err(unsupported());
                 }
             }
+            CreateIndex(_, name, _, crate::sql::parser::IndexKind::Hash { .. }) => {
+                sources.table(self, name)
+            }
             CreateIndex(_, name, ..)
             | AddCheck(name, ..)
             | AddPrimaryKey(name, ..)
