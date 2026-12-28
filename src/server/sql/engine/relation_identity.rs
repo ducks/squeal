@@ -179,6 +179,7 @@ impl Catalog {
                 return Err(invalid());
             }
         }
+        self.validate_constraint_oids(&mut seen, next)?;
         Ok(())
     }
 

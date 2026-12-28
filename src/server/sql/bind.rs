@@ -1983,9 +1983,10 @@ fn bind_scalar(
                     );
                 }
             }
-            if named(name) == Some(Function::PgGetIndexdef) {
+            if let Some(f @ (Function::PgGetConstraintdef | Function::PgGetIndexdef)) = named(name)
+            {
                 let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
-                return super::column_functions::index_definition(values, expr.position);
+                return super::column_functions::catalog_definition(f, values, expr.position);
             }
             if let Some(
                 function

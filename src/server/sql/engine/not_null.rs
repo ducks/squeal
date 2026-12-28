@@ -105,6 +105,11 @@ impl Table {
                 .map_or(0, primary_key::Definition::bytes)
             + checks::bytes(&self.checks)
             + self
+                .constraint_oids
+                .keys()
+                .map(|n| relation_identity::entry_bytes(n))
+                .sum::<usize>()
+            + self
                 .not_null_names
                 .as_ref()
                 .map_or(0, |names| names.values().map(|name| name_bytes(name)).sum())

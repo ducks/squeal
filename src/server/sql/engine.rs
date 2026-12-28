@@ -7,6 +7,7 @@ mod catalog_tests;
 mod checks;
 mod column_catalogs;
 mod comments;
+mod constraint_catalog;
 mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
@@ -315,6 +316,8 @@ struct Table {
     not_null: BTreeSet<usize>,
     #[serde(default)]
     not_null_format: Option<u8>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    constraint_oids: BTreeMap<String, constraint_catalog::Identity>,
     #[serde(default)]
     not_null_names: Option<BTreeMap<usize, String>>,
     #[serde(default)]
@@ -479,6 +482,7 @@ impl Catalog {
             "pg_authid",
             "pg_attrdef",
             "pg_index",
+            "pg_constraint",
             "pg_inherits",
             "pg_stats",
             "pg_opclass",
@@ -899,9 +903,9 @@ impl Catalog {
                 .rows
                 .record_validation(&table.columns, &table.not_null, &table.checks);
         }
+        foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
         let _ = self.default_ids()?;
-        foreign_key::validate_metadata(self)?;
         if bytes > MAX_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
         }
@@ -1458,6 +1462,7 @@ pub(super) fn execute_with_notices(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut copied_defaults = BTreeMap::new();
+            let mut local_required = BTreeSet::new();
             let mut generation = BTreeMap::new();
             let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
@@ -1473,6 +1478,14 @@ pub(super) fn execute_with_notices(
                             &mut copied_defaults,
                             context.search_path,
                         )?;
+                        if !options.parents.is_empty() {
+                            local_required.extend(
+                                definitions
+                                    .iter()
+                                    .filter(|d| d.2.is_some())
+                                    .map(|d| d.0.clone()),
+                            );
+                        }
                         let tablespace = catalog.spaces.resolve(options.space.as_deref())?;
                         let (definitions, parents) = inheritance::columns(
                             catalog,
@@ -1773,7 +1786,7 @@ pub(super) fn execute_with_notices(
             let oid = catalog.reserve_relation_oid()?;
             catalog.relation_oids.insert(name.clone(), oid);
             catalog.tables.insert(
-                name,
+                name.clone(),
                 Table {
                     tablespace,
                     estimated_rows: None,
@@ -1790,11 +1803,23 @@ pub(super) fn execute_with_notices(
                     columns,
                     rows,
                     not_null,
+                    constraint_oids: Default::default(),
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
                     defaults,
                 },
             );
+            catalog.refresh_constraints(&name)?;
+            let created = catalog.tables.get_mut(&name).expect("created table");
+            if !created.parents.is_empty() {
+                for (&i, n) in created.not_null_names.iter().flatten() {
+                    created
+                        .constraint_oids
+                        .get_mut(n)
+                        .expect("assigned constraint")
+                        .local = local_required.contains(&created.columns[i].name);
+                }
+            }
             Ok(Output::command(tag))
         }
         Statement::Drop(names) => {

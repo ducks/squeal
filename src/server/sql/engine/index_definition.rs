@@ -67,7 +67,7 @@ fn render_list(args: &[Expr], pretty: bool) -> Option<String> {
     )
 }
 
-fn render(expr: &Expr, pretty: bool) -> Option<String> {
+pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
     let child = |e: &Expr| render(e, pretty);
     Some(match &expr.kind {
         ExprKind::Column(None, name) => quote(name),
@@ -94,7 +94,12 @@ fn render(expr: &Expr, pretty: bool) -> Option<String> {
             let term = format!("NOT {}", child(inner)?);
             if pretty { term } else { format!("({term})") }
         }
-        ExprKind::Binary(op, left, right) if matches!(op.as_str(), "and" | "or" | "->>") => {
+        ExprKind::Binary(op, left, right)
+            if matches!(
+                op.as_str(),
+                "and" | "or" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+            ) =>
+        {
             let mut a = child(left)?;
             let mut b = child(right)?;
             if pretty {
@@ -135,6 +140,7 @@ impl Catalog {
 
     fn describe_indexes(&self) -> IndexDefinitions {
         let mut result = IndexDefinitions::default();
+        constraint_catalog::definitions(self, &mut result);
         for (name, table) in &self.tables {
             let column = |i: usize| quote(&table.columns[i].name);
             let mut add = |index: &str,

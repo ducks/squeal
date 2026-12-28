@@ -32,6 +32,8 @@ pub(super) fn bind(
 ) -> Result<Bound> {
     let (first, second) = if function == Function::PgGetExpr {
         (Type::PgNodeTree, Type::Oid)
+    } else if function == Function::PgGetConstraintdef {
+        (Type::Oid, Type::Bool)
     } else if function == Function::ObjDescription {
         (Type::Oid, Type::Name)
     } else {
@@ -108,6 +110,23 @@ pub(super) fn evaluate(
             Value::Text(format_type(oid as u32, modifier, context)?)
         }
         (_, Value::Null, _) | (_, _, Value::Null) => Value::Null,
+        (Function::PgGetConstraintdef, Value::Integer(oid), Value::Bool(pretty)) => {
+            let Some(key) = context
+                .relations
+                .and_then(|r| r.indexes.constraints.get(&(oid as u32)))
+            else {
+                return Ok(Value::Null);
+            };
+            let def = key.as_ref().map_err(Clone::clone)?;
+            Value::Text(
+                if pretty {
+                    def.pretty.as_ref().unwrap_or(&def.sql)
+                } else {
+                    &def.sql
+                }
+                .clone(),
+            )
+        }
         (Function::ObjDescription, Value::Integer(oid), Value::Text(class)) => {
             if class == "pg_class" {
                 context
@@ -144,7 +163,36 @@ pub(super) fn evaluate(
     })
 }
 
-pub(super) fn index_definition(mut args: Vec<Bound>, position: usize) -> Result<Bound> {
+pub(super) fn catalog_definition(
+    f: Function,
+    mut args: Vec<Bound>,
+    position: usize,
+) -> Result<Bound> {
+    if f == Function::PgGetConstraintdef {
+        let pretty = match args.len() {
+            2 => args.pop().unwrap(),
+            1 => Bound {
+                kind: Kind::Literal(Value::Bool(false)),
+                ty: Type::Bool,
+                label: String::new(),
+            },
+            _ => {
+                return Err(SqlError::new(
+                    "42883",
+                    "expected pg_get_constraintdef(oid [, boolean])",
+                )
+                .at(position));
+            }
+        };
+        return bind(
+            f,
+            args.pop().unwrap(),
+            pretty,
+            None,
+            "pg_get_constraintdef",
+            position,
+        );
+    }
     let invalid = || {
         SqlError::new(
             "42883",

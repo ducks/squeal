@@ -71,6 +71,7 @@ pub(super) fn drop(
             .expect("resolved table")
             .foreign_keys
             .remove(position);
+        catalog.refresh_constraints(&name.name)?;
         return Ok(Output::command("ALTER TABLE"));
     }
     if target
@@ -109,6 +110,7 @@ pub(super) fn drop(
         proposed.relation_comments.remove(&oid);
     }
     proposed.description_catalog.take();
+    proposed.refresh_constraints(&name.name)?;
     proposed.validate()?;
     *catalog = proposed;
     Ok(Output::command("ALTER TABLE"))
@@ -221,7 +223,8 @@ pub(super) fn add(
     let mut proposed = catalog.clone();
     let oid = proposed.reserve_relation_oid()?;
     proposed.relation_oids.insert(constraint, oid);
-    proposed.tables.insert(name.name, target);
+    proposed.tables.insert(name.name.clone(), target);
+    proposed.refresh_constraints(&name.name)?;
     proposed.validate()?;
     *catalog = proposed;
     Ok(Output::command("ALTER TABLE"))
@@ -641,6 +644,7 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
     catalog.tables.get_mut("keyed").unwrap().primary_key = Some(definition.clone());
     let index_oid = catalog.reserve_relation_oid().unwrap();
     catalog.relation_oids.insert("keyed_pkey".into(), index_oid);
+    catalog.refresh_constraints("keyed").unwrap();
     catalog.validate().unwrap();
     assert_eq!(
         run("INSERT INTO keyed VALUES (2),(1)", &mut catalog)
@@ -683,12 +687,14 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
     );
     restored.tables.get_mut("keyed").unwrap().primary_key = None;
     restored.relation_oids.remove("keyed_pkey");
+    restored.refresh_constraints("keyed").unwrap();
     run("INSERT INTO keyed VALUES (1)", &mut restored).unwrap();
     restored.validate().unwrap();
     restored.tables.get_mut("keyed").unwrap().primary_key = Some(definition);
     restored
         .relation_oids
         .insert("keyed_pkey".into(), index_oid);
+    restored.refresh_constraints("keyed").unwrap();
     assert_eq!(restored.validate().unwrap_err().code, "23505");
     let key = restored
         .tables
@@ -734,6 +740,7 @@ fn recovery_rejects_json_key_even_without_rows() {
     });
     let oid = catalog.reserve_relation_oid().unwrap();
     catalog.relation_oids.insert("keyed_pkey".into(), oid);
+    catalog.refresh_constraints("keyed").unwrap();
     let encoded = serde_json::to_vec(&catalog).unwrap();
     let restored: Catalog = serde_json::from_slice(&encoded).unwrap();
     assert!(restored.validate().is_err());
@@ -760,6 +767,7 @@ fn delta_retains_keys_when_rows_are_shared() {
     });
     let oid = after.reserve_relation_oid().unwrap();
     after.relation_oids.insert("keyed_pkey".into(), oid);
+    after.refresh_constraints("keyed").unwrap();
     let delta = after.delta_from(&before, 7);
     let decoded: delta::CatalogDelta =
         serde_json::from_slice(&serde_json::to_vec(&delta).unwrap()).unwrap();
