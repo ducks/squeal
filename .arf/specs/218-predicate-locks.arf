@@ -4,7 +4,7 @@ how = "Retain transaction-local read identities under the existing database mute
 backup = "Only expose direct heap read predicates without claiming a concurrent SSI implementation."
 [context]
 id = "218-predicate-locks"
-status = "in_progress"
+status = "complete"
 branch = "feature/predicate-locks"
 depends_on = ["193-combocid"]
 spec = ".arf/SPEC.md"
