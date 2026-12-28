@@ -21,6 +21,7 @@ pub enum Kind {
     Lag(Box<Bound>),
     TransactionTimestamp(Option<u8>),
     RandomUuid(super::functions::Function),
+    UuidFunction(super::functions::Function, Vec<Bound>),
     Random,
     Nextval(u64),
     InferredParameter(super::inference::Parameter),
@@ -213,6 +214,7 @@ pub(super) fn validate_enum_references(
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
+        | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -266,7 +268,10 @@ pub(super) fn validate_enum_references(
 // them first. OFFSET still consumes evaluated rows.
 pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
-        Kind::Random | Kind::RandomUuid(_) | Kind::CorrelatedScalar(..) => true,
+        Kind::Random
+        | Kind::RandomUuid(_)
+        | Kind::UuidFunction(super::functions::Function::UuidV7, _)
+        | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
         | Kind::ArraySelect(e, ..)
@@ -314,6 +319,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
+        | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -1348,6 +1354,9 @@ fn bind_scalar(
                         b = coerce_with_context(b, ty, context)?;
                         ty
                     }
+                    ("+", Type::Timestamptz(_), Type::Scalar(super::discovery::Kind::Interval)) => {
+                        Type::Timestamptz(None)
+                    }
                     ("-", Type::Timestamp(_), Type::Scalar(super::discovery::Kind::Interval)) => {
                         Type::Timestamp(None)
                     }
@@ -1420,8 +1429,7 @@ fn bind_scalar(
             } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~") {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty].iter().all(|ty| {
-                    matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown)
-                        || (*ty == Type::Name && matches!(op.as_str(), "~" | "!~"))
+                    matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown) || *ty == Type::Name
                 }) {
                     if matches!(op.as_str(), "~" | "!~") {
                         return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
@@ -1744,12 +1752,53 @@ fn bind_scalar(
                     expr.position,
                 );
             }
+            if let Some(
+                function @ (Function::UuidV7
+                | Function::UuidExtractVersion
+                | Function::UuidExtractTimestamp),
+            ) = named(name)
+            {
+                let (input, ty) = match function {
+                    Function::UuidV7 => {
+                        (Type::Scalar(super::discovery::Kind::Interval), Type::Uuid)
+                    }
+                    Function::UuidExtractVersion => (Type::Uuid, Type::Int2),
+                    _ => (Type::Uuid, Type::Timestamptz(None)),
+                };
+                let wrong = || {
+                    SqlError::new("42883", format!("unsupported function signature: {name}"))
+                        .at(expr.position)
+                };
+                let args = match args.as_slice() {
+                    [] if function == Function::UuidV7 => vec![],
+                    [arg] => {
+                        let value = child(arg)?;
+                        if value.ty != input && value.ty != Type::Unknown {
+                            return Err(wrong());
+                        }
+                        vec![coerce_with_context(value, input, context)?]
+                    }
+                    _ => return Err(wrong()),
+                };
+                return Ok(Bound {
+                    kind: if args.is_empty() {
+                        Kind::RandomUuid(function)
+                    } else {
+                        Kind::UuidFunction(function, args)
+                    },
+                    ty,
+                    label: local.into(),
+                });
+            }
             if matches!(name.as_str(), "date_part" | "extract") && args.len() == 2 {
                 let unit = child(&args[0])?;
                 let time = child(&args[1])?;
                 if matches!(
                     time.ty.string_cast_type(),
-                    Type::Date | Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                    Type::Date
+                        | Type::Timestamptz(_)
+                        | Type::Scalar(super::discovery::Kind::Time)
+                        | Type::Timetz(_)
                 ) && matches!(
                     unit.ty,
                     Type::Text | Type::Unknown | Type::Varchar(_) | Type::Name
@@ -2569,7 +2618,17 @@ fn evaluate_scalar(
 ) -> Result<Value> {
     let result = match &expr.kind {
         Kind::Random => super::functions::random()?,
+        Kind::RandomUuid(f @ super::functions::Function::UuidV7) => {
+            super::uuid::evaluate(*f, None, context)?
+        }
         Kind::RandomUuid(_) => Value::Uuid(super::uuid::random()?),
+        Kind::UuidFunction(f, args) => super::uuid::evaluate(
+            *f,
+            args.first()
+                .map(|a| evaluate(a, row, parameters, context))
+                .transpose()?,
+            context,
+        )?,
         Kind::TransactionTimestamp(precision) => {
             let value = context.transaction_timestamp.ok_or_else(|| {
                 SqlError::new(
@@ -2792,6 +2851,14 @@ fn evaluate_scalar(
                 }
                 "+" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
+                    (
+                        Value::Timestamptz(us),
+                        Value::Scalar(super::discovery::Kind::Interval, text),
+                    ) => {
+                        let value = super::clock_types::shift(us, &text, context.timezone)?;
+                        super::timestamptz::validate_input(value)?;
+                        Value::Timestamptz(value)
+                    }
                     (Value::Integer(a), Value::Integer(b)) => {
                         let sum = a
                             .checked_add(b)
@@ -3085,6 +3152,7 @@ fn evaluate_scalar(
             evaluate(&args[0], row, parameters, context)?,
             evaluate(&args[1], row, parameters, context)?,
             *float,
+            context.timezone,
         )?,
         Kind::Rank(args) => {
             let values = args

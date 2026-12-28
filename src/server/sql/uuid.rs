@@ -75,6 +75,9 @@ impl Uuid {
     pub fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(bytes)
     }
+    pub(super) fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
     pub fn binary(&self) -> Vec<u8> {
         self.0.to_vec()
     }
@@ -90,6 +93,92 @@ impl Uuid {
         }
         out
     }
+}
+
+const UNIX_OFFSET: i64 = 946_684_800_000_000;
+
+fn v7(shift: Option<&str>, context: EvaluationContext) -> Result<Uuid> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::SystemTime;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let range = || {
+        SqlError::new("22008", "timestamp out of range for UUID version 7").detail(
+            "UUID version 7 supports timestamps from 1970-01-01 to approximately year 10889.",
+        )
+    };
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()
+        .and_then(|v| u64::try_from(v.as_micros()).ok())
+        .ok_or_else(range)?;
+    // Advance by at least one microsecond when the wall clock repeats or goes backwards.
+    let next = |last: u64| now.max(last.saturating_add(1));
+    let prior = LAST
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(next(n)))
+        .unwrap();
+    let mut us = i64::try_from(next(prior)).map_err(|_| range())? - UNIX_OFFSET;
+    if let Some(shift) = shift {
+        if shift.ends_with("infinity") {
+            return Err(
+                SqlError::new("22008", "interval out of range for UUID version 7")
+                    .detail("UUID version 7 does not support infinite intervals."),
+            );
+        }
+        us = super::clock_types::shift(us, shift, context.timezone)?;
+    }
+    let unix = us
+        .checked_add(UNIX_OFFSET)
+        .filter(|n| (0..(1_i64 << 48) * 1000).contains(n))
+        .ok_or_else(range)?;
+    let mut bytes = random()?.0;
+    bytes[..6].copy_from_slice(&(unix / 1000).to_be_bytes()[2..]);
+    let fraction = ((unix % 1000) * 4096 / 1000) as u16;
+    bytes[6..8].copy_from_slice(&(0x7000 | fraction).to_be_bytes());
+    Ok(Uuid(bytes))
+}
+
+impl Uuid {
+    fn version(self) -> Option<u8> {
+        (self.0[8] & 0xc0 == 0x80).then_some(self.0[6] >> 4)
+    }
+
+    fn timestamp(self) -> Option<i64> {
+        let b = self.0;
+        match self.version()? {
+            1 => {
+                // UUIDv1 stores 100 ns ticks since 1582-10-15 in low, middle, high order.
+                let ticks =
+                    i64::from_be_bytes([b[6] & 15, b[7], b[4], b[5], b[0], b[1], b[2], b[3]]);
+                Some(ticks / 10 - 13_165_977_600_000_000)
+            }
+            7 => Some(
+                i64::from_be_bytes([0, 0, b[0], b[1], b[2], b[3], b[4], b[5]]) * 1000 - UNIX_OFFSET,
+            ),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn evaluate(
+    function: super::functions::Function,
+    arg: Option<Value>,
+    context: EvaluationContext,
+) -> Result<Value> {
+    use super::functions::Function::*;
+    Ok(match (function, arg) {
+        (_, Some(Value::Null)) => Value::Null,
+        (UuidV7, None) => Value::Uuid(v7(None, context)?),
+        (UuidV7, Some(Value::Scalar(super::discovery::Kind::Interval, shift))) => {
+            Value::Uuid(v7(Some(&shift), context)?)
+        }
+        (UuidExtractTimestamp, Some(Value::Uuid(v))) => {
+            v.timestamp().map_or(Value::Null, Value::Timestamptz)
+        }
+        (UuidExtractVersion, Some(Value::Uuid(v))) => v
+            .version()
+            .map_or(Value::Null, |n| Value::Integer(n.into())),
+        _ => return Err(SqlError::new("XX000", "invalid UUID function arguments")),
+    })
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
@@ -202,7 +291,7 @@ mod tests {
             )]]
         );
         for sql in [
-            "SELECT uuidv7()",
+            "SELECT uuidv7(1)",
             "SELECT NULL::uuid::int",
             "SELECT NULL::bytea::uuid",
         ] {

@@ -2488,7 +2488,7 @@ class StorageTest(unittest.TestCase):
             server.kill()
             for label, precision, value, error in [
                 ('below-bound', 0, -63_082_281_600_000_001, 'stored value does not match column type'),
-                ('above-bound', 0, 252_424_080_000_000_000, 'stored value does not match column type'),
+                ('above-bound', 0, 290_292_422_400_000_000, 'stored value does not match column type'),
                 ('rounding', 0, 1, 'stored value does not match column type'),
                 ('precision', 7, None, 'invalid stored column'),
             ]:

@@ -353,6 +353,7 @@ fn prepare_bound(
                         && matches!(
                             target,
                             Type::Oid
+                                | Type::Uuid
                                 | Type::PgLsn
                                 | Type::Regtype
                                 | Type::Int2

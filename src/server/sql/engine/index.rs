@@ -431,6 +431,9 @@ impl Definition {
                 return Err(limit("unsupported stored unique index key type"));
             }
         }
+        if self.matches_key(&self.columns) {
+            keys.describe(&self.name, table);
+        }
         let predicate =
             index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
         for row in &table.rows {

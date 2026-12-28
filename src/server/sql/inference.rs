@@ -330,6 +330,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
+        | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
