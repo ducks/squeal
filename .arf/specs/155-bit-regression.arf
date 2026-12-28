@@ -1,0 +1,16 @@
+what = "Implement bounded bit and varbit expressions and expose their column defaults."
+why = "PostgreSQL bit.sql exercises operations on bit strings loaded through COPY and inspected through psql."
+how = "Dispatch typed bit operations over the validated bit representation, retain bit widths, and use one-based SQL slicing and zero-based indexed access."
+backup = "Keep existing bit input limits, validate operand types and lengths, and reject unsupported signatures."
+
+[context]
+id = "155-bit-regression"
+status = "complete"
+branch = "feature/bit-regression"
+depends_on = ["011b115-scalar-discovery"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/varbit.c", "src/test/regress/sql/bit.sql", "src/test/regress/expected/bit.out"]
+acceptance = ["Compare operator metadata and results, errors, variable widths, empty and null inputs with PostgreSQL. Probe unchanged bit.sql."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/bit_regression.py", "python3 tests/discovery_bits.py"]
+evidence = ["docs/BIT-REGRESSION.md"]

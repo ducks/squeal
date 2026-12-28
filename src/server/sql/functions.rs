@@ -10,6 +10,8 @@ pub enum Function {
     Now = 1299,
     Random = 1598,
     TableIsVisible = 2079,
+    Publishable = 6121,
+    ArrayUpper = 2092,
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
     ShmemAllocationsNuma = 4100,
@@ -180,6 +182,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("now", Function::Now),
     ("random", Function::Random),
     ("pg_table_is_visible", Function::TableIsVisible),
+    ("pg_relation_is_publishable", Function::Publishable),
+    ("array_upper", Function::ArrayUpper),
     ("current_schemas", Function::CurrentSchemas),
     ("pg_numa_available", Function::NumaAvailable),
     (
@@ -643,6 +647,7 @@ mod tests {
                 | Function::DatabaseEncoding => {
                     format!("SELECT {name}()")
                 }
+                Function::ArrayUpper => format!("SELECT {name}(NULL::int[],1)"),
                 Function::Position => format!("SELECT {name}(NULL IN NULL)"),
                 Function::IsNormalized
                 | Function::TidEq

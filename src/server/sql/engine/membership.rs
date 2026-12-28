@@ -399,6 +399,7 @@ impl<'a> Inputs<'a> {
     pub(in super::super) fn scalar(
         &self,
         slot: usize,
+        outer: &[Value],
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Value> {
@@ -406,7 +407,7 @@ impl<'a> Inputs<'a> {
             .scalars
             .get(slot)
             .ok_or_else(|| SqlError::new("XX000", "invalid scalar subquery slot"))?;
-        cell.get_or_init(|| {
+        let run = |parameters: &[Value]| {
             let mut value = None;
             self.plans[slot].visit_rows(parameters, context, &mut |row| {
                 if value.is_some() {
@@ -429,8 +430,24 @@ impl<'a> Inputs<'a> {
                 Ok(true)
             })?;
             Ok(value.unwrap_or(Value::Null))
-        })
-        .clone()
+        };
+        let probes = &self.plans[slot].outer_parameters;
+        if probes.is_empty() {
+            return cell.get_or_init(|| run(parameters)).clone();
+        }
+        if self.scalar_pairs.fetch_add(1, Ordering::Relaxed) >= 10000 {
+            return Err(limit("dependent series call limit exceeded"));
+        }
+        let mut args = parameters.to_vec();
+        for &(i, _) in probes {
+            args.push(
+                outer
+                    .get(i)
+                    .ok_or_else(|| SqlError::new("XX000", "invalid series correlation"))?
+                    .clone(),
+            );
+        }
+        run(&args)
     }
 
     pub(in super::super) fn exists(

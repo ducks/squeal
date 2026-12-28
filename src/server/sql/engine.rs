@@ -2830,6 +2830,7 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    outer_parameters: Vec<(usize, Type)>,
     union: Option<Box<union::Tail<'a>>>,
     window: Option<window::Plan>,
     distinct_on: Option<distinct_on::Keys>,
@@ -2933,6 +2934,29 @@ fn prepare_select_arm<'a>(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(&catalog.routines);
     binding.database = Some(&catalog.database_name);
+    let mut columns = Vec::new();
+    let mut qualifiers = BTreeSet::new();
+    let mut aliases = BTreeMap::new();
+    let mut originals = BTreeSet::new();
+    let mut plans = Vec::new();
+    let mut visible = Vec::new();
+    for source in select.sources {
+        let (plan, indices) = bind_source_columns(
+            source,
+            catalog,
+            &mut qualifiers,
+            &mut aliases,
+            &mut originals,
+            0,
+            binding,
+        )?;
+        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
+            return Err(limit("cross join column limit exceeded"));
+        }
+        visible.extend(indices.into_iter().map(|i| i + columns.len()));
+        columns.extend(plan.columns.clone());
+        plans.push(plan);
+    }
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();
@@ -2945,9 +2969,27 @@ fn prepare_select_arm<'a>(
         let scalar = select.items.iter().any(|item| {
             matches!(item, Item::Expr(Expr { kind: super::parser::ExprKind::ScalarSelect(i), .. }, _) if *i == slot)
         });
+        let outer_parameters = if !array
+            && query.exists_keys.is_none()
+            && select
+                .items
+                .iter()
+                .any(|item| correlated::scalar_slot(item, slot))
+        {
+            correlated::series_parameters(
+                &mut query,
+                catalog,
+                &columns,
+                &aliases,
+                binding,
+                parameter_types.len(),
+            )?
+        } else {
+            vec![]
+        };
         if array {
             correlations.insert(slot, membership::decorrelate(&mut query)?);
-        } else if scalar {
+        } else if scalar && outer_parameters.is_empty() {
             if let Some(outer) = membership::group_json(&mut query)? {
                 correlations.insert(slot, outer);
             } else if let Some(filter) = correlated::extract(&mut query)? {
@@ -2957,6 +2999,7 @@ fn prepare_select_arm<'a>(
         let probe = query.array_probe;
         let exists_keys = query.exists_keys;
         let mut inner = prepare_select_bound(query, catalog, parameter_types, None, binding)?;
+        inner.outer_parameters = outer_parameters;
         let width = if probe || correlations.contains_key(&slot) {
             2
         } else {
@@ -2998,29 +3041,6 @@ fn prepare_select_arm<'a>(
         membership_types: &types,
         ..binding
     };
-    let mut columns = Vec::new();
-    let mut qualifiers = BTreeSet::new();
-    let mut aliases = BTreeMap::new();
-    let mut originals = BTreeSet::new();
-    let mut plans = Vec::new();
-    let mut visible = Vec::new();
-    for source in select.sources {
-        let (plan, indices) = bind_source_columns(
-            source,
-            catalog,
-            &mut qualifiers,
-            &mut aliases,
-            &mut originals,
-            0,
-            binding,
-        )?;
-        if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
-            return Err(limit("cross join column limit exceeded"));
-        }
-        visible.extend(indices.into_iter().map(|i| i + columns.len()));
-        columns.extend(plan.columns.clone());
-        plans.push(plan);
-    }
     let binding = BindingContext {
         visible_columns: (visible.len() != columns.len()).then_some(visible.as_slice()),
         ..binding
@@ -3174,6 +3194,10 @@ fn prepare_select_arm<'a>(
                 };
                 if let Some(alias) = alias {
                     bound.label = alias;
+                } else if let Kind::ScalarSelect(slot) = bound.kind {
+                    bound
+                        .label
+                        .clone_from(&memberships[slot].projections[0].label);
                 }
                 projections.push(bound);
             }
@@ -3294,6 +3318,7 @@ fn prepare_select_arm<'a>(
         .as_ref()
         .map(|e| bind::pagination_with_aliases(e, &columns, "LIMIT", &aliases, binding))
         .transpose()?;
+    let parameter_count = parameter_types.len();
     let parameter_types = if let Some(context) = inference.filter(|_| !union_arm) {
         resolve_unknown_projections(&mut projections)?;
         for inner in &mut memberships {
@@ -3361,6 +3386,14 @@ fn prepare_select_arm<'a>(
     let window = window
         .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
         .transpose()?;
+    if parameter_types.len() != parameter_count
+        && memberships.iter().any(|m| !m.outer_parameters.is_empty())
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "correlated series require declared parameter types",
+        ));
+    }
     if distinct_on.is_some()
         && (!aggregates.is_empty()
             || !group_by.is_empty()
@@ -3375,6 +3408,7 @@ fn prepare_select_arm<'a>(
     }
     let mut plan = view_projection::inline(PreparedSelect {
         distinct_on,
+        outer_parameters: Vec::new(),
         window,
         union: None,
         memberships,
@@ -3594,6 +3628,7 @@ impl PreparedSelect<'_> {
         let Self {
             relations,
             union: _,
+            outer_parameters: _,
             window,
             distinct_on,
             memberships: _,

@@ -1459,7 +1459,8 @@ impl Parser<'_> {
                     unreachable!()
                 };
                 self.cursor += 1;
-                let value = super::bits::input(&format!("{s}{digits}"), Type::Bit(None), false)?;
+                let value = super::bits::input(&format!("{s}{digits}"), Type::Bit(None), false)
+                    .map_err(|e| e.at(position))?;
                 ExprKind::Literal(value, Type::Bit(None))
             }
             TokenKind::Word(s) if s == "exists" => {
@@ -1583,6 +1584,27 @@ impl Parser<'_> {
         Ok(Expr { kind, position })
     }
 
+    fn slice_call(&mut self, s: String) -> Result<ExprKind> {
+        let mut args = vec![self.expr(0)?];
+        if self.is(",") {
+            while self.eat(",") {
+                args.push(self.expr(0)?)
+            }
+        } else {
+            if s == "overlay" {
+                self.expect("placing")?;
+                args.push(self.expr(0)?)
+            }
+            self.expect("from")?;
+            args.push(self.expr(0)?);
+            if self.eat("for") {
+                args.push(self.expr(0)?)
+            }
+        }
+        self.expect(")")?;
+        Ok(ExprKind::Call(s, args))
+    }
+
     fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
         if s == "row" {
             let fields = self.arguments()?;
@@ -1592,6 +1614,7 @@ impl Parser<'_> {
             return Ok(ExprKind::Row(fields));
         }
         Ok(match s.as_str() {
+            "substring" | "overlay" => return self.slice_call(s),
             "normalize" => {
                 let value = self.expr(0)?;
                 let explicit = self.eat(",");

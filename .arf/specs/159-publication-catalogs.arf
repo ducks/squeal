@@ -1,0 +1,16 @@
+what = "Expose publication and inheritance metadata through the ordinary catalog query path."
+why = "psql describes every user table through publication membership and inheritance queries, even on databases without publications."
+how = "Register typed read-only publication catalogs, expose partition bounds, check live relation identities, and bind array upper bounds and correlated series arguments."
+backup = "Keep publication DDL unsupported. Scope correlated series to bounded scalar projections over local columns with explicit type checking."
+
+[context]
+id = "159-publication-catalogs"
+status = "complete"
+branch = "feature/publication-catalogs"
+depends_on = ["095-integer-series", "113-correlated-scalars"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c", "src/backend/catalog/pg_publication.c", "src/backend/utils/adt/arrayfuncs.c"]
+acceptance = ["Compare psql publication and inheritance queries, publishable relation checks and correlated series projections on populated data with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/publication_catalogs.py"]
+evidence = ["docs/PUBLICATION-CATALOGS.md"]

@@ -40,10 +40,26 @@ impl Catalog {
         std::sync::Arc::new(sizes)
     }
 
+    fn publishable(&self) -> std::sync::Arc<BTreeSet<u32>> {
+        let permanent = self
+            .tables
+            .keys()
+            .filter_map(|name| self.relation_oids.get(name))
+            .copied()
+            .filter(|oid| {
+                !self
+                    .temporary
+                    .as_ref()
+                    .is_some_and(|state| state.names.values().any(|id| id == oid))
+            });
+        std::sync::Arc::new(permanent.collect())
+    }
+
     pub(in super::super) fn relation_names(&self) -> super::super::regclass::RelationNames {
         let schema_grants = self.namespaces.grants();
         super::super::regclass::RelationNames {
             sizes: self.sizes(),
+            publishable: self.publishable(),
             indexes: self.index_definitions(),
             temporary: self
                 .temporary
