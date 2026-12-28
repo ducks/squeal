@@ -888,6 +888,11 @@ pub(super) fn arithmetic(
             b = coerce_with_context(b, ty, context)?;
             ty
         }
+        ("^", left, right) if super::product::result_type(left, right) == Some(Type::Numeric) => {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::Numeric
+        }
         (
             "^",
             Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
@@ -3682,6 +3687,13 @@ fn evaluate_scalar(
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
                 "*" => super::product::evaluate(a, evaluate(b, row, parameters, context)?)?,
+                "^" if expr.ty == Type::Numeric => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Numeric(x), Value::Numeric(y)) => Value::Numeric(x.power(&y)?),
+                        _ => return Err(SqlError::new("XX000", "invalid numeric power operands")),
+                    }
+                }
                 "^" if expr.ty == Type::Float8 => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
