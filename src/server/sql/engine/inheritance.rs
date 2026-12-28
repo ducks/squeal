@@ -16,7 +16,7 @@ pub(super) fn columns(
     local: Vec<ColumnDefinition>,
     parents: Vec<RelationName>,
     path: crate::sql::SearchPath,
-    notices: &mut Vec<String>,
+    notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<(Vec<ColumnDefinition>, Vec<String>)> {
     if parents.is_empty() {
         return Ok((local, Vec::new()));
@@ -52,9 +52,12 @@ pub(super) fn columns(
         for (i, column) in table.columns.iter().enumerate() {
             let required = table.not_null.contains(&i).then_some(None);
             if let Some(existing) = result.iter_mut().find(|def| def.0 == column.name) {
-                notices.push(format!(
-                    "merging multiple inherited definitions of column \"{}\"",
-                    column.name
+                notices.push((
+                    "00000",
+                    format!(
+                        "merging multiple inherited definitions of column \"{}\"",
+                        column.name
+                    ),
                 ));
                 if existing.1 != column.ty {
                     return Err(conflicting(&column.name));
@@ -75,8 +78,9 @@ pub(super) fn columns(
         }
         if let Some(index) = result.iter().position(|def| def.0 == name) {
             let prefix = if position == index { "" } else { "moving and " };
-            notices.push(format!(
-                "{prefix}merging column \"{name}\" with inherited definition"
+            notices.push((
+                "00000",
+                format!("{prefix}merging column \"{name}\" with inherited definition"),
             ));
             let existing = &mut result[index];
             if existing.1 != ty {

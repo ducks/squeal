@@ -1,4 +1,6 @@
 use super::types::*;
+mod ordering;
+use ordering::Order;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -26,6 +28,10 @@ pub struct Registry {
 pub struct Definition {
     pub name: String,
     pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    order: Vec<Order>,
+    #[serde(skip)]
+    pub(super) pending: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -38,7 +44,9 @@ pub struct Definition {
 #[serde(deny_unknown_fields)]
 pub struct EnumValue {
     pub oid: u32,
-    pub ordinal: u32,
+    pub ordinal: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    suffix: Vec<u8>,
     pub label: String,
 }
 
@@ -122,6 +130,7 @@ impl Registry {
                 .values()
                 .map(|definition| {
                     224 + definition.name.len()
+                        + definition.order_bytes()
                         + definition.label_oids.len() * 4
                         + definition
                             .labels
@@ -213,6 +222,9 @@ impl Registry {
                 || (definition.range.is_some() && !definition.labels.is_empty())
                 || definition.labels.len() > MAX_LABELS
             {
+                return Err(invalid());
+            }
+            if !definition.order_valid() {
                 return Err(invalid());
             }
             if let Some(array_oid) = definition.array_oid {
@@ -344,6 +356,8 @@ impl Registry {
         self.definitions.insert(
             oid,
             Definition {
+                order: Vec::new(),
+                pending: BTreeSet::new(),
                 array_oid: None,
                 label_oids: Vec::new(),
                 name,
@@ -360,7 +374,7 @@ impl EnumValue {
         self.label.clone()
     }
     pub fn bytes(&self) -> usize {
-        self.label.len() + 48
+        self.label.len() + self.suffix.len() + 72
     }
 }
 
@@ -395,11 +409,7 @@ pub fn input_with_path(
                 ),
             )
         })?;
-    Ok(EnumValue {
-        oid,
-        ordinal: ordinal as u32,
-        label: label.into(),
-    })
+    definition.value(oid, ordinal, path)
 }
 
 pub(super) fn valid_members(value: &Value, registry: &Registry) -> bool {
@@ -419,8 +429,7 @@ pub(super) fn valid_members(value: &Value, registry: &Registry) -> bool {
 pub fn valid_value(value: &EnumValue, registry: &Registry) -> bool {
     registry
         .definition(value.oid)
-        .and_then(|definition| definition.labels.get(value.ordinal as usize))
-        == Some(&value.label)
+        .is_some_and(|def| def.position(value).is_some())
 }
 
 fn quote_name(name: &str) -> String {
@@ -563,6 +572,8 @@ mod tests {
         collision.definitions.insert(
             16385,
             Definition {
+                order: Vec::new(),
+                pending: BTreeSet::new(),
                 array_oid: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
@@ -575,6 +586,8 @@ mod tests {
         collision.definitions.insert(
             16390,
             Definition {
+                order: Vec::new(),
+                pending: BTreeSet::new(),
                 array_oid: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),

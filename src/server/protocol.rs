@@ -283,9 +283,9 @@ async fn description(
     send(stream, b'T', &data).await
 }
 
-async fn send_notices(stream: &mut TcpStream, notices: Vec<String>, name: &str) -> Result<()> {
-    for message in notices {
-        let fields = format!("SNOTICE\0VNOTICE\0C00000\0M{message}\0\0");
+async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &str) -> Result<()> {
+    for (code, message) in notices {
+        let fields = format!("SNOTICE\0VNOTICE\0C{code}\0M{message}\0\0");
         send(stream, b'N', &message_bytes(&fields, name)).await?;
     }
     Ok(())

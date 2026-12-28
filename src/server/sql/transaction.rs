@@ -96,6 +96,7 @@ impl Database {
     }
 
     fn publish_transaction(&mut self, mut working: Catalog) -> Result<(), SqlError> {
+        working.commit_enum_additions();
         working.merge_sequence_state(&self.catalog);
         working.merge_relation_allocator(&self.catalog);
         self.publish(working)
@@ -105,7 +106,7 @@ impl Database {
         &mut self,
         working: &mut Catalog,
         statement: Statement,
-        notices: &mut Vec<String>,
+        notices: &mut Vec<crate::sql::Notice>,
         context: super::EvaluationContext,
     ) -> Result<Output, SqlError> {
         if engine::serial::needs_expansion(&statement) {
@@ -156,13 +157,26 @@ impl Database {
         } else {
             None
         };
-        // Class, family and support members reserve their identities together.
-        let hash_class = matches!(statement, Statement::CreateHashClass(..));
-        if hash_class {
+        let existing_enum = match &statement {
+            Statement::AddEnumValue(change) => self
+                .catalog
+                .enum_types()
+                .resolve(Some("public"), &change.name.name),
+            _ => None,
+        };
+        // Enum label and hash class identities must survive transaction rollback.
+        let reserve_ids = matches!(
+            statement,
+            Statement::CreateHashClass(..) | Statement::AddEnumValue(_)
+        );
+        if reserve_ids {
             working.merge_relation_allocator(&self.catalog);
         }
         let output = engine::execute_with_notices(statement, working, context, notices)?;
-        if hash_class {
+        if let Some(oid) = existing_enum {
+            working.mark_enum_additions(oid, &self.catalog);
+        }
+        if reserve_ids {
             let mut reserved = self.catalog.clone();
             reserved.merge_relation_allocator(working);
             self.publish(reserved)?;
@@ -342,7 +356,7 @@ pub struct Session {
     sequence_currvals: BTreeMap<u64, i64>,
     sequence_last: Option<u64>,
     simple_batch: bool,
-    notices: Vec<String>,
+    notices: Vec<crate::sql::Notice>,
 }
 
 impl Session {
@@ -1000,7 +1014,7 @@ impl Session {
         }
     }
 
-    pub(crate) fn take_notices(&mut self) -> Vec<String> {
+    pub(crate) fn take_notices(&mut self) -> Vec<crate::sql::Notice> {
         std::mem::take(&mut self.notices)
     }
 
@@ -1444,6 +1458,7 @@ impl Session {
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
+                | Statement::AddEnumValue(_)
                 | Statement::CreateEnum(..)
                 | Statement::CreateRange(..)
                 | Statement::AlterDefault(..)
