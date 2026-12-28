@@ -235,15 +235,61 @@ impl Session {
             _ => {}
         }
         if sources.local && sources.persistent {
-            return Err(unsupported());
+            let Select(query) = statement else {
+                return Err(unsupported());
+            };
+            let [Source::Join(left, right, ..)] = query.sources.as_mut_slice() else {
+                return Err(unsupported());
+            };
+            let (Source::Table(a, _), Source::Table(b, _)) = (&mut **left, &mut **right) else {
+                return Err(unsupported());
+            };
+            if !query.memberships.is_empty()
+                || !query.unions.is_empty()
+                || a.name == b.name
+                || self.is_temporary(a) == self.is_temporary(b)
+                || [&*a, &*b].iter().any(|n| {
+                    n.schema.is_some()
+                        && self
+                            .local_catalog()
+                            .is_some_and(|c| c.contains_table(&n.name))
+                })
+            {
+                return Err(unsupported());
+            }
+            let shared = if self.is_temporary(a) { b } else { a };
+            if shared.schema.is_none()
+                && self.evaluation_context().search_path == SearchPath::Public
+            {
+                shared.schema = Some("public".into());
+            }
+            if shared.schema.as_deref() != Some("public") {
+                return Err(unsupported());
+            }
         }
         Ok(sources.local)
+    }
+
+    fn shared_join_input<'a>(&self, statement: &'a Statement) -> Option<&'a RelationName> {
+        let Statement::Select(query) = statement else {
+            return None;
+        };
+        let [Source::Join(left, right, ..)] = query.sources.as_slice() else {
+            return None;
+        };
+        let (Source::Table(a, _), Source::Table(b, _)) = (&**left, &**right) else {
+            return None;
+        };
+        [a, b]
+            .into_iter()
+            .find(|n| n.schema.as_deref() == Some("public") && !self.is_temporary(n))
     }
 
     pub(super) async fn execute_temporary(
         &mut self,
         mut statement: Statement,
     ) -> Result<Output, SqlError> {
+        let shared = self.shared_join_input(&statement);
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
         let encoding = self.client_encoding();
@@ -274,6 +320,14 @@ impl Session {
             _ => None,
         };
         working.start_temporary(&db.catalog)?;
+        if let Some(shared) = shared {
+            working.include_join_table(snapshot.unwrap_or(&db.catalog), shared)?;
+            let output =
+                engine::execute_from(statement, &mut working, context, &mut Vec::new(), None)?;
+            crate::sql::encoding::check_output(&output, encoding, context)?;
+            context.check_timeout()?;
+            return Ok(output);
+        }
         let source = match &mut statement {
             Statement::CreateAs(name, ..) if name.schema.as_deref() == Some("pg_temp") => {
                 name.schema = None;

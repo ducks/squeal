@@ -10,6 +10,18 @@ pub(super) struct Temporary {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn include_join_table(
+        &mut self,
+        public: &Catalog,
+        name: &RelationName,
+    ) -> Result<()> {
+        let source = table(public, name)?;
+        self.tables.insert(name.name.clone(), source.clone());
+        self.relation_oids
+            .insert(name.name.clone(), public.relation_oids[&name.name]);
+        self.column_catalogs = Default::default();
+        Ok(())
+    }
     pub(in crate::sql) fn start_temporary(&mut self, public: &Catalog) -> Result<()> {
         self.merge_relation_allocator(public);
         if self.temporary.is_none() {
