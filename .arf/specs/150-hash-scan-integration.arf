@@ -1,0 +1,16 @@
+what = "Verify cursor movement, heap operations and predicate simplification together."
+why = "Hash index testing uses SQL cursors, truncate and checkpoint. Predicate plans depend on per-table nullability."
+how = "Exercise each unchanged script in a fresh database with the pinned fixture directory."
+backup = "Retain the full shared schedule as the scoring run."
+
+[context]
+id = "150-hash-scan-integration"
+status = "complete"
+branch = "feature/hash-scan-integration"
+depends_on = ["141-hash-index","142-truncate-checkpoint","144-cursor-movement","145-predicate-plans","147-alter-not-null"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/hash_index.sql","src/test/regress/sql/predicate.sql"]
+acceptance = ["Run both scripts without altering SQL, data or expected output."]
+validation = ["cargo build --bin squeal","pg_regress --use-existing hash_index","pg_regress --use-existing predicate"]
+evidence = ["docs/HASH-INDEX.md","docs/PREDICATE-PLANS.md"]

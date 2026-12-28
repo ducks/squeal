@@ -27,3 +27,6 @@ as the test name. The isolated probe from e8243db matched all sections
 except the ALTER TABLE SET/DROP NOT NULL commands and their dependent
 inheritance plans. Full qualification requires the separate ALTER TABLE
 implementation in spec 147.
+
+After merging ALTER COLUMN SET and DROP NOT NULL, the complete unchanged
+`pg_regress --use-existing predicate` passed in a fresh database.

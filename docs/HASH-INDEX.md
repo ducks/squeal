@@ -29,3 +29,8 @@ same hash candidates and that changing the fillfactor resizes the directory.
 
 The isolated upstream hash_index run on this branch differs by ten errors
 for cursor commands, CHECKPOINT and TRUNCATE handled separately.
+
+The full hash_index script passed in a fresh database on the combined
+cursor, hash, checkpoint and truncate branch. The probe used
+`pg_regress --use-existing hash_index` with the pinned regression data
+directory exposed for COPY. Shared schedule credit is tracked separately.
