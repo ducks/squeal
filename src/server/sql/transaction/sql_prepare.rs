@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, SqlError>;
 pub(super) struct Entry {
     sql: String,
     plan: PreparedStatement,
+    local: bool,
     time: i64,
     executions: i64,
 }
@@ -170,15 +171,24 @@ impl Session {
                         "SQL prepared statement limit exceeded",
                     ));
                 }
-                if self.uses_temporary(&mut stmt)? {
-                    return Err(temporary::unsupported());
-                }
+                let local = self.uses_temporary(&mut stmt)?;
                 let binding = self.evaluation_context().into();
-                let plan = self
-                    .prepare_extended(|catalog| {
+                let plan = if local {
+                    if !matches!(*stmt, Statement::Select(..)) {
+                        return Err(temporary::unsupported());
+                    }
+                    PreparedStatement::prepare_with_context(
+                        *stmt,
+                        self.local_catalog().ok_or_else(temporary::unsupported)?,
+                        &initial,
+                        binding,
+                    )?
+                } else {
+                    self.prepare_extended(|catalog| {
                         PreparedStatement::prepare_with_context(*stmt, catalog, &initial, binding)
                     })
-                    .await?;
+                    .await?
+                };
                 if matches!(plan.plan, Plan::Utility(_)) {
                     return Err(SqlError::new("0A000", "unsupported SQL prepared utility"));
                 }
@@ -187,6 +197,7 @@ impl Session {
                     Entry {
                         sql: sql.to_owned(),
                         plan,
+                        local,
                         time: clock::MessageTime::now()?.micros(),
                         executions: 0,
                     },
@@ -210,7 +221,11 @@ impl Session {
                         "wrong number of parameters for prepared statement",
                     ));
                 }
-                self.revalidate_statement(&plan).await?;
+                if self.prepared[&name].local {
+                    plan.revalidate(self.local_catalog().ok_or_else(temporary::unsupported)?)?;
+                } else {
+                    self.revalidate_statement(&plan).await?;
+                }
                 self.execute_statement(Statement::Explain(query)).await?
             }
             SqlPrepared::Execute(name, args, into) => {
@@ -223,7 +238,20 @@ impl Session {
                 let relations = self.relation_names().await?;
                 let context = self.command_context().with_relations(&relations);
                 let values = arguments(&name, plan.parameter_types(), &args, context)?;
-                let output = if let Some((target, aliases, data)) = into {
+                let output = if self.prepared[&name].local {
+                    if into.is_some() {
+                        return Err(temporary::unsupported());
+                    }
+                    let catalog = self.local_catalog().ok_or_else(temporary::unsupported)?;
+                    let local_names = catalog.relation_names();
+                    let rows = plan
+                        .execute_select(catalog, &values, context.with_relations(&local_names))
+                        .map_err(|mut error| {
+                            error.position = None;
+                            error
+                        })?;
+                    (rows, None)
+                } else if let Some((target, aliases, data)) = into {
                     let query = self.prepared_select(&name)?;
                     self.revalidate_statement(&plan).await?;
                     let parameters = plan.parameter_types().iter().copied().zip(values).collect();
