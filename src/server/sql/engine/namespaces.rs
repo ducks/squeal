@@ -569,7 +569,7 @@ impl Catalog {
                     let oid = self.namespaces.entries.get(&name).copied().ok_or_else(|| {
                         SqlError::new("3F000", format!("schema \"{name}\" does not exist"))
                     })?;
-                    if oid < 16384 || self.routines.definitions.values().any(|f| f.schema == name) {
+                    if oid < 16384 {
                         return Err(SqlError::new(
                             "2BP01",
                             "cannot drop nonempty or system schema",

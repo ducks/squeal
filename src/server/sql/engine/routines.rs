@@ -412,6 +412,14 @@ impl Catalog {
             first.map(|(oid, _)| oid)
         }
         .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        for definition in self.materializations.values() {
+            if view_query::StoredQuery::decode(definition.as_bytes())?.uses_function(oid) {
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop function {name} because other objects depend on it"),
+                ));
+            }
+        }
         let base = &self.enum_types().base;
         if base
             .types

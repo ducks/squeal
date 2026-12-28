@@ -1,0 +1,16 @@
+what = "Evaluate immutable PL/pgSQL scalar functions during named materialized view creation and refresh."
+why = "A refresh must invoke the original function in the maintenance context and preserve the caller's settings. Dropping that function while the view survives would invalidate the stored query."
+how = "Bind schema-qualified routine calls, persist function dependencies and evaluate compiled scalar bodies including a single text RAISE NOTICE argument. Drop materializations before their functions during schema cleanup."
+backup = "Limit stored calls to qualified immutable PL/pgSQL functions. Reject unsupported notice formats and ordinary views with function dependencies."
+
+[context]
+id = "291-routine-maintenance"
+status = "complete"
+branch = "feature/routine-maintenance"
+depends_on = ["290-schema-elements-ddl"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/createas.c","src/backend/commands/matview.c","src/test/regress/sql/namespace.sql"]
+acceptance = ["Compare active paths, return values, function dependencies, refresh and schema cleanup with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/routine_maintenance.py"]
+evidence = ["docs/ROUTINE-MAINTENANCE.md"]

@@ -9,6 +9,8 @@ pub(super) struct StoredQuery {
     version: u8,
     query: Select,
     dependencies: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    functions: BTreeSet<u32>,
     columns: Vec<Column>,
 }
 
@@ -139,12 +141,20 @@ impl StoredQuery {
                 "grouped view definitions are not supported",
             ));
         }
-        Self::capture_materialized(query, catalog, context)
+        Self::capture_inner(query, catalog, context, false)
     }
     pub(super) fn capture_materialized(
+        query: Select,
+        catalog: &Catalog,
+        context: BindingContext,
+    ) -> Result<Self> {
+        Self::capture_inner(query, catalog, context, true)
+    }
+    fn capture_inner(
         mut query: Select,
         catalog: &Catalog,
         context: BindingContext,
+        materialized: bool,
     ) -> Result<Self> {
         if !query.distinct_on.is_empty() {
             return Err(SqlError::new(
@@ -264,6 +274,7 @@ impl StoredQuery {
             }
         }
         query.items = items;
+        let mut functions = BTreeSet::new();
         // Resolve unknown literal casts now, under the creation session's settings.
         query_expressions(&mut query, &mut |expr| {
             if matches!(
@@ -275,7 +286,17 @@ impl StoredQuery {
                 ));
             }
             let bound = bind::bind_with_aliases(expr, &all_columns, &aliases, context)?;
-            if matches!(bound.kind, Kind::SqlCall(..)) {
+            if let Kind::SqlCall(call, _) = &bound.kind {
+                let d = &catalog.routines.definitions[&call.oid];
+                if materialized
+                    && matches!(expr.kind, ExprKind::RoutineCall(..))
+                    && d.sql
+                        .as_ref()
+                        .is_some_and(|sig| sig.volatility == b'i' && sig.plpgsql)
+                {
+                    functions.insert(call.oid);
+                    return Ok(());
+                }
                 return Err(SqlError::new(
                     "0A000",
                     "stored view dependencies on SQL functions are not supported",
@@ -344,6 +365,7 @@ impl StoredQuery {
             version: 1,
             query,
             dependencies,
+            functions,
             columns,
         };
         let bytes = stored.encode()?;
@@ -397,6 +419,9 @@ impl StoredQuery {
         Ok(())
     }
 
+    pub(super) fn uses_function(&self, oid: u32) -> bool {
+        self.functions.contains(&oid)
+    }
     pub(super) fn depends_on(&self, oid: u32) -> bool {
         self.dependencies.values().any(|id| *id == oid)
     }
@@ -410,6 +435,13 @@ impl StoredQuery {
         catalog: &'a Catalog,
         context: BindingContext,
     ) -> Result<PreparedSelect<'a>> {
+        if self
+            .functions
+            .iter()
+            .any(|id| !catalog.routines.definitions.contains_key(id))
+        {
+            return Err(limit("stored function dependency changed"));
+        }
         self.validate_source_graph(catalog)?;
         let query = self.resolved_query(catalog)?;
         let plan = prepare_select_with_parameters_with_context(query, catalog, &[], context)?;

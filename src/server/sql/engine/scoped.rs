@@ -116,6 +116,27 @@ impl Scope<'_> {
         Ok(())
     }
     fn select(&self, q: &mut Select) -> Result<()> {
+        if self.path.iter().any(|s| custom(s)) {
+            for item in &mut q.items {
+                if let Item::Expr(expr, _) = item {
+                    view_query::expressions(expr, &mut |expr| {
+                        if let crate::sql::parser::ExprKind::Call(name, args) = &mut expr.kind {
+                            if let Some(&schema) = self
+                                .path
+                                .iter()
+                                .find(|s| self.catalog.routines.named(s, name).next().is_some())
+                            {
+                                expr.kind = crate::sql::parser::ExprKind::RoutineCall(
+                                    RelationName::new(Some(schema.into()), name.clone()),
+                                    std::mem::take(args),
+                                );
+                            }
+                        }
+                        Ok(())
+                    })?;
+                }
+            }
+        }
         for src in &mut q.sources {
             self.source(src)?;
         }
@@ -135,6 +156,17 @@ impl Scope<'_> {
             Statement::Cursor(c) => {
                 if let CursorCommand::Declare(_, q, _) = c.as_mut() {
                     self.select(q)?
+                }
+            }
+            Statement::CreateFunction(n, ..) | Statement::DropFunction(n, ..)
+                if n.schema.is_none() && self.path.iter().any(|s| custom(s)) =>
+            {
+                if let Some(&schema) = self
+                    .path
+                    .iter()
+                    .find(|s| self.catalog.namespaces.oid(s).is_some())
+                {
+                    n.schema = Some(schema.into());
                 }
             }
             Statement::Create(n, _, _, opts) => {
@@ -214,7 +246,13 @@ impl Catalog {
                 (sid == oid).then_some((id, (key.clone(), raw.to_owned())))
             })
             .collect::<BTreeMap<_, _>>();
-        if names.is_empty() {
+        let functions = self
+            .routines
+            .definitions
+            .values()
+            .filter(|d| d.namespace == oid)
+            .collect::<Vec<_>>();
+        if names.is_empty() && functions.is_empty() {
             return Ok(());
         }
         if !cascade {
@@ -228,16 +266,30 @@ impl Catalog {
         let mut tables = Vec::new();
         let mut views = Vec::new();
         let mut dropped = Vec::new();
+        for function in &functions {
+            let types = function
+                .types()
+                .iter()
+                .map(|t| t.display_name())
+                .collect::<Vec<_>>()
+                .join(",");
+            dropped.push(format!(
+                "drop cascades to function {}.{}({types})",
+                crate::sql::regclass::quote(schema),
+                crate::sql::regclass::quote(&function.name)
+            ));
+        }
         for (key, raw) in names.values() {
             let name = RelationName::new(None, key.clone());
             let kind = if self.views.contains_key(key) {
                 views.push(name);
                 "view"
             } else if self.tables.contains_key(key) {
-                tables.push(name);
                 if self.materialized(key) {
+                    staged.materialize(name, Materialize::Drop, EvaluationContext::default())?;
                     "materialized view"
                 } else {
+                    tables.push(name);
                     "table"
                 }
             } else {
@@ -254,6 +306,13 @@ impl Catalog {
         }
         if !tables.is_empty() {
             drop_tables::execute(&mut staged, &tables, crate::sql::SearchPath::Public)?;
+        }
+        for function in functions {
+            staged.drop_function(
+                RelationName::new(Some(schema.into()), function.name.clone()),
+                Some(&function.types()),
+                crate::sql::SearchPath::Public,
+            )?;
         }
         if names
             .values()

@@ -1938,7 +1938,11 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
-        let context = self.command_context();
+        let path = self.settings.search_path().to_owned();
+        let context = super::EvaluationContext {
+            path_text: Some(&path),
+            ..self.command_context()
+        };
         let notice_for = |catalog: &Catalog, statement: &Statement| {
             if let Statement::CreateExtension(name, _, true) = statement {
                 if catalog.enum_types().extension_installed(name) {

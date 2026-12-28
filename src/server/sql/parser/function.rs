@@ -231,11 +231,16 @@ impl Parser<'_> {
 
 // The single-assignment form has no observable intermediate state. Compile
 // the local assignment to its declared cast and return that value once.
+pub(in crate::sql) struct ScalarBody {
+    pub value: Expr,
+    pub notice: Option<(String, Expr)>,
+}
+
 pub(in crate::sql) fn scalar_body(
     source: &str,
     enums: Option<&crate::sql::enums::Registry>,
     args: &[(Option<String>, Type)],
-) -> Result<Expr> {
+) -> Result<ScalarBody> {
     let mut parser = statement_parser(source, enums, crate::sql::SearchPath::Public)?;
     let unsupported = || SqlError::new("0A000", "unsupported scalar PL/pgSQL body");
     let local = if parser.eat("declare") {
@@ -250,6 +255,19 @@ pub(in crate::sql) fn scalar_body(
         None
     };
     parser.expect("begin")?;
+    let notice = if parser.eat("raise") {
+        parser.expect("notice")?;
+        let message = parser.string_literal()?;
+        if message.matches('%').count() != 1 {
+            return Err(unsupported());
+        }
+        parser.expect(",")?;
+        let arg = parser.expr(0)?;
+        parser.expect(";")?;
+        Some((message, arg))
+    } else {
+        None
+    };
     let result = if let Some((name, ty)) = local {
         if parser.identifier()? != name {
             return Err(unsupported());
@@ -276,7 +294,10 @@ pub(in crate::sql) fn scalar_body(
     if parser.cursor != parser.tokens.len() {
         return Err(unsupported());
     }
-    Ok(result)
+    Ok(ScalarBody {
+        value: result,
+        notice,
+    })
 }
 
 pub(in crate::sql) fn perform_handler(

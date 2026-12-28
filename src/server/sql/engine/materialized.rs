@@ -47,6 +47,7 @@ impl Catalog {
         context: EvaluationContext,
     ) -> Result<Output> {
         require_writable_with_path(&name, context.search_path, "relation")?;
+        let context = context.maintenance();
         let mut candidate = self.clone();
         let key = name.name.clone();
         if !matches!(cmd, Materialize::Create(_)) && !self.materialized(&key) {
