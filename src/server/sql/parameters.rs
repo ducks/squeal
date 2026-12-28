@@ -239,6 +239,7 @@ pub fn validate(types: &[Type], values: &[Value]) -> Result<()> {
             | (Type::Float8, Value::Float8(_))
             | (Type::Regproc, Value::Procedure(_))
             | (Type::Regclass, Value::Relation(_))
+            | (Type::Regtype, Value::TypeOid(_))
             | (Type::Char, Value::Byte(_)) => {}
             (Type::Range(kind), Value::Range(v)) if v.kind == *kind => {}
             (Type::AnyRange, Value::Range(_)) => {}

@@ -99,11 +99,12 @@ impl PreparedSelect<'_> {
             memberships: Some(&inputs),
             ..context
         };
+        let table = table_plan::Plan::build(self);
         if self.distinct
             || self.having.is_some()
             || !self.group_by.is_empty()
             || !self.aggregates.is_empty()
-            || !self.order.is_empty()
+            || (!self.order.is_empty() && !table.as_ref().is_some_and(|plan| plan.ordered()))
         {
             // Consume the sort input first, but defer eligible outputs until demanded.
             self.visit_materialized(parameters, context, &mut |row| visit(&row))?;
@@ -124,7 +125,11 @@ impl PreparedSelect<'_> {
         }
         let physical = series_plan::Plan::build(self);
         let mut project = |row: &[Value]| {
-            if let Some(filter) = self.filter.as_ref().filter(|_| physical.is_none()) {
+            if let Some(filter) = self
+                .filter
+                .as_ref()
+                .filter(|_| physical.is_none() && table.is_none())
+            {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -145,6 +150,9 @@ impl PreparedSelect<'_> {
             }
             Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
         };
+        if let Some(plan) = &table {
+            return plan.scan(parameters, context, &mut project);
+        }
         match &physical {
             Some(plan) => plan.scan(parameters, context, &mut project),
             None => scan(&self.plans, parameters, context, &mut project),

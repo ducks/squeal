@@ -40,6 +40,7 @@ pub enum Element {
     Date,
     Timestamp,
     Timestamptz,
+    Enum(u32, u32),
     PgLsn,
     Uuid,
     Json,
@@ -141,6 +142,7 @@ impl Element {
             Self::Date => Type::Date,
             Self::Timestamp => Type::Timestamp(None),
             Self::Timestamptz => Type::Timestamptz(None),
+            Self::Enum(oid, _) => Type::Enum(oid),
             Self::PgLsn => Type::PgLsn,
             Self::Uuid => Type::Uuid,
             Self::Json => Type::Json,
@@ -209,6 +211,7 @@ impl Element {
             Self::Date => 1182,
             Self::Timestamp => 1115,
             Self::Timestamptz => 1185,
+            Self::Enum(_, oid) => oid as i32,
             Self::PgLsn => 3221,
             Self::Uuid => 2951,
             Self::Json => 199,
@@ -244,6 +247,7 @@ impl Element {
             Self::Date => "_date",
             Self::Timestamp => "_timestamp",
             Self::Timestamptz => "_timestamptz",
+            Self::Enum(..) => "_enum",
             Self::PgLsn => "_pg_lsn",
             Self::Uuid => "_uuid",
             Self::Json => "_json",
@@ -282,6 +286,7 @@ impl Element {
             Self::Date => "date[]",
             Self::Timestamp => "timestamp without time zone[]",
             Self::Timestamptz => "timestamp with time zone[]",
+            Self::Enum(..) => "enum[]",
             Self::PgLsn => "pg_lsn[]",
             Self::Uuid => "uuid[]",
             Self::Json => "json[]",
@@ -937,6 +942,14 @@ fn require_binary(element: Element) -> Result<()> {
 }
 
 pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
+    decode_with_context(bytes, element, EvaluationContext::default())
+}
+
+pub fn decode_with_context(
+    bytes: &[u8],
+    element: Element,
+    context: EvaluationContext,
+) -> Result<Array> {
     require_binary(element)?;
     if bytes.len() > MAX_INPUT {
         return Err(capacity("array input limit exceeded (1048576 bytes)"));
@@ -1004,7 +1017,7 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
             return Err(SqlError::new("22P03", "insufficient data left in message"));
         }
         let raw = reader.take(length as usize)?;
-        let value = decode_element(raw, element, index)?;
+        let value = decode_element(raw, element, index, context)?;
         charged = charged.saturating_add(value.bytes());
         if charged > MAX_BYTES {
             return Err(capacity("array memory budget exceeded"));
@@ -1031,7 +1044,26 @@ pub fn decode(bytes: &[u8], element: Element) -> Result<Array> {
     Ok(array)
 }
 
-fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
+fn decode_element(
+    raw: &[u8],
+    element: Element,
+    index: usize,
+    context: EvaluationContext,
+) -> Result<Value> {
+    if let Element::Enum(oid, array) = element {
+        let registry = context
+            .enums
+            .filter(|r| r.enum_array(array) == Some(element))
+            .ok_or_else(|| SqlError::new("42704", "enum array type does not exist"))?;
+        let label = std::str::from_utf8(raw)
+            .map_err(|_| SqlError::new("22021", "enum label is not valid UTF8"))?;
+        return Ok(Value::Enum(super::enums::input_with_path(
+            label,
+            oid,
+            registry,
+            context.search_path,
+        )?));
+    }
     let short = || SqlError::new("08P01", "insufficient data left in message");
     let extra = || {
         SqlError::new(
@@ -1050,7 +1082,7 @@ fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
     Ok(match element {
         Element::Range(kind) => kind.decode(raw, |bound| {
             let scalar = Element::from_type(kind.subtype()).expect("registered range subtype");
-            decode_element(bound, scalar, index)
+            decode_element(bound, scalar, index, context)
         })?,
         Element::Bit(_) | Element::Varbit(_) => super::bits::decode(raw)?,
         Element::Bool => Value::Bool(raw[0] != 0),
@@ -1097,7 +1129,11 @@ fn decode_element(raw: &[u8], element: Element, index: usize) -> Result<Value> {
             Value::Timestamptz(time)
         }
         Element::TsQuery => Value::TsQuery(super::tsquery::from_binary(raw)?),
-        Element::Domain(_) | Element::Scalar(_) | Element::Numeric | Element::TsVector => {
+        Element::Enum(..)
+        | Element::Domain(_)
+        | Element::Scalar(_)
+        | Element::Numeric
+        | Element::TsVector => {
             return Err(SqlError::new(
                 "0A000",
                 format!("binary {} parameters are not supported", ty.name()),
@@ -1155,6 +1191,7 @@ pub fn encode(array: &Array) -> Result<Vec<u8>> {
                 result.extend_from_slice(&(-1i32).to_be_bytes());
                 continue;
             }
+            Value::Enum(v) => v.label.as_bytes().to_vec(),
             Value::Bool(v) => vec![u8::from(*v)],
             Value::Byte(v) => vec![*v],
             Value::Bytes(v) => v.clone(),

@@ -7,7 +7,7 @@ mod function;
 mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
-pub(super) use table_like::LikeClause;
+pub(super) use table_like::{Generation, LikeClause};
 
 pub(super) use trigger_body::parse as parse_trigger_body;
 
@@ -209,7 +209,9 @@ pub struct CreateOptions {
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
-    pub serial: Vec<usize>,
+    pub serial: Vec<(String, Type)>,
+    pub sequences: std::collections::BTreeMap<String, Expr>,
+    pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
 }
@@ -627,7 +629,11 @@ impl Parser<'_> {
         if !self.is("[") {
             return Ok(scalar);
         }
-        let element = super::array::Element::from_type(scalar).ok_or_else(|| {
+        let element = match scalar {
+            Type::Enum(oid) => self.enums.and_then(|r| r.array_element(oid)),
+            _ => super::array::Element::from_type(scalar),
+        }
+        .ok_or_else(|| {
             SqlError::new(
                 "0A000",
                 format!("arrays of {} are not supported", scalar.display_name()),
@@ -665,6 +671,12 @@ impl Parser<'_> {
                     _ => unreachable!("user datatype ends with its identifier"),
                 }
             }
+            Type::Array(super::array::Element::Enum(oid, _)) if !internal_name => self
+                .enums
+                .and_then(|r| r.definition(oid))
+                .expect("resolved enum")
+                .name
+                .clone(),
             Type::Array(element) if !internal_name => element.ty().name().into(),
             _ => ty.name().into(),
         };
@@ -716,6 +728,19 @@ impl Parser<'_> {
                     oid,
                     dimensions: None,
                 }));
+            }
+        }
+        if name.starts_with('_') && self.search_path.public_visible(schema) {
+            if let Some(element) = self.enums.and_then(|r| {
+                r.definitions.iter().find_map(|(&oid, def)| {
+                    if def.array_name() == name {
+                        r.array_element(oid)
+                    } else {
+                        None
+                    }
+                })
+            }) {
+                return Ok(Type::Array(element));
             }
         }
         let internal_char = name == "char" && (quoted || schema == Some("pg_catalog"));
@@ -1523,9 +1548,16 @@ impl Parser<'_> {
             }
             if minimum <= 9 && self.eat("collate") {
                 // Text comparisons already use C ordering.
-                let unsupported =
-                    || SqlError::new("0A000", "only C collation on text literals is supported");
-                if self.identifier()? != "C" {
+                let unsupported = || {
+                    SqlError::new(
+                        "0A000",
+                        "only C or default collation on text literals is supported",
+                    )
+                };
+                let collation = self.relation_name()?;
+                if !collation.catalog_visible()
+                    || !matches!(collation.name.as_str(), "C" | "default")
+                {
                     return Err(unsupported());
                 }
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
@@ -1592,6 +1624,25 @@ impl Parser<'_> {
                 };
                 continue;
             }
+            let qualified = self.is("operator");
+            if qualified && minimum > 6 {
+                break;
+            }
+            let Some(token) = self.tokens.get(self.cursor) else {
+                break;
+            };
+            let operator_position = token.position;
+            if qualified {
+                self.cursor += 1;
+                self.expect("(")?;
+                if self.identifier()? != "pg_catalog" {
+                    return Err(
+                        SqlError::new("0A000", "only pg_catalog operators are supported")
+                            .at(operator_position),
+                    );
+                }
+                self.expect(".")?;
+            }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "&", "|", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/",
@@ -1600,10 +1651,15 @@ impl Parser<'_> {
             .iter()
             .find(|op| self.is(op))
             .copied();
-            let Some(operator) = operator else {
+            let Some(operator) = operator.filter(|op| !qualified || !matches!(*op, "or" | "and"))
+            else {
+                if qualified {
+                    return Err(self.fail("expected binary operator"));
+                }
                 break;
             };
             let precedence = match operator {
+                _ if qualified => 6,
                 "+" | "-" => 7,
                 "/" | "%" | "*" => 8,
                 "^" => 9,
@@ -1616,8 +1672,10 @@ impl Parser<'_> {
             if precedence < minimum {
                 break;
             }
-            let operator_position = self.tokens[self.cursor].position;
             self.cursor += 1;
+            if qualified {
+                self.expect(")")?;
+            }
             if matches!(operator, "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=")
                 && (self.is("any") || self.is("some") || self.is("all"))
             {
@@ -3657,7 +3715,7 @@ impl Parser<'_> {
                             "temporary serial columns are not supported",
                         ));
                     }
-                    options.serial.push(columns.len());
+                    options.serial.push((column.clone(), ty));
                     ty
                 } else {
                     self.datatype()?
@@ -3713,8 +3771,38 @@ impl Parser<'_> {
                     } else {
                         None
                     };
+                    if self.eat("generated") {
+                        let mode = self.generation()?;
+                        if default.is_some()
+                            || serial.is_some()
+                            || options.generated.contains_key(&column)
+                        {
+                            return Err(SqlError::new("42601", "conflicting generation clauses"));
+                        }
+                        if mode.identity() {
+                            if !matches!(ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                                return Err(SqlError::new(
+                                    "22023",
+                                    "identity column type must be smallint, integer, or bigint",
+                                ));
+                            }
+                            if nullability == Some(false) {
+                                return Err(SqlError::new(
+                                    "42601",
+                                    "identity columns cannot be nullable",
+                                ));
+                            }
+                            nullability = Some(true);
+                            options.serial.push((column.clone(), ty));
+                        }
+                        options.generated.insert(column.clone(), mode);
+                        continue;
+                    }
                     if self.eat("default") {
-                        if default.is_some() || serial.is_some() {
+                        if default.is_some()
+                            || serial.is_some()
+                            || options.generated.contains_key(&column)
+                        {
                             return Err(SqlError::new(
                                 "42601",
                                 format!(
@@ -3782,11 +3870,9 @@ impl Parser<'_> {
                         return Err(SqlError::new("0A000", "NOT NULL constraint options are not supported"));
                     }
                 }
-                if self.is("check") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "inline CHECK constraints are not supported",
-                    ));
+                if self.eat("check") {
+                    let constraint = format!("{}_{}_check", name.name, column);
+                    checks.push((constraint, self.check_definition()?));
                 }
                 columns.push((
                     column,
@@ -4874,6 +4960,11 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
     }
     if matches!(ty, Type::Range(kind) if !kind.registered(enums)) {
         return Err(SqlError::new("42704", "range type does not exist"));
+    }
+    if let Type::Array(element @ super::array::Element::Enum(oid, _)) = ty {
+        if enums.array_element(oid) != Some(element) {
+            return Err(SqlError::new("42704", "enum array type does not exist"));
+        }
     }
     if let Type::Enum(oid) = ty {
         if enums.definition(oid).is_none() {

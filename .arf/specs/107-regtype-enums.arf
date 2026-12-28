@@ -1,0 +1,16 @@
+what = "Resolve catalog type identities and expose enum order and typed ranges"
+why = "The enum regression uses regtype lookups, pg_enum, enum functions and array comparisons."
+how = "Use the typed SQL parser, reserve enum array and label identities, and project the same definitions through pg_type, pg_enum, and runtime values."
+backup = "Retain legacy enums for scalar reads and fail explicitly when a missing persisted identity is required."
+
+[context]
+id = "107-regtype-enums"
+status = "complete"
+branch = "feature/regtype-enums"
+depends_on = ["011b37-enum-types", "011b24-regclass-type"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/enum.sql", "src/backend/utils/adt/regproc.c", "src/backend/utils/adt/enum.c"]
+acceptance = ["Compare regtype names, numeric aliases, pg_enum ordering, typed range bounds, identity uniqueness, array behavior and restart reads against PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/regtype_enums.py"]
+evidence = ["docs/REGTYPE-ENUMS.md"]

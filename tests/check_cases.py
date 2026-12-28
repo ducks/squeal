@@ -45,6 +45,9 @@ def check_protocol(reference_port,squeal_port):
         if primary: assert observed[0]==observed[1],(sql,observed)
         errors+=1
     try:
+        query('CREATE TABLE inline_check (n int CHECK(n>0))')
+        error('INSERT INTO inline_check VALUES (0)','23514')
+        query('DROP TABLE inline_check')
         query('CREATE TABLE check_order (n int NOT NULL, CONSTRAINT z_last CHECK (n>10), CONSTRAINT a_first CHECK (n>0))')
         error('INSERT INTO check_order VALUES (-1)','23514')
         error('INSERT INTO check_order VALUES (NULL)','23502')
@@ -104,7 +107,6 @@ def check_protocol(reference_port,squeal_port):
         query('INSERT INTO rolled_check VALUES (-1)');query('DROP TABLE rolled_check')
         for sql in [
             'CREATE TABLE unsupported_check (n int, CHECK(n>0))',
-            'CREATE TABLE unsupported_check (n int CHECK(n>0))',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(now() IS NOT NULL))',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(n>0) NO INHERIT)',
             'CREATE TABLE unsupported_check (n int, CONSTRAINT x CHECK(n>0) NOT VALID)',

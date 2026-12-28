@@ -93,6 +93,7 @@ fn bracket(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Ato
 // opposite side so either scan direction can skip the whole group.
 enum Term {
     Consume(Atom, Option<char>),
+    Boundary,
     Open(usize),
     Close(usize),
 }
@@ -101,7 +102,7 @@ impl Term {
     fn empty_prefix(&self, state: &[bool], i: usize) -> bool {
         match self {
             Self::Consume(_, repeat) => matches!(repeat, Some('*' | '?')) && state[i],
-            Self::Open(_) => state[i],
+            Self::Boundary | Self::Open(_) => state[i],
             Self::Close(before) => state[i] || state[*before],
         }
     }
@@ -136,16 +137,21 @@ fn branch(pattern: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Bran
                     return Err(unsupported());
                 }
                 groups.push(terms.len());
-                terms.push(Term::Open(0));
+                terms.push(Term::Boundary);
                 continue;
             }
             ')' => {
                 let before = groups.pop().ok_or_else(unbalanced)?;
-                if pattern.next_if_eq(&'?').is_none() || pattern.peek() == Some(&'?') {
+                let optional = pattern.next_if_eq(&'?').is_some();
+                if pattern.peek() == Some(&'?')
+                    || (!optional && matches!(pattern.peek(), Some('+' | '*' | '{')))
+                {
                     return Err(unsupported());
                 }
-                terms[before] = Term::Open(terms.len() + 1);
-                terms.push(Term::Close(before));
+                if optional {
+                    terms[before] = Term::Open(terms.len() + 1);
+                    terms.push(Term::Close(before));
+                }
                 continue;
             }
             '.' => Atom::Dot,
@@ -248,7 +254,7 @@ fn endpoints(text: &str, branch: Branch, longest: &mut [usize]) {
             let same = state[i];
             state[i] = match term {
                 Term::Open(after) => state[i + 1].max(state[*after]),
-                Term::Close(_) => state[i + 1],
+                Term::Boundary | Term::Close(_) => state[i + 1],
                 Term::Consume(atom, repeat) => {
                     let mut next = if matches!(repeat, Some('*' | '?')) {
                         state[i + 1]
@@ -344,7 +350,7 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
 
 #[test]
 fn explicit_scope_and_work_limits() {
-    for pattern in ["[[:alpha:]]", "a|b", "(x)", r"\1", "a+?", "x{2}"] {
+    for pattern in ["[[:alpha:]]", "a|b", "(x)+", r"\1", "a+?", "x{2}"] {
         assert_eq!(matches("x", pattern).unwrap_err().code, "0A000");
     }
     assert_eq!(
@@ -377,6 +383,9 @@ fn regexp_replace_limits() {
 
 #[test]
 fn optional_groups_are_iterative_and_bounded() {
+    assert!(matches("ab", "^((a)?b)$").unwrap());
+    assert!(!matches("a", "^((a)?b)$").unwrap());
+    assert_eq!(regexp_replace("aba", "(ab)", "X", "g").unwrap(), "Xa");
     let nested = format!("{}a{}", "(".repeat(1300), ")?".repeat(1300));
     assert!(matches("a", &nested).unwrap());
     assert!(matches("", &nested).unwrap());

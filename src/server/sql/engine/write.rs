@@ -284,6 +284,7 @@ fn prepare_bound(
                 if matches!(expr.kind, super::super::parser::ExprKind::Default) {
                     default_bound(table, *index, &mut default_bytes)
                 } else {
+                    table.check_assignment(*index, false)?;
                     bind::bind_with_context(expr, &[], binding)
                 }
             })
@@ -299,6 +300,7 @@ fn prepare_bound(
                             target,
                             Type::Oid
                                 | Type::PgLsn
+                                | Type::Regtype
                                 | Type::Int2
                                 | Type::Int4
                                 | Type::Int8
@@ -467,10 +469,13 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                 )
                 | (Type::Oid, Type::Int4 | Type::Int8)
                 | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid)
-                | (Type::Regclass, Type::Int4 | Type::Int8 | Type::Oid)
+                | (
+                    Type::Regclass | Type::Regtype,
+                    Type::Int4 | Type::Int8 | Type::Oid
+                )
                 | (
                     Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid,
-                    Type::Regclass
+                    Type::Regclass | Type::Regtype
                 )
                 | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
                 | (
@@ -801,6 +806,7 @@ impl PreparedInsert {
             }
             _ => None,
         };
+        let generation = generated::Plan::compile(&target.columns, &target.defaults)?;
         let mut keys = UniqueKeys::new(target)?;
         let columns = self.describe();
         for input in self.rows {
@@ -824,6 +830,7 @@ impl PreparedInsert {
                     return Err(limit("table row limit exceeded"));
                 }
             }
+            generation.project(&mut row, false)?;
             for index in &not_null {
                 if row[*index] == Value::Null {
                     return Err(SqlError::new(
@@ -832,7 +839,7 @@ impl PreparedInsert {
                             "null value in column \"{}\" of relation \"{}\" violates not-null constraint",
                             self.schema[*index].0, self.target.name
                         ),
-                    ));
+                    ).detail(checks::failing_row(&row)));
                 }
             }
             checks::enforce(&self.check_plan, &row, &self.target.name)?;
@@ -869,12 +876,14 @@ impl PreparedInsert {
             output.columns = columns;
             output.relations = relations;
             let mut retained = 0;
-            for row in &staged {
+            for row in &mut staged {
+                generation.project(row, true)?;
                 let mut projected = Vec::with_capacity(self.returning.len());
                 for &i in &self.returning {
                     retained = budget(retained, row[i].bytes() + std::mem::size_of::<Value>())?;
                     projected.push(row[i].clone());
                 }
+                generation.clear_virtual(row);
                 output.rows.push(projected);
             }
         }

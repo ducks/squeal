@@ -8,10 +8,12 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_stats", 12053),
     ("pg_tablespace", 1213),
     ("pg_type", 1247),
+    ("pg_enum", 3501),
     ("pg_proc", 1255),
     ("pg_init_privs", 3394),
     ("pg_authid", 1260),
     ("pg_attribute", 1249),
+    ("pg_am", 2601),
     ("pg_amop", 2602),
     ("pg_amproc", 2603),
     ("pg_opclass", 2616),
@@ -31,9 +33,11 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
 pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
     ("pg_type", "pg_type_oid_index", 2703),
+    ("pg_enum", "pg_enum_oid_index", 3502),
     ("pg_proc", "pg_proc_oid_index", 2690),
     ("pg_class", "pg_class_oid_index", 2662),
     ("pg_authid", "pg_authid_oid_index", 2677),
+    ("pg_am", "pg_am_oid_index", 2652),
     ("pg_amop", "pg_amop_oid_index", 2756),
     ("pg_amproc", "pg_amproc_oid_index", 2757),
     ("pg_attrdef", "pg_attrdef_oid_index", 2657),
@@ -206,6 +210,18 @@ pub(super) fn quote(name: &str) -> String {
 #[cfg(test)]
 fn output(oid: u32, relations: Option<&RelationNames>) -> String {
     output_with_path(oid, relations, super::SearchPath::default())
+}
+
+pub(super) fn visible(oid: u32, context: EvaluationContext) -> Value {
+    if catalog_name(oid).is_some() {
+        return Value::Bool(true);
+    }
+    context
+        .relations
+        .and_then(|r| r.names.iter().find(|(_, id)| **id == oid))
+        .map_or(Value::Null, |(name, _)| {
+            Value::Bool(context.search_path.public_visible(None) && catalog_oid(name).is_none())
+        })
 }
 
 pub fn output_with_path(

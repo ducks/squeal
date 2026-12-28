@@ -385,7 +385,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                     input,
                     SourcePlan {
                         columns: Vec::new(),
-                        kind: SourceKind::Table(&[], None),
+                        kind: SourceKind::Working,
                     },
                 );
                 *input = SourcePlan {
@@ -631,6 +631,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -684,6 +685,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
+        | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
         | Kind::SqlCall(_, args)
@@ -759,6 +761,7 @@ fn rewrite(
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -812,6 +815,7 @@ fn rewrite(
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
+        | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
         | Kind::SqlCall(_, args)

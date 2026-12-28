@@ -153,6 +153,7 @@ pub(super) fn add(
 ) -> Result<Output> {
     require_writable_with_path(&name, path, "relation")?;
     let table = table_with_path(catalog, &name, path)?;
+    table.reject_virtual()?;
     if table.checks.contains_key(&constraint)
         || table
             .not_null_names
@@ -196,37 +197,41 @@ pub(super) fn add(
     Ok(Output::command("ALTER TABLE"))
 }
 
+pub(super) fn failing_row(row: &[Value]) -> String {
+    let values = row
+        .iter()
+        .map(|v| {
+            let mut text = v
+                .wire_with_context(EvaluationContext::default())
+                .unwrap_or_else(|| "null".into());
+            if text.len() > 64 {
+                let mut end = 64;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push_str("...");
+            }
+            text
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("Failing row contains ({values}).")
+}
+
 pub(super) fn enforce(checks: &[(String, Bound)], row: &[Value], table: &str) -> Result<()> {
     // PostgreSQL evaluates named CHECKs alphabetically, after NOT NULL.
     for (name, expr) in checks {
         match bind::evaluate(expr, row, &[], EvaluationContext::default())? {
             Value::Bool(true) | Value::Null => {}
             Value::Bool(false) => {
-                let values = row
-                    .iter()
-                    .map(|v| {
-                        let mut text = v
-                            .wire_with_context(EvaluationContext::default())
-                            .unwrap_or_else(|| "null".into());
-                        if text.len() > 64 {
-                            let mut end = 64;
-                            while !text.is_char_boundary(end) {
-                                end -= 1;
-                            }
-                            text.truncate(end);
-                            text.push_str("...");
-                        }
-                        text
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
                 return Err(SqlError::new(
                     "23514",
                     format!(
                         "new row for relation \"{table}\" violates check constraint \"{name}\""
                     ),
                 )
-                .detail(format!("Failing row contains ({values}).")));
+                .detail(failing_row(row)));
             }
             _ => {
                 return Err(SqlError::new(

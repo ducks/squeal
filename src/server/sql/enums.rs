@@ -27,6 +27,10 @@ pub struct Definition {
     pub name: String,
     pub labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array_oid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label_oids: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<super::ranges::Definition>,
 }
 
@@ -36,6 +40,27 @@ pub struct EnumValue {
     pub oid: u32,
     pub ordinal: u32,
     pub label: String,
+}
+
+impl Definition {
+    pub(super) fn array_name(&self) -> String {
+        let mut name = format!("_{}", self.name);
+        while name.len() > MAX_NAME {
+            name.pop();
+        }
+        name
+    }
+
+    pub(super) fn assign_ids(&mut self, oid: u32) -> Result<()> {
+        if self.range.is_none() {
+            let last = oid
+                .checked_add(1 + self.labels.len() as u32)
+                .ok_or_else(|| SqlError::new("54000", "enum OID space exhausted"))?;
+            self.array_oid = Some(oid + 1);
+            self.label_oids = ((oid + 1)..last).map(|id| id + 1).collect();
+        }
+        Ok(())
+    }
 }
 
 pub fn empty_registry() -> &'static Registry {
@@ -67,6 +92,16 @@ impl Registry {
             .find_map(|(oid, definition)| (definition.name == name).then_some(*oid))
     }
 
+    pub(super) fn array_element(&self, oid: u32) -> Option<super::array::Element> {
+        self.definition(oid)?
+            .array_oid
+            .map(|array| super::array::Element::Enum(oid, array))
+    }
+    pub fn enum_array(&self, array: u32) -> Option<super::array::Element> {
+        self.definitions.iter().find_map(|(&oid, def)| {
+            (def.array_oid == Some(array)).then_some(super::array::Element::Enum(oid, array))
+        })
+    }
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
         self.definitions.get(&oid).filter(|d| d.range.is_none())
     }
@@ -86,7 +121,8 @@ impl Registry {
                 .definitions
                 .values()
                 .map(|definition| {
-                    192 + definition.name.len()
+                    224 + definition.name.len()
+                        + definition.label_oids.len() * 4
                         + definition
                             .labels
                             .iter()
@@ -161,6 +197,7 @@ impl Registry {
         if self.definitions.len() > MAX_TYPES {
             return Err(invalid());
         }
+        let mut identities = self.definitions.keys().copied().collect::<BTreeSet<_>>();
         let mut names = BTreeSet::new();
         for (oid, definition) in &self.definitions {
             if *oid < 16384
@@ -172,10 +209,43 @@ impl Registry {
                         .is_some())
                 || definition.name.len() > MAX_NAME
                 || definition.name.contains('\0')
-                || !names.insert(&definition.name)
+                || !names.insert(definition.name.clone())
                 || (definition.range.is_some() && !definition.labels.is_empty())
                 || definition.labels.len() > MAX_LABELS
             {
+                return Err(invalid());
+            }
+            if let Some(array_oid) = definition.array_oid {
+                if definition.range.is_some()
+                    || definition.label_oids.len() != definition.labels.len()
+                    || !names.insert(definition.array_name())
+                {
+                    return Err(invalid());
+                }
+                for id in std::iter::once(array_oid).chain(definition.label_oids.iter().copied()) {
+                    if id < 16384
+                        || !identities.insert(id)
+                        || self
+                            .vector
+                            .installation()
+                            .is_some_and(|v| v.ids().contains(&id))
+                        || self
+                            .hstore
+                            .as_ref()
+                            .is_some_and(|v| v.ids().any(|i| i == id))
+                        || self
+                            .pg_trgm
+                            .as_ref()
+                            .is_some_and(|v| v.ids().any(|i| i == id))
+                        || self
+                            .unaccent
+                            .as_ref()
+                            .is_some_and(|v| v.ids().any(|i| i == id))
+                    {
+                        return Err(invalid());
+                    }
+                }
+            } else if !definition.label_oids.is_empty() {
                 return Err(invalid());
             }
             let mut labels = BTreeSet::new();
@@ -274,6 +344,8 @@ impl Registry {
         self.definitions.insert(
             oid,
             Definition {
+                array_oid: None,
+                label_oids: Vec::new(),
                 name,
                 labels,
                 range,
@@ -328,6 +400,20 @@ pub fn input_with_path(
         ordinal: ordinal as u32,
         label: label.into(),
     })
+}
+
+pub(super) fn valid_members(value: &Value, registry: &Registry) -> bool {
+    match value {
+        Value::Enum(v) => valid_value(v, registry),
+        Value::Array(a) if matches!(a.element, super::array::Element::Enum(..)) => {
+            a.values.iter().all(|v| match v {
+                Value::Null => true,
+                Value::Enum(v) => valid_value(v, registry),
+                _ => false,
+            })
+        }
+        _ => true,
+    }
 }
 
 pub fn valid_value(value: &EnumValue, registry: &Registry) -> bool {
@@ -477,6 +563,8 @@ mod tests {
         collision.definitions.insert(
             16385,
             Definition {
+                array_oid: None,
+                label_oids: Vec::new(),
                 name: "mood".into(),
                 labels: vec![],
                 range: None,
@@ -487,6 +575,8 @@ mod tests {
         collision.definitions.insert(
             16390,
             Definition {
+                array_oid: None,
+                label_oids: Vec::new(),
                 name: "vector".into(),
                 labels: vec![],
                 range: None,

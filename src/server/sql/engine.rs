@@ -11,20 +11,24 @@ mod comments;
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod explain;
 mod index_definition;
 mod join_using;
 mod mutation;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
+mod table_plan;
 mod update;
 pub(super) use mutation::Mutation;
 mod delta;
 mod enum_catalog;
 mod extensions;
 mod foreign_key;
+mod generated;
 mod gin_array;
 mod grouping;
+use super::parser::Generation;
 mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
@@ -136,6 +140,8 @@ pub struct Catalog {
     #[serde(skip)]
     enum_type_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
+    enum_label_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
     namespace_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     extension_catalog: std::sync::OnceLock<Box<Table>>,
@@ -169,6 +175,7 @@ impl Default for Catalog {
             enums: Some(super::enums::Registry::default()),
             range_catalog: std::sync::OnceLock::new(),
             enum_type_catalog: std::sync::OnceLock::new(),
+            enum_label_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
             description_catalog: std::sync::OnceLock::new(),
@@ -263,6 +270,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             })),
             range_catalog: std::sync::OnceLock::new(),
             enum_type_catalog: std::sync::OnceLock::new(),
+            enum_label_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
             description_catalog: std::sync::OnceLock::new(),
@@ -774,6 +782,7 @@ impl Catalog {
             for index in &table.unique_indexes {
                 index.keys(table)?;
             }
+            let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
             let check_plan = checks::compile(&table.checks, &table.columns)?;
             if table
                 .not_null_names
@@ -815,6 +824,18 @@ impl Catalog {
                 if bytes > MAX_BYTES {
                     return Err(limit("stored catalog exceeds memory budget"));
                 }
+                if default
+                    .generation
+                    .as_ref()
+                    .is_some_and(Generation::identity)
+                    && (!table.not_null.contains(index)
+                        || default
+                            .sequence_id()
+                            .and_then(|id| self.sequence_owners.get(&id))
+                            .is_none_or(|o| &o.table != name || o.column != *index))
+                {
+                    return Err(limit("invalid stored identity ownership"));
+                }
                 default.validate_enums(self.enum_types())?;
                 default.bound(table.columns[*index].ty)?;
                 if default
@@ -824,10 +845,13 @@ impl Catalog {
                     return Err(limit("stored column default references missing sequence"));
                 }
             }
-            if !table
-                .columns
-                .iter()
-                .any(|column| matches!(column.ty, Type::Enum(_)))
+            if !table.defaults.values().any(|d| d.generation.is_some())
+                && !table.columns.iter().any(|column| {
+                    matches!(
+                        column.ty,
+                        Type::Enum(_) | Type::Array(super::array::Element::Enum(..))
+                    )
+                })
                 && table
                     .rows
                     .validation_matches(&table.columns, &table.not_null, &table.checks)
@@ -851,7 +875,7 @@ impl Catalog {
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
                     let valid = stored_value_valid(value, column.ty)
-                        && (!matches!(value,Value::Enum(v) if !super::enums::valid_value(v,self.enum_types())));
+                        && super::enums::valid_members(value, self.enum_types());
                     if !valid {
                         return Err(limit("stored value does not match column type"));
                     }
@@ -860,6 +884,7 @@ impl Catalog {
                         return Err(limit("stored catalog exceeds memory budget"));
                     }
                 }
+                generated.validate(row)?;
                 checks::enforce(&check_plan, row, name)?;
             }
             table
@@ -883,6 +908,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Byte(_), Type::Char)
         | (Value::Procedure(_), Type::Regproc)
         | (Value::Relation(_), Type::Regclass)
+        | (Value::TypeOid(_), Type::Regtype)
         | (Value::Integer(_), Type::Int8)
         | (Value::Float4(_), Type::Float4)
         | (Value::Float8(_), Type::Float8)
@@ -1039,6 +1065,22 @@ fn lookup_table<'a>(
         return Ok(catalog
             .range_catalog
             .get_or_init(|| Box::new(system_catalogs::with_ranges(catalog.enum_types()))));
+    }
+    if name.catalog_visible() && name.name == "pg_enum" {
+        if catalog
+            .enum_types()
+            .definitions
+            .values()
+            .any(|d| d.labels.len() != d.label_oids.len())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "legacy enum labels have no catalog OIDs",
+            ));
+        }
+        return Ok(catalog
+            .enum_label_catalog
+            .get_or_init(|| Box::new(system_catalogs::enum_labels(catalog.enum_types()))));
     }
     if name.catalog_visible()
         && name.name == "pg_type"
@@ -1404,9 +1446,13 @@ pub(super) fn execute_with_notices(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut copied_defaults = BTreeMap::new();
+            let mut generation = BTreeMap::new();
+            let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        generation = options.generated;
+                        sequences = options.sequences;
                         let definitions = table_like::columns(
                             catalog,
                             definitions,
@@ -1586,6 +1632,15 @@ pub(super) fn execute_with_notices(
                     .checked_add(not_null::column_bytes(&column))
                     .filter(|n| *n <= MAX_BYTES)
                     .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
+                let mode = generation.remove(&column.name);
+                let default = default
+                    .or_else(|| sequences.remove(&column.name))
+                    .or_else(|| {
+                        mode.as_ref().map(|_| Expr {
+                            position: 1,
+                            kind: super::parser::ExprKind::Literal(Value::Null, column.ty),
+                        })
+                    });
                 let value = if let Some(expr) = default {
                     Some(defaults::StoredDefault::new_with_catalog(
                         &expr,
@@ -1596,7 +1651,10 @@ pub(super) fn execute_with_notices(
                 } else {
                     copied_defaults.remove(&column.name)
                 };
-                if let Some(value) = value {
+                if let Some(mut value) = value {
+                    if mode.is_some() {
+                        value.generation = mode;
+                    }
                     bytes = bytes
                         .checked_add(value.bytes())
                         .filter(|n| *n <= MAX_BYTES)
@@ -1628,6 +1686,22 @@ pub(super) fn execute_with_notices(
                     &not_null_names,
                 )?;
                 checks.insert(constraint, sql);
+            }
+            let plan = generated::Plan::compile(&columns, &defaults)?;
+            if plan.has_virtual()
+                && (!checks.is_empty()
+                    || !parents.is_empty()
+                    || not_null.iter().any(|i| {
+                        matches!(
+                            defaults.get(i).and_then(|d| d.generation.as_ref()),
+                            Some(Generation::Virtual(_))
+                        )
+                    }))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "constraints or inheritance with virtual columns are unsupported",
+                ));
             }
             checks::compile(&checks, &columns)?;
             if bytes
@@ -1674,7 +1748,7 @@ pub(super) fn execute_with_notices(
             };
             if !defaults.is_empty() {
                 let mut ids = catalog.default_ids()?;
-                for default in defaults.values_mut().filter(|d| !d.is_null_constant()) {
+                for default in defaults.values_mut().filter(|d| d.has_definition()) {
                     default.oid = Some(
                         ids.next()
                             .ok_or_else(|| limit("default OID space exhausted"))?,
@@ -1884,7 +1958,7 @@ pub(super) fn execute_with_notices(
         Statement::Explain(select) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
-            series_plan::explain(&query)
+            explain::plan(&query)
         }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
@@ -1923,7 +1997,7 @@ struct SourcePlan<'a> {
 }
 
 enum SourceKind<'a> {
-    Table(&'a [Vec<Value>], Option<&'a [usize]>),
+    Table(&'a Table, String),
     Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
@@ -2411,7 +2485,7 @@ fn source_rows(
         return Err(limit("join nesting limit exceeded"));
     }
     match &plan.kind {
-        SourceKind::Table(rows, _) => Ok(rows.to_vec()),
+        SourceKind::Table(table, _) => Ok(table.rows.to_vec()),
         SourceKind::Inherited(parts) => inheritance::rows(parts),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
@@ -2501,11 +2575,12 @@ fn scan_rows<'a>(
 ) -> Result<Cow<'a, [Vec<Value>]>> {
     if let [
         SourcePlan {
-            kind: SourceKind::Table(rows, _),
+            kind: SourceKind::Table(table, _),
             ..
         },
     ] = plans
     {
+        let rows = &table.rows;
         // Keep the candidate budget charged before filters or early LIMIT exits,
         // just as the generic join path does, without copying stored values.
         if rows.len() > MAX_ROWS {
@@ -3211,7 +3286,7 @@ impl PreparedSelect<'_> {
             if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
                 return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
             }
-            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
+            if !super::enums::valid_members(value, &relations.enums) {
                 return Err(SqlError::new("22P02", "invalid enum parameter identity"));
             }
         }
@@ -3267,6 +3342,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let table = table_plan::Plan::build(self);
         let physical = series_plan::Plan::build(self);
         let mut groups = physical
             .as_ref()
@@ -3276,7 +3352,9 @@ impl PreparedSelect<'_> {
             if let Some(filter) = if grouped {
                 having.as_ref()
             } else {
-                filter.as_ref().filter(|_| physical.is_none())
+                filter
+                    .as_ref()
+                    .filter(|_| physical.is_none() && table.is_none())
             } {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
@@ -3336,6 +3414,8 @@ impl PreparedSelect<'_> {
                 visit(&[])?;
             } else if let Some(plan) = &physical {
                 plan.scan(parameters, context, &mut visit)?;
+            } else if let Some(plan) = &table {
+                plan.scan(parameters, context, &mut visit)?;
             } else if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
@@ -3348,25 +3428,27 @@ impl PreparedSelect<'_> {
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        results.sort_by(|(_, a, _), (_, b, _)| {
-            for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
-                let ordering = match (a, b) {
-                    (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-                    (Value::Null, _) => std::cmp::Ordering::Greater,
-                    (_, Value::Null) => std::cmp::Ordering::Less,
-                    _ => a.cmp(b),
-                };
-                let ordering = if *descending {
-                    ordering.reverse()
-                } else {
-                    ordering
-                };
-                if !ordering.is_eq() {
-                    return ordering;
+        if !table.as_ref().is_some_and(|plan| plan.ordered()) {
+            results.sort_by(|(_, a, _), (_, b, _)| {
+                for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
+                    let ordering = match (a, b) {
+                        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+                        (Value::Null, _) => std::cmp::Ordering::Greater,
+                        (_, Value::Null) => std::cmp::Ordering::Less,
+                        _ => a.cmp(b),
+                    };
+                    let ordering = if *descending {
+                        ordering.reverse()
+                    } else {
+                        ordering
+                    };
+                    if !ordering.is_eq() {
+                        return ordering;
+                    }
                 }
-            }
-            std::cmp::Ordering::Equal
-        });
+                std::cmp::Ordering::Equal
+            });
+        }
         if *distinct && physical.is_some() && groups.is_none() {
             // The plan requires the sort keys to cover all distinct columns.
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);

@@ -1,3 +1,4 @@
+use super::explain::{detail, expression, node, unsupported};
 use super::*;
 use crate::sql::{order::Key, regclass::quote};
 
@@ -220,10 +221,6 @@ fn nested(
     Ok(true)
 }
 
-fn unsupported() -> SqlError {
-    SqlError::new("0A000", "EXPLAIN requires a supported integer series plan")
-}
-
 pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Output> {
     let plan = Plan::build(query).ok_or_else(unsupported)?;
     let mut lines = Vec::new();
@@ -233,23 +230,7 @@ pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Output> {
         depth += 1;
     }
     if !query.order.is_empty() {
-        let mut keys = Vec::new();
-        for (key, descending) in &query.order {
-            let expr = match key {
-                Key::Output(slot) => &query.projections[*slot],
-                Key::Expression(expr) => expr,
-            };
-            let mut key = expression(expr, &query.plans, true)?;
-            if !matches!(expr.kind, Kind::Column(_)) {
-                key = format!("({key})");
-            }
-            if *descending {
-                key.push_str(" DESC");
-            }
-            keys.push(key);
-        }
-        node(&mut lines, depth, "Sort");
-        detail(&mut lines, depth, "Sort Key", &keys.join(", "));
+        explain::sort(&mut lines, depth, query)?;
         depth += 1;
     }
     if plan.hash {
@@ -270,31 +251,7 @@ pub(super) fn explain(query: &PreparedSelect<'_>) -> Result<Output> {
     } else {
         loops(&mut lines, depth, &plan.scans, &query.plans)?;
     }
-    Ok(Output {
-        is_query: true,
-        relations: Default::default(),
-        columns: vec![Column {
-            qualifier: None,
-            name: "QUERY PLAN".into(),
-            ty: Type::Text,
-        }],
-        rows: lines
-            .into_iter()
-            .map(|line| vec![Value::Text(line)])
-            .collect(),
-        tag: "EXPLAIN".into(),
-    })
-}
-
-fn node(lines: &mut Vec<String>, depth: usize, name: &str) {
-    lines.push(if depth == 0 {
-        name.into()
-    } else {
-        format!("{}->  {name}", " ".repeat(depth * 6 - 4))
-    });
-}
-fn detail(lines: &mut Vec<String>, depth: usize, label: &str, value: &str) {
-    lines.push(format!("{}{label}: {value}", " ".repeat(depth * 6 + 2)));
+    Ok(explain::output(lines))
 }
 
 fn loops(
@@ -328,41 +285,5 @@ fn function(
         name.push_str(&quote(alias));
     }
     node(lines, depth, &name);
-    let filters = scan
-        .filters
-        .iter()
-        .map(|filter| expression(filter, sources, false))
-        .collect::<Result<Vec<_>>>()?;
-    let text = match filters.as_slice() {
-        [] => return Ok(()),
-        [one] => one.clone(),
-        _ => format!("({})", filters.join(" AND ")),
-    };
-    detail(lines, depth, "Filter", &text);
-    Ok(())
-}
-
-fn expression(expr: &Bound, sources: &[SourcePlan<'_>], qualify: bool) -> Result<String> {
-    let render = |e| expression(e, sources, qualify);
-    Ok(match &expr.kind {
-        Kind::Column(i) => {
-            let col = &sources[*i].columns[0];
-            let name = quote(&col.name);
-            if qualify && sources.len() > 1 {
-                format!(
-                    "{}.{name}",
-                    quote(col.qualifier.as_deref().ok_or_else(unsupported)?)
-                )
-            } else {
-                name
-            }
-        }
-        Kind::Literal(Value::Integer(n)) => n.to_string(),
-        Kind::Literal(Value::Text(s)) if expr.ty == Type::Text => {
-            format!("'{}'::text", s.replace('\'', "''"))
-        }
-        Kind::Binary(op, a, b) => format!("({} {op} {})", render(a)?, render(b)?),
-        Kind::Cast(arg, _) => format!("({})::{}", render(arg)?, expr.ty.display_name()),
-        _ => return Err(unsupported()),
-    })
+    explain::clauses(lines, depth, "Filter", &scan.filters, sources)
 }

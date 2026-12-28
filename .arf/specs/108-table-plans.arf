@@ -1,0 +1,16 @@
+what = "Plan simple table queries and expose real sequential and index scans through EXPLAIN (COSTS OFF)."
+why = "Selections should use maintained ordered row positions and expose whether a filter, sort or index walk supplies the result."
+how = "Bind table identities and snapshots, derive integer search bounds and order direction, and choose between sequential access, ordinary B-tree positions and a cached primary key permutation. Share predicates and ordering between execution and plan rendering."
+backup = "Retain the general executor for unsupported shapes. Exclude expression and partial indexes, invalidate primary lookup entries on writes and preserve the row budget."
+
+[context]
+id = "108-table-plans"
+status = "complete"
+branch = "feature/table-plans"
+depends_on = ["011b85-primary-keys","011b87-btree-indexes","103-explain-series"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/explain.c","src/backend/executor/nodeIndexscan.c","src/backend/executor/nodeIndexonlyscan.c","src/backend/executor/nodeSeqscan.c","src/backend/optimizer/path/indxpath.c","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare scan plans and rows for integer probes, bounds, reverse order, residual filters, aliases, sorting and limits. Check cache reuse, rollback, updates, deletes and restart."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/table_plans.py","python3 tests/explain_series.py","python3 tests/primary_keys.py","python3 tests/inheritance.py","python3 tests/catalog_oid_indexes.py"]
+evidence = ["docs/TABLE-PLANS.md"]

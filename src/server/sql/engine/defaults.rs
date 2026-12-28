@@ -8,6 +8,8 @@ const MAX_STEPS: usize = 64;
 pub(super) struct StoredDefault {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) oid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) generation: Option<super::Generation>,
     value: Value,
     ty: Type,
     steps: Vec<Step>,
@@ -53,6 +55,7 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
         #[serde(deny_unknown_fields)]
         struct Stored {
             oid: Option<u32>,
+            generation: Option<super::Generation>,
             value: Value,
             ty: Type,
             steps: Vec<Step>,
@@ -65,6 +68,7 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
         }
         Ok(Self {
             oid: stored.oid,
+            generation: stored.generation,
             value: stored.value,
             ty: stored.ty,
             steps: stored.steps,
@@ -77,6 +81,7 @@ impl<'de> serde::Deserialize<'de> for StoredDefault {
 impl PartialEq for StoredDefault {
     fn eq(&self, other: &Self) -> bool {
         self.oid == other.oid
+            && self.generation == other.generation
             && self.ty == other.ty
             && self.source == other.source
             && self.sequence_id == other.sequence_id
@@ -135,6 +140,7 @@ pub(super) fn stable_cast(source: Type, target: Type) -> bool {
                 | Type::Timestamp(_)
                 | Type::Timestamptz(_)
                 | Type::Timetz(_)
+                | Type::Regtype
                 | Type::Regproc
                 | Type::Array(_)
         )
@@ -315,7 +321,7 @@ impl Catalog {
         let mut changed = false;
         for table in self.tables.values_mut() {
             for default in table.defaults.values_mut() {
-                if default.oid.is_none() && !default.is_null_constant() {
+                if default.oid.is_none() && default.has_definition() {
                     default.oid = Some(
                         ids.next()
                             .ok_or_else(|| limit("default OID space exhausted"))?,
@@ -329,12 +335,21 @@ impl Catalog {
 }
 
 impl StoredDefault {
+    pub(super) fn has_definition(&self) -> bool {
+        self.generation
+            .as_ref()
+            .map_or_else(|| !self.is_null_constant(), |mode| !mode.identity())
+    }
+
     pub(super) fn is_null_constant(&self) -> bool {
         self.source.is_none() && self.value == Value::Null && self.steps.is_empty()
     }
 
     pub(super) fn expression(&self, catalog: &Catalog, target: Type) -> Result<String> {
         self.bound(target)?;
+        if let Some(Generation::Stored(sql) | Generation::Virtual(sql)) = &self.generation {
+            return Ok(format!("({sql})"));
+        }
         let mut steps = self.steps.as_slice();
         let mut sql = match self.source {
             Some(Source::Nextval) => {
@@ -536,6 +551,7 @@ impl StoredDefault {
                     steps.reverse();
                     return Ok(Self {
                         oid: None,
+                        generation: None,
                         value,
                         ty: bound.ty,
                         steps,
@@ -547,6 +563,7 @@ impl StoredDefault {
                     steps.reverse();
                     return Ok(Self {
                         oid: None,
+                        generation: None,
                         value: Value::Null,
                         ty: Type::Int8,
                         steps,
@@ -558,6 +575,7 @@ impl StoredDefault {
                     steps.reverse();
                     return Ok(Self {
                         oid: None,
+                        generation: None,
                         value: Value::Null,
                         ty: Type::Uuid,
                         steps,
@@ -573,6 +591,7 @@ impl StoredDefault {
                     steps.reverse();
                     return Ok(Self {
                         oid: None,
+                        generation: None,
                         value: Value::Null,
                         ty: Type::Timestamptz(precision),
                         steps,
@@ -703,6 +722,10 @@ impl StoredDefault {
     }
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+            + match &self.generation {
+                Some(Generation::Stored(sql) | Generation::Virtual(sql)) => sql.len(),
+                _ => 0,
+            }
             + self.value.bytes()
             + self.steps.len() * std::mem::size_of::<Step>()
             + 128

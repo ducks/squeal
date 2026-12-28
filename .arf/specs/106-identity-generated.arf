@@ -1,0 +1,16 @@
+what = "Support integer identity and generated columns in CREATE TABLE, LIKE and row mutations."
+why = "The PostgreSQL create_table_like regression distinguishes independent identity sequences from ordinary defaults and tests generated expressions with forward references."
+how = "Stage typed owned sequences for identity columns. Rebind generation expressions to the final column order, compute stored values on writes and project virtual values during scans. Preserve generation metadata through recovery."
+backup = "Reject independent assignments to protected columns, unsafe expression forms and unsupported virtual constraints."
+
+[context]
+id = "106-identity-generated"
+status = "complete"
+branch = "feature/identity-generated"
+depends_on = ["101-table-like", "054-upstream-delete", "011b22-sequence-ownership"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parse_utilcmd.c", "src/backend/rewrite/rewriteHandler.c", "src/backend/executor/nodeModifyTable.c", "src/test/regress/sql/create_table_like.sql", "src/test/regress/expected/create_table_like.out"]
+acceptance = ["Compare ALWAYS and BY DEFAULT identity, sequence independence, generated values on INSERT and UPDATE, LIKE combinations, forward references, catalog metadata, errors and post-restart writes. Record the unchanged regression result."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/identity_generated.py", "python3 tests/table_like.py", "python3 tests/serial_delete.py"]
+evidence = ["docs/IDENTITY-GENERATED.md"]

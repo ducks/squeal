@@ -162,6 +162,7 @@ impl Catalog {
 
 pub(super) struct Part<'a> {
     rows: &'a rows::Rows,
+    generation: generated::Plan,
     indexes: Vec<usize>,
 }
 
@@ -176,14 +177,13 @@ pub(super) fn source<'a>(
     } else {
         catalog.descendants(name)
     };
-    if children.is_empty() {
-        return Ok(SourceKind::Table(
-            &root.rows,
-            root.primary_key.as_ref().map(|key| key.columns.as_slice()),
-        ));
+    let generation = generated::Plan::compile(&root.columns, &root.defaults)?;
+    if children.is_empty() && !generation.has_virtual() {
+        return Ok(SourceKind::Table(root, name.into()));
     }
     let mut parts = vec![Part {
         rows: &root.rows,
+        generation,
         indexes: (0..root.columns.len()).collect(),
     }];
     for child in children {
@@ -201,6 +201,7 @@ pub(super) fn source<'a>(
             .collect::<Result<Vec<_>>>()?;
         parts.push(Part {
             rows: &table.rows,
+            generation: generated::Plan::default(),
             indexes,
         });
     }
@@ -224,6 +225,7 @@ pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
                     .ok_or_else(|| limit("inheritance scan memory limit exceeded"))?;
                 projected.push(value.clone());
             }
+            part.generation.project(&mut projected, true)?;
             rows.push(projected);
         }
     }

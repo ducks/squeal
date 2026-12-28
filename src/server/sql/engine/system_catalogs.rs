@@ -6,7 +6,31 @@ pub(super) fn is_reserved(name: &str) -> bool {
 }
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
+    let mut methods = std::collections::BTreeMap::new();
+    let mut referenced = std::collections::BTreeSet::new();
+    for table in catalog.tables.values() {
+        referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
+        for index in &table.brin_indexes {
+            methods.insert(index.name.as_str(), 3580);
+        }
+        for index in &table.gin_indexes {
+            methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
+        }
+    }
     let row = |name: &str, oid: u32, namespace, kind| {
+        let table = catalog.tables.get(name);
+        let indexed = table.is_some_and(|t| {
+            t.primary_key.is_some()
+                || !t.unique_indexes.is_empty()
+                || !t.ordered_indexes.is_empty()
+                || !t.gin_indexes.is_empty()
+                || !t.brin_indexes.is_empty()
+        });
+        let method = match kind {
+            b'r' => 2,
+            b'i' => methods.get(name).copied().unwrap_or(403),
+            _ => 0,
+        };
         vec![
             Value::Integer(oid.into()),
             Value::Text(name.into()),
@@ -44,6 +68,25 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
+            Value::Integer(0), // No typed tables.
+            Value::Integer(method),
+            Value::Integer(0), // No separate TOAST relations.
+            Value::Bool(indexed || (namespace == 11 && kind == b'r')),
+            Value::Byte(b'p'),
+            Value::Integer(table.map_or(0, |t| t.checks.len() as i64)),
+            Value::Bool(kind == b'v'),
+            Value::Bool(
+                referenced.contains(&oid)
+                    || table.is_some_and(|t| !t.triggers.is_empty() || !t.foreign_keys.is_empty()),
+            ),
+            Value::Bool(false), // Row security is unavailable.
+            Value::Bool(false),
+            Value::Byte(if kind == b'r' && namespace == 2200 {
+                b'd'
+            } else {
+                b'n'
+            }),
+            Value::Bool(false), // No declarative partitions.
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -101,6 +144,18 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("reltuples", Type::Float4),
                 ("relacl", Type::AclArray),
                 ("relfilenode", Type::Oid),
+                ("reloftype", Type::Oid),
+                ("relam", Type::Oid),
+                ("reltoastrelid", Type::Oid),
+                ("relhasindex", Type::Bool),
+                ("relpersistence", Type::Char),
+                ("relchecks", Type::Int2),
+                ("relhasrules", Type::Bool),
+                ("relhastriggers", Type::Bool),
+                ("relrowsecurity", Type::Bool),
+                ("relforcerowsecurity", Type::Bool),
+                ("relreplident", Type::Char),
+                ("relispartition", Type::Bool),
             ],
         ),
         rows: builtins
@@ -112,6 +167,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    static ACCESS_METHODS: OnceLock<Table> = OnceLock::new();
     static COLLATIONS: OnceLock<Table> = OnceLock::new();
     static TYPES: OnceLock<Table> = OnceLock::new();
     static RANGES: OnceLock<Table> = OnceLock::new();
@@ -121,6 +177,34 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_description" => {
             Some(DESCRIPTIONS.get_or_init(|| descriptions(super::super::enums::empty_registry())))
         }
+        "pg_am" => Some(ACCESS_METHODS.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_am",
+                &[
+                    ("oid", Type::Oid),
+                    ("amname", Type::Name),
+                    ("amtype", Type::Char),
+                ],
+                [
+                    (2, "heap", b't'),
+                    (403, "btree", b'i'),
+                    (405, "hash", b'i'),
+                    (783, "gist", b'i'),
+                    (2742, "gin", b'i'),
+                    (4000, "spgist", b'i'),
+                    (3580, "brin", b'i'),
+                ]
+                .into_iter()
+                .map(|(oid, name, kind)| {
+                    vec![
+                        Value::Integer(oid),
+                        Value::Text(name.into()),
+                        Value::Byte(kind),
+                    ]
+                })
+                .collect(),
+            )
+        })),
         "pg_collation" => Some(COLLATIONS.get_or_init(collations)),
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
         "pg_extension" => {
@@ -365,6 +449,7 @@ fn type_catalog() -> Table {
                     | Type::Oid
                     | Type::Regproc
                     | Type::Regclass
+                    | Type::Regtype
                     | Type::Text => b'b',
                     Type::Varchar(_)
                     | Type::Timestamp(_)
@@ -470,9 +555,47 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             b'b',
         );
     }
+    for (&oid, def) in &registry.definitions {
+        if let Some(array_oid) = def.array_oid {
+            rows.push(vec![
+                Value::Integer(array_oid.into()),
+                Value::Text(def.array_name()),
+                Value::Integer(oid.into()),
+                Value::Byte(b','),
+                Value::Procedure(750),
+                Value::Byte(b'b'),
+                Value::Integer(0),
+                Value::Integer(0),
+            ]);
+        }
+    }
     rows.sort_by(|a, b| a[0].cmp(&b[0]));
     table.rows = rows.into();
     table
+}
+
+pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
+    let mut rows = Vec::new();
+    for (&oid, def) in &registry.definitions {
+        for (i, (label, id)) in def.labels.iter().zip(&def.label_oids).enumerate() {
+            rows.push(vec![
+                Value::Integer((*id).into()),
+                Value::Integer(oid.into()),
+                Value::Float4(super::super::float4::Float4::new((i + 1) as f32)),
+                Value::Text(label.clone()),
+            ]);
+        }
+    }
+    super::column_catalogs::relation(
+        "pg_enum",
+        &[
+            ("oid", Type::Oid),
+            ("enumtypid", Type::Oid),
+            ("enumsortorder", Type::Float4),
+            ("enumlabel", Type::Name),
+        ],
+        rows,
+    )
 }
 
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
@@ -624,7 +747,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 119);
+        assert_eq!(types.rows.len(), 120);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -679,10 +802,10 @@ mod tests {
                 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1013, 1014, 1015, 1016,
                 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043, 1082, 1083,
                 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561, 1562, 1563,
-                1700, 2205, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615, 3643,
-                3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913,
-                3926, 3927, 4072, 4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448,
-                12449, 12450
+                1700, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615,
+                3643, 3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912,
+                3913, 3926, 3927, 4072, 4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447,
+                12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -705,7 +828,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            102
+            103
         );
         assert_eq!(
             types

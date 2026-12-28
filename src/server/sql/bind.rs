@@ -45,6 +45,7 @@ pub enum Kind {
     Lower(Box<Bound>),
     Upper(Box<Bound>),
     Md5(Box<Bound>),
+    TableIsVisible(Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -71,6 +72,7 @@ pub enum Kind {
     ArrayConstructor(super::array::Element, Vec<Bound>, bool),
     RangeInput(Vec<Bound>, bool),
     EnumInput(Vec<Bound>),
+    EnumFunction(super::functions::Function, Vec<Bound>),
     HstoreCall(super::hstore_functions::Operation, u32, u32, Vec<Bound>),
     TrigramCall(super::trigram_functions::Operation, u32, u32, Vec<Bound>),
     UnaccentCall(u32, u32, Vec<Bound>),
@@ -142,7 +144,8 @@ pub(super) fn validate_enum_references(
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
         || matches!(expr.ty,Type::Range(k) if !k.registered(registry))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())
-        || matches!(&expr.kind,Kind::Literal(Value::Enum(value)) if !super::enums::valid_value(value,registry))
+        || matches!(expr.ty,Type::Array(element @ super::array::Element::Enum(oid,_)) if registry.array_element(oid)!=Some(element))
+        || matches!(&expr.kind,Kind::Literal(value) if !super::enums::valid_members(value,registry))
     {
         return Err(SqlError::new(
             "42704",
@@ -155,6 +158,7 @@ pub(super) fn validate_enum_references(
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -208,6 +212,7 @@ pub(super) fn validate_enum_references(
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
+        | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
         | Kind::SqlCall(_, args)
@@ -255,6 +260,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
@@ -305,6 +311,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
         | Kind::RangeInput(args, _)
+        | Kind::EnumFunction(_, args)
         | Kind::EnumInput(args)
         | Kind::HstoreCall(_, _, _, args)
         | Kind::UnaccentCall(_, _, args)
@@ -361,6 +368,7 @@ pub fn coerce_mode_with_context(
         ));
     }
     super::column_functions::validate_cast(expr.ty, target)?;
+    super::regtype::validate_cast(expr.ty, target)?;
     super::timetz::validate_cast(expr.ty, target)?;
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
@@ -590,6 +598,7 @@ pub fn common_type(
             }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (Type::Regclass, Type::Oid) | (Type::Oid, Type::Regclass) => target,
+            (Type::Regtype, Type::Oid) | (Type::Oid, Type::Regtype) => target,
             (t, Type::Unknown) => t,
             (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => {
                 Type::Int8
@@ -759,6 +768,13 @@ pub(super) fn comparison(
         ));
     }
     let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
+        (
+            Type::Regtype,
+            Type::Regtype | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
+        )
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regtype) => {
+            Type::Oid
+        }
         (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => Type::Oid,
         (
@@ -1862,6 +1878,33 @@ fn bind_scalar(
                 };
                 return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
             }
+            if named(name) == Some(Function::TableIsVisible) {
+                let invalid = || {
+                    SqlError::new("42883", "pg_table_is_visible requires one oid argument")
+                        .at(expr.position)
+                };
+                let [arg] = args.as_slice() else {
+                    return Err(invalid());
+                };
+                let input = child(arg)?;
+                if !matches!(
+                    input.ty.domain_base(),
+                    Type::Unknown
+                        | Type::Oid
+                        | Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Regclass
+                        | Type::Regproc
+                ) {
+                    return Err(invalid());
+                }
+                return Ok(Bound {
+                    kind: Kind::TableIsVisible(Box::new(coerce(input, Type::Oid)?)),
+                    ty: Type::Bool,
+                    label: name.clone(),
+                });
+            }
             if named(name) == Some(Function::CurrentSchemas) {
                 let invalid = || {
                     SqlError::new("42883", "current_schemas requires one boolean argument")
@@ -2131,6 +2174,13 @@ fn bind_scalar(
                     ty,
                     label: name.clone(),
                 });
+            }
+            if let Some(
+                function @ (Function::EnumFirst | Function::EnumLast | Function::EnumRange),
+            ) = named(name)
+            {
+                let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::enum_functions::bind(name, function, inputs, expr.position, context);
             }
             if named(name) == Some(Function::EnumIn) {
                 if args.len() != 2 {
@@ -2777,6 +2827,13 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::trigram_functions::evaluate(*op, *extension, *function, &values, context)?
         }
+        Kind::EnumFunction(function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::enum_functions::evaluate(*function, expr.ty, &values, context)?
+        }
         Kind::EnumInput(args) => {
             let values = args
                 .iter()
@@ -3086,6 +3143,16 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::TableIsVisible(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Integer(oid) => super::regclass::visible(oid as u32, context),
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid pg_table_is_visible argument",
+                ));
+            }
+        },
         Kind::CurrentSchemas(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Bool(implicit) => {

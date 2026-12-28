@@ -102,6 +102,7 @@ pub(super) fn add(
     require_writable_with_path(&child, path, "table")?;
     require_writable_with_path(&parent, path, "table")?;
     let owner = table_with_path(catalog, &child, path)?;
+    owner.reject_virtual()?;
     let referenced = table_with_path(catalog, &parent, path)?;
     let parent_column = column(referenced, &target)?;
     let key = supporting_keys(catalog, referenced, parent_column)

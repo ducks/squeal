@@ -94,6 +94,7 @@ pub(super) fn create(
 ) -> Result<()> {
     require_writable_with_path(&relation, path, "relation")?;
     let target = table_with_path(catalog, &relation, path)?;
+    target.reject_virtual()?;
     let pos = match target.triggers.binary_search_by(|t| t.name.cmp(&name)) {
         Ok(_) => {
             return Err(SqlError::new(

@@ -8,6 +8,7 @@ pub enum Function {
     PgGetExpr = 1716,
     Now = 1299,
     Random = 1598,
+    TableIsVisible = 2079,
     CurrentSchemas = 1403,
     NumaAvailable = 4099,
     ShmemAllocationsNuma = 4100,
@@ -60,6 +61,9 @@ pub enum Function {
     RangeIn = 3834,
     AnyRangeIn = 3832,
     EnumIn = 3506,
+    EnumFirst = 3528,
+    EnumLast = 3529,
+    EnumRange = 3531,
     DomainIn = 2597,
     AnyIn = 2294,
     AnyElementIn = 2312,
@@ -73,6 +77,7 @@ pub enum Function {
     Int4In = 42,
     RegprocIn = 44,
     RegclassIn = 2218,
+    RegtypeIn = 2220,
     TextIn = 46,
     Int8In = 460,
     Float4In = 200,
@@ -158,6 +163,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_get_expr", Function::PgGetExpr),
     ("now", Function::Now),
     ("random", Function::Random),
+    ("pg_table_is_visible", Function::TableIsVisible),
     ("current_schemas", Function::CurrentSchemas),
     ("pg_numa_available", Function::NumaAvailable),
     (
@@ -213,6 +219,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("range_in", Function::RangeIn),
     ("anyrange_in", Function::AnyRangeIn),
     ("enum_in", Function::EnumIn),
+    ("enum_first", Function::EnumFirst),
+    ("enum_last", Function::EnumLast),
+    ("enum_range", Function::EnumRange),
     ("domain_in", Function::DomainIn),
     ("any_in", Function::AnyIn),
     ("anyelement_in", Function::AnyElementIn),
@@ -226,6 +235,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("int4in", Function::Int4In),
     ("regprocin", Function::RegprocIn),
     ("regclassin", Function::RegclassIn),
+    ("regtypein", Function::RegtypeIn),
     ("textin", Function::TextIn),
     ("int8in", Function::Int8In),
     ("float4in", Function::Float4In),
@@ -319,6 +329,7 @@ impl Function {
             Self::Int4In => Type::Int4,
             Self::RegprocIn => Type::Regproc,
             Self::RegclassIn => Type::Regclass,
+            Self::RegtypeIn => Type::Regtype,
             Self::TextIn => Type::Text,
             Self::Int8In => Type::Int8,
             Self::Float4In => Type::Float4,
@@ -410,6 +421,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
         3166 => return Some("pg_size_pretty"),
+        3530 => return Some("enum_range"),
         5045 => return Some("gcd"),
         5047 => return Some("lcm"),
         3922 => return Some("int4range_subdiff"),
@@ -507,6 +519,25 @@ mod tests {
             assert!(FUNCTIONS[..index].iter().all(|(prior_name, prior)| {
                 name != prior_name && *function as u32 != *prior as u32
             }));
+            if matches!(
+                function,
+                Function::EnumFirst | Function::EnumLast | Function::EnumRange
+            ) {
+                let mut db = Catalog::default();
+                run("CREATE TYPE shade AS ENUM ('red')", &mut db).unwrap();
+                let rows = run(&format!("SELECT {name}(NULL::shade)"), &mut db)
+                    .unwrap()
+                    .rows;
+                assert_eq!(
+                    rows[0][0].wire().unwrap(),
+                    if *function == Function::EnumRange {
+                        "{red}"
+                    } else {
+                        "red"
+                    }
+                );
+                continue;
+            }
             if matches!(function, Function::GenRandomUuid | Function::UuidV4) {
                 let result = run(&format!("SELECT {name}()"), &mut catalog).unwrap();
                 assert!(
