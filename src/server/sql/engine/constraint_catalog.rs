@@ -17,6 +17,7 @@ pub(super) struct Identity {
 enum Constraint<'a> {
     Required(usize),
     Exclusion(&'a gist::Definition),
+    Unique(&'a index::Definition, table_key::Kind),
     Check(&'a str),
     Primary(&'a primary_key::Definition),
     Foreign(&'a foreign_key::Definition),
@@ -38,6 +39,10 @@ impl Table {
                     .iter()
                     .map(|pk| (pk.name.as_str(), Constraint::Primary(pk))),
             )
+            .chain(self.unique_indexes.iter().filter_map(|i| {
+                i.constraint
+                    .map(|k| (i.name.as_str(), Constraint::Unique(i, k)))
+            }))
             .chain(
                 self.gist_indexes
                     .iter()
@@ -247,6 +252,17 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     check_columns(&stored_expression(sql)?, t, &mut columns)?;
                     (b'c', keys(&columns))
                 }
+                Constraint::Unique(idx, k) => {
+                    index = catalog.relation_oids[label];
+                    (
+                        if k == table_key::Kind::Exclusion {
+                            b'x'
+                        } else {
+                            b'u'
+                        },
+                        keys(&idx.columns),
+                    )
+                }
                 Constraint::Exclusion(idx) => {
                     index = catalog.relation_oids[label];
                     (b'x', keys(&[idx.column]))
@@ -330,6 +346,27 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
 fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey> {
     let column = |i: usize| quote(&t.columns[i].name);
     Ok(match kind {
+        Constraint::Unique(idx, k) => {
+            let excl = k == table_key::Kind::Exclusion;
+            let prefix = if excl {
+                "EXCLUDE USING btree"
+            } else {
+                "UNIQUE"
+            };
+            let keys = idx
+                .columns
+                .iter()
+                .map(|&i| {
+                    if excl {
+                        format!("{} WITH =", column(i))
+                    } else {
+                        column(i)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{prefix} ({keys}){}", table_key::include(t, &idx.include)).into()
+        }
         Constraint::Required(i) => format!("NOT NULL {}", column(i)).into(),
         Constraint::Exclusion(idx) => {
             let mut sql = format!("EXCLUDE USING gist ({} WITH &&)", column(idx.column));
@@ -357,7 +394,11 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
             } else {
                 ""
             };
-            format!("PRIMARY KEY ({names}){suffix}").into()
+            format!(
+                "PRIMARY KEY ({names}){}{suffix}",
+                table_key::include(t, &pk.include)
+            )
+            .into()
         }
         Constraint::Foreign(fk) => {
             let (name, p) = catalog

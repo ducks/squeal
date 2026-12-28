@@ -880,7 +880,9 @@ impl PreparedInsert {
                 let mut matched = primary;
                 let mut nulls_equal = false;
                 for index in &target.unique_indexes {
-                    if index.matches_key(&key) {
+                    if index.constraint != Some(table_key::Kind::Exclusion)
+                        && index.matches_key(&key)
+                    {
                         matched = true;
                         nulls_equal |= index.nulls_not_distinct;
                     }
@@ -1146,6 +1148,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::AlterDefault(name, _, _)
     | Statement::AddForeignKey(name, ..)
     | Statement::AddCheck(name, ..)
+    | Statement::AddKey(name, ..)
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
@@ -1196,6 +1199,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AlterDefault(..)
         | Statement::AddForeignKey(..)
         | Statement::AddCheck(..)
+        | Statement::AddKey(..)
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)

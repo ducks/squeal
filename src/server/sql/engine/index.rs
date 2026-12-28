@@ -199,6 +199,7 @@ pub(super) fn create(
                 name,
                 columns,
                 include: payload,
+                constraint: None,
                 nulls_not_distinct,
                 coalesce_keys: (!coalesce_keys.is_empty())
                     .then(|| coalesce_keys.into_boxed_slice()),
@@ -283,9 +284,13 @@ pub(super) fn drop(
             )
         })?;
     if catalog.tables[owner]
-        .gist_indexes
+        .unique_indexes
         .iter()
-        .any(|i| i.exclusion && i.name == name.name)
+        .any(|i| i.name == name.name && i.constraint.is_some())
+        || catalog.tables[owner]
+            .gist_indexes
+            .iter()
+            .any(|i| i.exclusion && i.name == name.name)
     {
         return Err(SqlError::new(
             "2BP01",
@@ -337,6 +342,8 @@ pub(super) struct Definition {
     pub(super) columns: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) include: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) constraint: Option<table_key::Kind>,
     pub(super) nulls_not_distinct: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) predicate: Option<Box<str>>,
@@ -390,7 +397,7 @@ impl Definition {
     }
 
     pub(super) fn supports_reference(&self, column: usize) -> bool {
-        self.matches_key(&[column])
+        self.constraint != Some(table_key::Kind::Exclusion) && self.matches_key(&[column])
     }
 
     pub(super) fn matches_key(&self, key: &[usize]) -> bool {
@@ -486,6 +493,7 @@ impl Definition {
         }
         if self.matches_key(&self.columns) {
             keys.describe(&self.name, table);
+            keys.exclusion = self.constraint == Some(table_key::Kind::Exclusion);
         }
         let predicate =
             index_predicate::Predicate::compile(self.predicate.as_deref(), &table.columns)?;
@@ -682,6 +690,7 @@ fn stored_indexes_enforce_batches_and_validate_recovery() {
         .unique_indexes
         .push(Definition {
             include: vec![],
+            constraint: None,
             name: "indexed_pair".into(),
             columns: vec![0, 1],
             nulls_not_distinct: false,
@@ -766,6 +775,7 @@ fn index_capacity_is_atomic_and_reusable_across_tables() {
             .unique_indexes
             .push(Definition {
                 include: vec![],
+                constraint: None,
                 name,
                 columns: vec![0],
                 nulls_not_distinct: false,

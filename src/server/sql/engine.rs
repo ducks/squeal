@@ -30,6 +30,7 @@ mod predicate;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
+mod table_key;
 mod table_plan;
 mod tid_join;
 mod tid_plan;
@@ -1393,6 +1394,17 @@ pub(super) fn execute_from(
     }
     let mut statement = statement;
     if let Statement::Create(table, _, _, options) = &mut statement {
+        if !options.keys.is_empty() {
+            let specs = std::mem::take(&mut options.keys);
+            let name = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            for spec in specs {
+                table_key::add(&mut candidate, name.clone(), spec, context)?;
+            }
+            *catalog = candidate;
+            return Ok(output);
+        }
         if let Some(columns) = options.exclusion.take() {
             let table = table.clone();
             let mut candidate = catalog.clone();
@@ -1412,6 +1424,7 @@ pub(super) fn execute_from(
             | Statement::DropIndex(..)
             | Statement::CreateView(..)
             | Statement::DropView(..)
+            | Statement::AddKey(..)
             | Statement::AddPrimaryKey(..)
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
@@ -1671,6 +1684,7 @@ pub(super) fn execute_from(
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)
         }
+        Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }

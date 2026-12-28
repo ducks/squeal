@@ -282,8 +282,19 @@ pub struct Reference {
     pub target: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct TableKey {
+    pub name: Option<String>,
+    pub primary: bool,
+    pub exclusion: bool,
+    pub columns: Vec<String>,
+    pub include: Vec<String>,
+    pub using_index: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub keys: Vec<TableKey>,
     pub exclusion: Option<Vec<String>>,
     pub hash_ops: Vec<Option<String>>,
     pub hash_bound: Option<(i64, i64)>,
@@ -409,6 +420,7 @@ pub enum Statement {
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
+    AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
         RelationName,
         String,
@@ -3982,15 +3994,11 @@ impl Parser<'_> {
                 if self.eat("foreign") {
                     return self.foreign_key(name, constraint);
                 }
-                self.expect("primary")?;
-                self.expect("key")?;
-                self.expect("(")?;
-                let mut columns = vec![self.identifier()?];
-                while self.eat(",") {
-                    columns.push(self.identifier()?);
+                let spec = self.table_key(constraint, true)?;
+                if spec.primary && spec.using_index.is_none() && spec.include.is_empty() {
+                    return Ok(Statement::AddPrimaryKey(name, spec.name, spec.columns));
                 }
-                self.expect(")")?;
-                return Ok(Statement::AddPrimaryKey(name, constraint, columns));
+                return Ok(Statement::AddKey(name, Box::new(spec)));
             }
             self.expect("alter")?;
             self.eat("column");
@@ -4965,6 +4973,29 @@ impl Parser<'_> {
                     self.expect(",")?;
                     continue;
                 }
+                let upcoming = |offset: usize, word: &str| matches!(self.tokens.get(self.cursor+offset).map(|t|&t.kind),Some(TokenKind::Word(w)) if w==word);
+                let named_key =
+                    self.is("constraint") && (upcoming(2, "unique") || upcoming(2, "primary"));
+                if named_key
+                    || self.is("primary")
+                    || self.is("unique")
+                    || self.is("exclude") && upcoming(2, "btree")
+                {
+                    if options.if_not_exists || options.keys.len() >= 32 {
+                        return Err(SqlError::new("0A000", "unsupported table key options"));
+                    }
+                    let name = if self.eat("constraint") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
+                    options.keys.push(self.table_key(name, false)?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
+                }
                 if self.eat("exclude") {
                     if options.exclusion.is_some() || options.if_not_exists {
                         return Err(SqlError::new(
@@ -5612,6 +5643,63 @@ impl Parser<'_> {
             return Ok(Statement::Drop(names));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn table_key(&mut self, name: Option<String>, alter: bool) -> Result<TableKey> {
+        let exclusion = self.eat("exclude");
+        let primary = if exclusion {
+            self.expect("using")?;
+            self.expect("btree")?;
+            false
+        } else if self.eat("primary") {
+            self.expect("key")?;
+            true
+        } else {
+            self.expect("unique")?;
+            false
+        };
+        let mut spec = TableKey {
+            name,
+            primary,
+            exclusion,
+            columns: Vec::new(),
+            include: Vec::new(),
+            using_index: None,
+        };
+        if alter && !exclusion && self.eat("using") {
+            self.expect("index")?;
+            spec.using_index = Some(self.identifier()?);
+            return Ok(spec);
+        }
+        self.expect("(")?;
+        loop {
+            spec.columns.push(self.identifier()?);
+            if exclusion {
+                self.expect("with")?;
+                self.expect("=")?;
+            }
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        if self.eat("include") {
+            self.expect("(")?;
+            loop {
+                spec.include.push(self.identifier()?);
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        if spec.include.len() + spec.columns.len() > 32 {
+            return Err(SqlError::new(
+                "54011",
+                "cannot use more than 32 columns in an index",
+            ));
+        }
+        Ok(spec)
     }
 
     fn index_fillfactor(&mut self) -> Result<u8> {
@@ -6386,6 +6474,7 @@ pub(super) fn validate_enum_references(
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
         | Statement::AddCheck(..)
+        | Statement::AddKey(..)
         | Statement::AddPrimaryKey(..)
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)

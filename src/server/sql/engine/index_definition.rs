@@ -191,8 +191,11 @@ impl Catalog {
                     "btree",
                     true,
                     keys.clone(),
-                    keys.into_iter().map(Into::into).collect(),
-                    String::new(),
+                    keys.into_iter()
+                        .chain(pk.include.iter().copied().map(column))
+                        .map(Into::into)
+                        .collect(),
+                    table_key::include(table, &pk.include),
                 );
             }
             for idx in &table.unique_indexes {
@@ -259,7 +262,7 @@ impl Catalog {
                 add(
                     &idx.name,
                     "btree",
-                    true,
+                    idx.constraint != Some(table_key::Kind::Exclusion),
                     keys.into_iter().map(|k| k.sql).collect(),
                     attrs,
                     suffix,
