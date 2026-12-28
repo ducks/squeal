@@ -72,7 +72,11 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(method),
             Value::Integer(0), // No separate TOAST relations.
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
-            Value::Byte(b'p'),
+            Value::Byte(if namespace != 11 && catalog.temporary.is_some() {
+                b't'
+            } else {
+                b'p'
+            }),
             Value::Integer(table.map_or(0, |t| t.checks.len() as i64)),
             Value::Bool(kind == b'v'),
             Value::Bool(
@@ -81,7 +85,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             ),
             Value::Bool(false), // Row security is unavailable.
             Value::Bool(false),
-            Value::Byte(if kind == b'r' && namespace == 2200 {
+            Value::Byte(if kind == b'r' && namespace != 11 {
                 b'd'
             } else {
                 b'n'
@@ -100,7 +104,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            Value::Integer(catalog.namespaces.acls.owner_id(oid).into()),
+            Value::Integer(catalog.relation_owner(oid).into()),
+            Value::Bool(
+                catalog.has_children(name)
+                    || catalog
+                        .temporary
+                        .as_ref()
+                        .is_some_and(|t| t.had_children.contains(&oid)),
+            ),
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -128,7 +139,15 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         } else {
             b'i'
         };
-        row(name, oid, 2200, kind)
+        row(
+            name,
+            oid,
+            catalog
+                .temporary
+                .as_ref()
+                .map_or(2200, |t| i64::from(t.namespace)),
+            kind,
+        )
     });
     Table {
         tablespace: None,
@@ -174,6 +193,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("relispartition", Type::Bool),
                 ("reloptions", Type::Array(crate::sql::array::Element::Text)),
                 ("relowner", Type::Oid),
+                ("relhassubclass", Type::Bool),
             ],
         ),
         rows: builtins
@@ -551,8 +571,12 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
             Value::Byte(b','),
             Value::Procedure(input),
             Value::Byte(kind),
-            Value::Integer(if kind == b'd' { 25 } else { 0 }),
-            Value::Integer(if kind == b'd' { 100 } else { 0 }),
+            Value::Integer(registry.domain(oid).map_or(0, |d| d.base().oid().into())),
+            Value::Integer(
+                registry
+                    .domain(oid)
+                    .map_or(0, |d| collation(d.base()).into()),
+            ),
         ]);
     };
     for (kind, name) in [
@@ -567,7 +591,7 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.text_domain {
+        if definition.text_domain || definition.int_array_domain {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');

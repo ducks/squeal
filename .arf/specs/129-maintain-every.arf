@@ -1,0 +1,15 @@
+what = "Analyze eligible tables across session and permanent catalogs"
+why = "PostgreSQL updates a temporary inheritance parent's relhassubclass during maintenance and clears ON COMMIT DELETE ROWS tables with their indexes."
+how = "Track temporary OIDs, owners and inheritance in the session. Resolve SET ROLE against pg_authid, filter maintenance by owner, and expose session metadata in pg_class."
+backup = "Restrict switched roles to maintenance, session table operations and limited catalog reads. Reject mixed persistent and temporary inheritance."
+[context]
+id = "129-maintain-every"
+status = "complete"
+branch = "feature/maintain-every"
+depends_on = ["036-temp-tables","045-analyze-statistics","126-security-label"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/maintain_every.sql","src/backend/commands/analyze.c","src/backend/commands/tablecmds.c","src/include/catalog/pg_class.h"]
+acceptance = ["Compare owner filtering, parent metadata, transactional role changes and indexed temporary table commit cleanup with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/maintain_every.py && python3 tests/temp_tables.py"]
+evidence = ["docs/MAINTAIN-EVERY.md"]

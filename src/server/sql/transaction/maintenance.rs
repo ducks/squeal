@@ -28,7 +28,7 @@ impl Session {
         let context = self.command_context();
         let mut db = self.lock().await?;
         let mut working = db.catalog.clone();
-        let output = if let Statement::Vacuum(target, _) = &statement {
+        let output = if let Statement::Vacuum(target, ..) = &statement {
             let target = target.clone();
             let output = engine::execute_with_context(statement, &mut working, context)?;
             context.check_timeout()?;

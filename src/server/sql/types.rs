@@ -12,6 +12,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) role_oid: Option<u32>,
     pub(crate) scans: super::settings::ScanSettings,
     pub(crate) sql_depth: u8,
     pub(crate) sql_calls: Option<&'a std::sync::atomic::AtomicUsize>,
@@ -37,6 +38,7 @@ pub struct EvaluationContext<'a> {
 impl Default for EvaluationContext<'_> {
     fn default() -> Self {
         Self {
+            role_oid: None,
             working_rows: None,
             sql_depth: 0,
             sql_calls: None,
@@ -89,6 +91,7 @@ impl<'a> EvaluationContext<'a> {
         'a: 'b,
     {
         EvaluationContext {
+            role_oid: self.role_oid,
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,
             sql_calls: self.sql_calls,

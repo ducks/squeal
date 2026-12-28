@@ -16,6 +16,16 @@ pub(super) struct SettingsState {
 }
 
 impl SettingsState {
+    pub fn active_role(&self) -> Option<u32> {
+        self.current.role.as_ref().map(|(_, oid)| *oid)
+    }
+    pub fn set_role(&mut self, role: Option<(String, u32)>) {
+        if let Some(frame) = &mut self.frame {
+            frame.commit.role = role.clone();
+        }
+        self.current.role = role;
+    }
+
     pub fn client_encoding(&self) -> &'static str {
         self.current.client_encoding()
     }
@@ -110,7 +120,17 @@ impl SettingsState {
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         match command {
             SettingsCommand::Show { name } => {
-                let (name, value) = self.current.get(&name)?;
+                let (name, value) = if name == "role" {
+                    (
+                        "role",
+                        self.current
+                            .role
+                            .as_ref()
+                            .map_or_else(|| "none".to_owned(), |(name, _)| name.clone()),
+                    )
+                } else {
+                    self.current.get(&name)?
+                };
                 Ok((
                     Output {
                         is_query: true,

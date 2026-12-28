@@ -771,7 +771,14 @@ impl PreparedInsert {
                 return Err(SqlError::new("22P02", "invalid enum parameter identity"));
             }
         }
-        let mut bytes: usize = catalog.metadata_bytes()
+        if catalog
+            .tables
+            .values()
+            .any(|table| table.rows.bytes() > MAX_BYTES)
+        {
+            return Err(limit("stored catalog exceeds memory budget"));
+        }
+        let mut bytes: usize = catalog.bounded_metadata_bytes()?
             + catalog.ownership_bytes()
             + catalog.relation_oid_bytes()
             + catalog
@@ -790,6 +797,7 @@ impl PreparedInsert {
                 .values()
                 .map(|t| t.rows.bytes())
                 .sum::<usize>();
+        let initial_bytes = bytes;
         let mut staged = Vec::with_capacity(self.rows.len());
         let target = table(catalog, &self.target)?;
         let has_triggers = !target.triggers.is_empty();
@@ -871,16 +879,16 @@ impl PreparedInsert {
             let before_row = bytes;
             if input.is_empty() {
                 for value in &row {
-                    bytes = budget(bytes, value.bytes())?;
+                    bytes = catalog_budget(bytes, value.bytes())?;
                 }
             } else {
                 // Count NULL placeholders before allocating, then replace their charge per field.
-                bytes = budget(bytes, self.schema.len() * Value::Null.bytes())?;
+                bytes = catalog_budget(bytes, self.schema.len() * Value::Null.bytes())?;
                 row = vec![Value::Null; self.schema.len()];
                 for index in &self.evaluation_order {
                     let expr = &input[*index];
                     let value = effects::evaluate(expr, catalog, values, context, allocate)?;
-                    bytes = budget(bytes - Value::Null.bytes(), value.bytes())?;
+                    bytes = catalog_budget(bytes - Value::Null.bytes(), value.bytes())?;
                     row[*index] = value;
                 }
             }
@@ -958,7 +966,8 @@ impl PreparedInsert {
             .tables
             .get_mut(&self.target.name)
             .ok_or_else(|| SqlError::new("XX000", "validated INSERT target disappeared"))?;
-        let mut available = MAX_BYTES - bytes;
+        budget(table.rows.bytes(), bytes - initial_bytes)?;
+        let mut available = MAX_CATALOG_BYTES - bytes;
         let ordered = ordered_index::stage(table, &staged, &mut available)?;
         let brin = brin::stage(table, &staged, &mut available)?;
         gin_array::append(table, &staged, available)?;
@@ -1030,6 +1039,13 @@ impl UniqueKeys {
     }
 }
 
+pub(super) fn catalog_budget(bytes: usize, additional: usize) -> Result<usize> {
+    bytes
+        .checked_add(additional)
+        .filter(|total| *total <= MAX_CATALOG_BYTES)
+        .ok_or_else(|| limit("volatile catalog memory limit exceeded"))
+}
+
 pub(super) fn budget(bytes: usize, additional: usize) -> Result<usize> {
     bytes
         .checked_add(additional)
@@ -1085,6 +1101,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
+        | Statement::LoginEvent(..)
         | Statement::CreateSchema(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)
@@ -1118,6 +1135,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Ok(PreparedUtility { statement, columns }),

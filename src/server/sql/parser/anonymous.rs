@@ -1,4 +1,5 @@
 use super::*;
+mod loops;
 use crate::sql::{
     bind::{self, Bound, Column},
     plpgsql::{MAX_BODY_BYTES, MAX_STATEMENTS},
@@ -25,7 +26,7 @@ pub(in crate::sql) fn execute(
     body: &str,
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
-) -> Result<()> {
+) -> Result<Option<loops::Program>> {
     if body.len() > MAX_BODY_BYTES {
         return Err(SqlError::new("54000", "anonymous block exceeds byte limit"));
     }
@@ -40,6 +41,11 @@ pub(in crate::sql) fn execute(
         subquery_depth: 0,
         memberships: None,
     };
+    if parser.is("begin")
+        && matches!(parser.tokens.get(1).map(|token| &token.kind),Some(TokenKind::Word(name)) if name=="for")
+    {
+        return loops::compile(&mut parser).map(Some);
+    }
     let mut locals: Vec<Column> = Vec::new();
     if parser.eat("declare") {
         while !parser.is("begin") {
@@ -153,5 +159,5 @@ pub(in crate::sql) fn execute(
             ));
         }
     }
-    Ok(())
+    Ok(None)
 }

@@ -127,7 +127,7 @@ impl Catalog {
         payload
             .checked_sub(current)
             .and_then(|n| n.checked_add(replacement.as_ref().map_or(0, Owner::bytes)))
-            .filter(|n| *n <= MAX_BYTES)
+            .filter(|n| *n <= MAX_CATALOG_BYTES)
             .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
         // Columns and relation names are immutable in the supported DDL subset.
         // DROP removes ownership before a name can be reused by another table.

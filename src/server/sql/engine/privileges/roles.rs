@@ -59,6 +59,22 @@ impl Privileges {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn resolve_role(&self, session: &str, name: &str) -> Result<u32> {
+        let acl = &self.namespaces.acls;
+        if session != acl.owner() {
+            return Err(SqlError::new(
+                "42501",
+                format!("permission denied to set role \"{name}\""),
+            ));
+        }
+        if name == session {
+            return Ok(10);
+        }
+        acl.roles
+            .get(name)
+            .map(|r| r.oid)
+            .ok_or_else(|| SqlError::new("22023", format!("role \"{name}\" does not exist")))
+    }
     pub(in crate::sql::engine) fn administer(
         &mut self,
         cmd: Administration,
@@ -85,6 +101,43 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            DomainEquality(ty, function) => {
+                if !path.public_visible(None)
+                    || candidate.enum_types().domain(ty.oid() as u32).is_none()
+                {
+                    return Err(SqlError::new("42704", "domain is not visible"));
+                }
+                let key = ty.oid() as u32;
+                if let Some(name) = function {
+                    let schema = candidate.function_schema(&name, path)?;
+                    let oid = candidate
+                        .function_oid(&schema, &name.name, &[ty, ty])
+                        .ok_or_else(|| {
+                            SqlError::new("42883", "operator function does not exist")
+                        })?;
+                    if !candidate.routines.definitions[&oid]
+                        .sql
+                        .as_ref()
+                        .is_some_and(|s| s.result == Type::Bool)
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "only boolean equality operators are supported",
+                        ));
+                    }
+                    if candidate.routines.equalities.insert(key, oid).is_some() {
+                        return Err(SqlError::new("42723", "operator = already exists"));
+                    }
+                    "CREATE OPERATOR"
+                } else {
+                    candidate
+                        .routines
+                        .equalities
+                        .remove(&key)
+                        .ok_or_else(|| SqlError::new("42883", "operator does not exist"))?;
+                    "DROP OPERATOR"
+                }
+            }
             CreateRole {
                 name,
                 login,
@@ -174,12 +227,12 @@ impl Catalog {
                 }
                 "ALTER TABLE"
             }
-            CreateDomain(name) => {
-                candidate.create_text_domain(name, path)?;
+            CreateDomain(name, base) => {
+                candidate.create_domain(base, name, path)?;
                 "CREATE DOMAIN"
             }
             DropDomain(name) => {
-                candidate.drop_text_domain(name, path)?;
+                candidate.drop_domain(name, path)?;
                 "DROP DOMAIN"
             }
             SecurityLabel(_) => unreachable!(),

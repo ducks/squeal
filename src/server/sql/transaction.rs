@@ -1,6 +1,8 @@
 mod copy_export;
+mod cursors;
 #[cfg(test)]
 mod lock_timeout_tests;
+mod login;
 mod maintenance;
 mod temporary;
 use super::notify;
@@ -19,6 +21,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub struct Database {
+    login_flag: Arc<std::sync::atomic::AtomicBool>,
     generation: u64,
     notifications: notify::Hub,
     catalog: Catalog,
@@ -27,11 +30,20 @@ pub struct Database {
 }
 
 impl Database {
+    pub(crate) fn configure(&mut self, name: &str) -> Arc<std::sync::atomic::AtomicBool> {
+        self.catalog.database_name = name.to_owned();
+        self.login_flag.store(
+            self.catalog.login_flag(),
+            std::sync::atomic::Ordering::Release,
+        );
+        self.login_flag.clone()
+    }
     pub fn memory() -> Self {
         Self {
             catalog: Catalog::default(),
             store: None,
             failed: None,
+            login_flag: Default::default(),
             generation: 0,
             notifications: Default::default(),
         }
@@ -47,6 +59,7 @@ impl Database {
             catalog: recovered,
             store: Some(store),
             failed: None,
+            login_flag: Default::default(),
             generation: 0,
             notifications: Default::default(),
         };
@@ -94,6 +107,8 @@ impl Database {
         }
         trace.mark("store_return");
         self.generation = self.generation.wrapping_add(1);
+        self.login_flag
+            .store(working.login_flag(), std::sync::atomic::Ordering::Release);
         self.catalog = working;
         trace.mark("publish_and_drop_previous");
         crate::fault::point("after_publish");
@@ -167,9 +182,10 @@ impl Database {
         // Reserve all identities for a multi-object DDL statement together across rollback.
         let reserve_ids = matches!(
             statement,
-            Statement::CreateHashClass(..)
+            Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+                | Statement::CreateHashClass(..)
                 | Statement::Administration(
-                    super::parser::Administration::CreateDomain(_)
+                    super::parser::Administration::CreateDomain(..)
                         | super::parser::Administration::CreateRole { .. },
                     _
                 )
@@ -256,6 +272,7 @@ impl Database {
 }
 
 struct Savepoint {
+    cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
     name: String,
@@ -265,6 +282,7 @@ struct Savepoint {
 }
 
 struct Transaction {
+    cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
     points: Vec<Savepoint>,
@@ -277,9 +295,12 @@ struct Transaction {
 }
 
 impl Transaction {
-    fn commit(self, endpoint: &notify::Endpoint) -> Result<Option<Box<Catalog>>, SqlError> {
+    fn commit(mut self, endpoint: &notify::Endpoint) -> Result<Option<Box<Catalog>>, SqlError> {
         let mut db = self.committed;
         db.available()?;
+        if let Some(temp) = &mut self.temporary {
+            temp.finish_temporary()?;
+        }
         let pending = if self.notifications.is_empty() {
             None
         } else {
@@ -650,6 +671,11 @@ impl Session {
         let mut failure = None;
         let result = async {
             statement.validate_parameters(values)?;
+            if !matches!(statement.plan, super::prepared::Plan::Utility(_))
+                && self.switched_role().is_some()
+            {
+                return Err(temporary::outside_role_scope());
+            }
             match &statement.plan {
                 super::prepared::Plan::Utility(syntax) => {
                     if !matches!(
@@ -894,6 +920,7 @@ impl Session {
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
                     notifications: Vec::new(),
+                    cursors: Default::default(),
                     temporary: self.temporary.clone(),
                     started_at,
                     committed,
@@ -1080,7 +1107,34 @@ impl Session {
         if !self.settings.allows_notice() {
             self.notices.clear();
         }
-        result.map(|_| Output::command("DO"))
+        let Some(program) = result? else {
+            return Ok(Output::command("DO"));
+        };
+        let idle = matches!(self.ownership, Ownership::Idle);
+        self.start_extended_command().await?;
+        let context = self.evaluation_context();
+        let mut working = match &self.ownership {
+            Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.working.clone(),
+            _ => unreachable!(),
+        };
+        let dirty = program.run(&mut working, context, |statement| {
+            if self.uses_temporary(statement)? {
+                return Err(temporary::unsupported());
+            }
+            Ok(())
+        })?;
+        let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+            unreachable!()
+        };
+        if dirty {
+            tx.working = working;
+            tx.dirty = true;
+        }
+        tx.executed = true;
+        if idle {
+            self.sync().await?;
+        }
+        Ok(Output::command("DO"))
     }
 
     pub async fn start_copy(
@@ -1093,6 +1147,10 @@ impl Session {
         if !self.simple_batch && matches!(self.ownership, Ownership::Implicit(_)) {
             self.fail();
             return Err(Self::unsynchronized_query());
+        }
+        if self.switched_role().is_some() {
+            self.fail();
+            return Err(temporary::outside_role_scope());
         }
         if self.is_temporary(&name) {
             self.fail();
@@ -1217,6 +1275,7 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
+        self.validate_role_scope(&statement)?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
@@ -1271,6 +1330,7 @@ impl Session {
                     return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
                 }
                 tx.points.push(Savepoint {
+                    cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
                     name: name.clone(),
@@ -1294,6 +1354,7 @@ impl Session {
             tx.points.truncate(index + 1);
             let point = &tx.points[index];
             tx.notifications.truncate(point.notification_count);
+            tx.cursors.rollback(point.cursor_mark);
             tx.temporary = point.temporary.clone();
             tx.working = point.working.clone();
             tx.working.merge_sequence_state(&tx.committed.catalog);
@@ -1302,6 +1363,35 @@ impl Session {
             tx.failed = false;
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
+        }
+        if let Statement::Cursor(command) = statement {
+            let context = self.command_context();
+            if matches!(&*command, super::parser::CursorCommand::Declare(..))
+                && self.has_temporary_tables()
+            {
+                return Err(temporary::unsupported());
+            }
+            let Ownership::Explicit(tx) = &mut self.ownership else {
+                return match *command {
+                    super::parser::CursorCommand::Declare(..) => Err(SqlError::new(
+                        "25P01",
+                        "DECLARE CURSOR can only be used in transaction blocks",
+                    )),
+                    super::parser::CursorCommand::Close(None) => {
+                        Ok((Output::command("CLOSE CURSOR ALL"), None))
+                    }
+                    super::parser::CursorCommand::Close(Some(name))
+                    | super::parser::CursorCommand::Fetch { name, .. } => Err(SqlError::new(
+                        "34000",
+                        format!("cursor \"{name}\" does not exist"),
+                    )),
+                };
+            };
+            tx.executed = true;
+            return tx
+                .cursors
+                .run(*command, &tx.working, context)
+                .map(|out| (out, None));
         }
         if let Statement::Load(path) = &statement {
             super::regress_module::load(path)?;
@@ -1319,6 +1409,9 @@ impl Session {
                 self.sync().await?;
             }
             return Ok((Output::command(tag), None));
+        }
+        if matches!(statement, Statement::Analyze(None)) && self.has_temporary_tables() {
+            self.execute_temporary(Statement::Analyze(None)).await?;
         }
         if self.uses_temporary(&mut statement)? {
             return self
@@ -1442,14 +1535,49 @@ impl Session {
                 }
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             }
-            let result = self.settings.execute(command, in_block)?;
+            let result = if self.role_setting(&command).await? {
+                (
+                    Output::command(
+                        if matches!(command, super::settings::SettingsCommand::Reset { .. }) {
+                            "RESET"
+                        } else {
+                            "SET"
+                        },
+                    ),
+                    None,
+                )
+            } else {
+                self.settings.execute(command, in_block)?
+            };
             if let Ownership::Implicit(tx) | Ownership::Explicit(tx) = &mut self.ownership {
                 tx.executed = true;
             }
             return Ok(result);
         }
-        if let Statement::GrantSelect(_, _, _, user) | Statement::Administration(_, user) =
-            &mut statement
+        if let Statement::Administration(super::parser::Administration::DropRole(name, _), _) =
+            &statement
+        {
+            if let Some(local) = self.local_catalog() {
+                let id = match &self.ownership {
+                    Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                        tx.working.resolve_role(&self.user, name)
+                    }
+                    Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name),
+                    Ownership::FailedExplicit => return Err(Self::aborted()),
+                };
+                if id.is_ok_and(|id| local.temp_owned_by(id)) {
+                    return Err(SqlError::new(
+                        "2BP01",
+                        format!(
+                            "role \"{name}\" cannot be dropped because some objects depend on it"
+                        ),
+                    ));
+                }
+            }
+        }
+        if let Statement::GrantSelect(_, _, _, _, user)
+        | Statement::Administration(_, user)
+        | Statement::LoginEvent(_, user) = &mut statement
         {
             user.clone_from(&self.user);
         }
@@ -1458,6 +1586,7 @@ impl Session {
             Statement::CreateTablespace(..)
                 | Statement::DropTablespace(_)
                 | Statement::GrantSelect(..)
+                | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
@@ -1507,23 +1636,28 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows = |select, catalog: &Catalog, failure: &mut Option<SqlError>| {
-            let plan = engine::prepare_select_with_parameters_with_context(
-                select,
-                catalog,
-                &[],
-                context.into(),
-            )?;
-            let (output, error) = plan.execute_partial(&[], context);
-            *failure = error;
-            Ok::<_, SqlError>(output)
-        };
+        let select_rows =
+            |select, catalog: &Catalog, local: Option<&Catalog>, failure: &mut Option<SqlError>| {
+                let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
+                let catalog = combined.as_ref().unwrap_or(catalog);
+                let mut plan = engine::prepare_select_with_parameters_with_context(
+                    select,
+                    catalog,
+                    &[],
+                    context.into(),
+                )?;
+                plan.fold_cases()?;
+                let (output, error) = plan.execute_partial(&[], context);
+                *failure = error;
+                Ok::<_, SqlError>(output)
+            };
         let output = match &mut self.ownership {
             Ownership::Implicit(tx) | Ownership::Explicit(tx) => {
                 tx.committed.available()?;
                 notice = notice_for(&tx.working);
                 if let Statement::Select(select) = statement {
-                    let output = select_rows(select, &tx.working, failure)?;
+                    let output =
+                        select_rows(select, &tx.working, tx.temporary.as_deref(), failure)?;
                     tx.executed = true;
                     return Ok((output, notice));
                 }
@@ -1555,7 +1689,10 @@ impl Session {
                 let mut catalog = self.lock().await?;
                 notice = notice_for(&catalog.catalog);
                 if let Statement::Select(select) = statement {
-                    return Ok((select_rows(select, &catalog.catalog, failure)?, notice));
+                    return Ok((
+                        select_rows(select, &catalog.catalog, self.temporary.as_deref(), failure)?,
+                        notice,
+                    ));
                 }
                 if write {
                     let mut working = catalog.catalog.clone();

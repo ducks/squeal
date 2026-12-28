@@ -1,0 +1,16 @@
+what = "Validate and compact ordinary indexes concurrently while keeping small indexes on the VACUUM leader."
+why = "The upstream vacuum_parallel regression compares two large indexes with a constant-expression index and verifies successful re-insertion after a full delete and cleanup."
+how = "Retain a searchable integer run directory and measure the native index allocation. Read maintenance limits from transactional settings. Partition validation and compaction between bounded scoped workers and a leader, then publish the catalog atomically."
+backup = "Use serial maintenance below the configured threshold or with zero workers. Reject unsupported VACUUM options. Document native size differences."
+
+[context]
+id = "130-vacuum-parallel"
+status = "complete"
+branch = "feature/vacuum-parallel"
+depends_on = ["125-bitmapops"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/vacuumparallel.c","src/backend/commands/vacuum.c","src/backend/utils/adt/dbsize.c","src/test/regress/sql/vacuum_parallel.sql"]
+acceptance = ["Pass unchanged vacuum_parallel.sql and compare index classification and contents before and after maintenance. Verify worker assignment, cleanup, recovery, session settings and transaction restrictions."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/vacuum_parallel.py","python3 tests/bitmap_ops.py","python3 tests/planner_settings.py","python3 tests/dbsize.py","python3 tests/vacuum.py"]
+evidence = ["docs/VACUUM-PARALLEL.md"]

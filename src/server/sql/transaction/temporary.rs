@@ -52,8 +52,53 @@ impl Sources {
     }
 }
 
+pub(super) fn outside_role_scope() -> SqlError {
+    SqlError::new(
+        "0A000",
+        "SET ROLE supports temporary table operations, catalog inspection and ANALYZE only",
+    )
+}
+
 impl Session {
-    fn local_catalog(&self) -> Option<&Catalog> {
+    pub(super) fn switched_role(&self) -> Option<u32> {
+        self.settings.active_role().filter(|oid| *oid != 10)
+    }
+
+    pub(super) fn validate_role_scope(&self, statement: &Statement) -> Result<(), SqlError> {
+        use Statement::*;
+        let Some(role) = self.switched_role() else {
+            return Ok(());
+        };
+        let owned = |n: &RelationName| {
+            self.is_temporary(n)
+                && self
+                    .local_catalog()
+                    .is_some_and(|c| c.owns_temporary(role, &n.name))
+        };
+        let allowed = match statement {
+            Setting(_) | Begin | Savepoint(_) | Release(_) | RollbackTo(_) | Analyze(_) => true,
+            Create(name, _, _, opts) => {
+                name.schema.as_deref() == Some("pg_temp")
+                    && opts.parents.iter().all(owned)
+                    && opts.like.iter().all(|item| owned(&item.source))
+            }
+            Drop(names) => names.iter().all(owned),
+            Insert(name, ..) | CreateIndex(_, name, ..) => owned(name),
+            Select(query) => {
+                let mut names = std::collections::BTreeSet::new();
+                engine::collect_query_sources(query, &mut names)?;
+                names
+                    .into_iter()
+                    .all(|n| owned(n) || (n.catalog_visible() && n.name == "pg_class"))
+            }
+            _ => false,
+        };
+        if !allowed {
+            return Err(outside_role_scope());
+        }
+        Ok(())
+    }
+    pub(super) fn local_catalog(&self) -> Option<&Catalog> {
         match &self.ownership {
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => tx.temporary.as_deref(),
             _ => self.temporary.as_deref(),
@@ -91,12 +136,13 @@ impl Session {
                         clause.source.schema = None;
                     }
                 }
-                if options
-                    .parents
-                    .iter()
-                    .any(|parent| self.is_temporary(parent))
-                {
-                    return Err(unsupported());
+                for parent in &mut options.parents {
+                    if self.is_temporary(parent) != temporary {
+                        return Err(unsupported());
+                    }
+                    if temporary {
+                        parent.schema = None;
+                    }
                 }
                 if name.schema.as_deref() != Some("pg_temp") {
                     return Ok(false);
@@ -112,7 +158,7 @@ impl Session {
                     sources.table(self, name);
                 }
             }
-            Vacuum(Some(name), _) | Analyze(Some(name)) | Insert(name, ..) => {
+            Vacuum(Some(name), ..) | Analyze(Some(name)) | Insert(name, ..) => {
                 sources.table(self, name)
             }
             Explain(query) | Select(query) => sources.select(self, query),
@@ -141,8 +187,8 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            CreateIndex(_, name, ..)
-            | AddCheck(name, ..)
+            CreateIndex(_, name, ..) => sources.table(self, name),
+            AddCheck(name, ..)
             | AddPrimaryKey(name, ..)
             | DropConstraint(name, ..)
             | CommentRelation(name, ..)
@@ -175,24 +221,73 @@ impl Session {
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
         let encoding = self.client_encoding();
-        let slot = match &mut self.ownership {
-            Ownership::Idle => {
-                let _guard = self.lock().await?;
-                &mut self.temporary
-            }
+        let idle = matches!(self.ownership, Ownership::Idle);
+        let mut idle_guard = if idle { Some(self.lock().await?) } else { None };
+        let (slot, db) = match &mut self.ownership {
+            Ownership::Idle => (
+                &mut self.temporary,
+                idle_guard.as_deref_mut().expect("idle command"),
+            ),
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
                 tx.committed.available()?;
                 tx.executed = true;
-                &mut tx.temporary
+                (&mut tx.temporary, &mut *tx.committed)
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),
         };
-        // Never pass this catalog to Database::execute_working or publish.
         let mut working = slot.clone().unwrap_or_default();
+        let allocating = matches!(
+            statement,
+            Statement::Create(..) | Statement::CreateIndex(..)
+        );
+        let delete = match &statement {
+            Statement::Create(name, _, _, options) if options.delete_on_commit => {
+                Some(name.name.clone())
+            }
+            _ => None,
+        };
+        working.start_temporary(&db.catalog)?;
         let output = engine::execute_with_context(statement, &mut working, context)?;
         crate::sql::encoding::check_output(&output, encoding, context)?;
         context.check_timeout()?;
+        working.update_temporary(context.role_oid.unwrap_or(10), delete.as_deref());
+        if idle {
+            working.finish_temporary()?;
+        }
+        // Only advance the shared OID counter. Temporary definitions and data
+        // never enter the database catalog, checkpoint, or WAL.
+        if allocating {
+            let mut reserved = db.catalog.clone();
+            reserved.merge_relation_allocator(&working);
+            db.publish(reserved)?;
+        }
         *slot = (!working.tables_empty()).then_some(working);
         Ok(output)
+    }
+
+    pub(super) async fn role_setting(
+        &mut self,
+        command: &crate::sql::settings::SettingsCommand,
+    ) -> Result<bool, SqlError> {
+        use crate::sql::settings::SettingsCommand::*;
+        let value = match command {
+            Set { name, value, .. } if name == "role" => value.as_deref(),
+            Reset { name: Some(name) } if name == "role" => None,
+            _ => return Ok(false),
+        };
+        let role = if let Some(name) = value {
+            let id = match &self.ownership {
+                Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
+                    tx.working.resolve_role(&self.user, name)?
+                }
+                Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name)?,
+                Ownership::FailedExplicit => return Err(Self::aborted()),
+            };
+            Some((name.to_owned(), id))
+        } else {
+            None
+        };
+        self.settings.set_role(role);
+        Ok(true)
     }
 }

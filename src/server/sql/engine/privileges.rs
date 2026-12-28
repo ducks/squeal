@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 struct Grants {
     select: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    public_select: bool,
     columns: BTreeSet<i16>,
 }
 
@@ -92,7 +94,7 @@ impl Privileges {
         self.owners.remove(&oid);
     }
 
-    fn owner(&self) -> &str {
+    pub(super) fn owner(&self) -> &str {
         if self.owner.is_empty() {
             "postgres"
         } else {
@@ -149,6 +151,9 @@ impl Privileges {
     pub(super) fn relation(&self, oid: u32) -> Value {
         let name = regclass::catalog_name(oid);
         let select = self.objects.get(&oid).and_then(|g| g.select);
+        if self.objects.get(&oid).is_some_and(|g| g.public_select) {
+            return relation_acl(self.owner(), Some(""), select.unwrap_or(true));
+        }
         if select.is_none() && name.is_none() {
             return Value::Null;
         }
@@ -203,9 +208,10 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
     // The exposed columns in these catalogs omit fields or use a different order.
     let positions: &[i16] = match name {
         "pg_class" => &[
-            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6,
+            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23,
         ],
         "pg_authid" => &[1, 2, 3, 5, 7],
+        "pg_database" => &[2, 8],
         "pg_am" => &[1, 2, 4],
         "pg_type" => &[1, 2, 14, 11, 16, 7, 26, 29],
         "pg_extension" => &[1, 2, 4, 6],
@@ -261,7 +267,11 @@ fn column_numbers(catalog: &Catalog, name: &str) -> Result<BTreeMap<String, i16>
 impl Catalog {
     pub(in crate::sql) fn bootstrap_user(&mut self, user: &str) {
         if self.namespaces.acls.owner.is_empty() {
-            self.namespaces.acls.owner = user.into();
+            self.namespaces.acls.owner = if self.events.empty() {
+                user.into()
+            } else {
+                self.events.owner.clone()
+            };
         }
     }
 
@@ -270,6 +280,7 @@ impl Catalog {
         name: RelationName,
         columns: Vec<String>,
         grant: bool,
+        public: bool,
         user: &str,
     ) -> Result<()> {
         if user != self.namespaces.acls.owner() {
@@ -283,7 +294,19 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let entry = candidate.namespaces.acls.objects.entry(oid).or_default();
-        if columns.is_empty() {
+        if public {
+            if !columns.is_empty()
+                || !self.tables.contains_key(&name.name)
+                || self.relation_owner(oid) != 10
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "PUBLIC grants require a whole bootstrap-owned table",
+                ));
+            }
+            entry.public_select = grant;
+            entry.select.get_or_insert(true);
+        } else if columns.is_empty() {
             entry.select = Some(grant);
             if !grant {
                 entry.columns.clear();

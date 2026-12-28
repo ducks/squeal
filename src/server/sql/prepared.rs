@@ -216,9 +216,9 @@ impl PreparedStatement {
                 context.relations.unwrap_or(&names),
             )?;
         }
-        Ok(self
-            .rebind_select(catalog)?
-            .execute_partial(values, context))
+        let mut plan = self.rebind_select(catalog)?;
+        plan.fold_cases()?;
+        Ok(plan.execute_partial(values, context))
     }
 
     pub(super) fn revalidate(&self, catalog: &Catalog) -> Result<(), SqlError> {

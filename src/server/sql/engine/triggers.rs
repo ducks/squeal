@@ -63,7 +63,7 @@ pub(super) fn validate(catalog: &Catalog, table: &Table) -> Result<()> {
                 .routines
                 .definitions
                 .get(&trigger.function)
-                .is_none_or(|d| d.sql.is_some())
+                .is_none_or(|d| d.sql.is_some() || d.event)
         {
             return Err(limit("invalid stored trigger identity or order"));
         }
@@ -111,7 +111,10 @@ pub(super) fn create(
     let oid = catalog
         .routines
         .resolve_signature(&schema, &function.name, &[])
-        .filter(|id| catalog.routines.definitions[id].sql.is_none())
+        .filter(|id| {
+            catalog.routines.definitions[id].sql.is_none()
+                && !catalog.routines.definitions[id].event
+        })
         .ok_or_else(|| SqlError::new("42883", format!("function {function}() does not exist")))?;
     let mut candidate = catalog.clone();
     let table = candidate

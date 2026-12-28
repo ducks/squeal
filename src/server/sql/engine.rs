@@ -15,6 +15,7 @@ mod defaults;
 mod delete;
 mod drop_tables;
 mod explain;
+mod folding;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -31,6 +32,7 @@ mod foreign_key;
 mod generated;
 mod gin_array;
 mod grouping;
+mod login;
 mod window;
 use super::parser::Generation;
 mod btree_class;
@@ -52,6 +54,7 @@ mod table_like;
 mod trigram_tests;
 #[cfg(test)]
 mod unaccent_tests;
+mod vacuum;
 #[cfg(test)]
 mod vector_tests;
 mod view_cursor;
@@ -78,6 +81,7 @@ mod sequence_ownership;
 pub(super) mod serial;
 mod system_catalogs;
 mod tablespaces;
+mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
@@ -106,10 +110,15 @@ const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
 const MAX_TABLE_ROWS: usize = 100_000;
+const MAX_CATALOG_BYTES: usize = 64 * 1024 * 1024;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    #[serde(skip)]
+    pub(in crate::sql) database_name: String,
+    #[serde(skip_serializing_if = "login::Events::empty")]
+    events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -118,6 +127,8 @@ pub struct Catalog {
     column_catalogs: column_catalogs::ColumnCatalogs,
     #[serde(skip)]
     class_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    temporary: Option<Box<temporary::Temporary>>,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(default, skip_serializing_if = "tablespaces::Spaces::empty")]
@@ -159,11 +170,14 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            database_name: "postgres".into(),
+            events: Default::default(),
             hash_classes: Vec::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
+            temporary: None,
             routine_catalog: Default::default(),
             spaces: Default::default(),
             namespaces: Default::default(),
@@ -199,6 +213,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         struct Stored {
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            events: login::Events,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -251,11 +267,14 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            database_name: "postgres".into(),
+            events: stored.events,
             hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
+            temporary: None,
             routine_catalog: Default::default(),
             spaces: stored.spaces,
             namespaces: stored.namespaces,
@@ -487,6 +506,8 @@ impl Catalog {
             "pg_attrdef",
             "pg_index",
             "pg_constraint",
+            "pg_event_trigger",
+            "pg_database",
             "pg_inherits",
             "pg_stats",
             "pg_opclass",
@@ -619,6 +640,13 @@ impl Catalog {
         let definitions = self.index_definitions();
         charge(&mut bytes, definitions.bytes, budget)?;
         catalog.column_catalogs.definitions = std::sync::OnceLock::from(definitions);
+        // pg_class can supply OIDs for relations not otherwise present in
+        // this portal. Other snapshots compute sizes from retained sources.
+        if classes.is_some() {
+            let sizes = self.sizes();
+            charge(&mut bytes, sizes.len() * 64, budget)?;
+            catalog.column_catalogs.snapshot_sizes = Some(sizes);
+        }
         for (name, table) in columns {
             charge(
                 &mut bytes,
@@ -689,6 +717,14 @@ impl Catalog {
 }
 
 impl Catalog {
+    fn bounded_metadata_bytes(&self) -> Result<usize> {
+        let size = self.metadata_bytes();
+        if size > MAX_BYTES {
+            return Err(limit("stored catalog exceeds memory budget"));
+        }
+        Ok(size)
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.validate_local()?;
         for (name, table) in &self.tables {
@@ -702,6 +738,7 @@ impl Catalog {
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
         self.validate_routines()?;
+        self.validate_events()?;
         self.validate_hash_classes()?;
         self.validate_comments()?;
         inheritance::validate(self)?;
@@ -760,7 +797,7 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || table.columns.is_empty()
+                || (table.columns.is_empty() && self.temporary.is_none())
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_TABLE_ROWS
                 || table
@@ -783,6 +820,9 @@ impl Catalog {
             {
                 return Err(limit("invalid stored table shape"));
             }
+            if table.rows.bytes() > MAX_BYTES {
+                return Err(limit("stored catalog exceeds memory budget"));
+            }
             table.validate_not_null_names()?;
             triggers::validate(self, table)?;
             if let Some(key) = &table.primary_key {
@@ -795,7 +835,11 @@ impl Catalog {
                 index.validate(table)?;
             }
             for index in &table.ordered_indexes {
+                let before = index.bytes();
                 index.validate(table)?;
+                // Recovery populates the derived key directory after the
+                // original metadata charge. Account for its allocation too.
+                bytes = write::catalog_budget(bytes, index.bytes().saturating_sub(before))?;
             }
             for index in &table.unique_indexes {
                 index.keys(table)?;
@@ -839,7 +883,7 @@ impl Catalog {
             }
             for (index, default) in &table.defaults {
                 bytes += default.bytes();
-                if bytes > MAX_BYTES {
+                if bytes > MAX_CATALOG_BYTES {
                     return Err(limit("stored catalog exceeds memory budget"));
                 }
                 if default
@@ -876,7 +920,7 @@ impl Catalog {
             {
                 bytes = bytes
                     .checked_add(table.rows.bytes())
-                    .filter(|bytes| *bytes <= MAX_BYTES)
+                    .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                     .ok_or_else(|| limit("stored catalog exceeds memory budget"))?;
                 continue;
             }
@@ -898,7 +942,7 @@ impl Catalog {
                         return Err(limit("stored value does not match column type"));
                     }
                     bytes += value.bytes();
-                    if bytes > MAX_BYTES {
+                    if bytes > MAX_CATALOG_BYTES {
                         return Err(limit("stored catalog exceeds memory budget"));
                     }
                 }
@@ -912,7 +956,7 @@ impl Catalog {
         foreign_key::validate_metadata(self)?;
         self.validate_relation_state()?;
         let _ = self.default_ids()?;
-        if bytes > MAX_BYTES {
+        if bytes > MAX_CATALOG_BYTES {
             return Err(limit("stored catalog exceeds memory budget"));
         }
         Ok(())
@@ -1335,8 +1379,11 @@ pub(super) fn execute_with_notices(
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))
         }
-        Statement::GrantSelect(name, columns, grant, user) => {
-            catalog.grant_select(name, columns, grant, &user)?;
+        Statement::LoginEvent(command, user) => {
+            catalog.login_event(command, &user, context.search_path)
+        }
+        Statement::GrantSelect(name, columns, grant, public, user) => {
+            catalog.grant_select(name, columns, grant, public, &user)?;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
         Statement::SchemaGrant(name, privileges, grant) => {
@@ -1375,6 +1422,7 @@ pub(super) fn execute_with_notices(
         | Statement::Begin
         | Statement::Commit
         | Statement::Rollback
+        | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Err(SqlError::new(
@@ -1407,20 +1455,35 @@ pub(super) fn execute_with_notices(
             Ok(Output::command("REINDEX"))
         }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
-            let (target, vacuum, analyze) = match statement {
-                Statement::Vacuum(target, analyze) => (target, true, analyze),
-                Statement::Analyze(target) => (target, false, true),
+            let (target, vacuum, analyze, parallel) = match statement {
+                Statement::Vacuum(target, analyze, parallel) => (target, true, analyze, parallel),
+                Statement::Analyze(target) => (target, false, true, None),
                 _ => unreachable!(),
             };
             if let Some(name) = &target {
                 require_writable_with_path(name, context.search_path, "relation")?;
                 table_with_path(catalog, name, context.search_path)?;
             }
+            catalog.refresh_subclasses(target.as_ref(), context.role_oid);
             for (name, table) in &mut catalog.tables {
+                let oid = catalog.relation_oids[name];
+                if context.role_oid.is_some_and(|role| {
+                    catalog
+                        .temporary
+                        .as_ref()
+                        .and_then(|t| t.owners.get(&oid))
+                        .copied()
+                        .unwrap_or_else(|| catalog.namespaces.acls.owner_id(oid))
+                        != role
+                }) {
+                    continue;
+                }
                 if target.as_ref().is_some_and(|t| &t.name != name) {
                     continue;
                 }
-                // All live rows fit the default statistics sample.
+                if vacuum {
+                    vacuum::clean(table, parallel, context)?;
+                }
                 table.estimated_rows = Some(table.rows.len());
                 if analyze && !table.rows.is_empty() {
                     let mut counts = vec![0; table.columns.len()];
@@ -1576,7 +1639,7 @@ pub(super) fn execute_with_notices(
                     format!("relation \"{name}\" already exists"),
                 ));
             }
-            if definitions.is_empty() {
+            if definitions.is_empty() && catalog.temporary.is_none() {
                 return Err(SqlError::new(
                     "0A000",
                     "zero-column tables are not supported",
@@ -1596,7 +1659,7 @@ pub(super) fn execute_with_notices(
             let mut used_names = catalog.constraint_names();
             used_names.extend(check_definitions.iter().map(|(name, _)| name.clone()));
             let mut defaults = BTreeMap::new();
-            let mut bytes = catalog.metadata_bytes()
+            let mut bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
@@ -1618,7 +1681,7 @@ pub(super) fn execute_with_notices(
                     .sum::<usize>();
             bytes = bytes
                 .checked_add(relation_identity::entry_bytes(&name) + inheritance::bytes(&parents))
-                .filter(|bytes| *bytes <= MAX_BYTES)
+                .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
                 if matches!(
@@ -1655,7 +1718,7 @@ pub(super) fn execute_with_notices(
                     )?;
                     bytes = bytes
                         .checked_add(not_null::name_bytes(&constraint))
-                        .filter(|bytes| *bytes <= MAX_BYTES)
+                        .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                         .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                     not_null.insert(columns.len());
                     not_null_names.insert(columns.len(), constraint);
@@ -1667,7 +1730,7 @@ pub(super) fn execute_with_notices(
                 };
                 bytes = bytes
                     .checked_add(not_null::column_bytes(&column))
-                    .filter(|n| *n <= MAX_BYTES)
+                    .filter(|n| *n <= MAX_CATALOG_BYTES)
                     .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                 let mode = generation.remove(&column.name);
                 let default = default
@@ -1694,7 +1757,7 @@ pub(super) fn execute_with_notices(
                     }
                     bytes = bytes
                         .checked_add(value.bytes())
-                        .filter(|n| *n <= MAX_BYTES)
+                        .filter(|n| *n <= MAX_CATALOG_BYTES)
                         .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                     defaults.insert(columns.len(), value);
                 }
@@ -1743,12 +1806,13 @@ pub(super) fn execute_with_notices(
             checks::compile(&checks, &columns)?;
             if bytes
                 .checked_add(checks::bytes(&checks))
-                .is_none_or(|bytes| bytes > MAX_BYTES)
+                .is_none_or(|bytes| bytes > MAX_CATALOG_BYTES)
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
             // Build the complete row set before reserving an OID or publishing a table.
             let (rows, tag) = if let Some((plan, data)) = source {
+                let initial_bytes = bytes;
                 let mut values = Vec::new();
                 if data {
                     let context = context.with_relations(&plan.relations);
@@ -1767,7 +1831,9 @@ pub(super) fn execute_with_notices(
                             }
                             bytes = bytes
                                 .checked_add(value.bytes())
-                                .filter(|n| *n <= MAX_BYTES)
+                                .filter(|n| {
+                                    *n <= MAX_CATALOG_BYTES && *n - initial_bytes <= MAX_BYTES
+                                })
                                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
                         }
                         values.push(row.to_vec());
@@ -1878,7 +1944,7 @@ pub(super) fn execute_with_notices(
             {
                 return Err(limit("catalog capacity exceeded"));
             }
-            let bytes = catalog.metadata_bytes()
+            let bytes = catalog.bounded_metadata_bytes()?
                 + catalog.ownership_bytes()
                 + catalog.relation_oid_bytes()
                 + catalog
@@ -1902,7 +1968,7 @@ pub(super) fn execute_with_notices(
                 .checked_add(
                     definition.bytes(&name.name) + relation_identity::entry_bytes(&name.name),
                 )
-                .is_none_or(|total| total > MAX_BYTES)
+                .is_none_or(|total| total > MAX_CATALOG_BYTES)
             {
                 return Err(limit("volatile catalog memory limit exceeded"));
             }
@@ -2666,6 +2732,26 @@ fn scan_rows<'a>(
                 .ok_or_else(|| limit("cross join memory limit exceeded"))?;
         }
         return Ok(Cow::Borrowed(rows));
+    }
+    // Use the smaller stored input as the materialized inner of a cross join.
+    // Restore the original column slots before evaluating bound expressions.
+    if let [left, right] = plans {
+        if let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) {
+            if a.rows.len() < b.rows.len() {
+                let mut rows = join_rows(
+                    source_rows(right, 0, parameters, context)?,
+                    &source_rows(left, 0, parameters, context)?,
+                    None,
+                    parameters,
+                    None,
+                    context,
+                )?;
+                for row in &mut rows {
+                    row.rotate_left(right.columns.len());
+                }
+                return Ok(Cow::Owned(rows));
+            }
+        }
     }
     let mut rows = vec![vec![]];
     for plan in plans {

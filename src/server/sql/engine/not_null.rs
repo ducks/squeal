@@ -165,6 +165,7 @@ impl Catalog {
             + self.namespaces.bytes() * 2
             + self.spaces.bytes()
             + self.routines.bytes() * 2
+            + self.events.bytes()
             + self.hash_classes.len() * 1024
             + self.comment_bytes() * 2
             + self.view_bytes()

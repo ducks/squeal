@@ -19,6 +19,8 @@ pub struct Definition {
     pub namespace: u32,
     pub name: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub event: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<Signature>,
 }
@@ -28,13 +30,17 @@ pub struct Definition {
 pub struct Registry {
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) equalities: BTreeMap<u32, u32>,
     #[serde(skip)]
     programs: OnceLock<Arc<BTreeMap<u32, Bound>>>,
 }
 
 impl PartialEq for Registry {
     fn eq(&self, other: &Self) -> bool {
-        self.version == other.version && self.definitions == other.definitions
+        self.version == other.version
+            && self.definitions == other.definitions
+            && self.equalities == other.equalities
     }
 }
 impl Eq for Registry {}
@@ -44,6 +50,7 @@ impl Default for Registry {
         Self {
             version: 1,
             definitions: BTreeMap::new(),
+            equalities: BTreeMap::new(),
             programs: OnceLock::new(),
         }
     }
@@ -86,11 +93,19 @@ impl Registry {
         self.programs.take();
     }
 
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self, enums: &super::enums::Registry) -> Result<()> {
         let mut names = BTreeSet::new();
         let mut programs = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
+        }
+        for (domain, oid) in &self.equalities {
+            let valid=self.definitions.get(oid).and_then(|d|d.sql.as_ref()).is_some_and(|sig|{
+                matches!(sig.types().as_slice(), [Type::Domain(a),Type::Domain(b)] if a==b && a.oid() as u32 == *domain) && sig.result==Type::Bool
+            });
+            if !valid {
+                return Err(SqlError::new("2BP01", "missing domain equality function"));
+            }
         }
         for (oid, definition) in &self.definitions {
             if *oid < 16384
@@ -112,16 +127,33 @@ impl Registry {
             {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
+            if definition.event && definition.sql.is_some() {
+                return Err(SqlError::new("54000", "invalid event trigger definition"));
+            }
             if let Some(sql) = &definition.sql {
+                if !enums.valid_domain(sql.result)
+                    || sql.args.iter().any(|(_, ty)| !enums.valid_domain(*ty))
+                {
+                    return Err(SqlError::new(
+                        "42704",
+                        "function domain type no longer exists",
+                    ));
+                }
+                if sql.plpgsql && (sql.module.is_some() || sql.return_body || sql.polymorphic()) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported scalar PL/pgSQL signature",
+                    ));
+                }
                 if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
                 } else if sql.polymorphic() {
-                    sql.shape(&definition.body)?;
+                    sql.shape(&definition.body, Some(enums))?;
                 } else {
                     if sql.result == Type::AnyElement {
                         return Err(SqlError::new("42P13", "cannot determine result data type"));
                     }
-                    programs.insert(*oid, sql.compile(&definition.body, self)?);
+                    programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
                 }
             }
         }
@@ -139,7 +171,7 @@ impl Registry {
         let definition = self
             .definitions
             .get(&oid)
-            .filter(|d| d.sql.is_none())
+            .filter(|d| d.sql.is_none() && !d.event)
             .ok_or_else(|| SqlError::new("42704", "trigger function identity no longer exists"))?;
         super::plpgsql::Program::compile(&definition.body)?.invoke(columns, row, context)
     }
@@ -152,7 +184,8 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
         || super::keywords::QUOTED.contains(&name)
         || matches!(
             name,
-            "count"
+            "array_eq"
+                | "count"
                 | "sum"
                 | "min"
                 | "max"
@@ -174,6 +207,7 @@ pub(super) const MAX_ARGS: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct Body {
+    pub event: bool,
     pub source: String,
     pub sql: Option<Signature>,
 }
@@ -181,6 +215,8 @@ pub struct Body {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default)]
+    pub plpgsql: bool,
     pub args: Vec<(Option<String>, Type)>,
     pub result: Type,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -208,8 +244,15 @@ impl Definition {
 
 fn supported(ty: Type) -> bool {
     matches!(
-        ty,
-        Type::Bool | Type::Int2 | Type::Int4 | Type::Int8 | Type::Text | Type::Bytea | Type::Record
+        ty.domain_base(),
+        Type::Array(super::array::Element::Int4)
+            | Type::Bool
+            | Type::Int2
+            | Type::Int4
+            | Type::Int8
+            | Type::Text
+            | Type::Bytea
+            | Type::Record
     )
 }
 
@@ -233,7 +276,8 @@ fn scalar(expr: &Bound) -> bool {
                     && scalar(fallback)
                     && branches.iter().all(|(a, b)| scalar(a) && scalar(b))
             }
-            Kind::SqlCall(_, args)
+            Kind::ArrayConstructor(_, args, _)
+            | Kind::SqlCall(_, args)
             | Kind::BinaryString(_, args)
             | Kind::Coalesce(args)
             | Kind::MinMax(_, args) => args.iter().all(scalar),
@@ -242,7 +286,7 @@ fn scalar(expr: &Bound) -> bool {
 }
 
 fn implicit(from: Type, to: Type) -> bool {
-    from == to
+    from.domain_base() == to.domain_base()
         || from == Type::Unknown
         || matches!(
             (from, to),
@@ -295,7 +339,11 @@ impl Signature {
         Ok(signature)
     }
 
-    fn shape(&self, body: &str) -> Result<(Vec<Column>, parser::Select)> {
+    fn shape(
+        &self,
+        body: &str,
+        enums: Option<&super::enums::Registry>,
+    ) -> Result<(Vec<Column>, parser::Expr)> {
         let unsupported =
             || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
         if self.args.len() > MAX_ARGS
@@ -324,7 +372,15 @@ impl Signature {
                 ty: *ty,
             });
         }
-        let Statement::Select(select) = parser::parse(body)? else {
+        if self.plpgsql {
+            return Ok((
+                columns,
+                parser::function::scalar_body(body, enums, &self.args)?,
+            ));
+        }
+        let Statement::Select(mut select) =
+            parser::parse_with_path(body, enums, super::SearchPath::Public)?
+        else {
             return Err(unsupported());
         };
         if !matches!(select.items.as_slice(), [Item::Expr(_, _)])
@@ -341,23 +397,31 @@ impl Signature {
         {
             return Err(unsupported());
         }
-        Ok((columns, select))
-    }
-
-    fn compile(&self, body: &str, registry: &Registry) -> Result<Bound> {
-        let unsupported =
-            || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
-        let (columns, mut select) = self.shape(body)?;
-        super::parameters::resolve(&mut select, &self.types())?;
-        let [Item::Expr(expr, _)] = select.items.as_slice() else {
+        let Some(Item::Expr(expr, _)) = select.items.pop() else {
             return Err(unsupported());
         };
+        Ok((columns, expr))
+    }
+
+    fn compile(
+        &self,
+        body: &str,
+        registry: &Registry,
+        enums: Option<&super::enums::Registry>,
+    ) -> Result<Bound> {
+        let unsupported =
+            || SqlError::new("0A000", "SQL functions require one supported scalar SELECT");
+        let (columns, expr) = self.shape(body, enums)?;
+        let mut row = vec![expr];
+        super::parameters::resolve_rows(std::slice::from_mut(&mut row), &self.types())?;
+        let expr = &row[0];
         // Bind against signatures only. Expanding callees here would recurse during CREATE.
         let bound = bind::bind_with_context(
             expr,
             &columns,
             BindingContext {
                 routines: Some(registry),
+                enums,
                 ..Default::default()
             },
         )?;
@@ -479,6 +543,31 @@ pub(super) fn bind_call<'a>(
     })
 }
 
+pub(super) fn domain_equality(
+    left: &Value,
+    lt: Type,
+    right: &Value,
+    rt: Type,
+    context: EvaluationContext,
+) -> Result<Option<Value>> {
+    if lt != rt || !matches!(lt, Type::Domain(_)) {
+        return Ok(None);
+    }
+    let Some(oid) = context
+        .routines
+        .and_then(|r| r.equalities.get(&(lt.oid() as u32)))
+    else {
+        return Ok(None);
+    };
+    let call = Call {
+        oid: *oid,
+        arg_types: Vec::new(),
+        volatile: true,
+    };
+    call.invoke(&[left.clone(), right.clone()], context)
+        .map(Some)
+}
+
 impl Call {
     pub(super) fn invoke(&self, values: &[Value], context: EvaluationContext) -> Result<Value> {
         let missing = || SqlError::new("42704", "SQL function identity no longer exists");
@@ -496,9 +585,11 @@ impl Call {
         let registry = context.routines.ok_or_else(missing)?;
         let specialized;
         let program = if sql.polymorphic() {
-            specialized = sql
-                .specialize(&self.arg_types)?
-                .compile(&definition.body, registry)?;
+            specialized = sql.specialize(&self.arg_types)?.compile(
+                &definition.body,
+                registry,
+                context.enums,
+            )?;
             &specialized
         } else {
             registry

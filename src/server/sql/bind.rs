@@ -903,6 +903,31 @@ fn preserves_label(expr: &Expr) -> bool {
         _ => false,
     }
 }
+fn array_eq(
+    args: &[Expr],
+    position: usize,
+    context: BindingContext,
+    child: impl Fn(&Expr) -> Result<Bound>,
+) -> Result<Bound> {
+    let a = child(&args[0])?;
+    let b = child(&args[1])?;
+    let ty = a.ty.domain_base();
+    if !matches!(ty, Type::Array(_)) || ty != b.ty.domain_base() {
+        return Err(
+            SqlError::new("42883", "array_eq requires two arrays of the same type").at(position),
+        );
+    }
+    let mut result = comparison(
+        "=",
+        coerce_with_context(a, ty, context)?,
+        coerce_with_context(b, ty, context)?,
+        position,
+        context,
+    )?;
+    result.label = "array_eq".into();
+    Ok(result)
+}
+
 fn bind_depth(
     expr: &Expr,
     columns: &[Column],
@@ -913,6 +938,27 @@ fn bind_depth(
 ) -> Result<Bound> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+    }
+    // Long boolean chains should not retain a full scalar frame per term.
+    if let ExprKind::Binary(op, left, right) = &expr.kind {
+        if matches!(op.as_str(), "and" | "or") {
+            let operand = |expr: &Expr| {
+                boolean_expr(bind_depth(
+                    expr,
+                    columns,
+                    depth + 1,
+                    inaccessible,
+                    aliases,
+                    context,
+                )?)
+                .map(Box::new)
+            };
+            return Ok(Bound {
+                kind: Kind::Binary(op.clone(), operand(left)?, operand(right)?),
+                ty: Type::Bool,
+                label: "?column?".into(),
+            });
+        }
     }
     // Nested records need only their fields. Keep the full scalar binder off this path.
     if let ExprKind::Row(args) = &expr.kind {
@@ -1354,10 +1400,7 @@ fn bind_scalar(
                     label: "?column?".into(),
                 });
             }
-            if ["and", "or"].contains(&op.as_str()) {
-                a = boolean_expr(a)?;
-                b = boolean_expr(child(b_expr)?)?;
-            } else if op == "<<=" {
+            if op == "<<=" {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
@@ -1397,6 +1440,13 @@ fn bind_scalar(
                     )
                 };
                 let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+                if op == "||" && matches!(a.ty, Type::Array(_)) && a.ty == b.ty {
+                    return Ok(Bound {
+                        ty: a.ty,
+                        kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                        label: "?column?".into(),
+                    });
+                }
                 if op == "||"
                     && ((text(a.ty) && (text(b.ty) || integer(b.ty)))
                         || (integer(a.ty) && text(b.ty)))
@@ -1681,6 +1731,9 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if name == "array_eq" && args.len() == 2 {
+                return array_eq(args, expr.position, context, child);
+            }
             if matches!(name.as_str(), "timezone" | "current_setting") {
                 return super::zone_call::bind(
                     name,
@@ -2124,7 +2177,10 @@ fn bind_scalar(
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
             }
-            if let Some(function @ (Function::SizePretty | Function::SizeBytes)) = named(name) {
+            if let Some(
+                function @ (Function::SizePretty | Function::SizeBytes | Function::RelationSize),
+            ) = named(name)
+            {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::dbsize::bind(function, name, inputs, expr.position, context);
             }
@@ -2612,9 +2668,11 @@ fn evaluate_scalar(
             *explicit,
             context,
         )?,
-        Kind::Size(function, inner) => {
-            super::dbsize::evaluate(*function, evaluate(inner, row, parameters, context)?)?
-        }
+        Kind::Size(function, inner) => super::dbsize::evaluate(
+            *function,
+            evaluate(inner, row, parameters, context)?,
+            context,
+        )?,
         Kind::Abs(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(value) => {
@@ -2713,6 +2771,9 @@ fn evaluate_scalar(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid array subscript")),
                 },
+                "||" if matches!(expr.ty, Type::Array(_)) => {
+                    super::array::concat(a, evaluate(b, row, parameters, context)?)?
+                }
                 "||" if expr.ty == Type::Text => {
                     super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
                 }
@@ -2840,6 +2901,13 @@ fn evaluate_scalar(
                 }
                 _ => {
                     let b = evaluate(b, row, parameters, context)?;
+                    if op == "=" {
+                        if let Some(result) =
+                            super::routines::domain_equality(&a, types.0, &b, types.1, context)?
+                        {
+                            return Ok(result);
+                        }
+                    }
                     if let Some(ordering) = compare_values(&a, types.0, &b, types.1, context)? {
                         Value::Bool(match op.as_str() {
                             "=" | "is not distinct from" => ordering.is_eq(),

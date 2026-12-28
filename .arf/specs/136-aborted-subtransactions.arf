@@ -1,0 +1,16 @@
+what = "Run bounded integer FOR loops and exception-protected SQL inside anonymous blocks."
+why = "The mvcc regression expects an index probe to see no rows or index growth after repeated caught exceptions."
+how = "Parse loop control into bounded actions using the SQL parser. Execute ordinary index reads and inserts against a catalog snapshot per protected block. Retain a successful child or run the matching handler on the unchanged parent."
+backup = "Reject unsupported conditions, temporary targets, nested exception scopes and over-budget programs. Propagate uncaught errors through the existing transaction failure path."
+
+[context]
+id = "136-aborted-subtransactions"
+status = "complete"
+branch = "feature/aborted-subtransactions"
+depends_on = ["130-vacuum-parallel"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/pl/plpgsql/src/pl_exec.c","src/pl/plpgsql/src/pl_gram.y","src/backend/utils/errcodes.txt","src/test/regress/sql/mvcc.sql"]
+acceptance = ["Run unchanged mvcc.sql. Compare loop variables, inserts, index visibility, nested rollback, handler effects, uncaught errors, outer transaction rollback and recovery against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/aborted_subtransactions.py","python3 tests/parse_ident.py","python3 tests/vacuum_parallel.py"]
+evidence = ["docs/ABORTED-SUBTRANSACTIONS.md"]

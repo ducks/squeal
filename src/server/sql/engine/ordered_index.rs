@@ -1,6 +1,8 @@
 use super::super::parser::{IndexOrder, TextOrder};
 use super::*;
 use std::cmp::Ordering;
+use std::sync::{Arc, OnceLock};
+type Directory = Arc<Vec<(i64, usize)>>;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +20,10 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expressions: Option<Box<[String]>>,
     pub(super) positions: Vec<usize>,
+    // One key and starting position per distinct integer. Reconstruct from
+    // validated positions on recovery rather than duplicating keys in WAL.
+    #[serde(skip)]
+    directory: OnceLock<Directory>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -61,6 +67,60 @@ impl Included {
 }
 
 impl Definition {
+    fn index_keys(&self, rows: &[Vec<Value>], reserved: usize) -> Directory {
+        let mut groups = Vec::new();
+        if self.predicate.is_none()
+            && self.expressions.is_none()
+            && self.order.is_none()
+            && self.columns.len() == 1
+        {
+            let column = self.columns[0];
+            let mut key = None;
+            for (slot, &pos) in self.positions.iter().enumerate() {
+                let Value::Integer(n) = rows[pos][column] else {
+                    return Arc::new(Vec::new());
+                };
+                if key != Some(n) {
+                    groups.push((n, slot));
+                    key = Some(n);
+                }
+            }
+            groups.shrink_to_fit();
+            if groups.len() < reserved {
+                groups.reserve_exact(reserved - groups.len());
+            }
+        }
+        Arc::new(groups)
+    }
+
+    pub(super) fn groups(&self) -> Option<&[(i64, usize)]> {
+        self.directory
+            .get()
+            .filter(|g| !g.is_empty())
+            .map(|g| g.as_slice())
+    }
+
+    fn directory_bytes(&self) -> usize {
+        self.directory
+            .get()
+            .map_or(0, |g| g.capacity() * std::mem::size_of::<(i64, usize)>())
+    }
+
+    pub(super) fn allocation(&self) -> usize {
+        self.bytes()
+            + std::mem::size_of_val(&self.directory)
+            + (self.positions.capacity() - self.positions.len()) * std::mem::size_of::<usize>()
+    }
+
+    pub(super) fn compact(&mut self) {
+        self.positions.shrink_to_fit();
+        if let Some(directory) = self.directory.get_mut() {
+            if directory.capacity() != directory.len() {
+                Arc::make_mut(directory).shrink_to_fit();
+            }
+        }
+    }
+
     pub(super) fn attributes(&self, width: usize) -> (usize, Vec<usize>) {
         let mut attributes: Vec<_> = self
             .columns
@@ -105,6 +165,7 @@ impl Definition {
             predicate: predicate.map(String::into_boxed_str),
             expressions: (!expressions.is_empty()).then(|| expressions.into_boxed_slice()),
             positions: Vec::new(),
+            directory: OnceLock::new(),
         };
         index.rebuild(table)?;
         Ok(index)
@@ -119,14 +180,19 @@ impl Definition {
         }
         self.sort(table, &[], &mut positions)?;
         self.positions = positions;
+        let reserved = self.directory.take().map_or(0, |g| g.capacity());
+        self.directory = OnceLock::from(self.index_keys(&table.rows, reserved));
         self.refresh_payloads(&table.rows);
         Ok(())
     }
 
     pub(super) fn bytes(&self) -> usize {
         // Keep the original catalog charge for stores without expression metadata.
-        let base = std::mem::size_of::<Self>() - std::mem::size_of_val(&self.expressions);
+        let base = std::mem::size_of::<Self>()
+            - std::mem::size_of_val(&self.expressions)
+            - std::mem::size_of_val(&self.directory);
         self.name.len()
+            + self.directory_bytes()
             + self.include.as_deref().map_or(0, Included::bytes)
             + self.order.as_deref().map_or(0, std::mem::size_of_val)
             + self.expressions.as_deref().map_or(0, |sql| {
@@ -314,6 +380,7 @@ impl Definition {
     // A delta carries the full index but only the new rows. Check the
     // references before projecting onto the rows available for shape validation.
     pub(super) fn project_delta(&mut self, previous: usize, appended: usize) -> anyhow::Result<()> {
+        self.directory.take();
         let total = previous + appended;
         anyhow::ensure!(
             self.positions.len() <= total
@@ -409,6 +476,7 @@ impl Definition {
         } else if self.positions.len() != rows.len() {
             return Err(limit("incomplete btree index"));
         }
+        self.directory.get_or_init(|| self.index_keys(rows, 0));
         Ok(())
     }
 }
@@ -423,6 +491,20 @@ pub(super) fn stage(
         .iter()
         .map(|index| {
             let positions = index.matching_rows(&table.columns, rows, table.rows.len())?;
+            if index.columns.len() == 1
+                && index.predicate.is_none()
+                && index.expressions.is_none()
+                && index.order.is_none()
+                && matches!(
+                    table.columns[index.columns[0]].ty,
+                    Type::Int2 | Type::Int4 | Type::Int8
+                )
+            {
+                // Each incoming row can add at most one distinct key.
+                *available = available
+                    .checked_sub(positions.len() * std::mem::size_of::<(i64, usize)>())
+                    .ok_or_else(|| limit("btree key directory budget exceeded"))?;
+            }
             *available = available
                 .checked_sub(std::mem::size_of_val(positions.as_slice()))
                 .ok_or_else(|| limit("btree position budget exceeded"))?;
@@ -440,6 +522,7 @@ pub(super) fn stage(
 pub(super) fn publish(table: &mut Table, additions: Vec<Vec<usize>>) {
     for (index, positions) in table.ordered_indexes.iter_mut().zip(additions) {
         index.positions = positions;
+        index.directory = OnceLock::from(index.index_keys(&table.rows, 0));
         index.refresh_payloads(&table.rows);
     }
 }

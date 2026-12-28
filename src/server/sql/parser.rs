@@ -5,7 +5,8 @@ mod anonymous;
 pub use administration::Administration;
 mod escape;
 pub(super) mod exists;
-mod function;
+pub(super) mod function;
+pub(super) mod login;
 mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
@@ -243,6 +244,7 @@ pub struct CreateOptions {
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
+    pub delete_on_commit: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -254,15 +256,29 @@ pub struct AddEnumValue {
 }
 
 #[derive(Clone, Debug)]
+pub enum CursorCommand {
+    Declare(String, Box<Select>),
+    Fetch {
+        name: String,
+        count: usize,
+        backward: bool,
+        move_only: bool,
+    },
+    Close(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
-    GrantSelect(RelationName, Vec<String>, bool, String),
+    GrantSelect(RelationName, Vec<String>, bool, bool, String),
+    LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
     LockTable(RelationName),
-    Vacuum(Option<RelationName>, bool),
+    Vacuum(Option<RelationName>, bool, Option<u16>),
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
@@ -534,8 +550,8 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 i += 2;
             } else if i < chars.len()
                 && [
-                    "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||", "~~",
-                    "!~", "^+", "^-",
+                    "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
+                    "~~", "!~", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -735,7 +751,9 @@ impl Parser<'_> {
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
             Type::Enum(_)
-            | Type::Domain(super::domains::Domain::UserText(_))
+            | Type::Domain(
+                super::domains::Domain::UserText(_) | super::domains::Domain::UserIntArray(_),
+            )
             | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
                     TokenKind::Word(name) | TokenKind::Quoted(name) => name.clone(),
@@ -3034,6 +3052,55 @@ impl Parser<'_> {
     }
 
     fn statement(&mut self) -> Result<Statement> {
+        if self.eat("declare") {
+            let name = self.identifier()?;
+            self.expect("cursor")?;
+            self.expect("for")?;
+            self.expect("select")?;
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Declare(
+                name,
+                Box::new(self.select()?),
+            ))));
+        }
+        let move_only = self.eat("move");
+        if move_only || self.eat("fetch") {
+            let backward = self.eat("backward");
+            if !backward {
+                self.eat("forward");
+            }
+            let count = if self.eat("all") {
+                usize::MAX
+            } else if let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind)
+            {
+                let count = n
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or_else(|| self.fail("expected positive fetch count"))?;
+                self.cursor += 1;
+                count
+            } else {
+                self.eat("next");
+                1
+            };
+            if !self.eat("in") {
+                self.eat("from");
+            }
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Fetch {
+                name: self.identifier()?,
+                count,
+                backward,
+                move_only,
+            })));
+        }
+        if self.eat("close") {
+            let name = if self.eat("all") {
+                None
+            } else {
+                Some(self.identifier()?)
+            };
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Close(name))));
+        }
         if self.eat("load") {
             let Some(TokenKind::String(path)) = self.tokens.get(self.cursor).map(|t| &t.kind)
             else {
@@ -3065,16 +3132,18 @@ impl Parser<'_> {
                 self.eat("table");
                 let name = self.relation_name()?;
                 self.expect(if grant { "to" } else { "from" })?;
-                if !self.eat("current_user") {
+                let public = self.eat("public");
+                if !public && !self.eat("current_user") {
                     return Err(SqlError::new(
                         "0A000",
-                        "only CURRENT_USER is supported for SELECT grants",
+                        "only CURRENT_USER and PUBLIC are supported for SELECT grants",
                     ));
                 }
                 return Ok(Statement::GrantSelect(
                     name,
                     columns,
                     grant,
+                    public,
                     "postgres".into(),
                 ));
             }
@@ -3128,11 +3197,36 @@ impl Parser<'_> {
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
+            let mut parallel = None;
             if vacuum && self.eat("(") {
-                if !self.eat("freeze") {
-                    return Err(SqlError::new("0A000", "VACUUM options are not supported"));
+                let mut freeze = false;
+                let mut cleanup = false;
+                loop {
+                    if !freeze && self.eat("freeze") {
+                        freeze = true;
+                    } else if parallel.is_none() && self.eat("parallel") {
+                        let n = self.sequence_integer()?;
+                        if !(0..=1024).contains(&n) {
+                            return Err(SqlError::new(
+                                "22023",
+                                "invalid number of parallel workers",
+                            ));
+                        }
+                        parallel = Some(n as u16);
+                    } else if !cleanup && self.eat("index_cleanup") {
+                        self.expect("on")?;
+                        cleanup = true;
+                    } else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported or repeated VACUUM option",
+                        ));
+                    }
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
                 }
-                self.expect(")")?;
             } else if vacuum {
                 self.eat("freeze");
             }
@@ -3149,7 +3243,7 @@ impl Parser<'_> {
                 Some(self.relation_name()?)
             };
             return Ok(if vacuum {
-                Statement::Vacuum(table, analyze)
+                Statement::Vacuum(table, analyze, parallel)
             } else {
                 Statement::Analyze(table)
             });
@@ -3161,6 +3255,9 @@ impl Parser<'_> {
             return self.security_label();
         }
         if self.eat("alter") {
+            if self.eat("event") {
+                return self.login_trigger("alter");
+            }
             if self.eat("type") {
                 let name = self.relation_name()?;
                 if !self.eat("add") || !self.eat("value") {
@@ -3276,6 +3373,24 @@ impl Parser<'_> {
             } else {
                 self.identifier()?
             };
+            if !time_zone && name == "role" {
+                if local {
+                    return Err(SqlError::new("0A000", "SET LOCAL ROLE is not supported"));
+                }
+                if !self.eat("to") {
+                    self.eat("=");
+                }
+                let value = if self.eat("none") || self.eat("default") {
+                    None
+                } else {
+                    Some(self.setting_value(false)?)
+                };
+                return Ok(Statement::Setting(super::settings::SettingsCommand::Set {
+                    local,
+                    name,
+                    value,
+                }));
+            }
             if !time_zone && !self.eat("to") {
                 self.expect("=")?;
             }
@@ -3427,22 +3542,30 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("event") {
+                return self.login_trigger("create");
+            }
             if self.is("role") || self.is("user") {
                 return self.create_role();
             }
             if self.eat("domain") {
                 let name = self.relation_name()?;
                 self.eat("as");
-                if self.datatype()? != Type::Text {
+                let base = self.datatype()?;
+                if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text domains are supported",
+                        "only unconstrained text and integer array domains are supported",
                     ));
                 }
-                return Ok(Administration::CreateDomain(name).statement());
+                return Ok(Administration::CreateDomain(name, base).statement());
             }
             if self.eat("operator") {
-                return self.hash_class();
+                return if self.is("=") {
+                    self.domain_equality(true)
+                } else {
+                    self.hash_class()
+                };
             }
             if self.eat("tablespace") {
                 let name = self.identifier()?;
@@ -4188,12 +4311,6 @@ impl Parser<'_> {
                 self.expect(",")?;
             }
             if self.eat("inherits") {
-                if name.schema.as_deref() == Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "temporary inheritance is not supported",
-                    ));
-                }
                 self.expect("(")?;
                 loop {
                     options.parents.push(self.relation_name()?);
@@ -4209,7 +4326,10 @@ impl Parser<'_> {
                     return Err(SqlError::new("0A000", "unsupported table storage option"));
                 }
                 self.expect("=")?;
-                if !self.setting_value(false)?.eq_ignore_ascii_case("false") {
+                if !matches!(
+                    self.setting_value(false)?.to_ascii_lowercase().as_str(),
+                    "off" | "false"
+                ) {
                     return Err(SqlError::new(
                         "0A000",
                         "background autovacuum is not available",
@@ -4217,6 +4337,22 @@ impl Parser<'_> {
                 }
                 self.expect(")")?;
                 options.autovacuum_disabled = true;
+            }
+            if self.eat("on") {
+                self.expect("commit")?;
+                if name.schema.as_deref() != Some("pg_temp") {
+                    return Err(SqlError::new(
+                        "42P16",
+                        "ON COMMIT can only be used on temporary tables",
+                    ));
+                }
+                options.delete_on_commit = if self.eat("delete") {
+                    true
+                } else {
+                    self.expect("preserve")?;
+                    false
+                };
+                self.expect("rows")?;
             }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
@@ -4397,6 +4533,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("event") {
+                return self.login_trigger("drop");
+            }
             if self.eat("role") || self.eat("user") {
                 let missing_ok = self.eat("if");
                 if missing_ok {
@@ -4408,6 +4547,9 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 self.eat("restrict");
                 return Ok(Administration::DropDomain(name).statement());
+            }
+            if self.eat("operator") {
+                return self.domain_equality(false);
             }
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
@@ -5198,6 +5340,7 @@ pub(super) fn validate_enum_references(
             validate_enum_expression(expression, enums)
         }
         Statement::Setting(_)
+        | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Savepoint(_)
@@ -5236,6 +5379,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateTablespace(..)
         | Statement::DropTablespace(_)
         | Statement::GrantSelect(..)
+        | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)
