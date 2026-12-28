@@ -411,7 +411,7 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
-        Type::Domain(Domain::UserText(_))
+        Type::Domain(Domain::UserVarchar(_) | Domain::UserText(_))
         | Type::Text
         | Type::Character(_)
         | Type::Varchar(_)
@@ -674,7 +674,8 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
     for (&oid, definition) in &registry.definitions {
         if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
-        } else if definition.text_domain
+        } else if definition.varchar_domain
+            || definition.text_domain
             || definition.int_array_domain
             || definition.enum_domain.is_some()
         {
@@ -703,7 +704,11 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
                 Value::Procedure(750),
                 Value::Byte(b'b'),
                 Value::Integer(0),
-                Value::Integer(if def.text_domain { 100 } else { 0 }),
+                Value::Integer(if def.text_domain || def.varchar_domain {
+                    100
+                } else {
+                    0
+                }),
             ]);
         }
     }

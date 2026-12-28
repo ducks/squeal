@@ -3,7 +3,11 @@ use super::types::*;
 pub fn require_concrete(ty: Type) -> Result<()> {
     if matches!(
         ty,
-        Type::Domain(super::domains::Domain::UserIntArray(_) | super::domains::Domain::UserText(_))
+        Type::Domain(
+            super::domains::Domain::UserIntArray(_)
+                | super::domains::Domain::UserText(_)
+                | super::domains::Domain::UserVarchar(_)
+        )
     ) {
         return Ok(());
     }

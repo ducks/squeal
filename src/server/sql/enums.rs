@@ -32,6 +32,8 @@ pub struct Definition {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text_domain: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub varchar_domain: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub int_array_domain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enum_domain: Option<(u32, BTreeSet<u32>)>,
@@ -130,6 +132,7 @@ impl Registry {
             !self.base.types.contains_key(&oid)
                 && d.range.is_none()
                 && !d.text_domain
+                && !d.varchar_domain
                 && !d.int_array_domain
                 && d.enum_domain.is_none()
         })
@@ -138,6 +141,9 @@ impl Registry {
         let d = self.definitions.get(&oid)?;
         if let Some((base, _)) = &d.enum_domain {
             return Some(super::domains::Domain::UserEnum(oid, *base));
+        }
+        if d.varchar_domain {
+            return Some(super::domains::Domain::UserVarchar(oid));
         }
         if d.int_array_domain {
             Some(super::domains::Domain::UserIntArray(oid))
@@ -151,6 +157,7 @@ impl Registry {
             Type::Base(id) => self.base.types.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
+                | super::domains::Domain::UserVarchar(oid)
                 | super::domains::Domain::UserText(oid)
                 | super::domains::Domain::UserIntArray(oid) => self.domain(oid) == Some(d),
                 _ => true,
@@ -274,7 +281,8 @@ impl Registry {
                     .enum_domain
                     .as_ref()
                     .is_some_and(|(base, allowed)| {
-                        definition.text_domain
+                        definition.varchar_domain
+                            || definition.text_domain
                             || definition.int_array_domain
                             || allowed.is_empty()
                             || allowed.len() > MAX_LABELS
@@ -282,8 +290,11 @@ impl Registry {
                                 .definition(*base)
                                 .is_some_and(|d| allowed.iter().all(|id| d.label_oids.contains(id)))
                     })
+                || (definition.varchar_domain
+                    && (definition.text_domain || definition.int_array_domain))
                 || (definition.text_domain && definition.int_array_domain)
-                || ((definition.text_domain
+                || ((definition.varchar_domain
+                    || definition.text_domain
                     || definition.int_array_domain
                     || definition.enum_domain.is_some())
                     && (!definition.labels.is_empty()
@@ -426,6 +437,7 @@ impl Registry {
             oid,
             Definition {
                 text_domain: false,
+                varchar_domain: false,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
@@ -645,6 +657,7 @@ mod tests {
             16385,
             Definition {
                 text_domain: false,
+                varchar_domain: false,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),
@@ -662,6 +675,7 @@ mod tests {
             16390,
             Definition {
                 text_domain: false,
+                varchar_domain: false,
                 int_array_domain: false,
                 enum_domain: None,
                 order: Vec::new(),

@@ -855,6 +855,7 @@ impl Parser<'_> {
             | Type::Enum(_)
             | Type::Domain(
                 super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserVarchar(_)
                 | super::domains::Domain::UserText(_)
                 | super::domains::Domain::UserIntArray(_),
             )
@@ -3965,10 +3966,13 @@ impl Parser<'_> {
                     }
                     self.expect(")")?;
                     self.expect(")")?;
-                } else if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
+                } else if !matches!(
+                    base,
+                    Type::Varchar(None) | Type::Text | Type::Array(super::array::Element::Int4)
+                ) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text and integer array domains are supported",
+                        "only unconstrained text, varchar and integer array domains are supported",
                     ));
                 }
                 return Ok(Administration::CreateDomain(name, base, labels).statement());
