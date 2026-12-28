@@ -1,0 +1,16 @@
+what = "Bind psql policy and extended statistics detail queries against native typed catalogs."
+why = "psql describes plain tables by resolving roles through an ordered ARRAY subquery, then decoding the schema of each extended statistic."
+how = "Expose role metadata from the ACL registry. Reserve typed catalogs for policies and extended statistics with no objects. Bind a qualified ANY correlation by projecting the inner key, preserving scan order while probing bounded rows. Resolve regnamespace values against each relation snapshot."
+backup = "Reject unsupported correlated forms, expensive probes and unsupported policy or statistics DDL. Publication and inheritance details are a separate slice."
+
+[context]
+id = "157-psql-policies"
+status = "complete"
+branch = "feature/psql-policies"
+depends_on = ["011b122-column-catalogs","083-catalog-oid-indexes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c","src/backend/catalog/system_views.sql","src/include/catalog/pg_policy.h","src/include/catalog/pg_statistic_ext.h","src/backend/utils/adt/regproc.c"]
+acceptance = ["Match PostgreSQL on actual role rows, empty metadata, regular tables with nonempty ordered array correlations, duplicates and NULLs, and on namespace rendering across recovery."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/psql_policies.py","python3 tests/correlated_arrays.py","python3 tests/correlated_scalars.py","python3 tests/regtype_enums.py","python3 tests/array_constructors.py"]
+evidence = ["docs/PSQL-POLICIES.md"]

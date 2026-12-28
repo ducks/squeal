@@ -119,7 +119,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             name,
             oid,
             11,
-            if name == super::super::regclass::NUMA_VIEW || name == "pg_stats" {
+            if name == super::super::regclass::NUMA_VIEW || matches!(name, "pg_stats" | "pg_roles")
+            {
                 b'v'
             } else {
                 b'r'
@@ -495,6 +496,7 @@ fn type_catalog() -> Table {
                     | Type::Oid
                     | Type::Regproc
                     | Type::Regclass
+                    | Type::Regnamespace
                     | Type::Regtype
                     | Type::Text => b'b',
                     Type::Varchar(_)
@@ -803,7 +805,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 120);
+        assert_eq!(types.rows.len(), 121);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -860,8 +862,8 @@ mod tests {
                 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561, 1562, 1563,
                 1700, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951, 3220, 3221, 3500, 3614, 3615,
                 3643, 3645, 3802, 3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912,
-                3913, 3926, 3927, 4072, 4073, 12436, 12437, 12439, 12440, 12441, 12442, 12447,
-                12448, 12449, 12450
+                3913, 3926, 3927, 4072, 4073, 4089, 12436, 12437, 12439, 12440, 12441, 12442,
+                12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -884,7 +886,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            103
+            104
         );
         assert_eq!(
             types

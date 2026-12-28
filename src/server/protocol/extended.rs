@@ -136,6 +136,7 @@ fn type_oid(oid: i32) -> Result<Type> {
         26 => Ok(Type::Oid),
         24 => Ok(Type::Regproc),
         2205 => Ok(Type::Regclass),
+        4089 => Ok(Type::Regnamespace),
         2206 => Ok(Type::Regtype),
         19 => Ok(Type::Name),
         18 => Ok(Type::Char),
@@ -229,7 +230,7 @@ fn decode_with_relations(
             context.timezone,
         )?));
     }
-    if (ty == Type::Regtype && format == 0)
+    if (matches!(ty, Type::Regtype | Type::Regnamespace) && format == 0)
         || matches!(ty, Type::Array(sql::array::Element::Enum(..)))
     {
         let context = if let Some(relations) = relations {
@@ -244,6 +245,12 @@ fn decode_with_relations(
             return Ok(Value::Array(Box::new(sql::array::decode_with_context(
                 bytes, element, context,
             )?)));
+        }
+        if ty == Type::Regnamespace {
+            return Ok(Value::Namespace(sql::regtype::namespace_input(
+                text(bytes)?,
+                context,
+            )?));
         }
         return Ok(Value::TypeOid(sql::regtype::input(text(bytes)?, context)?));
     }
@@ -344,6 +351,9 @@ fn decode_with_relations(
         (Type::Oid, 4) => Ok(Value::Integer(u32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ) as i64)),
+        (Type::Regnamespace, 4) => Ok(Value::Namespace(u32::from_be_bytes(
+            bytes.try_into().unwrap(),
+        ))),
         (Type::Regtype, 4) => Ok(Value::TypeOid(u32::from_be_bytes(
             bytes.try_into().expect("checked width"),
         ))),
@@ -466,6 +476,7 @@ pub(super) fn encode(
         (Value::Bool(value), Type::Bool) => Some(vec![u8::from(*value)]),
         (Value::Byte(value), Type::Char) => Some(vec![*value]),
         (Value::Relation(value), Type::Regclass) => Some(value.to_be_bytes().to_vec()),
+        (Value::Namespace(value), Type::Regnamespace) => Some(value.to_be_bytes().to_vec()),
         (Value::TypeOid(value), Type::Regtype) => Some(value.to_be_bytes().to_vec()),
         (Value::Procedure(value), Type::Regproc) => Some(value.to_be_bytes().to_vec()),
         (Value::Integer(value), Type::Int4) => Some(
@@ -858,6 +869,7 @@ impl State {
                     matches!(
                         ty,
                         Type::Regclass
+                            | Type::Regnamespace
                             | Type::Regtype
                             | Type::Enum(_)
                             | Type::Array(sql::array::Element::Enum(..))
