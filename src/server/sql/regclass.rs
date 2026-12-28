@@ -30,6 +30,7 @@ pub(super) const NUMA_VIEW: &str = "pg_shmem_allocations_numa";
 pub(super) const CATALOGS: &[(&str, u32)] = &[
     (NUMA_VIEW, 12138),
     ("pg_stats", 12053),
+    ("pg_indexes", 12043),
     ("pg_roles", 12000),
     ("pg_policy", 3256),
     ("pg_statistic_ext", 3381),
@@ -161,6 +162,7 @@ pub(crate) struct IndexDefinitions {
 }
 #[derive(Debug)]
 pub(crate) struct IndexDefinition {
+    pub public_offset: Option<usize>,
     pub sql: String,
     pub columns: Vec<IndexKey>,
 }
@@ -202,6 +204,7 @@ impl IndexDefinitions {
                             (
                                 p.index,
                                 IndexDefinition {
+                                    public_offset: None,
                                     sql,
                                     columns: cols
                                         .into_iter()

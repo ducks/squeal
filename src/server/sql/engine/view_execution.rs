@@ -93,7 +93,12 @@ impl PreparedSelect<'_> {
             return self.visit_single(parameters, context, &mut |row| {
                 let mut expanded = row.to_vec();
                 for xid in crate::sql::txid::expand(&row[index])? {
-                    expanded[index] = Value::Integer(xid);
+                    expanded[index] = if self.projections[index].ty == crate::sql::txid::PG_SNAPSHOT
+                    {
+                        crate::sql::txid::xid8(xid)
+                    } else {
+                        Value::Integer(xid)
+                    };
                     bytes = bytes.saturating_add(expanded.iter().map(Value::bytes).sum::<usize>());
                     if bytes > MAX_BYTES {
                         return Err(limit("snapshot projection size limit exceeded"));

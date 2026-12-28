@@ -11,6 +11,8 @@ const MAX_NAME: usize = 63;
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) collations: BTreeMap<String, super::collation::Locale>,
     #[serde(default, skip_serializing_if = "super::base::Registry::empty")]
     pub(super) base: super::base::Registry,
     pub definitions: BTreeMap<u32, Definition>,
@@ -130,6 +132,7 @@ impl Registry {
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
         self.definitions.get(&oid).filter(|d| {
             !self.base.types.contains_key(&oid)
+                && !self.base.composites.contains_key(&oid)
                 && d.range.is_none()
                 && !d.text_domain
                 && !d.varchar_domain
@@ -155,6 +158,7 @@ impl Registry {
     pub fn valid_domain(&self, ty: Type) -> bool {
         match ty {
             Type::Base(id) => self.base.types.contains_key(&id),
+            Type::Composite(id) => self.base.composites.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserEnum(oid, _)
                 | super::domains::Domain::UserVarchar(oid)
@@ -173,7 +177,8 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        self.base.bytes()
+        self.collations.keys().map(|k| k.len() + 64).sum::<usize>()
+            + self.base.bytes()
             + self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
             + self.unaccent.as_ref().map_or(0, |u| u.bytes())
@@ -200,6 +205,14 @@ impl Registry {
 
     pub fn validate(&self) -> Result<()> {
         let invalid = || SqlError::new("54000", "invalid stored enum registry");
+        if self.collations.len() > 128
+            || self
+                .collations
+                .keys()
+                .any(|n| n.is_empty() || n.len() > 63 || n.contains('\0'))
+        {
+            return Err(invalid());
+        }
         self.vector.validate()?;
         if let Some(vector) = self.vector.installation() {
             if vector.ids().into_iter().any(|oid| {

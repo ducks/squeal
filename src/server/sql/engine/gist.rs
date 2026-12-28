@@ -1,11 +1,13 @@
-// Native packed R-tree for point GiST predicates. Metadata is durable, the
+// Native packed R-tree for point and box GiST predicates. Metadata is durable, the
 // searchable tree is derived from the same immutable row snapshot as the scan.
 use super::*;
 use crate::sql::discovery::Kind::{Box as BoxType, Point};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
+mod exclusion;
 mod radix;
+pub(super) use exclusion::exclude;
 mod space;
 const FANOUT: usize = 16;
 type Rect = [[f64; 2]; 2];
@@ -15,6 +17,10 @@ type Rect = [[f64; 2]; 2];
 pub(super) struct Definition {
     pub(super) name: String,
     pub(super) column: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) include: Vec<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) exclusion: bool,
     #[serde(skip)]
     tree: OnceLock<Arc<Tree>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -27,9 +33,46 @@ pub(super) struct Definition {
     text: OnceLock<Arc<Vec<usize>>>,
 }
 
+enum Payload {
+    Null,
+    Integer(i64),
+    Region(Rect),
+}
+impl Payload {
+    fn append(payload: &mut Vec<Self>, row: &[Value], include: &[usize]) -> Result<()> {
+        for &i in include {
+            payload.push(match row.get(i) {
+                Some(Value::Null) => Self::Null,
+                Some(Value::Integer(n)) => Self::Integer(*n),
+                Some(v @ Value::Scalar(BoxType, _)) => {
+                    Self::Region(crate::sql::geometry::polygon::bounds(v)?)
+                }
+                _ => return Err(limit("invalid spatial payload")),
+            });
+        }
+        Ok(())
+    }
+}
+impl Definition {
+    fn covered_row(&self, width: usize, key: Rect, payload: &[Payload], pos: usize) -> Vec<Value> {
+        let mut row = vec![Value::Null; width];
+        row[self.column] = crate::sql::geometry::box_value(key);
+        for (j, &i) in self.include.iter().enumerate() {
+            row[i] = match payload[pos * self.include.len() + j] {
+                Payload::Null => Value::Null,
+                Payload::Integer(n) => Value::Integer(n),
+                Payload::Region(rect) => crate::sql::geometry::box_value(rect),
+            };
+        }
+        row
+    }
+}
+
 struct Tree {
     slots: Vec<usize>,
     levels: Vec<Vec<Rect>>,
+    keys: Vec<Rect>,
+    payload: Vec<Payload>,
 }
 
 fn union(rects: impl Iterator<Item = Rect>) -> Rect {
@@ -49,26 +92,41 @@ fn union(rects: impl Iterator<Item = Rect>) -> Rect {
 }
 
 impl Tree {
-    fn build(table: &Table, column: usize) -> Result<Self> {
+    fn build(table: &Table, column: usize, include: &[usize]) -> Result<Self> {
         let mut entries = Vec::new();
+        let size = if include.is_empty() {
+            0
+        } else {
+            table.rows.len()
+        };
+        let mut keys = Vec::with_capacity(size);
+        let mut payload = Vec::with_capacity(size * include.len());
         for (slot, row) in table.rows.iter().enumerate() {
-            match row.get(column) {
-                Some(Value::Null) => continue,
-                Some(Value::Scalar(Point, text)) => {
-                    entries.push((spatial::coordinates(text)?, slot))
+            let key = match row.get(column) {
+                Some(Value::Null) => None,
+                Some(v @ Value::Scalar(Point | BoxType, _)) => {
+                    Some(crate::sql::geometry::polygon::bounds(v)?)
                 }
-                _ => return Err(limit("invalid GiST point key")),
+                _ => return Err(limit("invalid GiST key")),
+            };
+            if let Some(rect) = key {
+                entries.push((rect, slot));
+            }
+            if !include.is_empty() {
+                keys.push(key.unwrap_or_default());
+                Payload::append(&mut payload, row, include)?;
             }
         }
         entries.sort_unstable_by(|(a, x), (b, y)| {
-            a[0].total_cmp(&b[0])
-                .then(a[1].total_cmp(&b[1]))
+            a[0][0]
+                .total_cmp(&b[0][0])
+                .then(a[0][1].total_cmp(&b[0][1]))
                 .then(x.cmp(y))
         });
         let mut levels = Vec::new();
         let mut level = entries
             .chunks(FANOUT)
-            .map(|chunk| union(chunk.iter().map(|(p, _)| [*p, *p])))
+            .map(|chunk| union(chunk.iter().map(|(p, _)| *p)))
             .collect::<Vec<_>>();
         while level.len() > 1 {
             let parent = level
@@ -80,7 +138,12 @@ impl Tree {
         }
         levels.push(level);
         let slots = entries.into_iter().map(|(_, slot)| slot).collect();
-        Ok(Self { slots, levels })
+        Ok(Self {
+            slots,
+            levels,
+            keys,
+            payload,
+        })
     }
 
     fn walk(
@@ -120,12 +183,14 @@ impl Definition {
         partitioned: bool,
         fillfactor: Option<u8>,
     ) -> Result<Self> {
-        let &[column] = columns else {
-            return Err(SqlError::new("0A000", "spatial indexes require one column"));
-        };
+        let (&column, include) = columns
+            .split_first()
+            .ok_or_else(|| limit("missing spatial key"))?;
         let index = Self {
             name,
             column,
+            include: include.to_vec(),
+            exclusion: false,
             tree: OnceLock::new(),
             partitioned,
             fillfactor,
@@ -145,6 +210,30 @@ impl Definition {
             .is_some_and(|n| !self.partitioned || !(10..=100).contains(&n))
         {
             return Err(limit("invalid SP-GiST fillfactor"));
+        }
+        if self.exclusion
+            && (self.partitioned
+                || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType)))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "overlap exclusion requires a GiST box key",
+            ));
+        }
+        if !self.include.is_empty()
+            && (self.include.len() >= 32
+                || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType))
+                || self.include.iter().any(|&i| {
+                    !matches!(
+                        table.columns.get(i).map(|c| c.ty),
+                        Some(Type::Int2 | Type::Int4 | Type::Int8 | Type::Scalar(BoxType))
+                    )
+                }))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "GiST INCLUDE requires a box key and integer or box payloads",
+            ));
         }
         if self.partitioned {
             if table
@@ -168,8 +257,14 @@ impl Definition {
             self.partition(table)?;
             return Ok(());
         }
-        if table.columns.get(self.column).map(|c| c.ty) != Some(POINT) {
-            return Err(SqlError::new("0A000", "GiST supports only point columns"));
+        if !matches!(
+            table.columns.get(self.column).map(|c| c.ty),
+            Some(POINT | Type::Scalar(BoxType))
+        ) {
+            return Err(SqlError::new(
+                "0A000",
+                "GiST supports point and box columns",
+            ));
         }
         self.tree(table)?;
         Ok(())
@@ -183,12 +278,22 @@ impl Definition {
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
         if self.partitioned {
-            return std::mem::size_of::<Self>() + self.name.len() + space::Partition::bytes(rows);
+            return std::mem::size_of::<Self>()
+                + self.name.len()
+                + space::Partition::bytes(rows)
+                + self.include.len()
+                    * (std::mem::size_of::<usize>() + rows * std::mem::size_of::<Payload>());
         }
         let mut bytes = std::mem::size_of::<Self>()
             + self.name.len()
             + std::mem::size_of::<Tree>()
             + rows * std::mem::size_of::<usize>();
+        if !self.include.is_empty() {
+            bytes += self.include.len() * std::mem::size_of::<usize>()
+                + rows
+                    * (std::mem::size_of::<Rect>()
+                        + self.include.len() * std::mem::size_of::<Payload>());
+        }
         let mut nodes = rows.div_ceil(FANOUT);
         loop {
             bytes += std::mem::size_of::<Vec<Rect>>() + nodes * std::mem::size_of::<Rect>();
@@ -203,7 +308,10 @@ impl Definition {
         if let Some(tree) = self.tree.get() {
             return Ok(tree);
         }
-        let tree = Arc::new(Tree::build(table, self.column)?);
+        let tree = Arc::new(Tree::build(table, self.column, &self.include)?);
+        if self.exclusion {
+            self.check_exclusion(table, &tree)?;
+        }
         Ok(self.tree.get_or_init(|| tree))
     }
 }
@@ -244,10 +352,9 @@ impl<'a> Probe<'a> {
                     | "@>"
             )
         {
-            let index = table
-                .gist_indexes
-                .iter()
-                .find(|i| i.partitioned && i.column == *column)?;
+            let index = table.gist_indexes.iter().find(|i| {
+                (i.partitioned || matches!(op.as_str(), "<@" | "&&" | "@>")) && i.column == *column
+            })?;
             return Some(Self {
                 index,
                 key,
@@ -336,7 +443,14 @@ impl<'a> Probe<'a> {
         };
         let tree = self.index.tree(table)?;
         tree.walk(tree.levels.len() - 1, 0, &query, &mut |pos| {
-            emit(&table.rows[pos])
+            if self.covers(table) {
+                let row =
+                    self.index
+                        .covered_row(table.columns.len(), tree.keys[pos], &tree.payload, pos);
+                emit(&row)
+            } else {
+                emit(&table.rows[pos])
+            }
         })?;
         Ok(())
     }

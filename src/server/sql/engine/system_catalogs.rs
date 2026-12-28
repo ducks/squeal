@@ -86,7 +86,16 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
-            Value::Integer(0), // No typed tables.
+            Value::Integer(
+                catalog
+                    .enum_types()
+                    .base
+                    .tables
+                    .get(name)
+                    .copied()
+                    .unwrap_or_default()
+                    .into(),
+            ),
             Value::Integer(method),
             Value::Integer(
                 crate::sql::regclass::bootstrap::TOAST
@@ -151,7 +160,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             name,
             oid,
             11,
-            if name == super::super::regclass::NUMA_VIEW || matches!(name, "pg_stats" | "pg_roles")
+            if name == super::super::regclass::NUMA_VIEW
+                || matches!(name, "pg_stats" | "pg_roles" | "pg_indexes")
             {
                 b'v'
             } else {
@@ -197,6 +207,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -356,6 +367,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 parents: Vec::new(),
                 foreign_keys: Vec::new(),
                 triggers: Vec::new(),
+                rules: Vec::new(),
                 unique_indexes: Vec::new(),
                 ordered_indexes: Vec::new(),
                 gist_indexes: Vec::new(),
@@ -435,6 +447,9 @@ pub(super) fn collation(ty: Type) -> u32 {
     use super::super::{discovery::Kind, domains::Domain};
     match ty {
         Type::Array(element) => collation(element.ty()),
+        Type::Collated(crate::sql::collation::Locale::C) => C_COLLATION,
+        Type::Collated(crate::sql::collation::Locale::Utf8) => 811,
+        Type::Collated(crate::sql::collation::Locale::Unicode) => 6411,
         Type::Domain(Domain::UserVarchar(_) | Domain::UserText(_))
         | Type::Text
         | Type::Character(_)
@@ -466,6 +481,13 @@ fn collations() -> Table {
             Value::Null,
         ]
     };
+    let builtin = |oid, name, locale: &str| {
+        let mut fields = row(oid, name, b'b', Value::Null);
+        fields[6] = Value::Integer(6);
+        fields[9] = Value::Text(locale.into());
+        fields[11] = Value::Text("1".into());
+        fields
+    };
     Table {
         tablespace: None,
         heap: None,
@@ -477,6 +499,7 @@ fn collations() -> Table {
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -509,6 +532,8 @@ fn collations() -> Table {
             row(DEFAULT_COLLATION, "default", b'd', Value::Null),
             row(C_COLLATION, "C", b'c', Value::Text("C".into())),
             row(951, "POSIX", b'c', Value::Text("POSIX".into())),
+            builtin(811, "pg_c_utf8", "C.UTF-8"),
+            builtin(6411, "pg_unicode_fast", "PG_UNICODE_FAST"),
         ]
         .into(),
     }
@@ -528,6 +553,7 @@ fn type_catalog() -> Table {
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -556,6 +582,7 @@ fn type_catalog() -> Table {
             .into_iter()
             .map(|(ty, input)| {
                 let kind = match ty {
+                    Type::Composite(_) => b'c',
                     Type::Domain(_) => b'd',
                     Type::Any
                     | Type::Record
@@ -566,7 +593,7 @@ fn type_catalog() -> Table {
                     | Type::AnyRange
                     | Type::AnyElement
                     | Type::AnyEnum => b'p',
-                    Type::Base(_) => b'b',
+                    Type::Base(_) | Type::Collated(_) => b'b',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
@@ -702,7 +729,9 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if let Some(def) = registry.base.types.get(&oid) {
+        if registry.base.composites.contains_key(&oid) {
+            add(oid, &definition.name, 2290, b'c');
+        } else if let Some(def) = registry.base.types.get(&oid) {
             add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
         } else if definition.varchar_domain
             || definition.text_domain
@@ -783,6 +812,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -855,6 +885,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         parents: Vec::new(),
         foreign_keys: Vec::new(),
         triggers: Vec::new(),
+        rules: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
         gist_indexes: Vec::new(),
@@ -930,7 +961,7 @@ mod tests {
     #[test]
     fn type_rows_are_backed_by_executable_input_functions() {
         let types = table("pg_type").unwrap();
-        assert_eq!(types.rows.len(), 131);
+        assert_eq!(types.rows.len(), 137);
         let mut seen = std::collections::BTreeSet::new();
         for row in &types.rows {
             let Value::Integer(oid) = row[0] else {
@@ -980,15 +1011,16 @@ mod tests {
         assert_eq!(
             seen,
             [
-                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 114, 142, 143, 199, 600,
-                601, 602, 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775, 790, 791,
-                829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1012, 1013, 1014,
-                1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040, 1041, 1042, 1043,
-                1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231, 1266, 1560, 1561,
-                1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277, 2283, 2950, 2951,
-                2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802, 3807, 3831, 3904,
-                3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927, 4072, 4073, 4089,
-                4096, 4191, 12436, 12437, 12439, 12440, 12441, 12442, 12447, 12448, 12449, 12450
+                16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 114, 142, 143, 199,
+                271, 600, 601, 602, 603, 604, 628, 629, 650, 651, 700, 701, 718, 719, 774, 775,
+                790, 791, 829, 869, 1000, 1001, 1002, 1003, 1005, 1006, 1007, 1009, 1010, 1011,
+                1012, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1027, 1028, 1040,
+                1041, 1042, 1043, 1082, 1083, 1114, 1115, 1182, 1183, 1184, 1185, 1186, 1187, 1231,
+                1266, 1560, 1561, 1562, 1563, 1700, 2202, 2203, 2204, 2205, 2206, 2275, 2276, 2277,
+                2283, 2950, 2951, 2970, 3220, 3221, 3500, 3614, 3615, 3643, 3645, 3734, 3769, 3802,
+                3807, 3831, 3904, 3905, 3906, 3907, 3908, 3909, 3910, 3911, 3912, 3913, 3926, 3927,
+                4072, 4073, 4089, 4096, 4191, 5038, 5039, 5069, 12436, 12437, 12439, 12440, 12441,
+                12442, 12447, 12448, 12449, 12450
             ]
             .into_iter()
             .collect()
@@ -1011,7 +1043,7 @@ mod tests {
                 .iter()
                 .filter(|row| row[5] == Value::Byte(b'b'))
                 .count(),
-            114
+            120
         );
         assert_eq!(
             types

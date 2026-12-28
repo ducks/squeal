@@ -35,7 +35,9 @@ impl Parser<'_> {
                 };
                 args.push((
                     name,
-                    if self.eat("internal") {
+                    if self.eat("record") {
+                        Type::Record
+                    } else if self.eat("internal") {
                         Type::Internal
                     } else {
                         self.datatype()?
@@ -55,8 +57,11 @@ impl Parser<'_> {
         let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
         let args = self.function_arguments(true)?;
         self.expect("returns")?;
+        let setof = self.eat("setof");
         let event = self.eat("event_trigger");
-        let result = if self.eat("void") {
+        let result = if self.eat("record") {
+            Some(Type::Record)
+        } else if self.eat("void") {
             Some(Type::Void)
         } else if event || self.eat("trigger") {
             None
@@ -160,8 +165,19 @@ impl Parser<'_> {
         } else {
             None
         };
+        if setof
+            && (!matches!(result, Some(Type::Composite(_)))
+                || language.as_deref() != Some("sql")
+                || !args.is_empty())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "unsupported set-returning function signature",
+            ));
+        }
         let sql = match (language.as_deref(), result) {
             (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                setof,
                 internal: language.as_deref() == Some("internal"),
                 plpgsql: language.as_deref() == Some("plpgsql"),
                 module,

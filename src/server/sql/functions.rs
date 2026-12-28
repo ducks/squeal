@@ -26,6 +26,9 @@ pub enum Function {
     QueueUsage = 3296,
     DatabaseEncoding = 1039,
     ConvertFrom = 1714,
+    ConvertTo = 1717,
+    Initcap = 872,
+    Casefold = 6412,
     Position = 849,
     OctetLength = 1374,
     CharLength = 1381,
@@ -147,6 +150,9 @@ pub enum Function {
     MoneyIn = 886,
     TidIn = 48,
     CidIn = 52,
+    XidIn = 50,
+    Xid8In = 5070,
+    PgSnapshotIn = 5055,
     TidOut = 49,
     Float4Send = 2425,
     TidSend = 2439,
@@ -219,6 +225,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("pg_notification_queue_usage", Function::QueueUsage),
     ("getdatabaseencoding", Function::DatabaseEncoding),
     ("convert_from", Function::ConvertFrom),
+    ("convert_to", Function::ConvertTo),
+    ("initcap", Function::Initcap),
+    ("casefold", Function::Casefold),
     ("position", Function::Position),
     ("char_length", Function::CharLength),
     ("octet_length", Function::OctetLength),
@@ -344,6 +353,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("cash_in", Function::MoneyIn),
     ("tidin", Function::TidIn),
     ("cidin", Function::CidIn),
+    ("xidin", Function::XidIn),
+    ("xid8in", Function::Xid8In),
+    ("pg_snapshot_in", Function::PgSnapshotIn),
     ("tidout", Function::TidOut),
     ("float4send", Function::Float4Send),
     ("tidsend", Function::TidSend),
@@ -437,6 +449,9 @@ impl Function {
             Self::MoneyIn => Type::Scalar(super::discovery::Kind::Money),
             Self::Macaddr8In => Type::Scalar(super::discovery::Kind::Macaddr8),
             Self::TidIn => super::tid::TYPE,
+            Self::XidIn => super::txid::XID,
+            Self::Xid8In => super::txid::XID8,
+            Self::PgSnapshotIn => super::txid::PG_SNAPSHOT,
             Self::CidIn => Type::Scalar(super::discovery::Kind::Cid),
             Self::MacaddrIn => Type::Scalar(super::discovery::Kind::Macaddr),
             Self::BpcharIn => Type::Scalar(super::discovery::Kind::Bpchar),
@@ -706,6 +721,7 @@ mod tests {
                 | Function::TidLarger
                 | Function::TidSmaller
                 | Function::ConvertFrom
+                | Function::ConvertTo
                 | Function::Point
                 | Function::CircleDistance
                 | Function::CircleEq

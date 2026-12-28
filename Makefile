@@ -486,6 +486,29 @@ test-upstream-sql:
 	python3 tests/copy_directory.py
 	python3 tests/copy_csv.py
 	python3 tests/copy_export.py
+	python3 tests/copy_returning.py
+	python3 tests/row_trigger_events.py
+	python3 tests/write_rules.py
+	python3 tests/whole_row.py
+	python3 tests/typed_tables.py
+	python3 tests/covering_scan.py
+	python3 tests/index_attribute.py
+	python3 tests/index_statistics.py
+	python3 tests/rewrite_unique.py
+	python3 tests/spatial_payloads.py
+	python3 tests/builtin_collations.py
+	python3 tests/xid.py
+	python3 tests/range_routing.py
+	python3 tests/portal_startup.py
+	python3 tests/gist_include.py
+	python3 tests/index_maintenance.py
+	python3 tests/column_rewrite.py
+	python3 tests/comma_joins.py
+	python3 tests/gist_exclusion.py
+	python3 tests/operator_ddl.py
+	python3 tests/create_operator.py
+	python3 tests/unique_include.py
+	python3 tests/covering_constraints.py
 	python3 tests/copy_encoding.py
 	python3 tests/copy_roundtrip.py
 	python3 tests/client_legacy_encoding.py

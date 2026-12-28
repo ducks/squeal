@@ -1,9 +1,11 @@
+mod write_rule;
 use super::relation::RelationName;
 use super::types::*;
 mod administration;
 mod anonymous;
 mod casts;
 mod number;
+pub(super) mod portal;
 pub use administration::{Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;
@@ -11,6 +13,7 @@ pub(super) mod function;
 pub(super) mod login;
 mod table_like;
 mod trigger_body;
+pub(super) mod typed;
 pub(super) use anonymous::execute as execute_anonymous;
 pub(super) use table_like::{Generation, LikeClause};
 
@@ -179,6 +182,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    Rtree,
     SpGist(Option<u8>),
     Gin,
     Hash {
@@ -193,6 +197,7 @@ pub enum IndexKind {
         expressions: Vec<(usize, String)>,
     },
     Unique {
+        include: usize,
         classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
         lower_keys: Vec<usize>,
@@ -213,6 +218,12 @@ pub enum DeleteAction {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TriggerWhen {
+    Events {
+        after: bool,
+        insert: bool,
+        update: bool,
+        delete: bool,
+    },
     NotNull(String),
     AnyInt(String, Vec<i32>),
 }
@@ -281,9 +292,22 @@ pub struct Reference {
     pub target: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct TableKey {
+    pub name: Option<String>,
+    pub primary: bool,
+    pub exclusion: bool,
+    pub columns: Vec<String>,
+    pub include: Vec<String>,
+    pub using_index: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub keys: Vec<TableKey>,
+    pub exclusion: Option<Vec<String>>,
     pub hash_ops: Vec<Option<String>>,
+    pub range_bound: Option<(i64, i64)>,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
@@ -356,6 +380,7 @@ pub enum Statement {
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
     HashMaintenance(RelationName, Option<u8>),
+    IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName),
     Truncate(Vec<RelationName>),
     Checkpoint,
@@ -363,6 +388,12 @@ pub enum Statement {
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
+    Collation(String, Option<super::collation::Locale>),
+    WriteRule(
+        String,
+        RelationName,
+        Option<Box<super::engine::rules::Rule>>,
+    ),
     DropTrigger(String, RelationName),
     CreateSchema(String),
     Administration(Administration, String),
@@ -407,6 +438,7 @@ pub enum Statement {
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
+    AddKey(RelationName, Box<TableKey>),
     AddForeignKey(
         RelationName,
         String,
@@ -415,9 +447,10 @@ pub enum Statement {
         String,
         DeleteAction,
     ),
-    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind),
+    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
+    ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
     CastDdl(Box<super::base::Ddl>),
@@ -663,6 +696,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
+                i += 1;
+            }
+            if matches!(symbol.as_str(), "~" | "!~") && chars.get(i) == Some(&'*') {
+                symbol.push('*');
                 i += 1;
             }
             if symbol == "->" && chars.get(i) == Some(&'>') {
@@ -1007,6 +1044,12 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
+            if self
+                .enums
+                .is_some_and(|r| r.base.composites.contains_key(&oid))
+            {
+                return Ok(Type::Composite(oid));
+            }
             if self.enums.is_some_and(|r| r.base.types.contains_key(&oid)) {
                 return Ok(Type::Base(oid));
             }
@@ -1545,6 +1588,13 @@ impl Parser<'_> {
             TokenKind::Decimal(s) => {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
+            TokenKind::Parameter(index) if self.eat(".") => ExprKind::Field(
+                Box::new(Expr {
+                    kind: ExprKind::Parameter(index, None),
+                    position,
+                }),
+                self.identifier()?,
+            ),
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
             TokenKind::Symbol(s) if s == "@@" => {
                 ExprKind::Call("center".into(), vec![self.expr(7)?])
@@ -1922,15 +1972,23 @@ impl Parser<'_> {
                     )
                 };
                 let collation = self.relation_name()?;
-                if !collation.catalog_visible()
-                    || !matches!(collation.name.as_str(), "C" | "default")
-                {
-                    return Err(unsupported());
-                }
+                let locale = super::collation::Locale::builtin(&collation.name)
+                    .filter(|_| collation.catalog_visible())
+                    .or_else(|| {
+                        if !self.search_path.public_visible(collation.schema.as_deref()) {
+                            return None;
+                        }
+                        self.enums?.collations.get(&collation.name).copied()
+                    })
+                    .ok_or_else(unsupported)?;
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
                     return Err(unsupported());
                 };
-                *ty = Type::Text;
+                *ty = if locale == super::collation::Locale::C {
+                    Type::Text
+                } else {
+                    Type::Collated(locale)
+                };
                 continue;
             }
             if self.is("is") && minimum <= 3 {
@@ -2065,7 +2123,8 @@ impl Parser<'_> {
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
                 "<@", "<->", "<<|", "|>>", "~=", "&&", "&<", "&>", "&<|", "|&>", "&", "|", "#",
-                "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/", "%", "*", "^",
+                "||", "~~", "~", "!~", "~*", "!~*", "<<=", "<<", ">>", "+", "-", "/", "%", "*",
+                "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -2085,8 +2144,8 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&" | "&<" | "&>"
-                | "&<|" | "|&>" => 6,
+                | "!~" | "~*" | "!~*" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" | "&&"
+                | "&<" | "&>" | "&<|" | "|&>" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -2123,7 +2182,7 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~" | "||")
+                position: if matches!(operator, "+" | "~" | "!~" | "||" | "<" | ">" | "<=" | ">=")
                     || matches!(left.kind, ExprKind::Row(_))
                     || matches!(right.kind, ExprKind::Row(_))
                 {
@@ -3169,7 +3228,16 @@ impl Parser<'_> {
                 ),
             ] = items.as_mut_slice()
             {
-                if name == "pg_partition_ancestors" {
+                if name == "generate_series" {
+                    sources.push(Source::Series(name.clone(), std::mem::take(args)));
+                    items[0] = Item::Expr(
+                        Expr {
+                            kind: ExprKind::Column(None, name.clone()),
+                            position: *position,
+                        },
+                        alias.take(),
+                    );
+                } else if name == "pg_partition_ancestors" {
                     sources.push(Source::Function(name.clone(), std::mem::take(args)));
                     items[0] = Item::Expr(
                         Expr {
@@ -3438,14 +3506,8 @@ impl Parser<'_> {
 
     fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
         self.returning_columns(|parser| {
-            let name = parser.identifier()?;
-            let position = parser.tokens[parser.cursor - 1].position;
-            let kind = if parser.eat(".") {
-                ExprKind::Column(Some(name), parser.identifier()?)
-            } else {
-                ExprKind::Column(None, name)
-            };
-            Ok((Expr { kind, position }, parser.optional_relation_alias()?))
+            let expr = parser.expr(0)?;
+            Ok((expr, parser.optional_relation_alias()?))
         })
     }
 
@@ -4045,6 +4107,18 @@ impl Parser<'_> {
             }
             if self.eat("index") {
                 let name = self.relation_name()?;
+                if self.eat("alter") {
+                    self.eat("column");
+                    let pos = self.sequence_integer()?;
+                    self.expect("set")?;
+                    self.expect("statistics")?;
+                    let target = if self.eat("default") {
+                        -1
+                    } else {
+                        self.sequence_integer()?
+                    };
+                    return Ok(Statement::IndexStatistics(name, pos, target));
+                }
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
@@ -4108,11 +4182,17 @@ impl Parser<'_> {
             self.expect("table")?;
             let only = self.eat("only");
             let name = self.relation_name()?;
+            self.typed_alter(&name)?;
             if self.eat("owner") {
                 self.expect("to")?;
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
             }
             if self.eat("drop") {
+                if self.eat("column") {
+                    let column = self.identifier()?;
+                    self.eat("restrict");
+                    return Ok(Statement::ChangeColumn(name, column, None));
+                }
                 self.expect("constraint")?;
                 let constraint = self.identifier()?;
                 self.eat("restrict");
@@ -4141,19 +4221,22 @@ impl Parser<'_> {
                 if self.eat("foreign") {
                     return self.foreign_key(name, constraint);
                 }
-                self.expect("primary")?;
-                self.expect("key")?;
-                self.expect("(")?;
-                let mut columns = vec![self.identifier()?];
-                while self.eat(",") {
-                    columns.push(self.identifier()?);
+                let spec = self.table_key(constraint, true)?;
+                if spec.primary && spec.using_index.is_none() && spec.include.is_empty() {
+                    return Ok(Statement::AddPrimaryKey(name, spec.name, spec.columns));
                 }
-                self.expect(")")?;
-                return Ok(Statement::AddPrimaryKey(name, constraint, columns));
+                return Ok(Statement::AddKey(name, Box::new(spec)));
             }
             self.expect("alter")?;
             self.eat("column");
             let column = self.identifier()?;
+            if self.eat("type") {
+                return Ok(Statement::ChangeColumn(
+                    name,
+                    column,
+                    Some(self.datatype()?),
+                ));
+            }
             let set = self.eat("set");
             if !set {
                 self.expect("drop")?;
@@ -4470,6 +4553,22 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("collation") {
+                let name = self.identifier()?;
+                self.expect("(")?;
+                self.expect("provider")?;
+                self.expect("=")?;
+                self.expect("builtin")?;
+                self.expect(",")?;
+                self.expect("locale")?;
+                self.expect("=")?;
+                let locale = super::collation::Locale::parse(&self.string_literal()?)?;
+                self.expect(")")?;
+                return Ok(Statement::Collation(name, Some(locale)));
+            }
+            if self.eat("rule") {
+                return self.write_rule();
+            }
             if self.eat("database") {
                 return Ok(RoleCommand::CreateDatabase(self.identifier()?).statement());
             }
@@ -4539,6 +4638,7 @@ impl Parser<'_> {
                     return Err(self.fail("CREATE OR REPLACE INDEX is not supported"));
                 }
                 self.expect("index")?;
+                let concurrent = self.eat("concurrently");
                 let name = if self.is("on") {
                     None
                 } else {
@@ -4551,6 +4651,8 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
+                let obsolete = method == "rtree";
+                let method = if obsolete { "gist".to_owned() } else { method };
                 match method.as_str() {
                     "btree" => (),
                     "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
@@ -4749,12 +4851,16 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
+                if matches!(method.as_str(), "gist" | "spgist") && columns.len() != 1 {
+                    return Err(SqlError::new("0A000", "GiST requires one key column"));
+                }
                 // Generated names use the complete list. Only key columns have order entries.
+                let key_count = columns.len();
                 if self.eat("include") {
-                    if !ordinary {
+                    if !matches!(method.as_str(), "btree" | "gist" | "spgist") {
                         return Err(SqlError::new(
                             "0A000",
-                            "INCLUDE requires an ordinary btree index",
+                            format!("access method \"{method}\" does not support included columns"),
                         ));
                     }
                     self.expect("(")?;
@@ -4830,6 +4936,7 @@ impl Parser<'_> {
                         "access method \"hash\" does not support multicolumn indexes",
                     ));
                 }
+                let include = columns.len() - key_count;
                 return Ok(Statement::CreateIndex(
                     name,
                     table,
@@ -4844,12 +4951,15 @@ impl Parser<'_> {
                         IndexKind::Gin
                     } else if method == "spgist" {
                         IndexKind::SpGist(fillfactor)
+                    } else if obsolete {
+                        IndexKind::Rtree
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
                         IndexKind::Brin
                     } else if unique {
                         IndexKind::Unique {
+                            include,
                             classes,
                             lower_keys,
                             md5_keys,
@@ -4867,6 +4977,7 @@ impl Parser<'_> {
                             expressions,
                         }
                     },
+                    concurrent,
                 ));
             }
             if !replace && self.eat("materialized") {
@@ -4911,23 +5022,56 @@ impl Parser<'_> {
             }
             if self.eat("trigger") {
                 let name = self.identifier()?;
-                self.expect("before")?;
-                self.expect("insert")?;
-                self.expect("or")?;
-                self.expect("update")?;
-                self.expect("of")?;
-                let column = self.identifier()?;
+                let after = self.eat("after");
+                if !after {
+                    self.expect("before")?;
+                }
+                let (mut insert, mut update, mut delete) = (false, false, false);
+                loop {
+                    let event = if self.eat("insert") {
+                        &mut insert
+                    } else if self.eat("delete") {
+                        &mut delete
+                    } else {
+                        self.expect("update")?;
+                        &mut update
+                    };
+                    if *event {
+                        return Err(self.fail("duplicate trigger event"));
+                    }
+                    *event = true;
+                    if !self.eat("or") {
+                        break;
+                    }
+                }
+                let column = if !after && insert && update && !delete && self.eat("of") {
+                    self.identifier()?
+                } else {
+                    String::new()
+                };
                 self.expect("on")?;
                 let table = self.relation_name()?;
                 self.expect("for")?;
                 self.expect("each")?;
                 self.expect("row")?;
-                self.expect("when")?;
-                self.expect("(")?;
-                let condition = TriggerWhen::from_expr(self.expr(0)?)?;
-                self.expect(")")?;
+                let condition = if column.is_empty() {
+                    TriggerWhen::Events {
+                        after,
+                        insert,
+                        update,
+                        delete,
+                    }
+                } else {
+                    self.expect("when")?;
+                    self.expect("(")?;
+                    let condition = TriggerWhen::from_expr(self.expr(0)?)?;
+                    self.expect(")")?;
+                    condition
+                };
                 self.expect("execute")?;
-                self.expect("function")?;
+                if !self.eat("procedure") {
+                    self.expect("function")?;
+                }
                 let function = self.relation_name()?;
                 self.expect("(")?;
                 self.expect(")")?;
@@ -4972,6 +5116,9 @@ impl Parser<'_> {
                 self.expect("as")?;
                 if self.eat("range") {
                     return Ok(Statement::CreateRange(name, self.range_definition()?));
+                }
+                if self.is("(") {
+                    return self.composite(name);
                 }
                 if !self.eat("enum") {
                     return Err(SqlError::new(
@@ -5024,10 +5171,34 @@ impl Parser<'_> {
                 }
                 name.schema = Some("pg_temp".into());
             }
+            if !temporary && !unlogged && self.eat("of") {
+                return self.typed_table(name, if_not_exists);
+            }
             if !temporary && self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
-                for token in ["for", "values", "with", "(", "modulus"] {
+                self.expect("for")?;
+                self.expect("values")?;
+                if self.eat("from") {
+                    self.expect("(")?;
+                    let start = self.sequence_integer()?;
+                    self.expect(")")?;
+                    self.expect("to")?;
+                    self.expect("(")?;
+                    let end = self.sequence_integer()?;
+                    self.expect(")")?;
+                    return Ok(Statement::Create(
+                        name,
+                        Vec::new(),
+                        Vec::new(),
+                        Box::new(CreateOptions {
+                            parents: vec![parent],
+                            range_bound: Some((start, end)),
+                            ..Default::default()
+                        }),
+                    ));
+                }
+                for token in ["with", "(", "modulus"] {
                     self.expect(token)?
                 }
                 let modulus = self.sequence_integer()?;
@@ -5140,6 +5311,66 @@ impl Parser<'_> {
                     self.expect(",")?;
                     continue;
                 }
+                let upcoming = |offset: usize, word: &str| matches!(self.tokens.get(self.cursor+offset).map(|t|&t.kind),Some(TokenKind::Word(w)) if w==word);
+                let named_key =
+                    self.is("constraint") && (upcoming(2, "unique") || upcoming(2, "primary"));
+                if named_key
+                    || self.is("primary")
+                    || self.is("unique")
+                    || self.is("exclude") && upcoming(2, "btree")
+                {
+                    if options.if_not_exists || options.keys.len() >= 32 {
+                        return Err(SqlError::new("0A000", "unsupported table key options"));
+                    }
+                    let name = if self.eat("constraint") {
+                        Some(self.identifier()?)
+                    } else {
+                        None
+                    };
+                    options.keys.push(self.table_key(name, false)?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
+                }
+                if self.eat("exclude") {
+                    if options.exclusion.is_some() || options.if_not_exists {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported exclusion constraint options",
+                        ));
+                    }
+                    self.expect("using")?;
+                    self.expect("gist")?;
+                    self.expect("(")?;
+                    let mut keys = vec![self.identifier()?];
+                    self.expect("with")?;
+                    self.expect("&&")?;
+                    self.expect(")")?;
+                    if self.eat("include") {
+                        self.expect("(")?;
+                        loop {
+                            keys.push(self.identifier()?);
+                            if keys.len() > 32 {
+                                return Err(SqlError::new(
+                                    "54011",
+                                    "cannot use more than 32 columns in an index",
+                                ));
+                            }
+                            if self.eat(")") {
+                                break;
+                            }
+                            self.expect(",")?;
+                        }
+                    }
+                    options.exclusion = Some(keys);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
+                }
                 if self.eat("constraint") {
                     let check_name = self.identifier()?;
                     if !self.eat("check") {
@@ -5193,6 +5424,15 @@ impl Parser<'_> {
                     ty
                 } else {
                     self.datatype()?
+                };
+                let ty = if ty == Type::Text && self.eat("collate") {
+                    let name = self.identifier()?;
+                    let locale = super::collation::Locale::builtin(&name).ok_or_else(|| {
+                        SqlError::new("42704", format!("collation \"{name}\" does not exist"))
+                    })?;
+                    Type::Collated(locale)
+                } else {
+                    ty
                 };
                 let mut nullability = serial.map(|_| true);
                 let mut constraint_name: Option<String> = None;
@@ -5669,6 +5909,14 @@ impl Parser<'_> {
             if self.eat("tablespace") {
                 return Ok(Statement::DropTablespace(self.identifier()?));
             }
+            if self.eat("collation") {
+                return Ok(Statement::Collation(self.identifier()?, None));
+            }
+            if self.eat("rule") {
+                let name = self.identifier()?;
+                self.expect("on")?;
+                return Ok(Statement::WriteRule(name, self.relation_name()?, None));
+            }
             if self.eat("trigger") {
                 let name = self.identifier()?;
                 self.expect("on")?;
@@ -5720,7 +5968,10 @@ impl Parser<'_> {
                 if !self.enums.is_some_and(|types| {
                     types
                         .resolve(name.schema.as_deref(), &name.name)
-                        .is_some_and(|id| types.base.types.contains_key(&id))
+                        .is_some_and(|id| {
+                            types.base.types.contains_key(&id)
+                                || types.base.composites.contains_key(&id)
+                        })
                 }) {
                     self.eat("restrict");
                     return Ok(Statement::ChangeEnum(name, EnumChange::Drop));
@@ -5756,6 +6007,63 @@ impl Parser<'_> {
             return Ok(Statement::Drop(names));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn table_key(&mut self, name: Option<String>, alter: bool) -> Result<TableKey> {
+        let exclusion = self.eat("exclude");
+        let primary = if exclusion {
+            self.expect("using")?;
+            self.expect("btree")?;
+            false
+        } else if self.eat("primary") {
+            self.expect("key")?;
+            true
+        } else {
+            self.expect("unique")?;
+            false
+        };
+        let mut spec = TableKey {
+            name,
+            primary,
+            exclusion,
+            columns: Vec::new(),
+            include: Vec::new(),
+            using_index: None,
+        };
+        if alter && !exclusion && self.eat("using") {
+            self.expect("index")?;
+            spec.using_index = Some(self.identifier()?);
+            return Ok(spec);
+        }
+        self.expect("(")?;
+        loop {
+            spec.columns.push(self.identifier()?);
+            if exclusion {
+                self.expect("with")?;
+                self.expect("=")?;
+            }
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        if self.eat("include") {
+            self.expect("(")?;
+            loop {
+                spec.include.push(self.identifier()?);
+                if self.eat(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        if spec.include.len() + spec.columns.len() > 32 {
+            return Err(SqlError::new(
+                "54011",
+                "cannot use more than 32 columns in an index",
+            ));
+        }
+        Ok(spec)
     }
 
     fn index_fillfactor(&mut self) -> Result<u8> {
@@ -6231,7 +6539,7 @@ pub(super) struct ExportOptions {
 }
 
 pub(super) struct Export {
-    pub select: Select,
+    pub statement: Statement,
     pub table: Option<RelationName>,
     pub columns: Option<Vec<String>>,
     pub path: Option<String>,
@@ -6279,10 +6587,14 @@ fn export_query(
     mut parser: Parser<'_>,
     source: Option<(RelationName, Option<Vec<String>>)>,
 ) -> Result<Export> {
-    let (select, table, columns) = if let Some((name, columns)) = source {
+    let (statement, table, columns) = if let Some((name, columns)) = source {
         // Direct COPY of an inheritance parent excludes descendant tables.
         let select = Parser::all_columns(Source::Only(name.clone(), None));
-        (select, Some(name), columns)
+        (Statement::Select(select), Some(name), columns)
+    } else if parser.is("insert") || parser.is("update") || parser.is("delete") {
+        let statement = parser.statement()?;
+        parser.expect(")")?;
+        (statement, None, None)
     } else {
         parser.expect("select")?;
         let select = parser.select()?;
@@ -6330,7 +6642,7 @@ fn export_query(
                 .collect::<String>();
             return Err(parser.fail(&format!("syntax error at or near \"{word}\"")));
         }
-        (select, None, None)
+        (Statement::Select(select), None, None)
     };
     parser.expect("to")?;
     let path = if parser.eat("stdout") {
@@ -6358,7 +6670,7 @@ fn export_query(
         return Err(parser.fail("unexpected trailing COPY clause"));
     }
     Ok(Export {
-        select,
+        statement,
         table,
         columns,
         path,
@@ -6377,8 +6689,16 @@ pub(super) fn simple_statements(sql: &str, path: super::SearchPath) -> Result<Ve
     let mut rest = sql;
     let mut offset = 0;
     let mut nonempty = false;
+    let mut nesting = 0usize;
     for token in tokenize(sql)? {
-        if !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
+        if let TokenKind::Symbol(symbol) = &token.kind {
+            match symbol.as_str() {
+                "(" => nesting += 1,
+                ")" => nesting = nesting.saturating_sub(1),
+                _ => (),
+            }
+        }
+        if nesting != 0 || !matches!(token.kind, TokenKind::Symbol(ref value) if value == ";") {
             nonempty = true;
             continue;
         }
@@ -6530,10 +6850,12 @@ pub(super) fn validate_enum_references(
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
         | Statement::AddCheck(..)
+        | Statement::AddKey(..)
         | Statement::AddPrimaryKey(..)
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
         | Statement::Administration(..)
@@ -6542,6 +6864,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::Collation(..)
+        | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::Materialized(..)
         | Statement::DropView(..)
@@ -6564,6 +6888,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)

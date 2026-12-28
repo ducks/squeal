@@ -1,0 +1,15 @@
+what = "Persist statistics targets on B-tree expression keys"
+why = "Expression keys have their own statistics targets. Payloads and direct references reject target changes."
+how = "Bind integer addition expressions and expose persisted targets in pg_attribute."
+backup = "Only ordinary B-tree expressions and numeric positions are supported. Target-driven histogram sampling remains separate work."
+[context]
+id = "239-index-statistics"
+status = "complete"
+branch = "feature/index-statistics"
+depends_on = ["238-rewrite-unique"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including.sql"]
+acceptance = ["Compare 14 observations covering target changes, overflow and restart."]
+validation = ["cargo build --bin squeal && python3 tests/index_statistics.py"]
+evidence = ["docs/INDEX-STATISTICS.md"]

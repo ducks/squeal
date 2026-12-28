@@ -263,13 +263,19 @@ pub(super) fn definition(args: &[Value], context: EvaluationContext) -> Result<V
         return Ok(Value::Null);
     };
     if column == 0 {
+        let mut sql = definition.sql.clone();
         if pretty {
-            return Err(SqlError::new(
-                "0A000",
-                "pretty printing complete index definitions is unsupported",
-            ));
+            let offset = definition.public_offset.ok_or_else(|| {
+                SqlError::new(
+                    "0A000",
+                    "pretty printing this index definition is unsupported",
+                )
+            })?;
+            if context.search_path.public_visible(None) {
+                sql.replace_range(offset..offset + "public.".len(), "");
+            }
         }
-        return Ok(Value::Text(definition.sql.clone()));
+        return Ok(Value::Text(sql));
     }
     Ok(Value::Text(
         definition

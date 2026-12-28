@@ -7,6 +7,18 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+use super::discovery::Kind as Scalar;
+pub(crate) const XID: Type = Type::Scalar(Scalar::Xid);
+pub(crate) const XID8: Type = Type::Scalar(Scalar::Xid8);
+pub(crate) const PG_SNAPSHOT: Type = Type::Scalar(Scalar::PgSnapshot);
+pub(super) fn xid8(id: i64) -> Value {
+    Value::Scalar(Scalar::Xid8, id.to_string())
+}
+pub(crate) fn number(text: &str) -> Result<u64> {
+    text.parse()
+        .map_err(|_| SqlError::new("XX000", "invalid internal xid8"))
+}
+
 const MAX_XIP: usize = 8192;
 const HISTORY: usize = 65536;
 const FIRST: i64 = 16384;
@@ -26,6 +38,7 @@ static IDS: Mutex<History> = Mutex::new(History {
 pub struct Transaction {
     id: OnceLock<i64>,
     notices: Mutex<Vec<SqlError>>,
+    copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
 impl Transaction {
     pub fn assign(&self) -> i64 {
@@ -47,6 +60,23 @@ impl Transaction {
             }
         }
     }
+    pub fn start_copy_rows(&self) {
+        *self.copy_boundaries.lock().unwrap() = Some(Vec::new());
+    }
+    pub fn finish_copy_rows(&self) -> Vec<usize> {
+        self.copy_boundaries
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default()
+    }
+    // A materialized write can emit notices before each CopyData frame.
+    pub fn returning_row(&self) {
+        if let Some(counts) = self.copy_boundaries.lock().unwrap().as_mut() {
+            counts.push(self.notices.lock().unwrap().len());
+        }
+    }
+
     pub fn notice(&self, message: &str) -> Result<()> {
         let mut notices = self.notices.lock().unwrap();
         if notices.len() >= 128 {
@@ -128,13 +158,14 @@ pub fn input(s: &str) -> Result<String> {
 pub fn expand(v: &Value) -> Result<Vec<i64>> {
     match v {
         Value::Null => Ok(vec![]),
-        Value::Text(s) => Ok(Snapshot::parse(s)?.xip),
+        Value::Text(s) | Value::Scalar(Scalar::PgSnapshot, s) => Ok(Snapshot::parse(s)?.xip),
         _ => Err(SqlError::new("XX000", "invalid transaction snapshot")),
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Function {
+    Compare,
     Current,
     Assigned,
     Snapshot,
@@ -147,25 +178,31 @@ pub enum Function {
 impl Function {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
-            "txid_current" => Self::Current,
-            "txid_current_if_assigned" => Self::Assigned,
-            "txid_current_snapshot" => Self::Snapshot,
-            "txid_status" => Self::Status,
-            "txid_snapshot_xmin" => Self::Min,
-            "txid_snapshot_xmax" => Self::Max,
-            "txid_snapshot_xip" => Self::Xip,
-            "txid_visible_in_snapshot" => Self::Visible,
+            "xid8cmp" => Self::Compare,
+            "txid_current" | "pg_current_xact_id" => Self::Current,
+            "txid_current_if_assigned" | "pg_current_xact_id_if_assigned" => Self::Assigned,
+            "txid_current_snapshot" | "pg_current_snapshot" => Self::Snapshot,
+            "txid_status" | "pg_xact_status" => Self::Status,
+            "txid_snapshot_xmin" | "pg_snapshot_xmin" => Self::Min,
+            "txid_snapshot_xmax" | "pg_snapshot_xmax" => Self::Max,
+            "txid_snapshot_xip" | "pg_snapshot_xip" => Self::Xip,
+            "txid_visible_in_snapshot" | "pg_visible_in_snapshot" => Self::Visible,
             _ => return None,
         })
     }
     pub fn bind(self, name: &str, args: Vec<Bound>, context: BindingContext) -> Result<Bound> {
-        use Type::{Int8 as I, TxidSnapshot as S};
+        let (id, snapshot) = if name.starts_with("txid_") {
+            (Type::Int8, Type::TxidSnapshot)
+        } else {
+            (XID8, PG_SNAPSHOT)
+        };
         let (params, ty): (&[Type], Type) = match self {
-            Self::Current | Self::Assigned => (&[], I),
-            Self::Snapshot => (&[], S),
-            Self::Status => (&[I], Type::Text),
-            Self::Min | Self::Max | Self::Xip => (&[S], I),
-            Self::Visible => (&[I, S], Type::Bool),
+            Self::Compare => (&[id, id], Type::Int4),
+            Self::Current | Self::Assigned => (&[], id),
+            Self::Snapshot => (&[], snapshot),
+            Self::Status => (&[id], Type::Text),
+            Self::Min | Self::Max | Self::Xip => (&[snapshot], id),
+            Self::Visible => (&[id, snapshot], Type::Bool),
         };
         let invalid = || {
             SqlError::new(
@@ -182,7 +219,7 @@ impl Function {
             .map(|(arg, &target)| {
                 if arg.ty != target
                     && arg.ty != Type::Unknown
-                    && !(target == I && matches!(arg.ty, Type::Int2 | Type::Int4))
+                    && !(target == Type::Int8 && matches!(arg.ty, Type::Int2 | Type::Int4))
                 {
                     return Err(invalid());
                 }
@@ -195,7 +232,42 @@ impl Function {
             label: name.into(),
         })
     }
-    pub fn evaluate(self, args: &[Value], context: EvaluationContext) -> Result<Value> {
+    pub fn evaluate(self, ty: Type, args: &[Value], context: EvaluationContext) -> Result<Value> {
+        if args.contains(&Value::Null) {
+            return Ok(Value::Null);
+        }
+        if let (Self::Compare, [a, b]) = (self, args) {
+            return Ok(Value::Integer(super::order::compare(a, b) as i64));
+        }
+        if let [Value::Scalar(Scalar::Xid8, id), ..] = args {
+            let n = number(id)?;
+            if n > i64::MAX as u64 {
+                if self == Self::Visible {
+                    return Ok(Value::Bool(false));
+                }
+                return Err(SqlError::new(
+                    "22023",
+                    format!("transaction ID {id} is in the future"),
+                ));
+            }
+        }
+        let args = args
+            .iter()
+            .map(|v| {
+                Ok(match v {
+                    Value::Scalar(Scalar::Xid8, n) => Value::Integer(number(n)? as i64),
+                    Value::Scalar(Scalar::PgSnapshot, s) => Value::Text(s.clone()),
+                    v => v.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(match (ty, self.execute(&args, context)?) {
+            (XID8, Value::Integer(id)) => xid8(id),
+            (PG_SNAPSHOT, Value::Text(s)) => Value::Scalar(Scalar::PgSnapshot, s),
+            (_, value) => value,
+        })
+    }
+    fn execute(self, args: &[Value], context: EvaluationContext) -> Result<Value> {
         if args.contains(&Value::Null) {
             return Ok(Value::Null);
         }

@@ -38,6 +38,8 @@ pub struct Registry {
     pub(super) equalities: BTreeMap<u32, u32>,
     #[serde(skip)]
     programs: OnceLock<Arc<BTreeMap<u32, Bound>>>,
+    #[serde(skip)]
+    portals: OnceLock<Arc<BTreeMap<u32, parser::portal::Program>>>,
 }
 
 impl PartialEq for Registry {
@@ -60,6 +62,7 @@ impl Default for Registry {
             operators: BTreeMap::new(),
             equalities: BTreeMap::new(),
             programs: OnceLock::new(),
+            portals: OnceLock::new(),
         }
     }
 }
@@ -100,11 +103,13 @@ impl Registry {
 
     pub(super) fn invalidate(&mut self) {
         self.programs.take();
+        self.portals.take();
     }
 
     pub fn validate(&self, enums: &super::enums::Registry) -> Result<()> {
         let mut names = BTreeSet::new();
         let mut programs = BTreeMap::new();
+        let mut portals = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
         }
@@ -203,7 +208,9 @@ impl Registry {
                 {
                     return Err(SqlError::new("0A000", "unsupported internal argument"));
                 }
-                if sql.internal {
+                if sql.setof {
+                    sql.set_source(&definition.body, enums)?;
+                } else if sql.internal {
                     if !super::operator::support(definition) {
                         super::base::internal(&definition.body, sql)?;
                     }
@@ -215,10 +222,15 @@ impl Registry {
                     if matches!(sql.result, Type::AnyElement | Type::AnyEnum) {
                         return Err(SqlError::new("42P13", "cannot determine result data type"));
                     }
-                    programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
+                    if let Some(program) = parser::portal::compile(&definition.body, sql)? {
+                        portals.insert(*oid, program);
+                    } else {
+                        programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
+                    }
                 }
             }
         }
+        self.portals.get_or_init(|| Arc::new(portals));
         self.programs.get_or_init(|| Arc::new(programs));
         Ok(())
     }
@@ -229,13 +241,24 @@ impl Registry {
         columns: &[super::Column],
         row: &[Value],
         context: EvaluationContext<'_>,
+        operation: &str,
+        after: bool,
     ) -> Result<super::plpgsql::Action> {
         let definition = self
             .definitions
             .get(&oid)
             .filter(|d| d.sql.is_none() && !d.event)
             .ok_or_else(|| SqlError::new("42704", "trigger function identity no longer exists"))?;
-        super::plpgsql::Program::compile(&definition.body)?.invoke(columns, row, context)
+        super::plpgsql::Program::compile(&definition.body)?.invoke_event(
+            columns,
+            row,
+            EvaluationContext {
+                routines: Some(self),
+                ..context
+            },
+            operation,
+            after,
+        )
     }
 }
 
@@ -285,6 +308,8 @@ pub struct Body {
 #[serde(deny_unknown_fields)]
 pub struct Signature {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub setof: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internal: bool,
     #[serde(default)]
     pub plpgsql: bool,
@@ -317,6 +342,10 @@ fn supported(ty: Type) -> bool {
     matches!(
         ty.domain_base(),
         Type::Base(_)
+            | Type::Composite(_)
+            | super::txid::XID
+            | super::txid::XID8
+            | super::txid::PG_SNAPSHOT
             | Type::Array(super::array::Element::Int4)
             | Type::Bool
             | Type::Float4
@@ -336,7 +365,8 @@ fn scalar(expr: &Bound) -> bool {
         && match &expr.kind {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Txid(_, args) => args.iter().all(scalar),
-            Kind::Cast(a, _)
+            Kind::Field(a, _)
+            | Kind::Cast(a, _)
             | Kind::Size(_, a)
             | Kind::Floor(a)
             | Kind::Abs(a)
@@ -345,8 +375,7 @@ fn scalar(expr: &Bound) -> bool {
             | Kind::Not(a)
             | Kind::Is(a, ..)
             | Kind::CharLength(a, _)
-            | Kind::Upper(a)
-            | Kind::Lower(a) => scalar(a),
+            | Kind::CaseMap(_, a) => scalar(a),
             Kind::Binary(_, a, b) | Kind::NullIf(a, b) => scalar(a) && scalar(b),
             Kind::Case(branches, fallback, test) => {
                 test.as_deref().is_none_or(scalar)
@@ -375,6 +404,54 @@ fn implicit(from: Type, to: Type) -> bool {
 }
 
 impl Signature {
+    pub(super) fn set_source(
+        &self,
+        body: &str,
+        registry: &super::enums::Registry,
+    ) -> Result<super::relation::RelationName> {
+        use parser::Source;
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "set-returning SQL function requires a direct typed table scan",
+            )
+        };
+        let Type::Composite(id) = self.result else {
+            return Err(unsupported());
+        };
+        if !self.args.is_empty() || self.internal || self.plpgsql || self.module.is_some() {
+            return Err(unsupported());
+        }
+        let Statement::Select(query) =
+            parser::parse_with_path(body, Some(registry), super::SearchPath::Public)?
+        else {
+            return Err(unsupported());
+        };
+        let [Source::Table(table, _)] = query.sources.as_slice() else {
+            return Err(unsupported());
+        };
+        if !matches!(query.items.as_slice(), [Item::Star(None)])
+            || query.distinct
+            || !query.unions.is_empty()
+            || query.filter.is_some()
+            || query.having.is_some()
+            || !query.group_by.is_empty()
+            || !query.order.is_empty()
+            || query.limit.is_some()
+            || query.offset.is_some()
+        {
+            return Err(unsupported());
+        }
+        table.require_public_write()?;
+        if registry.base.tables.get(&table.name) != Some(&id) {
+            return Err(SqlError::new(
+                "42P13",
+                "return type mismatch in SQL function",
+            ));
+        }
+        Ok(table.clone())
+    }
+
     pub(super) fn types(&self) -> Vec<Type> {
         self.args.iter().map(|(_, ty)| *ty).collect()
     }
@@ -590,6 +667,20 @@ pub(super) fn bind_call<'a>(
         SqlError::new("42883",format!("function {name}({types}) does not exist"))
             .hint("No function matches the given name and argument types. You might need to add explicit type casts.")
     };
+    let composite_arg = |arg: &Bound, target: Type| {
+        let (Kind::Row(fields), Type::Composite(id)) = (&arg.kind, target) else {
+            return false;
+        };
+        context.enums.is_some_and(|r| {
+            r.base.tables.get(&arg.label) == Some(&id)
+                && r.base.composites.get(&id).is_some_and(|descriptor| {
+                    fields
+                        .iter()
+                        .map(|f| (&f.label, f.ty))
+                        .eq(descriptor.iter().map(|(n, t)| (n, *t)))
+                })
+        })
+    };
     let mut matches = Vec::new();
     let mut best = 0;
     for (oid, d) in candidates {
@@ -603,6 +694,7 @@ pub(super) fn bind_call<'a>(
                 *t == Type::AnyElement
                     || (*t == Type::AnyEnum && matches!(a.ty, Type::Enum(_)))
                     || implicit(a.ty, *t)
+                    || composite_arg(a, *t)
                     || context
                         .enums
                         .and_then(|e| e.base.find(a.ty, *t))
@@ -654,6 +746,12 @@ pub(super) fn bind_call<'a>(
             "trigger functions can only be called as triggers",
         ));
     };
+    if sql.setof {
+        return Err(SqlError::new(
+            "0A000",
+            "set-returning function requires a FROM source",
+        ));
+    }
     let mut arg_types = Vec::new();
     let specialized;
     let sql = if sql.polymorphic() {
@@ -665,7 +763,11 @@ pub(super) fn bind_call<'a>(
     };
     let mut values = Vec::new();
     for (arg, (_, target)) in args.into_iter().zip(&sql.args) {
-        values.push(bind::coerce_with_context(arg, *target, context)?);
+        if composite_arg(&arg, *target) {
+            values.push(arg)
+        } else {
+            values.push(bind::coerce_with_context(arg, *target, context)?);
+        }
     }
     let call = Call {
         oid,
@@ -741,6 +843,9 @@ impl Call {
             return super::regress_module::invoke(&definition.body, values, context);
         }
         let registry = context.routines.ok_or_else(missing)?;
+        if let Some(program) = registry.portals.get().and_then(|p| p.get(&self.oid)) {
+            return program.invoke(values, context);
+        }
         let specialized;
         let program = if sql.polymorphic() {
             specialized = sql.specialize(&self.arg_types)?.compile(

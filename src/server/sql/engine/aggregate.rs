@@ -245,6 +245,7 @@ pub(super) fn bind_aggregate(
                     | Type::Float4
                     | Type::Float8
                     | Type::Timestamp(_)
+                    | crate::sql::txid::XID8
                     | crate::sql::tid::TYPE
                     | Type::Enum(_)
                     | Type::PgLsn
@@ -441,6 +442,7 @@ impl State {
                     Some(
                         n @ (Value::Enum(_)
                         | Value::PgLsn(_)
+                        | Value::Scalar(crate::sql::discovery::Kind::Xid8, _)
                         | Value::Tid(..)
                         | Value::Float4(_)
                         | Value::Float8(_)),
@@ -449,8 +451,8 @@ impl State {
                     let best = self.extrema.entry(index).or_insert_with(|| n.clone());
                     // The PostgreSQL transition functions keep the newer value on ties.
                     let replace = match op {
-                        Operation::Min(_) => n <= *best,
-                        _ => n >= *best,
+                        Operation::Min(_) => crate::sql::order::compare(&n, best).is_le(),
+                        _ => crate::sql::order::compare(&n, best).is_ge(),
                     };
                     if replace {
                         *best = n;

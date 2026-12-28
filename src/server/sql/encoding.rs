@@ -21,6 +21,7 @@ pub(super) fn bind(
         )
     };
     let (left, right, ty) = match function {
+        Function::ConvertTo if text(a.ty) && text(b.ty) => (Type::Text, Type::Name, Type::Bytea),
         Function::ConvertFrom if matches!(a.ty, Type::Bytea | Type::Unknown) && text(b.ty) => {
             (Type::Bytea, Type::Name, Type::Text)
         }
@@ -58,6 +59,9 @@ pub(super) fn evaluate(function: Function, a: Value, b: Value) -> Result<Value> 
             Ok(Value::Integer(haystack.find(&needle).map_or(0, |index| {
                 haystack[..index].chars().count() as i64 + 1
             })))
+        }
+        (Function::ConvertTo, Value::Text(text), Value::Text(name)) => {
+            encode(&text, &name).map(Value::Bytes)
         }
         (Function::ConvertFrom, Value::Bytes(bytes), Value::Text(name)) => {
             convert(&bytes, &name).map(Value::Text)

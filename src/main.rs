@@ -178,6 +178,23 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 
 fn standalone_audit(name: &str) -> Option<&'static str> {
     Some(match name {
+        "indirect_toast" => {
+            "standalone: registers a pinned regression export and creates its own heap and trigger"
+        }
+        "xid" => "standalone: builds its own xid8 and snapshot tables",
+        "portals_inflight" => "standalone: creates its range partitions and opens its own cursors",
+        "index_including_gist" => "standalone: builds and probes GiST indexes on its own box table",
+        "alter_operator" => {
+            "standalone: creates its own operator and support functions and checks their dependencies"
+        }
+        "collate.utf8" => {
+            "standalone: uses builtin collations, local aliases and local text tables in UTF8"
+        }
+        "typed_table" => "standalone: creates its own type, typed tables and functions",
+        "index_including" => "standalone: creates its own covering index tables and constraints",
+        "copydml" => {
+            "standalone: creates its own serial table, rules, trigger function and row triggers"
+        }
         "case" => {
             "standalone: creates all tables, functions, operators and types used in conditional expressions"
         }
@@ -281,6 +298,12 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
 fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
+    }
+    if name == "create_operator" {
+        return (
+            "requires test_setup: public schema CREATE privilege for the operator owner",
+            vec!["test_setup".into()],
+        );
     }
     if name == "hash_part" {
         return (
@@ -640,6 +663,7 @@ fn execute(root: &Path, output: &Path, opt: &Options, report: &mut Report) -> Re
                 | "standalone"
                 | "create_function_c"
                 | "compression_pglz"
+                | "indirect_toast"
         ) {
             args.push("--regress-module".into());
             args.push(

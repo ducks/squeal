@@ -97,7 +97,7 @@ pub(super) fn render(expr: &Expr, pretty: bool) -> Option<String> {
         ExprKind::Binary(op, left, right)
             if matches!(
                 op.as_str(),
-                "and" | "or" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
+                "and" | "or" | "+" | "->>" | "=" | "<>" | "!=" | "<" | ">" | "<=" | ">="
             ) =>
         {
             let mut a = child(left)?;
@@ -152,10 +152,16 @@ impl Catalog {
                 let Some(&oid) = self.relation_oids.get(index) else {
                     return;
                 };
-                let sql = format!(
-                    "CREATE {}INDEX {} ON public.{} USING {method} ({}){suffix}",
+                let prefix = format!(
+                    "CREATE {}INDEX {} ON ",
                     if unique { "UNIQUE " } else { "" },
-                    quote(index),
+                    quote(index)
+                );
+                let public_offset = (!suffix.contains(" WHERE ")
+                    && columns.iter().all(|k| k.pretty.is_none()))
+                .then_some(prefix.len());
+                let sql = format!(
+                    "{prefix}public.{} USING {method} ({}){suffix}",
                     quote(name),
                     keys.join(", ")
                 );
@@ -169,7 +175,14 @@ impl Catalog {
                                 + std::mem::size_of::<IndexKey>()
                         })
                         .sum::<usize>();
-                result.entries.insert(oid, IndexDefinition { sql, columns });
+                result.entries.insert(
+                    oid,
+                    IndexDefinition {
+                        sql,
+                        columns,
+                        public_offset,
+                    },
+                );
             };
             if let Some(pk) = &table.primary_key {
                 let keys: Vec<_> = pk.columns.iter().copied().map(column).collect();
@@ -178,8 +191,11 @@ impl Catalog {
                     "btree",
                     true,
                     keys.clone(),
-                    keys.into_iter().map(Into::into).collect(),
-                    String::new(),
+                    keys.into_iter()
+                        .chain(pk.include.iter().copied().map(column))
+                        .map(Into::into)
+                        .collect(),
+                    table_key::include(table, &pk.include),
                 );
             }
             for idx in &table.unique_indexes {
@@ -230,6 +246,12 @@ impl Catalog {
                     })
                     .collect();
                 let mut suffix = String::new();
+                let mut attrs = keys.clone();
+                if !idx.include.is_empty() {
+                    let payload = idx.include.iter().copied().map(column).collect::<Vec<_>>();
+                    suffix = format!(" INCLUDE ({})", payload.join(", "));
+                    attrs.extend(payload.into_iter().map(IndexKey::from));
+                }
                 if idx.nulls_not_distinct {
                     suffix.push_str(" NULLS NOT DISTINCT");
                 }
@@ -240,9 +262,9 @@ impl Catalog {
                 add(
                     &idx.name,
                     "btree",
-                    true,
-                    keys.iter().map(|k| k.sql.clone()).collect(),
-                    keys,
+                    idx.constraint != Some(table_key::Kind::Exclusion),
+                    keys.into_iter().map(|k| k.sql).collect(),
+                    attrs,
                     suffix,
                 );
             }
@@ -292,14 +314,23 @@ impl Catalog {
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
             for idx in &table.gist_indexes {
+                let mut columns = vec![column(idx.column).into()];
+                let mut suffix = String::new();
+                if !idx.include.is_empty() {
+                    let extra: Vec<_> = idx.include.iter().copied().map(column).collect();
+                    suffix = format!(" INCLUDE ({})", extra.join(", "));
+                    columns.extend(extra.into_iter().map(IndexKey::from));
+                }
+                if let Some(n) = idx.fillfactor {
+                    suffix.push_str(&format!(" WITH (fillfactor='{n}')"));
+                }
                 add(
                     &idx.name,
                     if idx.partitioned { "spgist" } else { "gist" },
                     false,
                     vec![column(idx.column)],
-                    vec![column(idx.column).into()],
-                    idx.fillfactor
-                        .map_or_else(String::new, |n| format!(" WITH (fillfactor='{n}')")),
+                    columns,
+                    suffix,
                 );
             }
             for idx in &table.brin_indexes {

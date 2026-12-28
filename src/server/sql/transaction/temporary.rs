@@ -255,12 +255,15 @@ impl Session {
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
             AddCheck(name, ..)
+            | AddKey(name, ..)
             | AddPrimaryKey(name, ..)
+            | ChangeColumn(name, ..)
             | DropConstraint(name, ..)
             | CommentRelation(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)
+            | WriteRule(_, name, _)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
             | ReindexTable(name, _)

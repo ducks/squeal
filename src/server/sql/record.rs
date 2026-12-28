@@ -133,6 +133,47 @@ pub(super) fn evaluate(
 }
 
 impl Record {
+    // Keep varlena payloads outside the row until the receiver takes ownership.
+    pub(super) fn indirect(&self, context: EvaluationContext) -> Result<Value> {
+        enum Datum<'a> {
+            Borrowed(&'a Value),
+            Compressed(Vec<u8>, usize),
+        }
+        let mut data = Vec::with_capacity(self.fields.len());
+        for (_, value) in &self.fields {
+            if let Value::Text(text) = value {
+                if text.len() >= 2048 {
+                    if let Value::Bytes(bytes) = super::pglz::compress(text.as_bytes())? {
+                        data.push(Datum::Compressed(bytes, text.len()));
+                        continue;
+                    }
+                }
+            }
+            data.push(Datum::Borrowed(value));
+        }
+        let mut fields = Vec::with_capacity(data.len());
+        for ((ty, _), datum) in self.fields.iter().zip(data) {
+            let value = match datum {
+                Datum::Borrowed(value) => value.clone(),
+                Datum::Compressed(bytes, size) => {
+                    let Value::Bytes(raw) = super::pglz::decompress(&bytes, size as i64, true)?
+                    else {
+                        return Err(SqlError::new("XX001", "invalid compressed datum"));
+                    };
+                    Value::Text(
+                        String::from_utf8(raw)
+                            .map_err(|_| SqlError::new("XX001", "invalid compressed text"))?,
+                    )
+                }
+            };
+            fields.push(Bound {
+                ty: *ty,
+                label: String::new(),
+                kind: Kind::Literal(value),
+            });
+        }
+        evaluate(&fields, &[], &[], context)
+    }
     pub fn len(&self) -> usize {
         self.fields.len()
     }

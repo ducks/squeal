@@ -197,6 +197,7 @@ impl Settings {
             },
             sql_depth: 0,
             txid: None,
+            portals: None,
             sql_calls: None,
             row_number: None,
             memberships: None,
@@ -237,6 +238,7 @@ impl Settings {
             "max_identifier_length" => Ok("max_identifier_length"),
             "synchronous_commit" => Ok("synchronous_commit"),
             "default_tablespace" => Ok("default_tablespace"),
+            "default_toast_compression" => Ok("default_toast_compression"),
             "default_table_access_method" => Ok("default_table_access_method"),
             "client_min_messages" => Ok("client_min_messages"),
             "client_encoding" => Ok("client_encoding"),
@@ -287,6 +289,7 @@ impl Settings {
             }
             "synchronous_commit" => &self.synchronous_commit,
             "default_tablespace" => &self.default_tablespace,
+            "default_toast_compression" => "pglz",
             "default_table_access_method" => "heap",
             "client_min_messages" => &self.client_min_messages,
             "client_encoding" => self.client_encoding,
@@ -508,6 +511,11 @@ impl Settings {
                     ));
                 }
                 self.default_tablespace = value.into();
+            }
+            "default_toast_compression" => {
+                if !value.eq_ignore_ascii_case("pglz") {
+                    return Err(invalid().hint("Available values: pglz."));
+                }
             }
             "default_table_access_method" => {
                 if value.is_empty() {

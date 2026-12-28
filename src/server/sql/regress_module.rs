@@ -71,6 +71,7 @@ pub(super) fn validate(path: &str, symbol: &str, sig: &Signature) -> Result<()> 
         || !matches!(
             (symbol, sig.types().as_slice(), sig.result),
             ("binary_coercible", [Oid, Oid], Bool)
+                | ("make_tuple_indirect", [Record], Record)
                 | ("test_pglz_compress", [Bytea], Bytea)
                 | ("test_pglz_decompress", [Bytea, Int4, Bool], Bytea)
                 | ("expanded_record_identity", [AnyElement], AnyElement)
@@ -132,6 +133,7 @@ pub(super) fn invoke(symbol: &str, values: &[Value], context: EvaluationContext)
         ("binary_coercible", [Value::Integer(a), Value::Integer(b)]) => {
             Ok(Value::Bool(binary_coercible(*a, *b)?))
         }
+        ("make_tuple_indirect", [Value::Record(record)]) => record.indirect(context),
         ("expanded_record_identity", [value @ Value::Record(_)]) => Ok(value.clone()),
         ("expanded_record_info", [Value::Record(record)]) => Ok(Value::Text(format!(
             "type record, typmod is default: no, natts {}",

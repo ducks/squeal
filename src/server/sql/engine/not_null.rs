@@ -75,6 +75,7 @@ impl Table {
                 .iter()
                 .map(foreign_key::Definition::bytes)
                 .sum::<usize>()
+            + self.rules.iter().map(rules::Rule::bytes).sum::<usize>()
             + self
                 .triggers
                 .iter()

@@ -101,7 +101,7 @@ fn unsupported_operations_are_never_silently_ignored() {
         "BEGIN RAISE WARNING 'warning'; RETURN NEW; END",
         "BEGIN RAISE EXCEPTION '%', NEW.source; END",
         "BEGIN RAISE EXCEPTION 'custom' USING ERRCODE='22000'; END",
-        "BEGIN RETURN OLD; END",
+        "BEGIN RETURN OLD.source; END",
         "BEGIN IF now() IS NULL THEN RETURN NULL; END IF; RETURN NEW; END",
         "BEGIN IF $1 THEN RETURN NULL; END IF; RETURN NEW; END",
         "DECLARE value int; BEGIN RETURN NEW; END",
@@ -223,6 +223,7 @@ fn postgres_reference_cases() {
                     Some(match action {
                         Action::Keep => "keep",
                         Action::Skip => "skip",
+                        Action::Old => "old",
                     }),
                     expected.action.as_deref(),
                     "{}",

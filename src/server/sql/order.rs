@@ -7,6 +7,10 @@ pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     use super::discovery::Kind::OidVector;
     use std::cmp::Ordering;
     match (a, b) {
+        (
+            Value::Scalar(super::discovery::Kind::Xid8, a),
+            Value::Scalar(super::discovery::Kind::Xid8, b),
+        ) => (a.len(), a).cmp(&(b.len(), b)),
         (Value::Null, Value::Null) => Ordering::Equal,
         (
             Value::Scalar(super::discovery::Kind::Money, a),

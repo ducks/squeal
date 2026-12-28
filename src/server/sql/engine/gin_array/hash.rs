@@ -64,6 +64,9 @@ fn bytes(value: &[u8]) -> Key {
 pub(super) fn key(value: &Value) -> Option<Key> {
     Some(match value {
         Value::Uuid(v) => bytes(v.as_bytes()),
+        Value::Scalar(crate::sql::discovery::Kind::Xid8, text) => {
+            bytes(&text.parse::<u64>().ok()?.to_le_bytes())
+        }
         Value::Enum(v) => enum_hash(v),
         Value::Scalar(kind, text) if Type::Scalar(*kind).is_mac() => bytes(text.as_bytes()),
         Value::Text(s) => bytes(s.as_bytes()),
@@ -218,7 +221,7 @@ pub(in crate::sql::engine) fn maintain(
         if let Some(index) = table
             .gist_indexes
             .iter_mut()
-            .find(|i| i.name == name.name && i.partitioned)
+            .find(|i| i.name == name.name && (i.partitioned || fillfactor.is_none()))
         {
             if fillfactor.is_some() {
                 index.fillfactor = fillfactor;

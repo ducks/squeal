@@ -302,7 +302,14 @@ fn prepare_bound(
     if catalog.partitions.children.contains_key(&name.name) {
         return Err(SqlError::new("0A000", "partition writes are not supported"));
     }
-    if catalog.partitioned(&name.name) {
+    if catalog.partitioned(&name.name)
+        && (!catalog
+            .partitions
+            .children
+            .values()
+            .any(|(p, _, _)| p == &name.name)
+            || catalog.partitions.roots.contains_key(&name.name))
+    {
         return Err(SqlError::new(
             "23514",
             format!("no partition of relation \"{}\" found for row", name.name),
@@ -755,6 +762,16 @@ impl PreparedInsert {
         parameters::validate(&self.parameter_types, values)?;
         self.validate_schema(catalog)?;
         let target = table(catalog, &self.target)?;
+        if !self.copy_from
+            && rules::suppress(
+                target,
+                &self.target.name,
+                rules::Event::Insert,
+                !self.returning.is_empty(),
+            )?
+        {
+            return Ok(Output::command("INSERT 0 0"));
+        }
         if self.conflict.is_none()
             && target.triggers.is_empty()
             && self.rows.len() + self.projected.len()
@@ -880,7 +897,9 @@ impl PreparedInsert {
                 let mut matched = primary;
                 let mut nulls_equal = false;
                 for index in &target.unique_indexes {
-                    if index.matches_key(&key) {
+                    if index.constraint != Some(table_key::Kind::Exclusion)
+                        && index.matches_key(&key)
+                    {
                         matched = true;
                         nulls_equal |= index.nulls_not_distinct;
                     }
@@ -944,7 +963,7 @@ impl PreparedInsert {
             }
             if has_triggers {
                 let target = table(catalog, &self.target)?;
-                if !triggers::retain(catalog, target, &row, context, None)? {
+                if !triggers::retain(catalog, target, &row, context, None, "INSERT", false)? {
                     bytes = before_row;
                     continue;
                 }
@@ -985,9 +1004,22 @@ impl PreparedInsert {
             if staged.len() >= remaining {
                 return Err(limit("table row limit exceeded"));
             }
+            if !self.returning.is_empty() {
+                if let Some(tx) = context.txid {
+                    tx.returning_row();
+                }
+            }
             staged.push(row);
         }
         foreign_key::enforce(catalog, &self.target.name, &staged, true)?;
+        if has_triggers {
+            let target = table(catalog, &self.target)?;
+            if triggers::has_after(target) {
+                for row in &staged {
+                    triggers::retain(catalog, target, row, context, None, "INSERT", true)?;
+                }
+            }
+        }
         let count = staged.len();
         let mut output = Output::command(if self.copy_from {
             format!("COPY {count}")
@@ -1012,6 +1044,10 @@ impl PreparedInsert {
         if staged.is_empty() {
             return Ok(output);
         }
+        if catalog.partitioned(&self.target.name) {
+            catalog.route_rows(&self.target.name, staged)?;
+            return Ok(output);
+        }
         let table = catalog
             .tables
             .get_mut(&self.target.name)
@@ -1025,6 +1061,11 @@ impl PreparedInsert {
             available = available
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
+            if idx.exclusion {
+                let mut candidate = table.clone();
+                candidate.rows.extend(staged.clone());
+                idx.check_append(&candidate)?;
+            }
         }
         if table.heap.is_some() {
             available = available
@@ -1141,9 +1182,11 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::AlterDefault(name, _, _)
     | Statement::AddForeignKey(name, ..)
     | Statement::AddCheck(name, ..)
+    | Statement::AddKey(name, ..)
     | Statement::AddPrimaryKey(name, ..)
     | Statement::CreateIndex(_, name, ..)
     | Statement::DropIndex(name)
+    | Statement::ChangeColumn(name, ..)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
     | Statement::CreateSequence(name, _)
@@ -1177,6 +1220,8 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateFunction(..)
         | Statement::DropFunction(..)
         | Statement::CreateTrigger(..)
+        | Statement::Collation(..)
+        | Statement::WriteRule(..)
         | Statement::DropTrigger(..)
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
@@ -1190,9 +1235,11 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AlterDefault(..)
         | Statement::AddForeignKey(..)
         | Statement::AddCheck(..)
+        | Statement::AddKey(..)
         | Statement::AddPrimaryKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
         | Statement::Truncate(..)
@@ -1201,6 +1248,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(_)
+        | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::Vacuum(..)

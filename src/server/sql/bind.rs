@@ -50,8 +50,7 @@ pub enum Kind {
     ScalarOutput(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
-    Lower(Box<Bound>),
-    Upper(Box<Bound>),
+    CaseMap(super::collation::Transform, Box<Bound>),
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
     Publishable(Box<Bound>),
@@ -197,8 +196,7 @@ pub(super) fn validate_enum_references(
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
-        | Kind::Upper(e)
-        | Kind::Lower(e)
+        | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
@@ -317,8 +315,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::PathFunction(_, e)
         | Kind::Masklen(e)
         | Kind::Md5(e)
-        | Kind::Upper(e)
-        | Kind::Lower(e)
+        | Kind::CaseMap(_, e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
         | Kind::Lag(e)
@@ -846,7 +843,7 @@ pub(super) fn arithmetic(
     {
         return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
     }
-    if matches!(op, "-" | "*") {
+    if matches!(op, "+" | "-" | "*") {
         match (a.ty, b.ty) {
             (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
                 a = coerce_with_context(a, ty, context)?
@@ -984,6 +981,12 @@ pub(super) fn comparison(
         return super::record::bind_comparison(op, a, b, position, context);
     }
     for ty in [a.ty, b.ty] {
+        if ty == super::txid::XID {
+            if matches!(op, "=" | "<>" | "!=") {
+                continue;
+            }
+            return Err(SqlError::new("42883",format!("operator does not exist: xid {op} xid")).at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+        }
         if ty == Type::Scalar(super::discovery::Kind::Path)
             && matches!(op, "=" | "<" | ">" | "<=" | ">=")
         {
@@ -1402,6 +1405,33 @@ fn bind_scalar(
                 .at(expr.position));
             }
             let Some((index, column)) = matches.first() else {
+                // An unqualified name resolves to a column before a range variable.
+                if qualifier.is_none() {
+                    let fields: Vec<_> = columns
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| {
+                            c.qualifier.as_ref() == Some(name)
+                                && !matches!(
+                                    c.name.as_str(),
+                                    "ctid" | "tableoid" | "xmin" | "xmax" | "cmin" | "cmax"
+                                )
+                        })
+                        .map(|(index, c)| Bound {
+                            ty: c.ty,
+                            label: c.name.clone(),
+                            kind: Kind::Column(index),
+                        })
+                        .collect();
+                    if !fields.is_empty() {
+                        super::record::check_width(fields.len())?;
+                        return Ok(Bound {
+                            ty: Type::Record,
+                            label: name.clone(),
+                            kind: Kind::Row(fields),
+                        });
+                    }
+                }
                 return Err(
                     SqlError::new("42703", format!("column \"{name}\" does not exist"))
                         .at(expr.position),
@@ -1618,12 +1648,15 @@ fn bind_scalar(
                 }
                 a = coerce_with_context(a, Type::Inet, context)?;
                 b = coerce_with_context(b, Type::Inet, context)?;
-            } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~") {
+            } else if matches!(op.as_str(), "~~" | "~~*" | "~" | "!~" | "~*" | "!~*") {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty].iter().all(|ty| {
-                    matches!(ty, Type::Text | Type::Varchar(_) | Type::Unknown) || *ty == Type::Name
+                    matches!(
+                        ty,
+                        Type::Text | Type::Collated(_) | Type::Varchar(_) | Type::Unknown
+                    ) || *ty == Type::Name
                 }) {
-                    if matches!(op.as_str(), "~" | "!~") {
+                    if matches!(op.as_str(), "~" | "!~" | "~*" | "!~*") {
                         return Err(SqlError::new("42883", format!("operator does not exist: {} {op} {}", a.ty.display_name(), b.ty.display_name()))
                             .at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
                     }
@@ -1632,8 +1665,16 @@ fn bind_scalar(
                             .at(expr.position),
                     );
                 }
+                let locale = if matches!(b.ty, Type::Collated(_)) {
+                    b.ty
+                } else {
+                    a.ty
+                };
                 a = coerce_with_context(a, Type::Text, context)?;
                 b = coerce_with_context(b, Type::Text, context)?;
+                if matches!(locale, Type::Collated(_)) {
+                    b.ty = locale;
+                }
             } else {
                 b = child(b_expr)?;
                 if matches!(op.as_str(), "<<|" | "|>>" | "~=")
@@ -1866,7 +1907,22 @@ fn bind_scalar(
             );
         }
         ExprKind::Field(inner, name) => {
-            return super::record::bind_field(child(inner)?, name, expr.position);
+            let input = child(inner)?;
+            if let Type::Composite(oid) = input.ty {
+                let (i, (_, ty)) = context
+                    .enums
+                    .and_then(|e| e.base.composites.get(&oid))
+                    .and_then(|f| f.iter().enumerate().find(|(_, c)| &c.0 == name))
+                    .ok_or_else(|| {
+                        SqlError::new("42703", format!("unknown composite field {name}"))
+                    })?;
+                return Ok(Bound {
+                    ty: *ty,
+                    kind: Kind::Field(Box::new(input), i + 1),
+                    label: name.clone(),
+                });
+            }
+            return super::record::bind_field(input, name, expr.position);
         }
         ExprKind::Row(_) => unreachable!("rows are bound before scalar dispatch"),
         ExprKind::AtZone(args) => {
@@ -2024,19 +2080,28 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
-            if name == "substring" && args.len() == 2 {
-                let source = child(&args[0])?;
+            if name == "substring" && matches!(args.len(), 2 | 3) {
+                let mut bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                let source = bound[0].ty.string_cast_type();
                 if matches!(
-                    source.ty.string_cast_type(),
-                    Type::Text | Type::Unknown | Type::Name
+                    source,
+                    Type::Text | Type::Unknown | Type::Name | Type::Bytea
                 ) {
-                    let pattern = coerce(child(&args[1])?, Type::Text)?;
-                    return Ok(Bound {
-                        kind: Kind::Replace(vec![coerce(source, Type::Text)?, pattern]),
-                        ty: Type::Text,
-                        label: name.clone(),
-                    });
+                    if source != Type::Bytea
+                        && bound.len() == 2
+                        && !matches!(bound[1].ty, Type::Int2 | Type::Int4)
+                    {
+                        let pattern = coerce(bound.pop().unwrap(), Type::Text)?;
+                        let input = coerce(bound.pop().unwrap(), Type::Text)?;
+                        return Ok(Bound {
+                            kind: Kind::Replace(vec![input, pattern]),
+                            ty: Type::Text,
+                            label: name.clone(),
+                        });
+                    }
+                    return super::binary_string::bind(Function::Substr, name, bound, context);
                 }
+                return super::bits::bind(name, bound, expr.position, context);
             }
             if matches!(
                 name.as_str(),
@@ -2352,7 +2417,10 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::Position | Function::ConvertFrom)) = named(name) {
+            if let Some(
+                function @ (Function::Position | Function::ConvertFrom | Function::ConvertTo),
+            ) = named(name)
+            {
                 let [a, b] = args.as_slice() else {
                     return Err(
                         SqlError::new("42883", format!("{name} requires two arguments"))
@@ -2725,7 +2793,9 @@ fn bind_scalar(
                 | Function::CharLength
                 | Function::OctetLength
                 | Function::Lower
-                | Function::Upper),
+                | Function::Upper
+                | Function::Initcap
+                | Function::Casefold),
             ) = named(name)
             {
                 let invalid = || {
@@ -2758,10 +2828,23 @@ fn bind_scalar(
                 ) {
                     return Err(SqlError::new("42883",format!("function {name}({}) does not exist",input.ty.display_name())).at(expr.position).hint("No function matches the given name and argument types. You might need to add explicit type casts."));
                 }
-                let input = Box::new(coerce(input, Type::Text)?);
+                let ty = input.ty;
+                let input = Box::new(if matches!(ty, Type::Collated(_)) {
+                    input
+                } else {
+                    coerce(input, Type::Text)?
+                });
+                use super::collation::Transform;
+                let output = if matches!(ty, Type::Collated(_)) {
+                    ty
+                } else {
+                    Type::Text
+                };
                 let (kind, ty) = match function {
-                    Function::Lower => (Kind::Lower(input), Type::Text),
-                    Function::Upper => (Kind::Upper(input), Type::Text),
+                    Function::Lower => (Kind::CaseMap(Transform::Lower, input), output),
+                    Function::Initcap => (Kind::CaseMap(Transform::Title, input), output),
+                    Function::Casefold => (Kind::CaseMap(Transform::Fold, input), output),
+                    Function::Upper => (Kind::CaseMap(Transform::Upper, input), output),
                     _ => (
                         Kind::CharLength(input, function == Function::OctetLength),
                         Type::Int4,
@@ -3207,6 +3290,7 @@ fn evaluate_scalar(
         )
         .map_err(|e| e.at(*pos))?,
         Kind::Txid(function, args) => function.evaluate(
+            expr.ty,
             &args
                 .iter()
                 .map(|e| evaluate(e, row, parameters, context))
@@ -3469,10 +3553,14 @@ fn evaluate_scalar(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid inet operands")),
                 },
-                "~" | "!~" => match (a, evaluate(b, row, parameters, context)?) {
+                "~" | "!~" | "~*" | "!~*" => match (a, evaluate(b, row, parameters, context)?) {
                     (Value::Null, _) | (_, Value::Null) => Value::Null,
                     (Value::Text(text), Value::Text(pattern)) => Value::Bool(
-                        super::text_search_fields::matches(&text, &pattern)? != (op == "!~"),
+                        super::collation::locale(b.ty).matches(
+                            &text,
+                            &pattern,
+                            op.ends_with('*'),
+                        )? != op.starts_with('!'),
                     ),
                     _ => {
                         return Err(SqlError::new(
@@ -4010,17 +4098,9 @@ fn evaluate_scalar(
             Value::Bytes(bytes) => Value::Text(super::functions::md5_hex(&bytes)),
             _ => return Err(SqlError::new("XX000", "invalid md5 argument")),
         },
-        Kind::Lower(input) | Kind::Upper(input) => match evaluate(input, row, parameters, context)?
-        {
+        Kind::CaseMap(op, input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
-            Value::Text(mut text) => {
-                if matches!(expr.kind, Kind::Upper(_)) {
-                    text.make_ascii_uppercase();
-                } else {
-                    text.make_ascii_lowercase();
-                }
-                Value::Text(text)
-            }
+            Value::Text(text) => Value::Text(super::collation::locale(input.ty).apply(*op, &text)),
             _ => return Err(SqlError::new("XX000", "invalid case conversion argument")),
         },
         Kind::CharLength(input, bytes) => match evaluate(input, row, parameters, context)? {

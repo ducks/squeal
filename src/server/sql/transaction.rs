@@ -1,6 +1,6 @@
 mod advisory;
 mod copy_export;
-mod cursors;
+pub(super) mod cursors;
 #[cfg(test)]
 mod lock_timeout_tests;
 mod login;
@@ -168,7 +168,7 @@ impl Database {
                 Some((name.name.clone(), false))
             }
             Statement::CreateSequence(name, _) => Some((name.name.clone(), true)),
-            Statement::CreateIndex(name, table, columns, kind) => Some((
+            Statement::CreateIndex(name, table, columns, kind, _) => Some((
                 working.index_name(table, name.as_deref(), columns, kind)?,
                 false,
             )),
@@ -221,6 +221,7 @@ impl Database {
                 | Statement::Materialized(..)
                 | Statement::CreateAs(..)
                 | Statement::AlterNotNull(..)
+                | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::AddCheck(..)
                 | Statement::AddForeignKey(..)
@@ -528,7 +529,13 @@ impl Session {
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let path = self.evaluation_context().search_path;
         if let Ok(statement) = parser::parse_with_path(sql, None, path) {
-            return Ok(statement);
+            // Resolve typed table dependencies before accepting type or column changes.
+            if !matches!(
+                statement,
+                Statement::ChangeEnum(_, parser::EnumChange::Drop) | Statement::ChangeColumn(..)
+            ) {
+                return Ok(statement);
+            }
         }
         let registry = self.enum_registry().await?;
         parser::parse_with_path(sql, Some(&registry), path)
@@ -713,7 +720,7 @@ impl Session {
         snapshot: Option<&super::SelectSnapshot>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let (output, notice, failure) = self
-            .execute_bound_partial(statement, values, snapshot)
+            .execute_bound_partial(statement, values, snapshot, None)
             .await?;
         match failure {
             Some(error) => Err(error),
@@ -726,6 +733,7 @@ impl Session {
         statement: &super::PreparedStatement,
         values: &[super::Value],
         snapshot: Option<&super::SelectSnapshot>,
+        active_portal: Option<&str>,
     ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
         let mut failure = None;
         let result = async {
@@ -752,7 +760,19 @@ impl Session {
                     else {
                         unreachable!("successful extended start owns a catalog")
                     };
-                    let output = plan.execute(&mut tx.working, values, context)?;
+                    let result = plan.execute(
+                        &mut tx.working,
+                        values,
+                        super::EvaluationContext {
+                            txid: Some(&tx.identity),
+                            ..context
+                        },
+                    );
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
+                    let output = result?;
                     context.check_timeout()?;
                     tx.dirty = true;
                     tx.executed = true;
@@ -781,8 +801,11 @@ impl Session {
                             if tx.dirty {
                                 tx.identity.assign();
                             }
+                            let frame =
+                                cursors::Frame::new(&tx.working, &tx.cursors, active_portal);
                             let context = super::EvaluationContext {
                                 txid: Some(&tx.identity),
+                                portals: Some(&frame),
                                 ..context
                             };
                             let result = statement
@@ -796,6 +819,9 @@ impl Session {
                                     failure = error;
                                     (output, None)
                                 });
+                            if result.is_ok() && failure.is_none() {
+                                frame.finish(&mut tx.cursors)?;
+                            }
                             let messages = tx.identity.take_notices();
                             if self.settings.allows_notice() {
                                 self.notices.extend(messages);
@@ -1057,13 +1083,20 @@ impl Session {
                         .execute_with_sequence_access(
                             &mut tx.working,
                             values,
-                            context,
+                            super::EvaluationContext {
+                                txid: Some(&tx.identity),
+                                ..context
+                            },
                             &mut allocate,
                         )
                         .and_then(|output| {
                             context.check_timeout()?;
                             Ok(output)
                         });
+                    let messages = tx.identity.take_notices();
+                    if self.settings.allows_notice() {
+                        self.notices.extend(messages);
+                    }
                     // The transaction owns the database lock through publication.
                     // An INSERT error rolls back rows but still consumes its defaults.
                     let result = publish_sequences(&mut tx.committed, changes).and(result);
@@ -1196,6 +1229,33 @@ impl Session {
             _ => {
                 let _guard = self.lock().await?;
             }
+        }
+        let context = self.command_context();
+        if let Some(block) = parser::portal::anonymous(body, context)? {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+                unreachable!()
+            };
+            let frame = cursors::Frame::new(&tx.working, &tx.cursors, None);
+            frame.open(
+                &block,
+                super::EvaluationContext {
+                    txid: Some(&tx.identity),
+                    portals: Some(&frame),
+                    ..context
+                },
+            )?;
+            frame.finish(&mut tx.cursors)?;
+            tx.executed = true;
+            let notices = tx.identity.take_notices();
+            if self.settings.allows_notice() {
+                self.notices.extend(notices)
+            }
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(Output::command("DO"));
         }
         let result = parser::execute_anonymous(body, self.command_context(), &mut self.notices);
         if !self.settings.allows_notice() {
@@ -1402,7 +1462,9 @@ impl Session {
         }
         if matches!(
             statement,
-            Statement::Vacuum(..) | Statement::ReindexTable(_, true)
+            Statement::Vacuum(..)
+                | Statement::ReindexTable(_, true)
+                | Statement::CreateIndex(_, _, _, _, true)
         ) {
             return self
                 .maintenance(statement, in_block)
@@ -1741,6 +1803,7 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
@@ -1756,6 +1819,8 @@ impl Session {
                 | Statement::CreateFunction(..)
                 | Statement::DropFunction(..)
                 | Statement::CreateTrigger(..)
+                | Statement::Collation(..)
+                | Statement::WriteRule(..)
                 | Statement::DropTrigger(..)
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
@@ -1769,9 +1834,11 @@ impl Session {
                 | Statement::AlterDefault(..)
                 | Statement::AddForeignKey(..)
                 | Statement::AddCheck(..)
+                | Statement::AddKey(..)
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)
                 | Statement::Mutation(..)
@@ -1795,18 +1862,23 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows = |select,
+        let select_rows = |select: parser::Select,
                            catalog: &Catalog,
                            local: Option<&Catalog>,
                            failure: &mut Option<SqlError>,
                            reads: Option<&mut ReadLocks>,
-                           identity: &super::txid::Transaction| {
+                           identity: &super::txid::Transaction,
+                           cursors: &mut cursors::Cursors| {
+            let frame = cursors::Frame::new(catalog, cursors, None);
             let context = super::EvaluationContext {
                 txid: Some(identity),
+                portals: Some(&frame),
                 ..context
             };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
+            let cursor_catalog = matches!(select.sources.as_slice(),[parser::Source::Table(n,_)] if n.name=="pg_cursors" && n.catalog_visible()).then(||catalog.with_cursors(frame.rows()));
+            let catalog = cursor_catalog.as_ref().unwrap_or(catalog);
             let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;
             let catalog = session_catalog.as_ref().unwrap_or(catalog);
             let mut plan = engine::prepare_select_with_parameters_with_context(
@@ -1821,6 +1893,9 @@ impl Session {
             }
             let (output, error) = plan.execute_partial(&[], context);
             *failure = error;
+            if failure.is_none() {
+                frame.finish(cursors)?;
+            }
             Ok::<_, SqlError>(output)
         };
         let output = match &mut self.ownership {
@@ -1838,6 +1913,7 @@ impl Session {
                         failure,
                         tx.reads.as_mut(),
                         &tx.identity,
+                        &mut tx.cursors,
                     )?;
                     let messages = tx.identity.take_notices();
                     if self.settings.allows_notice() {
@@ -1850,12 +1926,17 @@ impl Session {
                     Statement::Analyze(target) => Some(target.clone()),
                     _ => None,
                 };
-                let output = tx.committed.execute_working(
+                let result = tx.committed.execute_working(
                     &mut tx.working,
                     statement,
                     &mut notices,
-                    context,
-                )?;
+                    super::EvaluationContext {
+                        txid: Some(&tx.identity),
+                        ..context
+                    },
+                );
+                notices.extend(tx.identity.take_notices());
+                let output = result?;
                 context.check_timeout()?;
                 if let Some(target) = analyzed {
                     // pg_class estimates survive rollback. Column samples do not.
@@ -1882,6 +1963,7 @@ impl Session {
                         failure,
                         None,
                         &identity,
+                        &mut Default::default(),
                     )?;
                     identity.complete(failure.is_none());
                     drop(catalog);
@@ -1892,11 +1974,21 @@ impl Session {
                 }
                 if write {
                     let mut working = catalog.catalog.clone();
-                    let output =
-                        catalog.execute_working(&mut working, statement, &mut notices, context)?;
+                    let mut identity = super::txid::Transaction::default();
+                    let output = catalog.execute_working(
+                        &mut working,
+                        statement,
+                        &mut notices,
+                        super::EvaluationContext {
+                            txid: Some(&identity),
+                            ..context
+                        },
+                    )?;
+                    notices.extend(identity.take_notices());
                     super::encoding::check_output(&output, self.client_encoding(), context)?;
                     context.check_timeout()?;
                     catalog.publish_transaction(working)?;
+                    identity.complete(true);
                     output
                 } else {
                     engine::execute_with_context(statement, &mut catalog.catalog, context)?

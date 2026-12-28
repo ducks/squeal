@@ -1,0 +1,15 @@
+what = "Store box payloads in GiST and SP-GiST covering indexes"
+why = "Covering spatial scans must retain included boxes and SQL nulls through mutations."
+how = "Build typed payloads alongside snapshot search structures. Map obsolete rtree declarations to GiST and reject unsupported INCLUDE methods."
+backup = "Covering scans require a box key and integer or box payloads."
+[context]
+id = "240-spatial-payloads"
+status = "complete"
+branch = "feature/spatial-payloads"
+depends_on = ["239-index-statistics"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including.sql"]
+acceptance = ["Compare 26 observations covering supported methods, rejection, mutation and recovery."]
+validation = ["cargo build --bin squeal && python3 tests/spatial_payloads.py"]
+evidence = ["docs/SPATIAL-PAYLOADS.md"]

@@ -5,6 +5,7 @@ mod brin;
 mod capacity_tests;
 #[cfg(test)]
 mod catalog_tests;
+mod change_column;
 mod checks;
 mod column_catalogs;
 mod command_ids;
@@ -22,6 +23,7 @@ mod explain;
 mod folding;
 mod gist;
 mod heap;
+mod index_attribute;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -29,6 +31,7 @@ mod predicate;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
+mod table_key;
 mod table_plan;
 mod tid_join;
 mod tid_plan;
@@ -66,6 +69,7 @@ mod operator;
 mod ordered_index;
 mod partition_lookup;
 mod primary_key;
+mod range_partition;
 mod table_like;
 #[cfg(test)]
 mod trigram_tests;
@@ -94,6 +98,7 @@ mod relation_identity;
 mod routines;
 pub(super) use routines::builtin_signatures;
 mod rows;
+pub(super) mod rules;
 mod sequence_catalog;
 mod sequence_ownership;
 pub(super) mod serial;
@@ -103,6 +108,7 @@ mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
+mod typed;
 mod union;
 #[cfg(test)]
 mod validation_perf_tests;
@@ -364,6 +370,8 @@ struct Table {
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<triggers::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rules: Vec<rules::Rule>,
     #[serde(default)]
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -787,6 +795,7 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<()> {
         self.validate_hash_partitions()?;
+        self.validate_typed_tables()?;
         for (name, keys) in &self.range_keys {
             let table = self
                 .tables
@@ -909,6 +918,7 @@ impl Catalog {
             }
             table.validate_not_null_names()?;
             triggers::validate(self, table)?;
+            rules::validate(table)?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
@@ -1112,7 +1122,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
             super::txid::input(text).is_ok_and(|s| s == *text)
         }
         (Value::Text(text), Type::AclArray) => privileges::valid_acl(text),
-        (Value::Text(text), Type::Text) => !text.contains('\0'),
+        (Value::Text(text), Type::Text | Type::Collated(_)) => !text.contains('\0'),
         (Value::Scalar(super::discovery::Kind::Bpchar, s), Type::Character(width)) => {
             !s.contains('\0') && s.chars().count() == width as usize
         }
@@ -1407,6 +1417,28 @@ pub(super) fn execute_from(
             execute_with_notices(step, staged, context, notices)
         });
     }
+    let mut statement = statement;
+    if let Statement::Create(table, _, _, options) = &mut statement {
+        if !options.keys.is_empty() {
+            let specs = std::mem::take(&mut options.keys);
+            let name = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            for spec in specs {
+                table_key::add(&mut candidate, name.clone(), spec, context)?;
+            }
+            *catalog = candidate;
+            return Ok(output);
+        }
+        if let Some(columns) = options.exclusion.take() {
+            let table = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            gist::exclude(&mut candidate, table, columns, context)?;
+            *catalog = candidate;
+            return Ok(output);
+        }
+    }
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
@@ -1417,7 +1449,9 @@ pub(super) fn execute_from(
             | Statement::DropIndex(..)
             | Statement::CreateView(..)
             | Statement::DropView(..)
+            | Statement::AddKey(..)
             | Statement::AddPrimaryKey(..)
+            | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
@@ -1470,6 +1504,40 @@ pub(super) fn execute_from(
             )?;
             Ok(Output::command("CREATE TRIGGER"))
         }
+        Statement::Collation(name, locale) => {
+            let mut candidate = catalog.clone();
+            let aliases = &mut candidate
+                .enums
+                .get_or_insert_with(Default::default)
+                .collations;
+            let tag = if let Some(locale) = locale {
+                if aliases.insert(name.clone(), locale).is_some() {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("collation \"{name}\" already exists"),
+                    ));
+                }
+                "CREATE COLLATION"
+            } else {
+                if aliases.remove(&name).is_none() {
+                    return Err(SqlError::new(
+                        "42704",
+                        format!("collation \"{name}\" does not exist"),
+                    ));
+                }
+                "DROP COLLATION"
+            };
+            candidate.validate()?;
+            *catalog = candidate;
+            Ok(Output::command(tag))
+        }
+        Statement::WriteRule(name, relation, rule) => rules::change(
+            catalog,
+            relation,
+            name,
+            rule.map(|r| *r),
+            context.search_path,
+        ),
         Statement::DropTrigger(name, relation) => {
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
@@ -1583,6 +1651,9 @@ pub(super) fn execute_from(
             table_with_path(catalog, &name, context.search_path)?;
             Ok(Output::command("LOCK TABLE"))
         }
+        Statement::IndexStatistics(name, pos, target) => {
+            index_attribute::statistics(catalog, name, pos, target, context)
+        }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
@@ -1666,16 +1737,26 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
+        Statement::ChangeColumn(name, column, ty) => {
+            change_column::execute(catalog, name, column, ty, context.search_path)
+        }
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)
         }
+        Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind) => {
+        Statement::CreateIndex(name, table, columns, kind, _) => {
+            if matches!(kind, crate::sql::parser::IndexKind::Rtree) {
+                notices.push(SqlError::new(
+                    "00000",
+                    "substituting access method \"gist\" for obsolete method \"rtree\"",
+                ));
+            }
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
@@ -1690,6 +1771,7 @@ pub(super) fn execute_from(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut hash_ops = Vec::new();
+            let mut range_bound = None;
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
@@ -1701,7 +1783,17 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        if definitions
+                            .iter()
+                            .any(|d| matches!(d.1, Type::Composite(_)))
+                        {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "composite table columns are not supported",
+                            ));
+                        }
                         hash_ops = options.hash_ops;
+                        range_bound = options.range_bound;
                         hash_bound = options.hash_bound;
                         if options.if_not_exists && catalog.relation_oids.contains_key(&name.name) {
                             name.require_public_write()?;
@@ -2056,6 +2148,9 @@ pub(super) fn execute_from(
                 }
                 catalog.range_keys.insert(name.clone(), range_keys);
             }
+            if let Some(bound) = range_bound {
+                catalog.add_range_child(&name, &parents, bound)?;
+            }
             if let Some(bound) = hash_bound {
                 catalog.add_hash_child(&name, &parents, bound)?;
             }
@@ -2077,6 +2172,7 @@ pub(super) fn execute_from(
                     parents,
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),
+                    rules: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
                     gist_indexes: Vec::new(),
@@ -2343,6 +2439,63 @@ fn bind_source<'a>(
     Ok(plan)
 }
 
+fn bind_derived<'a>(
+    query: Select,
+    alias: Option<String>,
+    mode: super::parser::DerivedMode,
+    labels: Vec<String>,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    context: BindingContext,
+) -> Result<SourcePlan<'a>> {
+    if mode == super::parser::DerivedMode::Lateral {
+        return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+    }
+    let scalar = mode == super::parser::DerivedMode::Scalar;
+    if let Some(name) = &alias {
+        add_qualifier(qualifiers, name)?;
+    }
+    // Bind against the catalog alone, without any columns from siblings.
+    let mut plan = prepare_select_bound(query, catalog, &[], None, context)?;
+    let mut columns = plan.describe();
+    if labels.len() > columns.len() {
+        return Err(SqlError::new(
+            "42P10",
+            format!(
+                "table \"{}\" has {} columns available but {} columns specified",
+                alias.as_deref().unwrap_or_default(),
+                columns.len(),
+                labels.len()
+            ),
+        ));
+    }
+    for (column, label) in columns.iter_mut().zip(labels) {
+        column.name = label;
+    }
+    for column in &mut columns {
+        column.qualifier.clone_from(&alias);
+    }
+    plan.relations = Default::default();
+    Ok(SourcePlan {
+        columns,
+        kind: SourceKind::Derived(Box::new(plan), scalar),
+    })
+}
+
+fn expand_set_source(source: Source, catalog: &Catalog, context: BindingContext) -> Result<Source> {
+    if let Source::Function(name, args) = &source {
+        if args.is_empty() && context.search_path.public_visible(None) {
+            for (_, d) in catalog.routines.named("public", name) {
+                if let Some(sql) = d.sql.as_ref().filter(|s| s.setof) {
+                    let table = sql.set_source(&d.body, catalog.enum_types())?;
+                    return Ok(Source::Table(table, Some(name.clone())));
+                }
+            }
+        }
+    }
+    Ok(source)
+}
+
 fn bind_source_columns<'a>(
     source: Source,
     catalog: &'a Catalog,
@@ -2355,6 +2508,7 @@ fn bind_source_columns<'a>(
     if depth > 64 {
         return Err(limit("join nesting limit exceeded"));
     }
+    let source = expand_set_source(source, catalog, context)?;
     let only = matches!(&source, Source::Only(..));
     let plan = match source {
         Source::Recursive(query, labels, qualifier) => {
@@ -2373,38 +2527,7 @@ fn bind_source_columns<'a>(
             })
         }
         Source::Derived(query, alias, mode, labels) => {
-            if mode == super::parser::DerivedMode::Lateral {
-                return Err(SqlError::new("0A000", "unsupported LATERAL source"));
-            }
-            let scalar = mode == super::parser::DerivedMode::Scalar;
-            if let Some(name) = &alias {
-                add_qualifier(qualifiers, name)?;
-            }
-            // Bind against the catalog alone, without any columns from siblings.
-            let mut plan = prepare_select_bound(*query, catalog, &[], None, context)?;
-            let mut columns = plan.describe();
-            if labels.len() > columns.len() {
-                return Err(SqlError::new(
-                    "42P10",
-                    format!(
-                        "table \"{}\" has {} columns available but {} columns specified",
-                        alias.as_deref().unwrap_or_default(),
-                        columns.len(),
-                        labels.len()
-                    ),
-                ));
-            }
-            for (column, label) in columns.iter_mut().zip(labels) {
-                column.name = label;
-            }
-            for column in &mut columns {
-                column.qualifier.clone_from(&alias);
-            }
-            plan.relations = Default::default();
-            Ok(SourcePlan {
-                columns,
-                kind: SourceKind::Derived(Box::new(plan), scalar),
-            })
+            bind_derived(*query, alias, mode, labels, catalog, qualifiers, context)
         }
         Source::Table(name, alias) | Source::Only(name, alias) => {
             let (columns, kind) =
@@ -2694,6 +2817,18 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if op != "and" {
         return None;
     }
+    if let Kind::In(plan) = &b.kind {
+        if matches!(plan.left.kind, Kind::Column(_))
+            && plan.left.ty == Type::Char
+            && plan
+                .groups
+                .iter()
+                .flat_map(|g| &g.values)
+                .all(|v| matches!(v.kind, Kind::Literal(_)))
+        {
+            return equality_keys(a, width);
+        }
+    }
     // Skipping candidates must never suppress an error or change volatile evaluation.
     let safe_operand = |expr: &Bound| {
         integer_column(expr).is_some()
@@ -2732,6 +2867,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
 
 // Probe the first WHERE condition without moving any fallible or volatile expressions.
 fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
+    if plan.plans.len() >= 3 {
+        predicate::plan_chain(plan);
+        return;
+    }
     let [left, right] = plan.plans.as_slice() else {
         return;
     };
@@ -2784,6 +2923,14 @@ fn join_rows(
     null_columns: Option<usize>,
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
+    let mut left = left;
+    if null_columns.is_none() {
+        if let Some((i, n)) = on.and_then(predicate::integer_literal) {
+            if left.first().is_some_and(|row| i < row.len()) {
+                left.retain(|row| row[i] == Value::Integer(n));
+            }
+        }
+    }
     let right_count = if null_columns.is_some() {
         right.len().max(1)
     } else {
@@ -3874,7 +4021,11 @@ impl PreparedSelect<'_> {
                 qualifier: None,
                 name: p.label.clone(),
                 ty: if self.xip.map(usize::from) == Some(i) {
-                    Type::Int8
+                    if p.ty == super::txid::PG_SNAPSHOT {
+                        super::txid::XID8
+                    } else {
+                        Type::Int8
+                    }
                 } else {
                     p.ty
                 },

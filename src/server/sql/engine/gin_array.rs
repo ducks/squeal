@@ -103,6 +103,7 @@ impl Definition {
                     ty,
                     Some(
                         Type::Enum(_)
+                            | crate::sql::txid::XID8
                             | Type::Uuid
                             | Type::Int2
                             | Type::Int4

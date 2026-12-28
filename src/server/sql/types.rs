@@ -13,6 +13,7 @@ pub type Result<T> = std::result::Result<T, SqlError>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct EvaluationContext<'a> {
+    pub(crate) portals: Option<&'a super::transaction::cursors::Frame<'a>>,
     pub(crate) resolver: Option<super::engine::currtid::Resolver<'a>>,
     pub(crate) backend_pid: i32,
     pub(crate) role_oid: Option<u32>,
@@ -50,6 +51,7 @@ impl Default for EvaluationContext<'_> {
             working_rows: None,
             sql_depth: 0,
             txid: None,
+            portals: None,
             sql_calls: None,
             row_number: None,
             memberships: None,
@@ -108,6 +110,7 @@ impl<'a> EvaluationContext<'a> {
             working_rows: self.working_rows,
             sql_depth: self.sql_depth,
             txid: self.txid,
+            portals: self.portals,
             sql_calls: self.sql_calls,
             row_number: self.row_number,
             memberships: self.memberships,
@@ -253,6 +256,7 @@ pub enum Type {
     Any,
     Domain(super::domains::Domain),
     Base(u32),
+    Composite(u32),
     Enum(u32),
     Hstore(u32),
     Int4Range,
@@ -287,6 +291,7 @@ pub enum Type {
     Regnamespace,
     Regtype,
     Text,
+    Collated(super::collation::Locale),
     Varchar(Option<u32>),
     Character(u32),
     TimeModified(u8),
@@ -386,6 +391,7 @@ impl Type {
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
             Self::Base(_) => "base",
+            Self::Composite(_) => "record",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -432,7 +438,7 @@ impl Type {
             Self::Varchar(_) => "varchar",
             Self::Timestamp(_) => "timestamp",
             Self::Timestamptz(_) => "timestamptz",
-            Self::Text | Self::Unknown => "text",
+            Self::Text | Self::Collated(_) | Self::Unknown => "text",
         }
     }
     pub fn display_name(self) -> &'static str {
@@ -446,6 +452,7 @@ impl Type {
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
             Self::Base(_) => "base",
+            Self::Composite(_) => "record",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -475,7 +482,7 @@ impl Type {
             Self::Registered(k) => k.name(),
             Self::Regnamespace => "regnamespace",
             Self::Regtype => "regtype",
-            Self::Text => "text",
+            Self::Text | Self::Collated(_) => "text",
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
             Self::Character(_) => "character",
@@ -506,7 +513,9 @@ impl Type {
             Self::AnyRange => 3831,
             Self::AnyElement => 2283,
             Self::AnyEnum => 3500,
-            Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
+            Self::Composite(oid) | Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => {
+                oid as i32
+            }
             Self::Int4Range => 3904,
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
@@ -552,11 +561,13 @@ impl Type {
             Self::Varchar(_) => 1043,
             Self::Timestamp(_) => 1114,
             Self::Timestamptz(_) => 1184,
-            Self::Text | Self::Unknown => 25,
+            Self::Text | Self::Collated(_) | Self::Unknown => 25,
         }
     }
     pub fn domain_base(self) -> Self {
-        if let Self::Domain(d) = self {
+        if matches!(self, Self::Collated(_)) {
+            Self::Text
+        } else if let Self::Domain(d) = self {
             d.base()
         } else {
             self
@@ -670,7 +681,7 @@ impl Type {
             Self::Character(_) => Self::Scalar(super::discovery::Kind::Bpchar),
             Self::TimeModified(_) => Self::Scalar(super::discovery::Kind::Time),
             Self::Timetz(_) => Self::Timetz(None),
-            Self::Varchar(_) => Self::Text,
+            Self::Varchar(_) | Self::Collated(_) => Self::Text,
             _ => self,
         }
     }
@@ -843,6 +854,14 @@ pub fn cast_context(
     explicit: bool,
     context: EvaluationContext,
 ) -> Result<Value> {
+    let plain = |ty| {
+        if matches!(ty, Type::Collated(_)) {
+            Type::Text
+        } else {
+            ty
+        }
+    };
+    let (source, target) = (plain(source), plain(target));
     super::column_functions::validate_cast(source, target)?;
     if source == Type::RegtypeArray && matches!(target, Type::Text | Type::RegtypeArray) {
         return Ok(value);
@@ -920,6 +939,12 @@ pub fn cast_context(
             (Value::Null, _) => Ok(Value::Null),
             (Value::Text(s), Type::Scalar(k)) => k.parse(&s, -1),
             (v, _) if source == target => Ok(v),
+            (Value::Scalar(super::discovery::Kind::Xid8, s), super::txid::XID) => {
+                Ok(Value::Scalar(
+                    super::discovery::Kind::Xid,
+                    (super::txid::number(&s)? as u32).to_string(),
+                ))
+            }
             (Value::Scalar(_, text), Type::Scalar(target)) if source.is_mac() => {
                 super::mac::convert(&text, target)
             }
@@ -1296,7 +1321,7 @@ pub fn compare_values(
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
     }
-    if left_type == super::money::TYPE && right_type == super::money::TYPE {
+    if left_type == right_type && matches!(left_type, super::money::TYPE | super::txid::XID8) {
         return Ok(Some(super::order::compare(left, right)));
     }
     if let (
