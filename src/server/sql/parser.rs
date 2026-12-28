@@ -5426,12 +5426,6 @@ impl Parser<'_> {
                     None
                 };
                 let ty = if let Some(ty) = serial {
-                    if temporary || name.schema.as_deref() == Some("pg_temp") {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "temporary serial columns are not supported",
-                        ));
-                    }
                     options.serial.push((column.clone(), ty));
                     ty
                 } else {
@@ -5487,16 +5481,36 @@ impl Parser<'_> {
                                 "constraint names must contain 1 to 63 bytes and no zero byte",
                             ));
                         }
-                        if !self.is("not") && !self.is("references") {
+                        if !self.is("not")
+                            && !self.is("references")
+                            && !self.is("unique")
+                            && !self.is("primary")
+                        {
                             return Err(SqlError::new(
                                 "0A000",
-                                "only named NOT NULL and REFERENCES column constraints are supported",
+                                "unsupported named column constraint",
                             ));
                         }
                         Some(value)
                     } else {
                         None
                     };
+                    if self.is("unique") || self.is("primary") {
+                        let primary = self.eat("primary");
+                        self.expect(if primary { "key" } else { "unique" })?;
+                        if options.keys.len() >= 32 {
+                            return Err(SqlError::new("54000", "too many table constraints"));
+                        }
+                        options.keys.push(TableKey {
+                            name: explicit,
+                            primary,
+                            exclusion: false,
+                            columns: vec![column.clone()],
+                            include: Vec::new(),
+                            using_index: None,
+                        });
+                        continue;
+                    }
                     if self.eat("references") {
                         if temporary || name.schema.as_deref() == Some("pg_temp") {
                             return Err(SqlError::new(
