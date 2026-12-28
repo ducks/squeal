@@ -84,3 +84,18 @@ fn create_as_failure_keeps_relation_and_row_state() {
     run("CREATE TABLE copy AS SELECT * FROM raw", &mut catalog).unwrap();
     catalog.validate().unwrap();
 }
+
+#[test]
+fn aggregate_budget_charges_shared_rows_for_each_table() {
+    let mut catalog = Catalog::default();
+    for name in ["a", "b", "c", "d"] {
+        run(&format!("CREATE TABLE {name}(v text)"), &mut catalog).unwrap();
+    }
+    let payload = rows::Rows::from(vec![vec![Value::Text("x".repeat(256 * 1024))]; 96]);
+    for name in ["a", "b", "c"] {
+        catalog.tables.get_mut(name).unwrap().rows = payload.clone();
+    }
+    catalog.validate().unwrap();
+    catalog.tables.get_mut("d").unwrap().rows = payload;
+    assert_eq!(catalog.validate().err().unwrap().code, "54000");
+}

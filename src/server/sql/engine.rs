@@ -127,7 +127,7 @@ const MAX_SOURCE_COLUMNS: usize = 512;
 const MAX_RELATIONS: usize = 1024;
 const MAX_ROWS: usize = 10000;
 const MAX_TABLE_ROWS: usize = 100_000;
-const MAX_CATALOG_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CATALOG_BYTES: usize = 3 * MAX_BYTES;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]

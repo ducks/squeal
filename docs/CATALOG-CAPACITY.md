@@ -5,7 +5,8 @@ The captured Discourse schema contains 401 tables and 367 sequences, so its
 768 relations can now coexist. This is a general limit, not a fixture exception.
 The same bound applies to CREATE TABLE, CREATE SEQUENCE and recovery validation.
 
-Slice 143 allows 64 MiB across the catalog. Individual table payloads and
+Slice 224 raises the aggregate budget from 64 to 96 MiB so index builds
+can coexist with populated heaps in the shared regression database. Individual table payloads and
 metadata retain 32 MiB limits. Insert staging and validation charge every
 table, including rows shared through a validated snapshot. The former
 aggregate limit rejected index creation after a large successful insert.
