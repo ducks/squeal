@@ -2,7 +2,7 @@ use super::*;
 use crate::sql::{parser::ExprKind, sequence::Options};
 
 pub(in super::super) fn needs_expansion(statement: &Statement) -> bool {
-    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments))
+    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments || c.identity))
 }
 
 fn sequence_name(catalog: &Catalog, table: &str, column: &str) -> Result<RelationName> {
@@ -28,21 +28,20 @@ pub(in super::super) fn expand(
     path: crate::sql::SearchPath,
     mut execute: impl FnMut(Statement, &mut Catalog) -> Result<Output>,
 ) -> Result<Output> {
-    let Statement::Create(name, mut columns, checks, mut options) = statement else {
+    let Statement::Create(name, columns, checks, mut options) = statement else {
         unreachable!("expected CREATE TABLE")
     };
     require_writable(&name)?;
-    let extras = table_like::extras(catalog, &name, &mut options.like, path)?;
+    let extras = table_like::extras(catalog, &name, &mut options, path)?;
     let mut staged = catalog.clone();
     let mut owners = Vec::new();
-    for index in std::mem::take(&mut options.serial) {
-        let (column, ty, _, default) = &mut columns[index];
-        let sequence = sequence_name(&staged, &name.name, column)?;
+    for (column, ty) in std::mem::take(&mut options.serial) {
+        let sequence = sequence_name(&staged, &name.name, &column)?;
         execute(
             Statement::CreateSequence(
                 sequence.clone(),
                 Options {
-                    ty: Some(*ty),
+                    ty: Some(ty),
                     ..Default::default()
                 },
             ),
@@ -53,11 +52,14 @@ pub(in super::super) fn expand(
             kind: ExprKind::Literal(Value::Relation(oid), Type::Regclass),
             position: 1,
         };
-        *default = Some(Expr {
-            kind: ExprKind::Call("nextval".into(), vec![arg]),
-            position: 1,
-        });
-        owners.push((sequence, column.clone()));
+        options.sequences.insert(
+            column.clone(),
+            Expr {
+                kind: ExprKind::Call("nextval".into(), vec![arg]),
+                position: 1,
+            },
+        );
+        owners.push((sequence, column));
     }
     let primary = options.primary.take();
     let deferred = options.deferred_primary;

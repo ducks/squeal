@@ -28,6 +28,12 @@ pub(super) fn execute(
                 ),
             )
         })?;
+    if target.generation(index).is_some() {
+        return Err(SqlError::new(
+            "0A000",
+            "cannot alter the default of a generated or identity column",
+        ));
+    }
     // Bind and budget the replacement before changing dependencies or stored metadata.
     let mut replacement = expr
         .as_ref()

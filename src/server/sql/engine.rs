@@ -23,8 +23,10 @@ mod delta;
 mod enum_catalog;
 mod extensions;
 mod foreign_key;
+mod generated;
 mod gin_array;
 mod grouping;
+use super::parser::Generation;
 mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
@@ -774,6 +776,7 @@ impl Catalog {
             for index in &table.unique_indexes {
                 index.keys(table)?;
             }
+            let generated = generated::Plan::compile(&table.columns, &table.defaults)?;
             let check_plan = checks::compile(&table.checks, &table.columns)?;
             if table
                 .not_null_names
@@ -815,6 +818,18 @@ impl Catalog {
                 if bytes > MAX_BYTES {
                     return Err(limit("stored catalog exceeds memory budget"));
                 }
+                if default
+                    .generation
+                    .as_ref()
+                    .is_some_and(Generation::identity)
+                    && (!table.not_null.contains(index)
+                        || default
+                            .sequence_id()
+                            .and_then(|id| self.sequence_owners.get(&id))
+                            .is_none_or(|o| &o.table != name || o.column != *index))
+                {
+                    return Err(limit("invalid stored identity ownership"));
+                }
                 default.validate_enums(self.enum_types())?;
                 default.bound(table.columns[*index].ty)?;
                 if default
@@ -824,10 +839,11 @@ impl Catalog {
                     return Err(limit("stored column default references missing sequence"));
                 }
             }
-            if !table
-                .columns
-                .iter()
-                .any(|column| matches!(column.ty, Type::Enum(_)))
+            if !table.defaults.values().any(|d| d.generation.is_some())
+                && !table
+                    .columns
+                    .iter()
+                    .any(|column| matches!(column.ty, Type::Enum(_)))
                 && table
                     .rows
                     .validation_matches(&table.columns, &table.not_null, &table.checks)
@@ -860,6 +876,7 @@ impl Catalog {
                         return Err(limit("stored catalog exceeds memory budget"));
                     }
                 }
+                generated.validate(row)?;
                 checks::enforce(&check_plan, row, name)?;
             }
             table
@@ -1404,9 +1421,13 @@ pub(super) fn execute_with_notices(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut copied_defaults = BTreeMap::new();
+            let mut generation = BTreeMap::new();
+            let mut sequences = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        generation = options.generated;
+                        sequences = options.sequences;
                         let definitions = table_like::columns(
                             catalog,
                             definitions,
@@ -1586,6 +1607,15 @@ pub(super) fn execute_with_notices(
                     .checked_add(not_null::column_bytes(&column))
                     .filter(|n| *n <= MAX_BYTES)
                     .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
+                let mode = generation.remove(&column.name);
+                let default = default
+                    .or_else(|| sequences.remove(&column.name))
+                    .or_else(|| {
+                        mode.as_ref().map(|_| Expr {
+                            position: 1,
+                            kind: super::parser::ExprKind::Literal(Value::Null, column.ty),
+                        })
+                    });
                 let value = if let Some(expr) = default {
                     Some(defaults::StoredDefault::new_with_catalog(
                         &expr,
@@ -1596,7 +1626,10 @@ pub(super) fn execute_with_notices(
                 } else {
                     copied_defaults.remove(&column.name)
                 };
-                if let Some(value) = value {
+                if let Some(mut value) = value {
+                    if mode.is_some() {
+                        value.generation = mode;
+                    }
                     bytes = bytes
                         .checked_add(value.bytes())
                         .filter(|n| *n <= MAX_BYTES)
@@ -1628,6 +1661,22 @@ pub(super) fn execute_with_notices(
                     &not_null_names,
                 )?;
                 checks.insert(constraint, sql);
+            }
+            let plan = generated::Plan::compile(&columns, &defaults)?;
+            if plan.has_virtual()
+                && (!checks.is_empty()
+                    || !parents.is_empty()
+                    || not_null.iter().any(|i| {
+                        matches!(
+                            defaults.get(i).and_then(|d| d.generation.as_ref()),
+                            Some(Generation::Virtual(_))
+                        )
+                    }))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "constraints or inheritance with virtual columns are unsupported",
+                ));
             }
             checks::compile(&checks, &columns)?;
             if bytes
@@ -1674,7 +1723,7 @@ pub(super) fn execute_with_notices(
             };
             if !defaults.is_empty() {
                 let mut ids = catalog.default_ids()?;
-                for default in defaults.values_mut().filter(|d| !d.is_null_constant()) {
+                for default in defaults.values_mut().filter(|d| d.has_definition()) {
                     default.oid = Some(
                         ids.next()
                             .ok_or_else(|| limit("default OID space exhausted"))?,

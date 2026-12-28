@@ -75,6 +75,7 @@ pub(super) fn create(
     let name = catalog.index_name(&relation, name.as_deref(), &columns, &kind)?;
     require_writable(&RelationName::new(None, name.clone()))?;
     let target = table(catalog, &relation)?;
+    target.reject_virtual()?;
     if catalog.relation_oids.contains_key(&name) {
         return Err(SqlError::new(
             "42P07",

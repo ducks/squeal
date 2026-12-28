@@ -56,8 +56,12 @@ pub(super) fn columns(
                     .and_then(|names| names.get(&index).cloned())
             });
             columns.push((column.name.clone(), column.ty, required, None));
-            if clause.defaults {
-                if let Some(default) = table.defaults.get(&index) {
+            if let Some(default) = table.defaults.get(&index) {
+                let copy = match &default.generation {
+                    Some(mode) => !mode.identity() && clause.generated,
+                    None => clause.defaults,
+                };
+                if copy {
                     // Preserve resolved sequence references. CREATE allocates a new default OID.
                     let mut copy = default.clone();
                     copy.oid = None;
@@ -82,18 +86,28 @@ pub(super) fn columns(
 pub(super) fn extras(
     catalog: &Catalog,
     target: &RelationName,
-    clauses: &mut [LikeClause],
+    options: &mut crate::sql::parser::CreateOptions,
     path: SearchPath,
 ) -> Result<Vec<Statement>> {
     let mut steps = Vec::new();
     let mut sources = BTreeSet::new();
-    for clause in clauses {
+    for clause in &mut options.like {
         let table = source(catalog, clause, path)?;
         if !sources.insert(&clause.source.name) {
             // Repeated columns are diagnosed when definitions are merged.
             clause.indexes = false;
             clause.comments = false;
+            clause.identity = false;
             continue;
+        }
+        if std::mem::take(&mut clause.identity) {
+            for (&i, default) in &table.defaults {
+                if let Some(mode) = default.generation.as_ref().filter(|g| g.identity()) {
+                    let column = &table.columns[i];
+                    options.serial.push((column.name.clone(), column.ty));
+                    options.generated.insert(column.name.clone(), mode.clone());
+                }
+            }
         }
         if std::mem::take(&mut clause.indexes) {
             if !table.unique_indexes.is_empty()

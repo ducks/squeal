@@ -221,7 +221,17 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 || table.is_some_and(|t| t.not_null.contains(&i));
             let default = table
                 .and_then(|t| t.defaults.get(&i))
-                .is_some_and(|d| !d.is_null_constant());
+                .is_some_and(|d| d.has_definition());
+            let (identity, generated) = match table
+                .and_then(|t| t.defaults.get(&i))
+                .and_then(|d| d.generation.as_ref())
+            {
+                Some(Generation::Always) => (b'a', 0),
+                Some(Generation::ByDefault) => (b'd', 0),
+                Some(Generation::Stored(_)) => (0, b's'),
+                Some(Generation::Virtual(_)) => (0, b'v'),
+                None => (0, 0),
+            };
             append(
                 &mut rows,
                 &mut bytes,
@@ -235,8 +245,8 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                     Value::Integer(ty.typmod().into()),
                     Value::Bool(required),
                     Value::Bool(default),
-                    Value::Byte(0),
-                    Value::Byte(0),
+                    Value::Byte(identity),
+                    Value::Byte(generated),
                     Value::Bool(false),
                     Value::Integer(system_catalogs::collation(ty).into()),
                     catalog.namespaces.acls.column(oid, number),
@@ -275,7 +285,7 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
             .get(name)
             .ok_or_else(|| limit("missing table identity"))?;
         for (&i, default) in &table.defaults {
-            if default.is_null_constant() {
+            if !default.has_definition() {
                 continue;
             }
             let sql = default.expression(catalog, table.columns[i].ty)?;

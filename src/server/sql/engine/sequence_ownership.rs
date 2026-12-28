@@ -52,6 +52,17 @@ impl Catalog {
             ));
         }
         let id = self.sequence_id(&name)?;
+        if self.sequence_owners.get(&id).is_some_and(|owner| {
+            self.tables
+                .get(&owner.table)
+                .and_then(|t| t.generation(owner.column))
+                .is_some_and(Generation::identity)
+        }) {
+            return Err(SqlError::new(
+                "0A000",
+                "cannot change ownership of identity sequence",
+            ));
+        }
         let replacement = owner
             .map(|(name, column)| {
                 if path.public_visible(name.schema.as_deref())
