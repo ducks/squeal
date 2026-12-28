@@ -1,4 +1,5 @@
 use super::*;
+mod membership;
 use crate::sql::{parser::Administration, password};
 
 const MAX_ROLES: usize = 128;
@@ -6,6 +7,14 @@ const MAX_ROLES: usize = 128;
 #[serde(deny_unknown_fields)]
 pub(super) struct Role {
     oid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) connections: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database: Option<(u32, bool)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) memberships: BTreeMap<u32, membership::Membership>,
     login: bool,
     create_role: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -30,6 +39,12 @@ impl Role {
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
     ) -> Result<()> {
+        if let Some(n) = options.connections {
+            self.connections = Some(n)
+        }
+        if options.sysid {
+            notices.push(SqlError::new("00000", "SYSID can no longer be specified"))
+        }
         if let Some(input) = options.password {
             self.verifier = match input {
                 None => None,
@@ -70,7 +85,7 @@ impl Role {
             Value::Bool(self.login),
             Value::Bool(self.replication),
             Value::Bool(self.bypass_rls),
-            Value::Integer(-1),
+            Value::Integer(self.connections.unwrap_or(-1).into()),
             self.verifier.clone().map_or(Value::Null, Value::Text),
             Value::Null,
         ]
@@ -107,6 +122,7 @@ impl Privileges {
             bypass_rls: true,
             no_inherit: false,
             verifier: None,
+            ..Role::default()
         };
         std::iter::once(bootstrap.auth_row(self.owner()))
             .chain(self.roles.iter().map(|(n, r)| r.auth_row(n)))
@@ -125,6 +141,7 @@ impl Privileges {
                     || r.verifier.as_deref().is_some_and(|s| !password::valid(s))
                     || !ids.insert(r.oid)
             })
+            || !self.membership_valid(&ids)
             || self.owners.iter().any(|(rel, id)| {
                 !ids.contains(id)
                     || !catalog
@@ -140,6 +157,23 @@ impl Privileges {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn switch_role(
+        &self,
+        user: &str,
+        actor: Option<u32>,
+        target: &str,
+    ) -> Result<u32> {
+        let id = self.resolve_role(user, target)?;
+        if let Some(role) = actor {
+            if !self.effective_role(actor)?.1 && !self.namespaces.acls.can_set(role, id) {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied to set role \"{target}\""),
+                ));
+            }
+        }
+        Ok(id)
+    }
     pub(in crate::sql) fn resolve_role(&self, session: &str, name: &str) -> Result<u32> {
         let acl = &self.namespaces.acls;
         if session != acl.owner() {
@@ -194,19 +228,27 @@ impl Catalog {
                 "administration requires the bootstrap user",
             ));
         }
-        if !self.effective_role(role)?.1 {
+        let actor = if self.effective_role(role)?.1 {
+            10
+        } else {
+            role.unwrap_or(10)
+        };
+        if actor != 10 {
             if let Operator(op) = &cmd {
-                self.check_operator_permissions(op, role.unwrap_or(10))?
+                self.check_operator_permissions(op, actor)?
             } else {
-                return Err(SqlError::new(
-                    "0A000",
-                    "administration requires the bootstrap user",
-                ));
+                self.namespaces.acls.permitted(actor, &cmd)?
             }
         }
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            RoleCommand(cmd) => {
+                candidate
+                    .namespaces
+                    .acls
+                    .role_command(*cmd, actor, &candidate.database_name)?
+            }
             Grant(g) => candidate.object_grant(*g, path)?,
             Schema(command) => {
                 candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
@@ -316,10 +358,10 @@ impl Catalog {
                     .ok_or_else(|| {
                         SqlError::new("42704", format!("role \"{name}\" does not exist"))
                     })?;
-                target.apply(&name, options, context, notices)?;
+                target.apply(&name, *options, context, notices)?;
                 "ALTER ROLE"
             }
-            CreateRole { name, options } => {
+            CreateRole { name, mut options } => {
                 let acl = &candidate.namespaces.acls;
                 if name == user || acl.roles.contains_key(&name) {
                     return Err(SqlError::new(
@@ -341,8 +383,33 @@ impl Catalog {
                     oid,
                     ..Role::default()
                 };
-                role.apply(&name, options, context, notices)?;
-                candidate.namespaces.acls.roles.insert(name, role);
+                let memberships = std::mem::take(&mut options.memberships);
+                role.apply(&name, *options, context, notices)?;
+                let acl = &mut candidate.namespaces.acls;
+                acl.roles.insert(name.clone(), role);
+                if actor != 10 {
+                    let creator = acl.roles.values_mut().find(|r| r.oid == actor).unwrap();
+                    creator.memberships.insert(
+                        oid,
+                        membership::Membership {
+                            admin: true,
+                            inherit: context.self_grant & 2 != 0,
+                            set: context.self_grant & 1 != 0,
+                        },
+                    );
+                }
+                for (kind, target) in memberships {
+                    let opts = crate::sql::parser::MemberOptions {
+                        admin: Some(kind == "admin"),
+                        ..Default::default()
+                    };
+                    if kind == "in" {
+                        acl.grant_role(actor, &target, &name, opts)?
+                    } else {
+                        acl.grant_role(actor, &name, &target, opts)?
+                    }
+                }
+
                 "CREATE ROLE"
             }
             DropRole(name, missing_ok) => {
@@ -361,7 +428,11 @@ impl Catalog {
                     }
                     return Err(SqlError::new("42704", message));
                 };
-                if acl.role_rights(role.oid)
+                for r in acl.roles.values_mut() {
+                    r.memberships.remove(&role.oid);
+                }
+                if role.database.is_some()
+                    || acl.role_rights(role.oid)
                     || candidate
                         .routines
                         .operators

@@ -4,7 +4,7 @@ mod administration;
 mod anonymous;
 mod casts;
 mod number;
-pub use administration::{Administration, RoleOptions, SchemaCommand};
+pub use administration::{Administration, MemberOptions, RoleCommand, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -3792,6 +3792,13 @@ impl Parser<'_> {
             if !grant {
                 self.expect("revoke")?;
             }
+            if self.at_identifier()
+                && !["all", "select", "usage", "execute", "create"]
+                    .iter()
+                    .any(|p| self.is(p))
+            {
+                return self.role_grant(grant);
+            }
             if self.eat("select") {
                 let mut columns = Vec::new();
                 if self.eat("(") {
@@ -3862,6 +3869,23 @@ impl Parser<'_> {
                 }
             }
             self.expect("on")?;
+            if privileges == 2 && self.eat("database") {
+                let db = self.identifier()?;
+                self.expect(if grant { "to" } else { "from" })?;
+                let role = self.identifier()?;
+                let option = if grant {
+                    if self.eat("with") {
+                        self.expect("grant")?;
+                        self.expect("option")?;
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    self.eat("cascade")
+                };
+                return Ok(RoleCommand::Database(db, role, grant, option).statement());
+            }
             if privileges == 1 && self.eat("type") {
                 let target = self.datatype()?;
                 self.expect(if grant { "to" } else { "from" })?;
@@ -3987,7 +4011,7 @@ impl Parser<'_> {
             if self.eat("operator") {
                 return self.alter_operator();
             }
-            if self.is("role") || self.is("user") {
+            if self.is("role") || self.is("user") || self.is("group") {
                 return self.role_statement(true);
             }
             if self.eat("event") {
@@ -4351,6 +4375,17 @@ impl Parser<'_> {
         }
         if self.eat("comment") {
             self.expect("on")?;
+            if self.eat("role") {
+                let name = self.identifier()?;
+                self.expect("is")?;
+                let text = if self.eat("null") {
+                    None
+                } else {
+                    Some(self.string_literal()?).filter(|s| !s.is_empty())
+                };
+                return Ok(RoleCommand::Comment(name, text).statement());
+            }
+
             if self.eat("operator") {
                 return self.operator_comment();
             }
@@ -4405,10 +4440,13 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("database") {
+                return Ok(RoleCommand::CreateDatabase(self.identifier()?).statement());
+            }
             if self.eat("event") {
                 return self.login_trigger("create");
             }
-            if self.is("role") || self.is("user") {
+            if self.is("role") || self.is("user") || self.is("group") {
                 return self.role_statement(false);
             }
             if self.eat("domain") {
@@ -5577,12 +5615,18 @@ impl Parser<'_> {
             if self.eat("event") {
                 return self.login_trigger("drop");
             }
-            if self.eat("role") || self.eat("user") {
+            if self.eat("role") || self.eat("user") || self.eat("group") {
                 let missing_ok = self.eat("if");
                 if missing_ok {
                     self.expect("exists")?;
                 }
-                return Ok(Administration::DropRole(self.identifier()?, missing_ok).statement());
+                let name = self.identifier()?;
+                while self.eat(",") {
+                    if self.identifier()? != name {
+                        return Err(self.fail("multiple distinct role drops are unsupported"));
+                    }
+                }
+                return Ok(Administration::DropRole(name, missing_ok).statement());
             }
             if self.eat("domain") {
                 let name = self.relation_name()?;

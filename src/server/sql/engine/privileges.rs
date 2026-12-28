@@ -98,7 +98,11 @@ impl Privileges {
             + self
                 .roles
                 .values()
-                .map(|r| 224 + r.verifier.as_ref().map_or(0, String::len))
+                .map(|r| {
+                    256 + r.comment.as_ref().map_or(0, String::len)
+                        + r.memberships.len() * 96
+                        + r.verifier.as_ref().map_or(0, String::len)
+                })
                 .sum::<usize>()
             + self
                 .rights

@@ -84,7 +84,15 @@ impl Session {
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
         let allowed = match statement {
-            Administration(crate::sql::parser::Administration::Operator(_), _) => true,
+            Administration(
+                crate::sql::parser::Administration::Operator(_)
+                | crate::sql::parser::Administration::CreateRole { .. }
+                | crate::sql::parser::Administration::RoleCommand(_)
+                | crate::sql::parser::Administration::DropRole(..)
+                | crate::sql::parser::Administration::AlterRole(..)
+                | crate::sql::parser::Administration::RenameRole(..),
+                _,
+            ) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
             CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
@@ -405,24 +413,22 @@ impl Session {
             _ => return Ok(false),
         };
         let role = if let Some(name) = value {
+            let actor = if key == "role" {
+                self.settings.authorized()
+            } else {
+                None
+            };
             let id = match &self.ownership {
                 Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
-                    tx.working.resolve_role(&self.user, name)?
+                    tx.working.switch_role(&self.user, actor, name)?
                 }
-                Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name)?,
+                Ownership::Idle => self
+                    .lock()
+                    .await?
+                    .catalog
+                    .switch_role(&self.user, actor, name)?,
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             };
-            if key == "role"
-                && self
-                    .settings
-                    .authorized()
-                    .is_some_and(|a| a != 10 && a != id)
-            {
-                return Err(SqlError::new(
-                    "42501",
-                    format!("permission denied to set role \"{name}\""),
-                ));
-            }
             Some((name.to_owned(), id))
         } else {
             None
