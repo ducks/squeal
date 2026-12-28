@@ -381,6 +381,7 @@ test-upstream-sql:
 	python3 tests/correlated_scalars.py
 	python3 tests/partition_lookup.py
 	python3 tests/builtin_signatures.py
+	python3 tests/comma_equijoin.py
 	python3 tests/planner_settings.py
 	python3 tests/row_comparisons.py
 	python3 tests/constraint_catalog.py
