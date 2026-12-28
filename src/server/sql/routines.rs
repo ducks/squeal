@@ -659,6 +659,13 @@ pub(super) fn domain_equality(
 }
 
 impl Call {
+    pub(super) fn hash(oid: u32, ty: Type) -> Self {
+        Self {
+            oid,
+            arg_types: vec![ty, Type::Int8],
+            volatile: false,
+        }
+    }
     pub(super) fn invoke(&self, values: &[Value], context: EvaluationContext) -> Result<Value> {
         let missing = || SqlError::new("42704", "SQL function identity no longer exists");
         let definition = context

@@ -47,6 +47,7 @@ use super::parser::Generation;
 mod btree_class;
 mod comparison;
 mod hash_class;
+pub(super) mod hash_partition;
 #[cfg(test)]
 mod hstore_tests;
 mod index;
@@ -134,6 +135,8 @@ pub struct Catalog {
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
+    #[serde(skip_serializing_if = "hash_partition::Partitions::empty")]
+    partitions: Box<hash_partition::Partitions>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     materializations: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -190,6 +193,7 @@ impl Default for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             events: Default::default(),
+            partitions: Default::default(),
             range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
             materializations: BTreeMap::new(),
@@ -231,6 +235,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Stored {
+            #[serde(default)]
+            partitions: Box<hash_partition::Partitions>,
             #[serde(default)]
             range_keys: BTreeMap<String, Vec<String>>,
             #[serde(default)]
@@ -294,6 +300,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             events: stored.events,
+            partitions: stored.partitions,
             range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
             materializations: stored.materializations,
@@ -767,6 +774,7 @@ impl Catalog {
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.validate_hash_partitions()?;
         for (name, keys) in &self.range_keys {
             let table = self
                 .tables
@@ -1641,6 +1649,8 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut hash_ops = Vec::new();
+            let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
@@ -1650,6 +1660,8 @@ pub(super) fn execute_with_notices(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        hash_ops = options.hash_ops;
+                        hash_bound = options.hash_bound;
                         range_keys = options.range_keys;
                         autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
@@ -1988,7 +2000,13 @@ pub(super) fn execute_with_notices(
                         ));
                     }
                 }
+                if !hash_ops.is_empty() {
+                    catalog.add_hash_keys(&name, &columns, &range_keys, hash_ops)?;
+                }
                 catalog.range_keys.insert(name.clone(), range_keys);
+            }
+            if let Some(bound) = hash_bound {
+                catalog.add_hash_child(&name, &parents, bound)?;
             }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();

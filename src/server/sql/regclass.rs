@@ -104,6 +104,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) hash_keys: BTreeMap<u32, Vec<(super::Type, Option<u32>)>>,
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
     pub(crate) temporary: BTreeMap<String, u32>,

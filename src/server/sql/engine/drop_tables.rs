@@ -28,6 +28,19 @@ pub(super) fn execute(
 
         indexes.extend(table(catalog, name)?.index_names().map(str::to_owned));
     }
+    let children: Vec<_> = catalog
+        .partitions
+        .children
+        .iter()
+        .filter(|(_, (p, _, _))| targets.contains(p.as_str()))
+        .map(|(n, _)| n.clone())
+        .collect();
+    for child in &children {
+        if targets.insert(child.as_str()) {
+            catalog.require_no_view_dependents(child)?;
+            indexes.extend(catalog.tables[child].index_names().map(str::to_owned));
+        }
+    }
     for index in &indexes {
         catalog.require_no_view_dependents(index)?;
     }
@@ -53,6 +66,8 @@ pub(super) fn execute(
         }
     }
     for name in targets {
+        catalog.partitions.children.remove(name);
+        catalog.partitions.roots.remove(name);
         catalog.range_keys.remove(name);
         catalog.tables.remove(name);
         if let Some(oid) = catalog.relation_oids.remove(name) {

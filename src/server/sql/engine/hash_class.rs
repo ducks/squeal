@@ -23,6 +23,18 @@ struct Support {
 }
 
 impl Catalog {
+    pub(super) fn has_hash_support(&self, oid: u32, ty: Type) -> bool {
+        self.hash_classes
+            .iter()
+            .any(|d| d.input == ty && d.support.is_some_and(|s| s.function == oid))
+    }
+    pub(super) fn hash_support(&self, op: &str, ty: Type) -> Option<u32> {
+        self.hash_classes
+            .iter()
+            .find(|d| d.name == op && d.schema == "public" && d.input == ty)?
+            .support
+            .map(|s| s.function)
+    }
     pub(super) fn create_hash_class(
         &mut self,
         name: RelationName,

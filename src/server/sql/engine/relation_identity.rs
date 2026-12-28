@@ -74,6 +74,7 @@ impl Catalog {
             schema_grants,
             comments: self.relation_comments.clone(),
             enums: self.enum_types().clone(),
+            hash_keys: self.hash_keys(),
             routines: self.routines.clone(),
         }
     }

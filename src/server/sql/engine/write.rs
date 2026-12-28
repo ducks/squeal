@@ -269,6 +269,9 @@ fn prepare_bound(
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
     catalog.require_ordinary(&name.name)?;
+    if catalog.partitions.children.contains_key(&name.name) {
+        return Err(SqlError::new("0A000", "partition writes are not supported"));
+    }
     if catalog.partitioned(&name.name) {
         return Err(SqlError::new(
             "23514",
