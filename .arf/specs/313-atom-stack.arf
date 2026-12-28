@@ -1,0 +1,15 @@
+what = "Bound expression parser stack use."
+why = "Nested normalization calls can exhaust debug stacks before reaching the depth guard."
+how = "Move nonword token handling to its own parser frame."
+backup = "Keep the same expression depth limit and syntax."
+[context]
+id = "313-atom-stack"
+status = "complete"
+branch = "feature/atom-stack"
+depends_on = ["311-builtin-collations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/strings.sql"]
+acceptance = ["Exceeding the nesting limit returns SQLSTATE 54000 on a normal test thread."]
+validation = ["make lint test","cargo test normalization_nesting_limit"]
+evidence = ["docs/ATOM-STACK.md"]

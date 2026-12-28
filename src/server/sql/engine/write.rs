@@ -745,7 +745,15 @@ impl PreparedInsert {
         values: &[Value],
         context: EvaluationContext,
     ) -> Result<Output> {
-        self.execute_with_sequence_access(catalog, values, context, &mut |_, _| {
+        self.execute_with_sequence_access(catalog, values, context, &mut |local, id| {
+            if local.temporary.is_some() {
+                let (name, definition, current) = local
+                    .sequence(id)
+                    .ok_or_else(|| SqlError::new("42P01", "temporary sequence no longer exists"))?;
+                let next = definition.next(name, current)?;
+                local.set_sequence_state(id, next)?;
+                return Ok(Value::Integer(next.last_value));
+            }
             Err(SqlError::new(
                 "0A000",
                 "sequence defaults require session execution",
