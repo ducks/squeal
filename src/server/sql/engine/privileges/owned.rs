@@ -28,7 +28,7 @@ impl Catalog {
             return Ok(());
         }
         match statement {
-            Create(name, ..) | CreateView(name, ..)
+            Create(name, ..) | CreateSequence(name, ..) | CreateView(name, ..)
                 if name.schema.as_deref() != Some("pg_temp") =>
             {
                 if !self
@@ -43,6 +43,13 @@ impl Catalog {
                 }
                 if self.relation_oids.contains_key(&name.name) {
                     self.check_relation_owner(actor, &name.name, "relation")?
+                }
+            }
+            AlterDefault(name, ..) => self.check_relation_owner(actor, &name.name, "table")?,
+            AlterSequenceOwner(name, owner) => {
+                self.check_relation_owner(actor, &name.name, "sequence")?;
+                if let Some((table, _)) = owner {
+                    self.check_relation_owner(actor, &table.name, "table")?;
                 }
             }
             CreateIndex(_, table, ..) => self.check_relation_owner(actor, &table.name, "table")?,
@@ -81,6 +88,17 @@ impl Catalog {
             .get(name)
             .ok_or_else(|| SqlError::new("42P01", "missing relation identity"))?;
         self.namespaces.acls.own(id, owner);
+        for (sequence, seq_id) in &self.sequence_ids {
+            if self
+                .sequence_owners
+                .get(seq_id)
+                .is_some_and(|entry| entry.table == name)
+            {
+                self.namespaces
+                    .acls
+                    .own(self.relation_oids[sequence], owner);
+            }
+        }
         self.class_catalog.take();
         Ok(())
     }
@@ -183,7 +201,7 @@ impl Catalog {
         }
         self.own_relation(name, owner)
     }
-    pub(super) fn schema_owner(
+    pub(in crate::sql::engine) fn schema_owner(
         &mut self,
         name: &str,
         new: &str,

@@ -6128,6 +6128,15 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("owned") {
+                self.expect("by")?;
+                let mut roles = vec![self.identifier()?];
+                while self.eat(",") {
+                    roles.push(self.identifier()?);
+                }
+                self.eat("restrict");
+                return Ok(RoleCommand::DropOwned(roles).statement());
+            }
             if self.eat("materialized") {
                 self.expect("view")?;
                 return Ok(Statement::Materialized(

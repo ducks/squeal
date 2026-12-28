@@ -96,9 +96,10 @@ impl Session {
             ) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
-            CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
-                superuser
+            CreateSchema(_) | CreateSequence(..) | AlterDefault(..) | AlterSequenceOwner(..) => {
+                true
             }
+            Administration(crate::sql::parser::Administration::Schema(_), _) => superuser,
             Create(name, _, _, opts) => {
                 (name.schema.as_deref() == Some("pg_temp")
                     || opts.parents.is_empty() && opts.like.is_empty())

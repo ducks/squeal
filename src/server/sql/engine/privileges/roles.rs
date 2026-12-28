@@ -16,7 +16,7 @@ pub(super) struct Role {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) comment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    database: Option<(u32, bool)>,
+    pub(super) database: Option<(u32, bool)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) memberships: BTreeMap<u32, membership::Membership>,
     login: bool,
@@ -170,6 +170,7 @@ impl Privileges {
                         .tables
                         .keys()
                         .chain(catalog.views.keys())
+                        .chain(catalog.sequences.keys())
                         .any(|n| catalog.relation_oids.get(n) == Some(rel))
             })
         {
@@ -328,6 +329,10 @@ impl Catalog {
                         });
                         t.null_counts = None;
                         "ALTER TABLE"
+                    }
+                    Command::DropOwned(roles) => {
+                        candidate.drop_owned(actor, roles)?;
+                        "DROP OWNED"
                     }
                     Command::TableGrant(g) => candidate.table_grant(g, actor, path)?,
                     Command::RevokeAll(n) => {
@@ -572,11 +577,22 @@ impl Catalog {
                         ),
                     ));
                 }
-                let dependent = candidate
-                    .tables
-                    .keys()
-                    .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
-                    .map(|n| format!("owner of table {}", regclass::quote(n)))
+                for (n, _) in candidate
+                    .sequences
+                    .iter()
+                    .filter(|(n, _)| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                {
+                    dependency.push(format!("owner of sequence {}", regclass::quote(n)));
+                }
+                let dependent = dependency
+                    .into_iter()
+                    .chain(
+                        candidate
+                            .tables
+                            .keys()
+                            .filter(|n| acl.owner_id(candidate.relation_oids[*n]) == role.oid)
+                            .map(|n| format!("owner of table {}", regclass::quote(n))),
+                    )
                     .chain(
                         candidate
                             .views
@@ -616,33 +632,8 @@ impl Catalog {
             }
             Owner(name, owner) => {
                 require_writable_with_path(&name, path, "table")?;
-                if actor != 10 {
-                    candidate.change_owner(&name.name, &owner, "table", actor)?;
-                } else {
-                    let target = table_with_path(&candidate, &name, path)?;
-                    let oid = candidate.relation_oids[&name.name];
-                    if target.index_names().next().is_some()
-                        || candidate.namespaces.acls.objects.contains_key(&oid)
-                        || candidate
-                            .sequence_owners
-                            .values()
-                            .any(|s| s.table == name.name)
-                    {
-                        return Err(SqlError::new(
-                            "0A000",
-                            "ownership transfer with indexes, grants or owned sequences is unsupported",
-                        ));
-                    }
-                    let acl = &mut candidate.namespaces.acls;
-                    if owner == user {
-                        acl.owners.remove(&oid);
-                    } else {
-                        let role = acl.roles.get(&owner).ok_or_else(|| {
-                            SqlError::new("42704", format!("role \"{owner}\" does not exist"))
-                        })?;
-                        acl.owners.insert(oid, role.oid);
-                    }
-                }
+                table_with_path(&candidate, &name, path)?;
+                candidate.change_owner(&name.name, &owner, "table", actor)?;
                 "ALTER TABLE"
             }
             CreateDomain(name, base, labels) => {

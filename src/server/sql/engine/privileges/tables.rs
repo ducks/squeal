@@ -179,3 +179,134 @@ impl Catalog {
         Ok(if g.grant { "GRANT" } else { "REVOKE" })
     }
 }
+
+fn prune(entries: &mut Vec<Entry>, owner: u32) {
+    // Keep only rights supported by an unbroken grant-option path from the owner.
+    let mut options = BTreeMap::from([(owner, u8::MAX)]);
+    loop {
+        let mut changed = false;
+        for e in entries.iter() {
+            let available = options.get(&e.grantor).copied().unwrap_or(0) & e.options;
+            let prior = options.entry(e.grantee).or_default();
+            if available & !*prior != 0 {
+                *prior |= available;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    entries.retain_mut(|e| {
+        e.rights &= options.get(&e.grantor).copied().unwrap_or(0);
+        e.options &= e.rights;
+        e.rights != 0
+    });
+}
+impl Catalog {
+    pub(super) fn drop_owned(&mut self, actor: u32, names: Vec<String>) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        for name in names {
+            let id = self.resolve_role(self.namespaces.acls.owner(), &name)?;
+            if !self.namespaces.acls.inherits(actor, id) {
+                return Err(SqlError::new("42501","permission denied to drop objects").detail(format!("Only roles with privileges of role \"{name}\" may drop objects owned by it.")));
+            }
+            if id == 10 {
+                return Err(SqlError::new("0A000", "cannot drop bootstrap objects"));
+            }
+            ids.insert(id);
+        }
+        let owned = |name: &String| ids.contains(&self.relation_owner(self.relation_oids[name]));
+        let views = self
+            .views
+            .keys()
+            .filter(|n| owned(n))
+            .cloned()
+            .collect::<Vec<_>>();
+        let tables = self
+            .tables
+            .keys()
+            .filter(|n| owned(n))
+            .map(|n| RelationName {
+                schema: Some("public".into()),
+                name: n.clone(),
+            })
+            .collect::<Vec<_>>();
+        let schemas = self
+            .namespaces
+            .grants()
+            .into_keys()
+            .filter(|n| {
+                self.namespaces
+                    .oid(n)
+                    .is_some_and(|oid| ids.contains(&self.namespaces.acls.schema_owner(oid)))
+            })
+            .collect::<Vec<_>>();
+        let mut pending = views;
+        while !pending.is_empty() {
+            let i = pending
+                .iter()
+                .position(|n| self.require_no_view_dependents(n).is_ok())
+                .ok_or_else(|| SqlError::new("2BP01", "cannot drop dependent views"))?;
+            self.drop_view(
+                RelationName {
+                    schema: Some("public".into()),
+                    name: pending.swap_remove(i),
+                },
+                SearchPath::Public,
+                false,
+                &mut Vec::new(),
+            )?;
+        }
+        if !tables.is_empty() {
+            drop_tables::execute(self, &tables, SearchPath::Public)?;
+        }
+        let sequences = self
+            .sequences
+            .keys()
+            .filter(|n| ids.contains(&self.relation_owner(self.relation_oids[*n])))
+            .cloned()
+            .collect::<Vec<_>>();
+        for name in sequences {
+            execute_with_context(
+                Statement::DropSequence(RelationName {
+                    schema: Some("public".into()),
+                    name,
+                }),
+                self,
+                EvaluationContext::default(),
+            )?;
+        }
+        let acl = &mut self.namespaces.acls;
+        for role in acl.roles.values_mut() {
+            if ids.contains(&role.oid) {
+                role.database = None;
+            }
+        }
+        for grants in acl.rights.values_mut() {
+            grants.retain(|role| !ids.contains(role));
+        }
+        for grants in acl.updates.values_mut() {
+            grants.retain(|role| !ids.contains(role));
+        }
+        acl.updates.retain(|_, roles| !roles.is_empty());
+        for grants in acl.schema_rights.values_mut() {
+            grants.retain(|role, _| !ids.contains(role));
+        }
+        acl.schema_rights.retain(|_, roles| !roles.is_empty());
+        for (oid, entries) in &mut acl.table_rights {
+            entries.retain(|e| !ids.contains(&e.grantor) && !ids.contains(&e.grantee));
+            let owner = acl.owners.get(oid).copied().unwrap_or(10);
+            prune(entries, owner);
+        }
+        let user = self.namespaces.acls.owner().to_owned();
+        for schema in schemas {
+            self.schema_command(
+                crate::sql::parser::SchemaCommand::Drop(schema, false),
+                &user,
+                &mut Vec::new(),
+            )?;
+        }
+        Ok(())
+    }
+}
