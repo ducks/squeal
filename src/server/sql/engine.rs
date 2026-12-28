@@ -2853,6 +2853,15 @@ fn scan_rows<'a>(
         }
         return Ok(Cow::Borrowed(rows));
     }
+    if let [
+        plan @ SourcePlan {
+            kind: SourceKind::Join(_, _, _, super::parser::JoinType::Full),
+            ..
+        },
+    ] = plans
+    {
+        return Ok(Cow::Owned(source_rows(plan, 0, parameters, context)?));
+    }
     // Use the smaller stored input as the materialized inner of a cross join.
     // Restore the original column slots before evaluating bound expressions.
     if let [left, right] = plans {

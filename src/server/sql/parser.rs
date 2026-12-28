@@ -1482,6 +1482,9 @@ impl Parser<'_> {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "@@" => {
+                ExprKind::Call("center".into(), vec![self.expr(7)?])
+            }
             TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,

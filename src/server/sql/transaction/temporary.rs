@@ -212,6 +212,16 @@ impl Session {
                     return Err(unsupported());
                 }
             }
+            DropIndex(name)
+                if name.schema.as_deref() == Some("pg_temp")
+                    || name.schema.is_none()
+                        && self
+                            .local_catalog()
+                            .is_some_and(|c| c.has_temp_relation(&name.name)) =>
+            {
+                name.schema = None;
+                return Ok(true);
+            }
             CreateIndex(_, name, ..) => sources.table(self, name),
             AddCheck(name, ..)
             | AddPrimaryKey(name, ..)

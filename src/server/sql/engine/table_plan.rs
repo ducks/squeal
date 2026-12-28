@@ -652,7 +652,12 @@ impl<'a> Plan<'a> {
             return Ok(explain::output(lines));
         }
         let scan = if let Some(probe) = &self.spatial {
-            format!("Index Scan using {} on {target}", quote(probe.name()))
+            let kind = if probe.covers(self.table) {
+                "Index Only Scan"
+            } else {
+                "Index Scan"
+            };
+            format!("{kind} using {} on {target}", quote(probe.name()))
         } else if let Some(index) = &self.index {
             let kind = if self.covering {
                 "Index Only Scan"

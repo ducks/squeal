@@ -49,6 +49,9 @@ impl Catalog {
             .unwrap_or_else(|| self.namespaces.acls.owner_id(oid))
     }
 
+    pub(in crate::sql) fn has_temp_relation(&self, name: &str) -> bool {
+        self.relation_oids.contains_key(name)
+    }
     pub(in crate::sql) fn owns_temporary(&self, role: u32, name: &str) -> bool {
         self.relation_oids
             .get(name)

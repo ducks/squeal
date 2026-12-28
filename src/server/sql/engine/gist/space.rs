@@ -112,6 +112,13 @@ impl Probe<'_> {
     pub(in crate::sql::engine) fn partitioned(&self) -> bool {
         self.index.partitioned
     }
+    pub(in crate::sql::engine) fn covers(&self, table: &Table) -> bool {
+        self.index.partitioned
+            && table.columns.len() == 1
+            && table.columns[0].ty == Type::Scalar(BoxType)
+            && self.distance.is_none()
+    }
+
     pub(super) fn space_scan(
         &self,
         table: &Table,
@@ -125,6 +132,21 @@ impl Probe<'_> {
         } else {
             let bounds = polygon::bounds(self.key)?;
             let range = search_range(self.op, bounds);
+            if !bitmap && self.covers(table) {
+                let mut matches = Vec::new();
+                walk(&p.entries, 0, &range, &mut |&(key, slot)| {
+                    if polygon::relation(self.op, key, bounds) {
+                        matches.push((slot, key));
+                    }
+                });
+                matches.sort_unstable_by_key(|item| item.0);
+                for (_, key) in matches {
+                    if !emit(&[crate::sql::geometry::box_value(key)])? {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
             let mut bits = if bitmap {
                 vec![false; table.rows.len()]
             } else {
