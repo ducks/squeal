@@ -30,6 +30,7 @@ mod series;
 mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
+mod tid_join;
 mod tid_plan;
 mod truncate;
 mod update;
@@ -2448,13 +2449,13 @@ fn bind_join_columns<'a>(
     depth: usize,
     context: BindingContext,
 ) -> Result<(SourcePlan<'a>, Vec<usize>)> {
-    let (left, right, on, keys, join_type) = match source {
+    let (left, right, mut on, keys, join_type) = match source {
         Source::Join(a, b, on, kind) => (a, b, Some(on), Vec::new(), kind),
         Source::Using(a, b, keys, kind) => (a, b, None, keys, kind),
         _ => unreachable!(),
     };
     let inaccessible = qualifiers.clone();
-    let (left, mut visible) = bind_source_columns(
+    let (mut left, mut visible) = bind_source_columns(
         *left,
         catalog,
         qualifiers,
@@ -2463,7 +2464,7 @@ fn bind_join_columns<'a>(
         depth + 1,
         context,
     )?;
-    let (right, right_visible) = bind_source_columns(
+    let (mut right, mut right_visible) = bind_source_columns(
         *right,
         catalog,
         qualifiers,
@@ -2472,6 +2473,28 @@ fn bind_join_columns<'a>(
         depth + 1,
         context,
     )?;
+    if depth == 0
+        && catalog.temporary.is_none()
+        && on
+            .as_mut()
+            .map(heap::requested)
+            .transpose()?
+            .unwrap_or(false)
+    {
+        for (plan, slots) in [(&mut left, &mut visible), (&mut right, &mut right_visible)] {
+            if let SourceKind::Table(table, name) = &plan.kind {
+                if catalog.tables.contains_key(name)
+                    && !table.columns.iter().any(|c| c.name == "ctid")
+                {
+                    slots.push(plan.columns.len());
+                    plan.columns.push(heap::system_column(
+                        plan.columns.first().and_then(|c| c.qualifier.clone()),
+                    ));
+                    plan.kind = SourceKind::Heap(table, name.clone(), None);
+                }
+            }
+        }
+    }
     if left.columns.len() + right.columns.len() > MAX_SOURCE_COLUMNS {
         return Err(limit("join column limit exceeded"));
     }
@@ -3112,7 +3135,7 @@ fn prepare_select_arm<'a>(
     let mut visible = Vec::new();
     let mut count = tid_plan::lateral(&mut select, catalog, binding.search_path)?;
     let need_tid = count.is_some() || select.sources.len() == 1 && heap::needed(&mut select)?;
-    let mut system = None;
+    let mut system = BTreeSet::new();
     for source in std::mem::take(&mut select.sources) {
         let (mut plan, mut indices) = bind_source_columns(
             source,
@@ -3123,13 +3146,20 @@ fn prepare_select_arm<'a>(
             0,
             binding,
         )?;
+        if let SourceKind::Join(a, b, ..) = &plan.kind {
+            for (base, child) in [(columns.len(), a), (columns.len() + a.columns.len(), b)] {
+                if let SourceKind::Heap(table, ..) = child.kind {
+                    system.insert(base + table.columns.len());
+                }
+            }
+        }
         if need_tid {
             if let SourceKind::Table(table, name) = &plan.kind {
                 if catalog.tables.contains_key(name)
                     && !table.columns.iter().any(|c| c.name == "ctid")
                 {
                     let slot = plan.columns.len();
-                    system = Some(slot);
+                    system.insert(slot);
                     let qualifier = plan.columns.first().and_then(|c| c.qualifier.clone());
                     plan.columns.push(heap::system_column(qualifier.clone()));
                     if catalog.temporary.is_some() {
@@ -3138,6 +3168,7 @@ fn prepare_select_arm<'a>(
                             name: "cmin".into(),
                             ty: command_ids::CID,
                         });
+                        system.insert(slot + 1);
                         indices.push(slot + 1);
                     }
                     indices.push(slot);
@@ -3380,10 +3411,7 @@ fn prepare_select_arm<'a>(
                     None => visible.clone(),
                 };
                 for index in indices {
-                    if system == Some(index)
-                        || (system.is_some_and(|slot| slot + 1 == index)
-                            && columns[index].ty == command_ids::CID)
-                    {
+                    if system.contains(&index) {
                         continue;
                     }
                     let column = &columns[index];

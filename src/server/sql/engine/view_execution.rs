@@ -110,6 +110,9 @@ impl PreparedSelect<'_> {
             memberships: Some(&inputs),
             ..context
         };
+        if let Some(join) = tid_join::Plan::build(self, context.scans.hashjoin) {
+            return join.execute(self, parameters, context, visit);
+        }
         let table = table_plan::Plan::build(self, context.scans);
         if self.distinct
             || self.window.is_some()

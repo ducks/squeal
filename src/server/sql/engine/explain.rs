@@ -11,6 +11,9 @@ pub(super) fn plan(
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
     }
+    if let Some(plan) = tid_join::Plan::build(query, scans.hashjoin) {
+        return plan.explain(query);
+    }
     if let Some(plan) = predicate::explain(query)? {
         return Ok(plan);
     }

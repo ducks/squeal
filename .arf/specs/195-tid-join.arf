@@ -1,0 +1,16 @@
+what = "Join heap scans by physical tuple identifiers using nested, hash or merge joins."
+why = "The same heap address can occur in several relations. Equality joins need a qualified identifier on each side and an access path that avoids a Cartesian product."
+how = "Bind hidden CTID slots, choose a join method from filter placement and enable_hashjoin, and drive both EXPLAIN and row production from that choice."
+backup = "Optimize direct column projections and count(*) only, with bounded native heaps, deadline checks and an output budget."
+
+[context]
+id = "195-tid-join"
+status = "complete"
+branch = "feature/tid-join"
+depends_on = ["194-tid-probes"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/executor/nodeTidscan.c","src/backend/optimizer/path/joinpath.c","src/test/regress/sql/tidscan.sql"]
+acceptance = ["Compare qualified stars, a missing inner row, hash join settings and CTID join counts against PostgreSQL."]
+validation = ["cargo clippy --all-targets -- -D warnings","cargo build --bin squeal","python3 tests/tid_join.py"]
+evidence = ["docs/TID-JOIN.md"]
