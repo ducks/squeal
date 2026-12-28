@@ -149,6 +149,7 @@ impl Session {
             | AddPrimaryKey(name, ..)
             | DropConstraint(name, ..)
             | CommentRelation(name, ..)
+            | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)
             | DropTrigger(_, name)

@@ -1,4 +1,5 @@
 mod alter_default;
+mod alter_not_null;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;
@@ -1243,6 +1244,7 @@ pub(super) fn execute_with_notices(
             | Statement::DropView(..)
             | Statement::AddPrimaryKey(..)
             | Statement::DropConstraint(..)
+            | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
     ) {
         catalog.class_catalog.take();
@@ -1470,6 +1472,9 @@ pub(super) fn execute_with_notices(
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::AlterNotNull(name, column, set, only) => {
+            alter_not_null::execute(catalog, name, column, set, only, context.search_path)
+        }
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }

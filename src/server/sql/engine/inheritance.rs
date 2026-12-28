@@ -50,7 +50,7 @@ pub(super) fn columns(
         }
         names.push(parent.name);
         for (i, column) in table.columns.iter().enumerate() {
-            let required = table.not_null.contains(&i).then(|| {
+            let required = table.inherited_requirement(i).then(|| {
                 table
                     .not_null_names
                     .as_ref()
@@ -130,7 +130,7 @@ pub(super) fn validate(catalog: &Catalog) -> Result<()> {
                 let target = child.columns.get(index).ok_or_else(invalid)?;
                 if column.name != target.name
                     || column.ty != target.ty
-                    || table.not_null.contains(&i) && !child.not_null.contains(&index)
+                    || table.inherited_requirement(i) && !child.not_null.contains(&index)
                 {
                     return Err(invalid());
                 }

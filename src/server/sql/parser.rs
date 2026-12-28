@@ -324,6 +324,7 @@ pub enum Statement {
         Box<CreateOptions>,
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
+    AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
@@ -3316,7 +3317,7 @@ impl Parser<'_> {
                 return Ok(Statement::AlterSequenceOwner(name, owner));
             }
             self.expect("table")?;
-            self.eat("only");
+            let only = self.eat("only");
             let name = self.relation_name()?;
             if self.eat("owner") {
                 self.expect("to")?;
@@ -3360,14 +3361,16 @@ impl Parser<'_> {
             self.expect("alter")?;
             self.eat("column");
             let column = self.identifier()?;
-            let default = if self.eat("set") {
-                self.expect("default")?;
-                Some(self.expr(0)?)
-            } else {
+            let set = self.eat("set");
+            if !set {
                 self.expect("drop")?;
-                self.expect("default")?;
-                None
-            };
+            }
+            if self.eat("not") {
+                self.expect("null")?;
+                return Ok(Statement::AlterNotNull(name, column, set, only));
+            }
+            self.expect("default")?;
+            let default = if set { Some(self.expr(0)?) } else { None };
             return Ok(Statement::AlterDefault(name, column, default));
         }
         if self.eat("set") {
@@ -5371,6 +5374,7 @@ pub(super) fn validate_enum_references(
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
         | Statement::AddCheck(..)
         | Statement::AddPrimaryKey(..)
