@@ -67,6 +67,8 @@ pub enum Item {
     #[serde(skip)]
     RowNumber(Option<String>, usize, Option<Box<WindowOrder>>),
     #[serde(skip)]
+    Lag(Box<Expr>, Option<String>, usize, Box<WindowOrder>),
+    #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
     #[serde(skip)]
     Subscripts(Box<Select>, Option<String>, usize),
@@ -2560,11 +2562,11 @@ impl Parser<'_> {
         query
     }
 
-    fn row_number_window(&mut self) -> Result<Option<Box<WindowOrder>>> {
+    fn window_order(&mut self) -> Result<Option<Box<WindowOrder>>> {
         let unsupported = || {
             SqlError::new(
                 "0A000",
-                "row_number requires an empty window or a single ORDER BY column",
+                "expected an empty window or a single ORDER BY column",
             )
         };
         if !self.eat("(") {
@@ -2666,11 +2668,37 @@ impl Parser<'_> {
                         )
                         .at(expr.position));
                     }
-                    let window = self.row_number_window()?;
+                    let window = self.window_order()?;
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,
                         window,
+                    ));
+                } else if matches!(&expr.kind,ExprKind::Call(name,_) if name=="lag") {
+                    if !self.eat("over") {
+                        return Err(SqlError::new(
+                            "42809",
+                            "window function lag requires an OVER clause",
+                        )
+                        .at(expr.position));
+                    }
+                    let ExprKind::Call(_, mut args) = expr.kind else {
+                        unreachable!()
+                    };
+                    let Some(arg) = args
+                        .pop()
+                        .filter(|arg| args.is_empty() && matches!(arg.kind, ExprKind::Column(..)))
+                    else {
+                        return Err(SqlError::new("0A000", "lag requires one input column"));
+                    };
+                    let order = self
+                        .window_order()?
+                        .ok_or_else(|| SqlError::new("0A000", "lag requires an ORDER BY column"))?;
+                    items.push(Item::Lag(
+                        Box::new(arg),
+                        self.optional_relation_alias()?,
+                        expr.position,
+                        order,
                     ));
                 } else {
                     let alias = self.optional_relation_alias()?;

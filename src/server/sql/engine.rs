@@ -3033,6 +3033,15 @@ fn prepare_select_arm<'a>(
             _ => None,
         };
         match item {
+            Item::Lag(input, alias, _, order) => {
+                window = Some(order);
+                let value = bind::bind_with_aliases(&input, &columns, &aliases, binding)?;
+                projections.push(Bound {
+                    ty: value.ty,
+                    kind: Kind::Lag(Box::new(value)),
+                    label: alias.unwrap_or_else(|| "lag".into()),
+                });
+            }
             Item::RowNumber(alias, _, order) => {
                 if order.is_some() {
                     window = order;
@@ -3311,6 +3320,18 @@ fn prepare_select_arm<'a>(
                     _ => None,
                 });
         grouping::validate(&group_by, checks.chain(ordering), &plans, &columns)?;
+    }
+    if projections.iter().any(|e| matches!(e.kind, Kind::Lag(_)))
+        && (!aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || plans.iter().any(view_cursor::contains_view)
+            || union_arm)
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "lag with grouping, views or UNION is unsupported",
+        ));
     }
     let window = window
         .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
@@ -3631,6 +3652,9 @@ impl PreparedSelect<'_> {
                     key.evaluate(row, &projected, parameters, context)?,
                 )?;
             }
+            if let Some(slot) = window.as_ref().and_then(|plan| plan.hidden_key()) {
+                retain(&mut keys, row[slot].clone())?;
+            }
             let source = if has_deferred {
                 let mut source = Vec::with_capacity(row.len());
                 for value in row {
@@ -3665,7 +3689,7 @@ impl PreparedSelect<'_> {
             }
         }
         if let Some(window) = window {
-            window.number(&mut results, order);
+            window.apply(&mut results, order);
         }
         if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,

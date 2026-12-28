@@ -209,7 +209,7 @@ impl StoredQuery {
                         }
                     }
                 }
-                Item::RowNumber(..) => {
+                Item::RowNumber(..) | Item::Lag(..) => {
                     return Err(SqlError::new(
                         "0A000",
                         "window functions in views are not supported",
