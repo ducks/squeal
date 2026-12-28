@@ -1,6 +1,12 @@
 use super::types::*;
 
 pub fn require_concrete(ty: Type) -> Result<()> {
+    if matches!(
+        ty,
+        Type::Domain(super::domains::Domain::UserIntArray(_) | super::domains::Domain::UserText(_))
+    ) {
+        return Ok(());
+    }
     // Canonical fixed-width hexadecimal MAC text has unsigned byte order.
     if ty.is_mac() || ty == super::tid::TYPE || ty == Type::Scalar(super::discovery::Kind::Time) {
         return Ok(());

@@ -169,7 +169,7 @@ impl Database {
             statement,
             Statement::CreateHashClass(..)
                 | Statement::Administration(
-                    super::parser::Administration::CreateDomain(_)
+                    super::parser::Administration::CreateDomain(..)
                         | super::parser::Administration::CreateRole { .. },
                     _
                 )
