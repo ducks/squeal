@@ -10,6 +10,8 @@ use crate::sql::{
 pub(super) struct Identity {
     oid: u32,
     pub(super) local: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) no_inherit: bool,
 }
 
 enum Constraint<'a> {
@@ -57,6 +59,7 @@ impl Catalog {
                 entry.insert(Identity {
                     oid: self.reserve_relation_oid()?,
                     local: true,
+                    no_inherit: false,
                 });
             }
         }
@@ -173,7 +176,11 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
             return Err(limit("missing constraint relation identity"));
         };
         for (label, kind) in t.constraints() {
-            let &Identity { oid, local } = t
+            let &Identity {
+                oid,
+                local,
+                no_inherit,
+            } = t
                 .constraint_oids
                 .get(label)
                 .ok_or_else(|| limit("missing constraint OID"))?;
@@ -187,11 +194,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                 Constraint::Required(i) => {
                     for p in &t.parents {
                         let parent = &catalog.tables[p];
-                        if parent
-                            .not_null
-                            .iter()
-                            .any(|&j| parent.columns[j].name == t.columns[i].name)
-                        {
+                        if parent.not_null.iter().any(|&j| {
+                            parent.columns[j].name == t.columns[i].name
+                                && parent.inherited_requirement(j)
+                        }) {
                             inherited += 1;
                         }
                     }
@@ -239,7 +245,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     C(if foreign { b's' } else { b' ' }),
                     B(local),
                     I(inherited),
-                    B(matches!(code, b'p' | b'f')),
+                    B(no_inherit || matches!(code, b'p' | b'f')),
                     B(false),
                     key,
                     target,
