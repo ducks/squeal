@@ -1,0 +1,15 @@
+what = "Evaluate point predicates and use a native spatial index"
+why = "The point regression checks distance, ordering, containment and indexed scans near the epsilon boundary."
+how = "Reuse geometric input and scaled distance. Build a packed R-tree from each point index's immutable row snapshot, prune disjoint bounding boxes and recheck candidates against the original predicate."
+backup = "Support a single point key, constrain retained tree storage and reject unsupported operator classes and closed path containment."
+[context]
+id = "160-point-regression"
+status = "complete"
+branch = "feature/point-regression"
+depends_on = ["025-upstream-path","027-upstream-circle","142-truncate-checkpoint"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/geo_ops.c","src/backend/access/gist/gistproc.c","src/test/regress/sql/test_setup.sql","src/test/regress/sql/point.sql"]
+acceptance = ["Compare indexed and sequential predicates across tolerance boundaries, verify actual pruning, and exercise mutation, rollback and recovery.", "Run unchanged test_setup then point."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/point_regression.py"]
+evidence = ["docs/POINT-REGRESSION.md"]

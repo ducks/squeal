@@ -111,7 +111,7 @@ pub(super) fn create(
     let btree_keys = match &kind {
         IndexKind::Ordinary { order, .. } => order.len(),
         IndexKind::Unique { .. } => columns.len(),
-        IndexKind::Gin | IndexKind::Hash { .. } | IndexKind::Brin => 0,
+        IndexKind::Gin | IndexKind::Hash { .. } | IndexKind::Brin | IndexKind::Gist => 0,
     };
     for column in columns.iter().take(btree_keys) {
         if target
@@ -133,6 +133,9 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
+        IndexKind::Gist => owner
+            .gist_indexes
+            .push(gist::Definition::build(name, &columns, target)?),
         IndexKind::Brin => owner
             .brin_indexes
             .push(brin::Definition::build(name, &columns, target)?),
@@ -265,6 +268,7 @@ pub(super) fn drop(
     foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
+    table.gist_indexes.retain(|index| index.name != name.name);
     table.brin_indexes.retain(|index| index.name != name.name);
     table.gin_indexes.retain(|index| index.name != name.name);
     table.unique_indexes.retain(|index| index.name != name.name);
@@ -291,6 +295,7 @@ impl Table {
         self.unique_indexes
             .iter()
             .map(|index| index.name.as_str())
+            .chain(self.gist_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.brin_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.gin_indexes.iter().map(|index| index.name.as_str()))
             .chain(self.ordered_indexes.iter().map(|index| index.name.as_ref()))

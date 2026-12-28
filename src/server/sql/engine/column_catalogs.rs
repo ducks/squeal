@@ -182,6 +182,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         triggers: Vec::new(),
         unique_indexes: Vec::new(),
         ordered_indexes: Vec::new(),
+        gist_indexes: Vec::new(),
         brin_indexes: Vec::new(),
         gin_indexes: Vec::new(),
         checks: Default::default(),
@@ -480,6 +481,9 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
         for index in &table.ordered_indexes {
             let (keys, columns) = index.attributes(table.columns.len());
             add(&index.name, &columns, keys, false, false, false)?;
+        }
+        for index in &table.gist_indexes {
+            add(&index.name, &[index.column + 1], 1, false, false, false)?;
         }
         for index in &table.brin_indexes {
             add(&index.name, &[index.column + 1], 1, false, false, false)?;

@@ -113,6 +113,12 @@ fn typed_expression(
                 name
             }
         }
+        Kind::Literal(Value::Scalar(
+            crate::sql::discovery::Kind::Point | crate::sql::discovery::Kind::Box,
+            value,
+        )) => {
+            format!("'{value}'::{}", expr.ty.name())
+        }
         Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {

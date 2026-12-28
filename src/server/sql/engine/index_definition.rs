@@ -291,6 +291,16 @@ impl Catalog {
                 }
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
+            for idx in &table.gist_indexes {
+                add(
+                    &idx.name,
+                    "gist",
+                    false,
+                    vec![column(idx.column)],
+                    vec![column(idx.column).into()],
+                    String::new(),
+                );
+            }
             for idx in &table.brin_indexes {
                 add(
                     &idx.name,

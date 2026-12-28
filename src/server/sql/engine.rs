@@ -18,6 +18,7 @@ mod distinct_on;
 mod drop_tables;
 mod explain;
 mod folding;
+mod gist;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -333,6 +334,8 @@ struct Table {
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ordered_indexes: Vec<ordered_index::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    gist_indexes: Vec<gist::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     brin_indexes: Vec<brin::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -766,6 +769,7 @@ impl Catalog {
                 table.unique_indexes.len()
                     + table.ordered_indexes.len()
                     + table.gin_indexes.len()
+                    + table.gist_indexes.len()
                     + table.brin_indexes.len()
             })
             .sum::<usize>()
@@ -840,6 +844,9 @@ impl Catalog {
             triggers::validate(self, table)?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
+            }
+            for index in &table.gist_indexes {
+                index.validate(table)?;
             }
             for index in &table.brin_indexes {
                 index.validate(table)?;
@@ -1898,6 +1905,7 @@ pub(super) fn execute_with_notices(
                     triggers: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
+                    gist_indexes: Vec::new(),
                     brin_indexes: Vec::new(),
                     gin_indexes: Vec::new(),
                     checks,

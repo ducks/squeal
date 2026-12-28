@@ -1261,6 +1261,9 @@ fn bind_scalar(
         ),
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
+            if op == "[]" && a.ty == super::geometry::spatial::POINT {
+                return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
+            }
             if op == "[]" {
                 let element = match a.ty {
                     Type::Array(element) => element,
@@ -1293,6 +1296,11 @@ fn bind_scalar(
             let mut b;
             if matches!(op.as_str(), "<<" | ">>") {
                 b = child(b_expr)?;
+                if a.ty == super::geometry::spatial::POINT
+                    || b.ty == super::geometry::spatial::POINT
+                {
+                    return super::geometry::spatial::bind_op(op, a, b, expr.position);
+                }
                 if !matches!(b.ty, Type::Int2 | Type::Int4 | Type::Unknown)
                     || !matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8)
                 {
@@ -1523,6 +1531,13 @@ fn bind_scalar(
                 b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
+                if matches!(op.as_str(), "<<|" | "|>>" | "~=")
+                    || (matches!(op.as_str(), "<->" | "<@" | "@>")
+                        && (a.ty == super::geometry::spatial::POINT
+                            || b.ty == super::geometry::spatial::POINT))
+                {
+                    return super::geometry::spatial::bind_op(op, a, b, expr.position);
+                }
                 let text = |ty| {
                     matches!(
                         ty,
@@ -3054,6 +3069,16 @@ fn evaluate_scalar(
                 }
                 "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
                     super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "[]" | "<<" | ">>" | "<<|" | "|>>" | "~=" | "<->" | "<@" | "@>"
+                    if types.0 == super::geometry::spatial::POINT
+                        || types.1 == super::geometry::spatial::POINT =>
+                {
+                    super::geometry::spatial::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
                 }
                 "#" | "&" | "|" if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) => {
                     super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
