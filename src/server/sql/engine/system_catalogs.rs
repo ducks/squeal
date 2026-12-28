@@ -139,7 +139,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         .iter()
         .map(|&(_, name, oid)| row(name, oid, 11, b'i'));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
-        let kind = if catalog.tables.contains_key(name) {
+        let kind = if catalog.materialized(name) {
+            b'm'
+        } else if catalog.tables.contains_key(name) {
             b'r'
         } else if catalog.sequences.contains_key(name) {
             b'S'
