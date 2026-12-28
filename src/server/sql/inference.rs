@@ -262,6 +262,12 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
+        Kind::CorrelatedScalar(_, probes, filter) => {
+            finish(filter)?;
+            for probe in probes {
+                finish(probe)?;
+            }
+        }
         Kind::ScalarArray(plan) => {
             finish(&mut plan.left)?;
             finish(&mut plan.array)?;

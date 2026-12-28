@@ -2,7 +2,7 @@ use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
 mod escape;
-mod exists;
+pub(super) mod exists;
 mod function;
 mod table_like;
 mod trigger_body;

@@ -7,6 +7,7 @@ mod catalog_tests;
 mod checks;
 mod column_catalogs;
 mod comments;
+mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
 mod defaults;
@@ -2715,6 +2716,7 @@ fn prepare_select_arm<'a>(
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();
+    let mut scalar_filters = BTreeMap::new();
     for (slot, mut query) in select.memberships.into_iter().enumerate() {
         let array = select
             .items
@@ -2728,6 +2730,8 @@ fn prepare_select_arm<'a>(
         } else if scalar {
             if let Some(outer) = membership::group_json(&mut query)? {
                 correlations.insert(slot, outer);
+            } else if let Some(filter) = correlated::extract(&mut query)? {
+                scalar_filters.insert(slot, filter);
             }
         }
         let exists_keys = query.exists_keys;
@@ -2831,6 +2835,23 @@ fn prepare_select_arm<'a>(
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
                 &query, alias, &columns, &aliases, binding,
             )?),
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::ScalarSelect(slot),
+                    ..
+                },
+                alias,
+            ) if scalar_filters.contains_key(&slot) => {
+                projections.push(correlated::bind_scalar(
+                    slot,
+                    scalar_filters.remove(&slot).unwrap(),
+                    &memberships[slot],
+                    alias,
+                    &columns,
+                    &aliases,
+                    binding,
+                )?);
+            }
             Item::Expr(
                 Expr {
                     kind: super::parser::ExprKind::ScalarSelect(slot),

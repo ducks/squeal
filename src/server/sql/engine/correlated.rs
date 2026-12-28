@@ -1,0 +1,190 @@
+use super::*;
+use crate::sql::parser::{ExprKind, exists::local};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub(super) struct Filter {
+    expression: Expr,
+    outer: BTreeMap<(String, String), usize>,
+}
+
+// Only qualified references outside the inner namespace are outer probes.
+// Keep the entire predicate intact, including OR, NULL tests and outer guards.
+pub(super) fn extract(query: &mut Select) -> Result<Option<Filter>> {
+    fn gather(
+        expr: &Expr,
+        sources: &[Source],
+        outer: &mut BTreeMap<(String, String), usize>,
+        depth: usize,
+    ) -> Result<()> {
+        if depth > 64 {
+            return Err(limit("scalar predicate depth limit exceeded"));
+        }
+        let mut child = |e: &Expr| gather(e, sources, outer, depth + 1);
+        match &expr.kind {
+            ExprKind::Column(Some(q), name) if !sources.iter().any(|s| local(s, q)) => {
+                outer
+                    .entry((q.clone(), name.clone()))
+                    .or_insert(expr.position);
+                if outer.len() > 32 {
+                    return Err(limit("scalar outer column limit exceeded"));
+                }
+            }
+            ExprKind::Binary(_, a, b) | ExprKind::ScalarArray(_, a, b, _) => {
+                child(a)?;
+                child(b)?;
+            }
+            ExprKind::Not(inner)
+            | ExprKind::Is(inner, ..)
+            | ExprKind::Cast(inner, ..)
+            | ExprKind::UnaryPlus(inner)
+            | ExprKind::UnaryMinus(inner) => child(inner)?,
+            ExprKind::Call(_, args)
+            | ExprKind::Coalesce(args)
+            | ExprKind::NullIf(args)
+            | ExprKind::MinMax(_, args) => {
+                for arg in args {
+                    child(arg)?;
+                }
+            }
+            ExprKind::In(inner, args, _) => {
+                child(inner)?;
+                for arg in args {
+                    child(arg)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    let Some(expr) = &query.filter else {
+        return Ok(None);
+    };
+    let mut outer = BTreeMap::new();
+    gather(expr, &query.sources, &mut outer, 0)?;
+    if outer.is_empty() {
+        return Ok(None);
+    }
+    if query.distinct
+        || !query.unions.is_empty()
+        || !query.memberships.is_empty()
+        || query.having.is_some()
+        || !query.group_by.is_empty()
+        || !query.order.is_empty()
+        || query.offset.is_some()
+        || query.limit.is_some()
+        || !matches!(query.items.as_slice(), [Item::Expr(..)])
+        || query.sources.len() > 2
+        || !query
+            .sources
+            .iter()
+            .all(|s| matches!(s, Source::Table(..) | Source::Only(..)))
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "unsupported correlated scalar subquery shape",
+        ));
+    }
+    Ok(Some(Filter {
+        expression: query.filter.take().unwrap(),
+        outer,
+    }))
+}
+
+pub(super) fn bind_scalar(
+    slot: usize,
+    filter: Filter,
+    inner: &PreparedSelect<'_>,
+    alias: Option<String>,
+    columns: &[Column],
+    aliases: &BTreeMap<String, String>,
+    binding: BindingContext,
+) -> Result<Bound> {
+    if !inner.aggregates.is_empty()
+        || inner
+            .plans
+            .iter()
+            .any(|p| !matches!(p.kind, SourceKind::Table(..)))
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "correlated scalar subqueries require plain table scans",
+        ));
+    }
+    let mut schema = inner
+        .plans
+        .iter()
+        .flat_map(|p| p.columns.iter().cloned())
+        .collect::<Vec<_>>();
+    let local = (0..schema.len()).collect::<Vec<_>>();
+    let mut probes = Vec::new();
+    for ((qualifier, name), position) in filter.outer {
+        let reference = Expr {
+            kind: ExprKind::Column(Some(qualifier.clone()), name.clone()),
+            position,
+        };
+        let bound = bind::bind_with_aliases(&reference, columns, aliases, binding)?;
+        schema.push(Column {
+            qualifier: Some(qualifier),
+            name,
+            ty: bound.ty,
+        });
+        probes.push(bound);
+    }
+    let filter = bind::boolean_expr(bind::bind_with_context(
+        &filter.expression,
+        &schema,
+        BindingContext {
+            visible_columns: Some(&local),
+            ..binding
+        },
+    )?)?;
+    let output = &inner.projections[0];
+    if bind::volatile(output) || bind::volatile(&filter) {
+        return Err(SqlError::new(
+            "0A000",
+            "volatile correlated scalar subqueries are unsupported",
+        ));
+    }
+    Ok(Bound {
+        kind: Kind::CorrelatedScalar(slot, probes, Box::new(filter)),
+        ty: output.ty,
+        label: alias.unwrap_or_else(|| output.label.clone()),
+    })
+}
+
+pub(super) fn execute(
+    plan: &PreparedSelect<'_>,
+    predicate: &Bound,
+    outer: &[Value],
+    parameters: &[Value],
+    context: EvaluationContext,
+    pairs: &AtomicUsize,
+) -> Result<Value> {
+    let mut value = None;
+    let mut input = Vec::new();
+    view_execution::scan(&plan.plans, parameters, context, &mut |row| {
+        context.check_timeout()?;
+        if pairs.fetch_add(1, Ordering::Relaxed) >= 1_000_000 {
+            return Err(limit("correlated scalar row comparison limit exceeded"));
+        }
+        input.clear();
+        input.extend_from_slice(row);
+        input.extend_from_slice(outer);
+        if bind::evaluate(predicate, &input, parameters, context)? == Value::Bool(true) {
+            if value.is_some() {
+                return Err(SqlError::new(
+                    "21000",
+                    "more than one row returned by a subquery used as an expression",
+                ));
+            }
+            value = Some(bind::evaluate(
+                &plan.projections[0],
+                row,
+                parameters,
+                context,
+            )?);
+        }
+        Ok(true)
+    })?;
+    Ok(value.unwrap_or(Value::Null))
+}

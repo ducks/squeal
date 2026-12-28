@@ -1,0 +1,16 @@
+what = "Execute scalar SELECT projections with qualified outer references in their WHERE clauses."
+why = "psql discovers column defaults and collations using correlated scalar queries over pg_attrdef, pg_type and pg_collation."
+how = "Bind only referenced outer columns as probes. Evaluate the predicate in a local scope extended with those probes and evaluate the target only for qualifying rows."
+backup = "Limit outer columns and candidate comparisons. Reject unsupported grouping, joins, nested subqueries, pagination and volatile plans."
+
+[context]
+id = "113-correlated-scalars"
+status = "complete"
+branch = "feature/correlated-scalars"
+depends_on = ["082-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c", "src/backend/executor/nodeSubplan.c", "src/backend/parser/parse_expr.c", "src/backend/parser/parse_relation.c"]
+acceptance = ["Compare empty, one-row and multiple-row scalar queries, including duplicate NULLs, outer boolean guards, mixed integer equality, two-source catalog predicates and repeated parameter binding."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/correlated_scalars.py", "python3 tests/in_subqueries.py", "python3 tests/correlated_arrays.py", "python3 tests/signed_in_tags.py", "python3 tests/column_catalogs.py"]
+evidence = ["docs/CORRELATED-SCALARS.md"]
