@@ -359,7 +359,7 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 C(0),
                 B(false),
                 I(coll),
-                Value::Null,
+                catalog.namespaces.acls.column(rel as u32, num as i16),
                 C(storage),
             ],
         )?;

@@ -1,0 +1,15 @@
+what = "Apply live grants to generated system attribute descriptors."
+why = "Static bootstrap rows must still reflect GRANT and REVOKE on catalog columns."
+how = "Resolve attacl by system relation OID and PostgreSQL attribute number for each catalog snapshot."
+backup = "Keep ungranted column ACLs null."
+[context]
+id = "221-catalog-column-grants"
+status = "complete"
+branch = "feature/catalog-column-grants"
+depends_on = ["215-catalog-sanity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/aclchk.c","src/test/regress/sql/init_privs.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/init_privs.py"]
+evidence = ["docs/CATALOG-COLUMN-GRANTS.md"]
