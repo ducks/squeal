@@ -1,5 +1,6 @@
 // Bounded geometric text I/O following PostgreSQL 18.7 geo_ops.c.
 pub(super) mod circle;
+pub(super) mod spatial;
 use super::bind::{self, Bound};
 use super::discovery::Kind;
 use super::float8::{self, Float8};
@@ -8,7 +9,7 @@ use super::types::*;
 
 type Point = [Float8; 2];
 const MAX_POINTS: usize = 10_000;
-const EPSILON: f64 = 1.0e-6;
+pub(super) const EPSILON: f64 = 1.0e-6;
 
 fn trim(text: &str) -> &str {
     text.trim_start_matches(|c| matches!(c, ' ' | '\t'..='\r'))

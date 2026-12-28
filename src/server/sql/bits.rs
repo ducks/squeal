@@ -1,4 +1,7 @@
-use super::types::*;
+use super::{
+    bind::{Bound, Kind, coerce_with_context},
+    types::*,
+};
 
 pub(super) const MAX: u32 = 1024 * 1024;
 
@@ -172,4 +175,188 @@ pub(crate) fn encode(value: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Op {
+    Not,
+    And,
+    Or,
+    Xor,
+    Left,
+    Right,
+    Concat,
+    Length,
+    Count,
+    Position,
+    Get,
+    Set,
+    Substring,
+    Overlay,
+}
+
+pub(super) fn bind(
+    name: &str,
+    args: Vec<Bound>,
+    position: usize,
+    context: BindingContext,
+) -> Result<Bound> {
+    const BIT: Type = Type::Bit(None);
+    const INT: Type = Type::Int4;
+    let invalid = || {
+        SqlError::new(
+            "42883",
+            format!("unsupported bit string signature for {name}"),
+        )
+        .at(position)
+    };
+    let (op, types, ty): (Op, &[Type], Type) = match (name, args.len()) {
+        ("~", 1) => (Op::Not, &[BIT], BIT),
+        ("&", 2) => (Op::And, &[BIT, BIT], BIT),
+        ("|", 2) => (Op::Or, &[BIT, BIT], BIT),
+        ("#", 2) => (Op::Xor, &[BIT, BIT], BIT),
+        ("<<", 2) => (Op::Left, &[BIT, INT], BIT),
+        (">>", 2) => (Op::Right, &[BIT, INT], BIT),
+        ("||", 2) => (Op::Concat, &[BIT, BIT], Type::Varbit(None)),
+        ("length", 1) => (Op::Length, &[BIT], INT),
+        ("bit_count", 1) => (Op::Count, &[BIT], Type::Int8),
+        ("position", 2) => (Op::Position, &[BIT, BIT], INT),
+        ("get_bit", 2) => (Op::Get, &[BIT, INT], INT),
+        ("set_bit", 3) => (Op::Set, &[BIT, INT, INT], BIT),
+        ("substring", 2) => (Op::Substring, &[BIT, INT], BIT),
+        ("substring", 3) => (Op::Substring, &[BIT, INT, INT], BIT),
+        ("overlay", 3) => (Op::Overlay, &[BIT, BIT, INT], BIT),
+        ("overlay", 4) => (Op::Overlay, &[BIT, BIT, INT, INT], BIT),
+        _ => return Err(invalid()),
+    };
+    if !args.iter().any(|a| a.ty.is_bits()) {
+        return Err(invalid());
+    }
+    let mut bound = Vec::new();
+    for (a, &ty) in args.into_iter().zip(types) {
+        if ty == BIT && a.ty.is_bits() {
+            bound.push(a)
+        } else if a.ty == Type::Unknown || (ty == INT && matches!(a.ty, Type::Int2 | Type::Int4)) {
+            bound.push(coerce_with_context(a, ty, context)?)
+        } else {
+            return Err(invalid());
+        }
+    }
+    Ok(Bound {
+        kind: Kind::BitString(op, bound),
+        ty,
+        label: if name.starts_with(char::is_alphabetic) {
+            name
+        } else {
+            "?column?"
+        }
+        .into(),
+    })
+}
+
+fn join(parts: &[&str]) -> Result<Value> {
+    if parts.iter().map(|p| p.len()).sum::<usize>() > MAX as usize {
+        return Err(SqlError::new("54000", "bit string too long"));
+    }
+    Ok(Value::Bits(parts.concat()))
+}
+
+fn negative_length() -> SqlError {
+    SqlError::new("22011", "negative substring length not allowed")
+}
+
+pub(super) fn evaluate(op: Op, args: &[Value]) -> Result<Value> {
+    use Value::{Bits, Integer};
+    if args.contains(&Value::Null) {
+        return Ok(Value::Null);
+    }
+    let invalid = || SqlError::new("XX000", "invalid bit arguments");
+    let [Bits(a), rest @ ..] = args else {
+        return Err(invalid());
+    };
+    let len = a.len() as i64;
+    match (op, rest) {
+        (Op::Length, []) => Ok(Integer(len)),
+        (Op::Count, []) => Ok(Integer(a.bytes().filter(|&b| b == b'1').count() as i64)),
+        // ASCII '0' and '1' differ only in their low bit.
+        (Op::Not, []) => Ok(Bits(a.bytes().map(|b| char::from(b ^ 1)).collect())),
+        (Op::And | Op::Or | Op::Xor, [Bits(b)]) => {
+            let (name, combine): (&str, fn(u8, u8) -> u8) = match op {
+                Op::And => ("AND", |x, y| x & y),
+                Op::Or => ("OR", |x, y| x | y),
+                _ => ("XOR", |x, y| (x ^ y) + b'0'),
+            };
+            if a.len() != b.len() {
+                return Err(SqlError::new(
+                    "22026",
+                    format!("cannot {name} bit strings of different sizes"),
+                ));
+            }
+            Ok(Bits(
+                a.bytes()
+                    .zip(b.bytes())
+                    .map(|(x, y)| char::from(combine(x, y)))
+                    .collect(),
+            ))
+        }
+        (Op::Concat, [Bits(b)]) => join(&[a, b]),
+        (Op::Left | Op::Right, [Integer(n)]) => {
+            let shift = (*n).clamp(-len, len);
+            let n = shift.unsigned_abs() as usize;
+            let zeros = "0".repeat(n);
+            if (op == Op::Left) == (shift >= 0) {
+                join(&[&a[n..], &zeros])
+            } else {
+                join(&[&zeros, &a[..a.len() - n]])
+            }
+        }
+        (Op::Position, [Bits(b)]) => Ok(Integer(if a.is_empty() {
+            0
+        } else {
+            a.find(b).map_or(0, |n| n as i64 + 1)
+        })),
+        (Op::Get | Op::Set, [Integer(i), tail @ ..]) => {
+            if !(0..len).contains(i) {
+                return Err(SqlError::new(
+                    "2202E",
+                    format!("bit index {i} out of valid range (0..{})", len - 1),
+                ));
+            }
+            let i = *i as usize;
+            match tail {
+                [] => Ok(Integer(i64::from(a.as_bytes()[i] - b'0'))),
+                [Integer(bit @ (0 | 1))] => {
+                    join(&[&a[..i], if *bit == 1 { "1" } else { "0" }, &a[i + 1..]])
+                }
+                _ => Err(SqlError::new("22023", "new bit must be 0 or 1")),
+            }
+        }
+        (Op::Substring, [Integer(start), tail @ ..]) => {
+            let from = (start - 1).clamp(0, len) as usize;
+            let to = match tail {
+                [] => a.len(),
+                [Integer(n)] if *n < 0 => return Err(negative_length()),
+                [Integer(n)] => (start - 1 + n).clamp(0, len) as usize,
+                _ => return Err(invalid()),
+            };
+            Ok(Bits(a[from..to].into()))
+        }
+        (Op::Overlay, [Bits(b), Integer(start), tail @ ..]) => {
+            if *start <= 0 {
+                return Err(negative_length());
+            }
+            let n = match tail {
+                [] => b.len() as i64,
+                [Integer(n)] => *n,
+                _ => return Err(invalid()),
+            };
+            if start + n > i64::from(i32::MAX) {
+                return Err(SqlError::new("22003", "integer out of range"));
+            }
+            let from = (start - 1).min(len) as usize;
+            let to = (start + n - 1).clamp(0, len) as usize;
+            join(&[&a[..from], b, &a[to..]])
+        }
+        _ => Err(invalid()),
+    }
 }

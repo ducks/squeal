@@ -1,5 +1,5 @@
 what = "Integrate index, predicate, advisory lock and scalar type behavior."
-why = "Exercise hash scans against pinned input and check isolation of new standalone cases."
+why = "Exercise hash scans against pinned input and check isolation of new standalone cases. Point requires the setup table. Allow 1500 seconds for the growing full schedule after a 600 second timeout."
 how = "Run both engines in fresh standalone databases, then rerun the full unmodified schedule."
 backup = "Keep unverified dependencies and early exits blocked."
 
@@ -7,7 +7,7 @@ backup = "Keep unverified dependencies and early exits blocked."
 id = "152-upstream-hash-types"
 status = "in_progress"
 branch = "feature/upstream-hash-types"
-depends_on = ["146-upstream-cursors-maintenance","150-hash-scan-integration","149-uuid-functions","148-money-operators","147-alter-not-null","140-select-distinct-on","154-int8-regression","156-advisory-locks"]
+depends_on = ["146-upstream-cursors-maintenance","150-hash-scan-integration","149-uuid-functions","148-money-operators","147-alter-not-null","140-select-distinct-on","154-int8-regression","156-advisory-locks","159-publication-catalogs","157-psql-policies","158-text-regression","160-point-regression","165-operator-links","167-values-cte"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/hash_index.sql","src/test/regress/sql/test_setup.sql"]

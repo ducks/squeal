@@ -101,6 +101,51 @@ impl Privileges {
             &self.owner
         }
     }
+    pub(super) fn roles_view(&self) -> Table {
+        let rows = self
+            .auth_rows()
+            .into_iter()
+            .map(|row| {
+                let [oid, name, admin, create, login]: [Value; 5] =
+                    row.try_into().expect("auth row");
+                vec![
+                    name,
+                    admin.clone(),
+                    Value::Bool(true),
+                    create,
+                    admin.clone(),
+                    login,
+                    admin.clone(),
+                    Value::Integer(-1),
+                    Value::Text("********".into()),
+                    Value::Null,
+                    admin,
+                    Value::Null,
+                    oid,
+                ]
+            })
+            .collect();
+        column_catalogs::relation(
+            "pg_roles",
+            &[
+                ("rolname", Type::Name),
+                ("rolsuper", Type::Bool),
+                ("rolinherit", Type::Bool),
+                ("rolcreaterole", Type::Bool),
+                ("rolcreatedb", Type::Bool),
+                ("rolcanlogin", Type::Bool),
+                ("rolreplication", Type::Bool),
+                ("rolconnlimit", Type::Int4),
+                ("rolpassword", Type::Text),
+                ("rolvaliduntil", Type::Timestamptz(None)),
+                ("rolbypassrls", Type::Bool),
+                ("rolconfig", Type::Array(crate::sql::array::Element::Text)),
+                ("oid", Type::Oid),
+            ],
+            rows,
+        )
+    }
+
     pub(super) fn authid(&self) -> Table {
         column_catalogs::relation(
             "pg_authid",
@@ -208,7 +253,7 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
     // The exposed columns in these catalogs omit fields or use a different order.
     let positions: &[i16] = match name {
         "pg_class" => &[
-            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23,
+            1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23, 34,
         ],
         "pg_authid" => &[1, 2, 3, 5, 7],
         "pg_database" => &[1, 2, 8],

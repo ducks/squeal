@@ -43,13 +43,15 @@ pub enum Kind {
     CharLength(Box<Bound>, bool),
     PathFunction(super::functions::Function, Box<Bound>),
     CircleFunction(super::functions::Function, Box<Bound>),
-    TidOutput(super::functions::Function, Box<Bound>),
+    ScalarOutput(super::functions::Function, Box<Bound>),
     MacFunction(super::functions::Function, Box<Bound>),
     Masklen(Box<Bound>),
     Lower(Box<Bound>),
     Upper(Box<Bound>),
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
+    Publishable(Box<Bound>),
+    ArrayUpper(Box<Bound>, Box<Bound>),
     CurrentSchemas(Box<Bound>),
     Geometry(super::functions::Function, Box<Bound>, Box<Bound>),
     TextSearch(super::functions::Function, Box<Bound>, Box<Bound>),
@@ -60,7 +62,8 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
-    Identifier(super::functions::Function, Vec<Bound>),
+    Identifier(super::functions::Function, Vec<Bound>, bool),
+    BitString(super::bits::Op, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
     Zone(super::zone_call::Operation, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
@@ -92,6 +95,7 @@ pub enum Kind {
     Field(Box<Bound>, usize),
     JsonBuildObject(Vec<Bound>),
     GroupedSelect(Box<Bound>, usize),
+    ArrayProbe(Box<Bound>, usize, super::array::Element),
     ArraySelect(Box<Bound>, usize, super::array::Element),
     Exists(usize, Vec<Bound>),
     ScalarSelect(usize),
@@ -169,15 +173,17 @@ pub(super) fn validate_enum_references(
             }
         }
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -201,6 +207,7 @@ pub(super) fn validate_enum_references(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -216,8 +223,9 @@ pub(super) fn validate_enum_references(
         | Kind::MinMax(_, args)
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
@@ -280,15 +288,17 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
         Kind::GroupedSelect(e, ..)
+        | Kind::ArrayProbe(e, ..)
         | Kind::ArraySelect(e, ..)
         | Kind::InSelect(e, ..)
         | Kind::Cast(e, _)
+        | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
         | Kind::ExtractEpoch(e)
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
-        | Kind::TidOutput(_, e)
+        | Kind::ScalarOutput(_, e)
         | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
@@ -312,6 +322,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
+        | Kind::ArrayUpper(a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => volatile(a) || volatile(b),
@@ -324,8 +335,9 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::MinMax(_, args)
         | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
+        | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
-        | Kind::Identifier(_, args)
+        | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
@@ -398,6 +410,16 @@ pub fn coerce_mode_with_context(
     }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
+    if target == Type::Regnamespace
+        && expr.ty == Type::Unknown
+        && matches!(expr.kind, Kind::Literal(Value::Text(_)))
+    {
+        return Ok(Bound {
+            ty: target,
+            label: expr.label.clone(),
+            kind: Kind::Cast(Box::new(expr), explicit),
+        });
+    }
     super::timetz::validate_cast(expr.ty, target)?;
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
@@ -627,6 +649,7 @@ pub fn common_type(
             }
             (Type::Regproc, Type::Oid) | (Type::Oid, Type::Regproc) => target,
             (Type::Regclass, Type::Oid) | (Type::Oid, Type::Regclass) => target,
+            (Type::Regnamespace, Type::Oid) | (Type::Oid, Type::Regnamespace) => target,
             (Type::Regtype, Type::Oid) | (Type::Oid, Type::Regtype) => target,
             (t, Type::Unknown) => t,
             (Type::Int2 | Type::Int4, Type::Int8) | (Type::Int8, Type::Int2 | Type::Int4) => {
@@ -718,7 +741,8 @@ pub fn pagination_with_aliases(
 pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
     match &expr.kind {
         ExprKind::Column(..) | ExprKind::Attribute(..) => Some(expr.position),
-        ExprKind::InSelect(inner, ..)
+        ExprKind::ArrayProbe(inner, _)
+        | ExprKind::InSelect(inner, ..)
         | ExprKind::Cast(inner, ..)
         | ExprKind::ExtractEpoch(inner)
         | ExprKind::Field(inner, _)
@@ -814,6 +838,8 @@ pub(super) fn comparison(
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Regtype) => {
             Type::Oid
         }
+        (Type::Regnamespace, Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
+        | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regnamespace) => Type::Oid,
         (Type::Regclass, Type::Regclass | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8)
         | (Type::Oid | Type::Int2 | Type::Int4 | Type::Int8, Type::Regclass) => Type::Oid,
         (
@@ -1078,6 +1104,9 @@ fn bind_scalar(
         }
         ExprKind::BitNot(inner) => {
             let input = child(inner)?;
+            if input.ty.is_bits() {
+                return super::bits::bind("~", vec![input], expr.position, context);
+            }
             if !matches!(input.ty, Type::Int2 | Type::Int4 | Type::Int8) {
                 return super::mac::bind_unary(None, input, "?column?", expr.position);
             }
@@ -1232,6 +1261,9 @@ fn bind_scalar(
         ),
         ExprKind::Binary(op, a, b) => {
             let mut a = child(a)?;
+            if op == "[]" && a.ty == super::geometry::spatial::POINT {
+                return super::geometry::spatial::bind_op(op, a, child(b)?, expr.position);
+            }
             if op == "[]" {
                 let element = match a.ty {
                     Type::Array(element) => element,
@@ -1258,9 +1290,17 @@ fn bind_scalar(
                 });
             }
             let b_expr = b;
+            if a.ty.is_bits() && matches!(op.as_str(), "<<" | ">>") {
+                return super::bits::bind(op, vec![a, child(b_expr)?], expr.position, context);
+            }
             let mut b;
             if matches!(op.as_str(), "<<" | ">>") {
                 b = child(b_expr)?;
+                if a.ty == super::geometry::spatial::POINT
+                    || b.ty == super::geometry::spatial::POINT
+                {
+                    return super::geometry::spatial::bind_op(op, a, b, expr.position);
+                }
                 if !matches!(b.ty, Type::Int2 | Type::Int4 | Type::Unknown)
                     || !matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8)
                 {
@@ -1306,17 +1346,22 @@ fn bind_scalar(
                     }
                 }
                 let ty = match (op.as_str(), a.ty, b.ty) {
+                    ("+" | "-" | "/", left, right)
+                        if [left, right]
+                            .iter()
+                            .any(|ty| matches!(ty, Type::Float4 | Type::Float8))
+                            && super::product::result_type(left, right).is_some() =>
+                    {
+                        let ty = super::product::result_type(left, right).unwrap();
+                        a = coerce_with_context(a, ty, context)?;
+                        b = coerce_with_context(b, ty, context)?;
+                        ty
+                    }
                     (
                         "^",
                         Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
                         Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                    )
-                    | (
-                        "-",
-                        Type::Float8,
-                        Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
-                    )
-                    | ("-", Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown, Type::Float8) => {
+                    ) => {
                         a = coerce_with_context(a, Type::Float8, context)?;
                         b = coerce_with_context(b, Type::Float8, context)?;
                         Type::Float8
@@ -1407,6 +1452,9 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "@@" | "|" | "&" | "#") {
                 let b = child(b_expr)?;
+                if op != "@@" && (a.ty.is_bits() || b.ty.is_bits()) {
+                    return super::bits::bind(op, vec![a, b], expr.position, context);
+                }
                 if op == "#"
                     || (op != "@@"
                         && [a.ty, b.ty]
@@ -1483,6 +1531,13 @@ fn bind_scalar(
                 b = coerce_with_context(b, Type::Text, context)?;
             } else {
                 b = child(b_expr)?;
+                if matches!(op.as_str(), "<<|" | "|>>" | "~=")
+                    || (matches!(op.as_str(), "<->" | "<@" | "@>")
+                        && (a.ty == super::geometry::spatial::POINT
+                            || b.ty == super::geometry::spatial::POINT))
+                {
+                    return super::geometry::spatial::bind_op(op, a, b, expr.position);
+                }
                 let text = |ty| {
                     matches!(
                         ty,
@@ -1490,6 +1545,9 @@ fn bind_scalar(
                     )
                 };
                 let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+                if op == "||" && (a.ty.is_bits() || b.ty.is_bits()) {
+                    return super::bits::bind(op, vec![a, b], expr.position, context);
+                }
                 if op == "||" && matches!(a.ty, Type::Array(_)) && a.ty == b.ty {
                     return Ok(Bound {
                         ty: a.ty,
@@ -1527,6 +1585,12 @@ fn bind_scalar(
                         ty: Type::TsVector,
                         label: "?column?".into(),
                     });
+                }
+                if op == "||"
+                    && !matches!(a.ty, Type::Hstore(_))
+                    && !matches!(b.ty, Type::Hstore(_))
+                {
+                    return Err(SqlError::new("42883",format!("operator does not exist: {} || {}",a.ty.display_name(),b.ty.display_name())).at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
                 }
                 if matches!(op.as_str(), "->" | "?" | "@>" | "<@" | "||") {
                     if !matches!(a.ty, Type::Hstore(_)) && !matches!(b.ty, Type::Hstore(_)) {
@@ -1627,6 +1691,37 @@ fn bind_scalar(
                 })
                 .collect::<Result<_>>()?;
             (Kind::Exists(*slot, probes), Type::Bool, "exists".into())
+        }
+        ExprKind::ArrayProbe(outer, slot) => {
+            let Some([ty, key]) = context.membership_types.get(*slot).map(Vec::as_slice) else {
+                return Err(SqlError::new("0A000", "ARRAY outside its SELECT"));
+            };
+            let array = child(outer)?;
+            if !matches!(array.ty,Type::Array(element) if element.ty()==*key)
+                || !matches!(
+                    key,
+                    Type::Oid
+                        | Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Text
+                        | Type::Name
+                        | Type::Uuid
+                )
+            {
+                return Err(SqlError::new(
+                    "42883",
+                    "ARRAY probe requires matching key and array element types",
+                )
+                .at(outer.position));
+            }
+            let element = super::array::Element::from_type(*ty)
+                .ok_or_else(|| SqlError::new("0A000", "unsupported ARRAY subquery element"))?;
+            (
+                Kind::ArrayProbe(Box::new(array), *slot, element),
+                Type::Array(element),
+                "array".into(),
+            )
         }
         ExprKind::ScalarSelect(slot) => {
             let ty = *context
@@ -1791,6 +1886,17 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if matches!(
+                name.as_str(),
+                "get_bit" | "set_bit" | "bit_count" | "overlay" | "substring"
+            ) {
+                return super::bits::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                    context,
+                );
+            }
             if name == "float8" && args.len() == 1 {
                 let input = child(&args[0])?;
                 if matches!(
@@ -2022,16 +2128,22 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
-            if let Some(function @ (Function::TidOut | Function::TidSend)) = named(name) {
+            if let Some(function @ (Function::TidOut | Function::TidSend | Function::Float4Send)) =
+                named(name)
+            {
                 let [arg] = args.as_slice() else {
                     return Err(
-                        SqlError::new("42883", "expected one tid argument").at(expr.position)
+                        SqlError::new("42883", "expected one output argument").at(expr.position)
                     );
                 };
-                let input = super::tid::argument(child(arg)?, expr.position)?;
+                let input = if function == Function::Float4Send {
+                    coerce_with_context(child(arg)?, Type::Float4, context)?
+                } else {
+                    super::tid::argument(child(arg)?, expr.position)?
+                };
                 return Ok(Bound {
-                    kind: Kind::TidOutput(function, Box::new(input)),
-                    ty: if function == Function::TidSend {
+                    kind: Kind::ScalarOutput(function, Box::new(input)),
+                    ty: if function != Function::TidOut {
                         Type::Bytea
                     } else {
                         Type::Cstring
@@ -2065,6 +2177,21 @@ fn bind_scalar(
                     return Err(SqlError::new("42883", "expected a MAC address").at(expr.position));
                 };
                 return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
+            }
+            if named(name) == Some(Function::Publishable) {
+                let [arg] = args.as_slice() else {
+                    return Err(SqlError::new(
+                        "42883",
+                        "pg_relation_is_publishable requires one argument",
+                    )
+                    .at(expr.position));
+                };
+                let arg = coerce(child(arg)?, Type::Regclass)?;
+                return Ok(Bound {
+                    kind: Kind::Publishable(Box::new(arg)),
+                    ty: Type::Bool,
+                    label: name.clone(),
+                });
             }
             if named(name) == Some(Function::TableIsVisible) {
                 let invalid = || {
@@ -2113,13 +2240,26 @@ fn bind_scalar(
             }
             if let Some(
                 function @ (Function::ParseIdent
+                | Function::ArrayToString
                 | Function::Repeat
                 | Function::Format
+                | Function::Concat
+                | Function::ConcatWs
+                | Function::Reverse
+                | Function::QuoteLiteral
+                | Function::TextRight
+                | Function::ToDate
                 | Function::ToChar),
-            ) = named(name)
+            ) = named(name.strip_prefix("\0variadic.").unwrap_or(name))
             {
-                let args = args.iter().map(child).collect::<Result<Vec<_>>>()?;
-                return super::identifiers::bind(function, name, args, expr.position);
+                let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::identifiers::bind(
+                    function,
+                    name,
+                    values,
+                    expr.position,
+                    args.last().map_or(expr.position, |a| a.position),
+                );
             }
             if let Some(
                 f @ (Function::Sha256 | Function::Decode | Function::Encode | Function::Substr),
@@ -2143,6 +2283,14 @@ fn bind_scalar(
                     kind: Kind::JsonBuildObject(fields),
                     ty: Type::Json,
                     label: name.clone(),
+                });
+            }
+            if named(name) == Some(Function::StatisticsColumns) && args.len() == 1 {
+                let id = coerce(child(&args[0])?, Type::Oid)?;
+                return Ok(Bound {
+                    ty: Type::Text,
+                    label: name.clone(),
+                    kind: Kind::ColumnFunction(Function::StatisticsColumns, vec![id]),
                 });
             }
             if named(name) == Some(Function::PgGetExpr) {
@@ -2373,6 +2521,9 @@ fn bind_scalar(
                     return Err(invalid());
                 };
                 let input = child(arg)?;
+                if function == Function::Length && input.ty.is_bits() {
+                    return super::bits::bind("length", vec![input], expr.position, context);
+                }
                 if input.ty == Type::Bytea
                     && matches!(function, Function::Length | Function::OctetLength)
                 {
@@ -2390,7 +2541,7 @@ fn bind_scalar(
                         | Type::Char
                         | Type::Scalar(super::discovery::Kind::Bpchar)
                 ) {
-                    return Err(invalid());
+                    return Err(SqlError::new("42883",format!("function {name}({}) does not exist",input.ty.display_name())).at(expr.position).hint("No function matches the given name and argument types. You might need to add explicit type casts."));
                 }
                 let input = Box::new(coerce(input, Type::Text)?);
                 let (kind, ty) = match function {
@@ -2608,6 +2759,22 @@ fn bind_scalar(
                         expr.position,
                     );
                 }
+                Some(Function::ArrayUpper) => {
+                    if !matches!(a.ty, Type::Array(_))
+                        || !matches!(b.ty, Type::Int2 | Type::Int4 | Type::Unknown)
+                    {
+                        return Err(SqlError::new(
+                            "42883",
+                            "array_upper requires an array and integer",
+                        )
+                        .at(expr.position));
+                    }
+                    return Ok(Bound {
+                        kind: Kind::ArrayUpper(Box::new(a), Box::new(coerce(b, Type::Int4)?)),
+                        ty: Type::Int4,
+                        label: name.clone(),
+                    });
+                }
                 Some(Function::ArrayPosition) => {
                     return super::array_position::bind(a, b, expr.position, context);
                 }
@@ -2756,7 +2923,7 @@ fn evaluate_scalar(
         Kind::ScalarSelect(slot) => context
             .memberships
             .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
-            .scalar(*slot, parameters, context)?,
+            .scalar(*slot, row, parameters, context)?,
         Kind::Field(inner, index) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Record(record) => record
@@ -2776,6 +2943,13 @@ fn evaluate_scalar(
                 .memberships
                 .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
                 .grouped(*slot, key, parameters, context)?
+        }
+        Kind::ArrayProbe(outer, slot, element) => {
+            let probe = evaluate(outer, row, parameters, context)?;
+            context
+                .memberships
+                .ok_or_else(|| SqlError::new("XX000", "missing subquery scope"))?
+                .probe(*slot, probe, *element, parameters, context)?
         }
         Kind::ArraySelect(key, slot, element) => {
             let key = evaluate(key, row, parameters, context)?;
@@ -2893,6 +3067,19 @@ fn evaluate_scalar(
                 {
                     super::money::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
+                "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
+                    super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "[]" | "<<" | ">>" | "<<|" | "|>>" | "~=" | "<->" | "<@" | "@>"
+                    if types.0 == super::geometry::spatial::POINT
+                        || types.1 == super::geometry::spatial::POINT =>
+                {
+                    super::geometry::spatial::evaluate(
+                        op,
+                        a,
+                        evaluate(b, row, parameters, context)?,
+                    )?
+                }
                 "#" | "&" | "|" if matches!(expr.ty, Type::Int2 | Type::Int4 | Type::Int8) => {
                     super::integer::binary(op, a, evaluate(b, row, parameters, context)?, expr.ty)?
                 }
@@ -2957,14 +3144,10 @@ fn evaluate_scalar(
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
                 "*" => super::product::evaluate(a, evaluate(b, row, parameters, context)?)?,
-                "^" | "-" if expr.ty == Type::Float8 => {
+                "^" if expr.ty == Type::Float8 => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
-                        (Value::Float8(x), Value::Float8(y)) => Value::Float8(if op == "^" {
-                            x.power(y)?
-                        } else {
-                            x.subtract(y)?
-                        }),
+                        (Value::Float8(x), Value::Float8(y)) => Value::Float8(x.power(y)?),
                         _ => return Err(SqlError::new("XX000", "invalid float8 operands")),
                     }
                 }
@@ -3222,6 +3405,13 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid array input arguments"));
             }
         }
+        Kind::BitString(function, args) => {
+            let values = args
+                .iter()
+                .map(|arg| evaluate(arg, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::bits::evaluate(*function, &values)?
+        }
         Kind::BinaryString(function, args) => {
             let values = args
                 .iter()
@@ -3229,12 +3419,18 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::binary_string::evaluate(*function, &values)?
         }
-        Kind::Identifier(function, args) => {
+        Kind::Identifier(function, args, variadic) => {
             let values = args
                 .iter()
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
-            super::identifiers::evaluate(*function, &values, args.first().map(|a| a.ty), context)?
+            super::identifiers::evaluate(
+                *function,
+                &values,
+                args.first().map(|a| a.ty),
+                *variadic,
+                context,
+            )?
         }
         Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
@@ -3445,6 +3641,29 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::Publishable(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Relation(oid) => super::regclass::publishable(oid, context),
+            _ => {
+                return Err(SqlError::new(
+                    "XX000",
+                    "invalid publishable relation argument",
+                ));
+            }
+        },
+        Kind::ArrayUpper(a, b) => match (
+            evaluate(a, row, parameters, context)?,
+            evaluate(b, row, parameters, context)?,
+        ) {
+            (Value::Null, _) | (_, Value::Null) => Value::Null,
+            (Value::Array(array), Value::Integer(n)) => array
+                .dimensions
+                .get((n - 1) as usize)
+                .map_or(Value::Null, |dim| {
+                    Value::Integer(i64::from(dim.lower) + dim.length as i64 - 1)
+                }),
+            _ => return Err(SqlError::new("XX000", "invalid array_upper arguments")),
+        },
         Kind::TableIsVisible(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(oid) => super::regclass::visible(oid as u32, context),
@@ -3465,8 +3684,11 @@ fn evaluate_scalar(
         Kind::ExtractEpoch(input) => {
             super::clock_types::epoch(evaluate(input, row, parameters, context)?)?
         }
-        Kind::TidOutput(function, input) => match evaluate(input, row, parameters, context)? {
+        Kind::ScalarOutput(function, input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
+            Value::Float4(x) if *function == super::functions::Function::Float4Send => {
+                Value::Bytes(x.get().to_be_bytes().to_vec())
+            }
             Value::Tid(b, o) if *function == super::functions::Function::TidSend => {
                 Value::Bytes(super::tid::binary(b, o))
             }
@@ -3552,6 +3774,14 @@ fn evaluate_scalar(
             evaluate(a, row, parameters, context)?,
             evaluate(b, row, parameters, context)?,
         )?,
+        Kind::ColumnFunction(super::functions::Function::StatisticsColumns, args) => {
+            // Missing statistics objects return SQL NULL. There is no CREATE
+            // STATISTICS yet, so every OID misses the pg_statistic_ext catalog.
+            match evaluate(&args[0], row, parameters, context)? {
+                Value::Null | Value::Integer(_) => Value::Null,
+                _ => return Err(SqlError::new("XX000", "expected a statistics object OID")),
+            }
+        }
         Kind::ColumnFunction(function, args) => {
             let eval = |arg| evaluate(arg, row, parameters, context);
             let a = eval(&args[0])?;

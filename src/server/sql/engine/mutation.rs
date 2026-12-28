@@ -486,6 +486,10 @@ impl Table {
             retained = write::budget(retained, rebuilt.bytes())?;
             self.gin_indexes.push(rebuilt);
         }
+        for index in &mut self.gist_indexes {
+            retained = write::budget(retained, index.bytes(self.rows.len()))?;
+            index.invalidate();
+        }
         for index in std::mem::take(&mut self.brin_indexes) {
             let rebuilt = brin::Definition::build(index.name, &[index.column], self)?;
             retained = write::budget(retained, rebuilt.bytes())?;

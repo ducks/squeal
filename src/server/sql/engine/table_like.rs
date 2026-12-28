@@ -112,6 +112,7 @@ pub(super) fn extras(
         if std::mem::take(&mut clause.indexes) {
             if !table.unique_indexes.is_empty()
                 || !table.ordered_indexes.is_empty()
+                || !table.gist_indexes.is_empty()
                 || !table.brin_indexes.is_empty()
                 || !table.gin_indexes.is_empty()
             {

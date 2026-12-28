@@ -59,6 +59,8 @@ pub enum ExprKind {
     ScalarSelect(usize),
     #[serde(skip)]
     InSelect(Box<Expr>, usize, bool),
+    #[serde(skip)]
+    ArrayProbe(Box<Expr>, usize),
     ScalarArray(String, Box<Expr>, Box<Expr>, bool),
     Array(Vec<Expr>, Option<super::array::Element>),
 }
@@ -118,6 +120,8 @@ pub struct Select {
     #[serde(skip)]
     pub exists_keys: Option<usize>,
     #[serde(skip)]
+    pub array_probe: bool,
+    #[serde(skip)]
     pub memberships: Vec<Select>,
     pub items: Vec<Item>,
     pub sources: Vec<Source>,
@@ -165,6 +169,7 @@ pub enum NumericKey {
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin,
+    Gist,
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -562,7 +567,13 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
         } else {
             let mut symbol = chars[i].to_string();
             i += 1;
-            if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '=']) {
+            if symbol == "|" && chars.get(i..i + 2) == Some(&['>', '>']) {
+                symbol.push_str(">>");
+                i += 2;
+            } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '|']) {
+                symbol.push_str("<|");
+                i += 2;
+            } else if symbol == "<" && chars.get(i..i + 2) == Some(&['<', '=']) {
                 symbol.push_str("<=");
                 i += 2;
             } else if symbol == "<" && chars.get(i..i + 2) == Some(&['-', '>']) {
@@ -571,7 +582,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
             } else if i < chars.len()
                 && [
                     "..", "::", "<=", ">=", "<<", ">>", "<>", "!=", "->", "@@", "@>", "<@", "||",
-                    "~~", "!~", "^+", "^-",
+                    "~~", "!~", "~=", "^+", "^-",
                 ]
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
@@ -1304,6 +1315,71 @@ impl Parser<'_> {
         )
     }
 
+    fn nested_array_probe(&mut self) -> Result<ExprKind> {
+        self.expect("select")?;
+        let query = self.nested_select()?;
+        self.expect(")")?;
+        self.array_probe(query)
+    }
+
+    // Project both columns once, so each outer array can select from
+    // the ordered inner rows without repeating or reordering matches.
+    fn array_probe(&mut self, mut query: Select) -> Result<ExprKind> {
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "expected an ARRAY subquery with key = ANY(outer.array)",
+            )
+        };
+        let [Source::Table(name, alias)] = query.sources.as_slice() else {
+            return Err(unsupported());
+        };
+        if query.distinct
+            || !query.unions.is_empty()
+            || !query.memberships.is_empty()
+            || query.having.is_some()
+            || !query.group_by.is_empty()
+            || query.limit.is_some()
+            || query.offset.is_some()
+            || !matches!(
+                query.items.as_slice(),
+                [Item::Expr(
+                    Expr {
+                        kind: ExprKind::Column(..),
+                        ..
+                    },
+                    _
+                )]
+            )
+            || !query.order.iter().all(|(e, _)| {
+                matches!(
+                    e.kind,
+                    ExprKind::Column(..) | ExprKind::Literal(Value::Integer(1), _)
+                )
+            })
+        {
+            return Err(unsupported());
+        }
+        let ExprKind::ScalarArray(op, key, outer, false) =
+            query.filter.take().ok_or_else(unsupported)?.kind
+        else {
+            return Err(unsupported());
+        };
+        let local = alias.as_ref().unwrap_or(&name.name);
+        if op != "="
+            || !matches!(&key.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v|v==local))
+            || !matches!(&outer.kind,ExprKind::Column(Some(q),_) if q!=local)
+        {
+            return Err(unsupported());
+        }
+        query.items.push(Item::Expr(*key, None));
+        query.array_probe = true;
+        let plans = self.memberships.as_mut().ok_or_else(unsupported)?;
+        let slot = plans.len();
+        plans.push(query);
+        Ok(ExprKind::ArrayProbe(outer, slot))
+    }
+
     fn subquery_expression(&mut self, exists: bool) -> Result<ExprKind> {
         let mut query = self.nested_select()?;
         self.expect(")")?;
@@ -1373,6 +1449,7 @@ impl Parser<'_> {
                 ExprKind::Literal(Value::Numeric(super::numeric::input(&s)?), Type::Numeric)
             }
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "@" => ExprKind::Call("abs".into(), vec![self.expr(7)?]),
             TokenKind::Symbol(s) if s == "~" => ExprKind::BitNot(Box::new(self.expr(7)?)),
             TokenKind::Symbol(s) if s == "-" || s == "+" => self.signed_expression(&s)?,
             TokenKind::Symbol(s) if s == "(" && self.eat("select") => {
@@ -1389,7 +1466,8 @@ impl Parser<'_> {
                     unreachable!()
                 };
                 self.cursor += 1;
-                let value = super::bits::input(&format!("{s}{digits}"), Type::Bit(None), false)?;
+                let value = super::bits::input(&format!("{s}{digits}"), Type::Bit(None), false)
+                    .map_err(|e| e.at(position))?;
                 ExprKind::Literal(value, Type::Bit(None))
             }
             TokenKind::Word(s) if s == "exists" => {
@@ -1404,10 +1482,11 @@ impl Parser<'_> {
             TokenKind::Word(s) if s == "null" => ExprKind::Literal(Value::Null, Type::Unknown),
             TokenKind::Word(s) if s == "default" => ExprKind::Default,
             TokenKind::Word(s) if s == "array" => {
-                if self.is("(") {
-                    return Err(SqlError::new("0A000", "ARRAY subqueries are not supported"));
+                if self.eat("(") {
+                    self.nested_array_probe()?
+                } else {
+                    ExprKind::Array(self.array_elements(0)?, None)
                 }
-                ExprKind::Array(self.array_elements(0)?, None)
             }
             TokenKind::Word(s) if s == "current_timestamp" => {
                 self.timestamp_expression(position)?
@@ -1512,6 +1591,27 @@ impl Parser<'_> {
         Ok(Expr { kind, position })
     }
 
+    fn slice_call(&mut self, s: String) -> Result<ExprKind> {
+        let mut args = vec![self.expr(0)?];
+        if self.is(",") {
+            while self.eat(",") {
+                args.push(self.expr(0)?)
+            }
+        } else {
+            if s == "overlay" {
+                self.expect("placing")?;
+                args.push(self.expr(0)?)
+            }
+            self.expect("from")?;
+            args.push(self.expr(0)?);
+            if self.eat("for") {
+                args.push(self.expr(0)?)
+            }
+        }
+        self.expect(")")?;
+        Ok(ExprKind::Call(s, args))
+    }
+
     fn unquoted_call(&mut self, s: String) -> Result<ExprKind> {
         if s == "row" {
             let fields = self.arguments()?;
@@ -1521,6 +1621,7 @@ impl Parser<'_> {
             return Ok(ExprKind::Row(fields));
         }
         Ok(match s.as_str() {
+            "substring" | "overlay" => return self.slice_call(s),
             "normalize" => {
                 let value = self.expr(0)?;
                 let explicit = self.eat(",");
@@ -1795,8 +1896,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-",
-                "/", "%", "*", "^",
+                "<@", "<->", "<<|", "|>>", "~=", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<",
+                ">>", "+", "-", "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1816,7 +1917,7 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" | "#" => 6,
+                | "!~" | "<<=" | "<<" | ">>" | "#" | "<<|" | "|>>" | "~=" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -1853,7 +1954,7 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~")
+                position: if matches!(operator, "+" | "~" | "!~" | "||")
                     || matches!(left.kind, ExprKind::Row(_))
                     || matches!(right.kind, ExprKind::Row(_))
                 {
@@ -1999,6 +2100,21 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         // These internal names contain NUL and cannot be SQL identifiers.
+        if matches!(name.as_str(), "format" | "concat" | "concat_ws") && !self.is(")") {
+            let mut args = Vec::new();
+            loop {
+                let variadic = self.eat("variadic");
+                args.push(self.expr(0)?);
+                if variadic {
+                    self.expect(")")?;
+                    return Ok(ExprKind::Call(format!("\0variadic.{name}"), args));
+                }
+                if self.eat(")") {
+                    return Ok(ExprKind::Call(name, args));
+                }
+                self.expect(",")?;
+            }
+        }
         if name == "array_agg" {
             let value = self.expr(0)?;
             if self.eat("order") {
@@ -2106,7 +2222,7 @@ impl Parser<'_> {
         let mut rows = Vec::new();
         let mut types = Vec::new();
         loop {
-            if rows.len() == 16 {
+            if rows.len() == 512 {
                 return Err(SqlError::new("54000", "VALUES row limit exceeded"));
             }
             self.expect("(")?;
@@ -2146,6 +2262,7 @@ impl Parser<'_> {
                 distinct: false,
                 unions: vec![],
                 exists_keys: None,
+                array_probe: false,
                 memberships: vec![],
                 items,
                 sources: vec![],
@@ -2290,6 +2407,7 @@ impl Parser<'_> {
                         distinct: false,
                         unions: Vec::new(),
                         exists_keys: None,
+                        array_probe: false,
                         memberships: Vec::new(),
                         items: vec![Item::Expr(expr, Some(alias.clone()))],
                         sources: Vec::new(),
@@ -2382,6 +2500,50 @@ impl Parser<'_> {
             if !names.insert(name.clone()) {
                 return Err(SqlError::new("42712", "duplicate WITH query name"));
             }
+            if sources.is_empty() && self.eat("(") {
+                let mut labels = vec![self.identifier()?];
+                while self.eat(",") {
+                    labels.push(self.identifier()?);
+                }
+                self.expect(")")?;
+                self.expect("as")?;
+                self.expect("(")?;
+                self.expect("values")?;
+                let values = self.values_query()?;
+                self.expect(")")?;
+                self.expect("select")?;
+                let mut outer = self.select()?;
+                let unsupported = || SqlError::new("0A000", "expected a single VALUES scan");
+                let mut scan = &mut outer;
+                loop {
+                    if !scan.unions.is_empty()
+                        || !scan.memberships.is_empty()
+                        || scan.exists_keys.is_some()
+                    {
+                        return Err(unsupported());
+                    }
+                    match scan.sources.as_mut_slice() {
+                        [Source::Derived(inner, ..)] => scan = inner,
+                        [source @ Source::Table(..)] => {
+                            let Source::Table(table, alias) = source else {
+                                unreachable!()
+                            };
+                            if table.schema.is_some() || table.name != name {
+                                return Err(unsupported());
+                            }
+                            *source = Source::Derived(
+                                Box::new(values),
+                                Some(alias.take().unwrap_or(name)),
+                                false,
+                                labels,
+                            );
+                            break;
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+                return Ok(outer);
+            }
             self.expect("as")?;
             self.expect("(")?;
             self.expect("select")?;
@@ -2470,6 +2632,7 @@ impl Parser<'_> {
             distinct: false,
             unions: vec![],
             exists_keys: None,
+            array_probe: false,
             memberships: vec![],
             items,
             sources,
@@ -2663,7 +2826,18 @@ impl Parser<'_> {
                 let query = self.nested_select()?;
                 self.expect(")")?;
                 let alias = self.optional_relation_alias()?;
-                if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
+                if matches!(
+                    query.filter.as_ref().map(|e| &e.kind),
+                    Some(ExprKind::ScalarArray(..))
+                ) {
+                    items.push(Item::Expr(
+                        Expr {
+                            kind: self.array_probe(query)?,
+                            position,
+                        },
+                        alias,
+                    ));
+                } else if matches!(query.sources.as_slice(), [Source::Subscripts(..)]) {
                     items.push(Item::Subscripts(Box::new(query), alias, position));
                 } else {
                     let plans = self.memberships.as_mut().unwrap();
@@ -2803,6 +2977,7 @@ impl Parser<'_> {
             distinct_on,
             unions: Vec::new(),
             exists_keys: None,
+            array_probe: false,
             memberships: std::mem::replace(&mut self.memberships, outer).unwrap(),
             items,
             sources,
@@ -2846,6 +3021,7 @@ impl Parser<'_> {
             distinct: false,
             unions: Vec::new(),
             exists_keys: None,
+            array_probe: false,
             memberships: Vec::new(),
             items: vec![Item::Star(None)],
             sources: vec![source],
@@ -3724,7 +3900,7 @@ impl Parser<'_> {
                 return Ok(Administration::CreateDomain(name, base).statement());
             }
             if self.eat("operator") {
-                return if self.is("=") {
+                return if !self.is("class") {
                     self.domain_equality(true)
                 } else {
                     self.hash_class()
@@ -3767,8 +3943,8 @@ impl Parser<'_> {
                 };
                 match method.as_str() {
                     "btree" => (),
-                    "hash" | "brin" | "gin" if !unique => (),
-                    "hash" | "brin" | "gin" => {
+                    "hash" | "brin" | "gin" | "gist" if !unique => (),
+                    "hash" | "brin" | "gin" | "gist" => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("{method} does not support unique indexes"),
@@ -4055,6 +4231,8 @@ impl Parser<'_> {
                         }
                     } else if method == "gin" {
                         IndexKind::Gin
+                    } else if method == "gist" {
+                        IndexKind::Gist
                     } else if method == "brin" {
                         IndexKind::Brin
                     } else if unique {
@@ -5767,7 +5945,9 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
             }
             validate_enum_expression(fallback, enums)
         }
-        ExprKind::InSelect(left, ..) => validate_enum_expression(left, enums),
+        ExprKind::ArrayProbe(left, _) | ExprKind::InSelect(left, ..) => {
+            validate_enum_expression(left, enums)
+        }
         ExprKind::In(left, args, _) => {
             validate_enum_expression(left, enums)?;
             for arg in args {

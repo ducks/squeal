@@ -58,8 +58,43 @@ pub fn output(oid: u32, context: EvaluationContext) -> String {
     }
 }
 
+pub(crate) fn namespace_input(value: &str, context: EvaluationContext) -> Result<u32> {
+    if value == "-" {
+        return Ok(0);
+    }
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return super::oid::parse(value);
+    }
+    let parts = super::regproc::identifiers(value)?;
+    let [name] = parts.as_slice() else {
+        return Err(SqlError::new("42601", "invalid name syntax"));
+    };
+    match name.as_str() {
+        "public" => Ok(2200),
+        "pg_catalog" => Ok(11),
+        _ => context
+            .relations
+            .and_then(|r| r.schema_oids.get(name).copied())
+            .ok_or_else(|| SqlError::new("3F000", format!("schema \"{name}\" does not exist"))),
+    }
+}
+
+pub(super) fn namespace_output(oid: u32, context: EvaluationContext) -> String {
+    match oid {
+        0 => "-".into(),
+        11 => "pg_catalog".into(),
+        2200 => "public".into(),
+        _ => context
+            .relations
+            .and_then(|r| r.schema_oids.iter().find(|(_, value)| **value == oid))
+            .map_or_else(|| oid.to_string(), |(name, _)| super::regclass::quote(name)),
+    }
+}
+
 pub(super) fn validate_cast(source: Type, target: Type) -> Result<()> {
-    if source != Type::Regtype && target != Type::Regtype {
+    if !matches!(source, Type::Regtype | Type::Regnamespace)
+        && !matches!(target, Type::Regtype | Type::Regnamespace)
+    {
         return Ok(());
     }
     match (source.string_cast_type(), target.string_cast_type()) {
@@ -70,11 +105,15 @@ pub(super) fn validate_cast(source: Type, target: Type) -> Result<()> {
             | Type::Int2
             | Type::Int4
             | Type::Int8
-            | Type::Oid
-            | Type::Regtype,
-            Type::Regtype,
+            | Type::Oid,
+            Type::Regtype | Type::Regnamespace,
         )
-        | (Type::Regtype, Type::Text | Type::Name | Type::Oid | Type::Int4 | Type::Int8) => Ok(()),
+        | (Type::Regtype, Type::Regtype)
+        | (Type::Regnamespace, Type::Regnamespace)
+        | (
+            Type::Regtype | Type::Regnamespace,
+            Type::Text | Type::Name | Type::Oid | Type::Int4 | Type::Int8,
+        ) => Ok(()),
         _ => Err(SqlError::new(
             "42846",
             format!(
@@ -97,16 +136,35 @@ pub(super) fn cast(
     match (value, target.string_cast_type()) {
         (Value::Null, _) => Ok(Value::Null),
         (v, _) if source == target => Ok(v),
+        (Value::Text(name), Type::Regnamespace) => {
+            Ok(Value::Namespace(namespace_input(&name, context)?))
+        }
         (Value::Text(name), Type::Regtype) => Ok(Value::TypeOid(input(&name, context)?)),
-        (Value::Integer(n), Type::Regtype) => Ok(Value::TypeOid(
-            if matches!(source, Type::Int2 | Type::Int4) {
+        (Value::Integer(n), Type::Regtype | Type::Regnamespace) => {
+            let oid = if matches!(source, Type::Int2 | Type::Int4) {
                 n as u32
             } else {
                 u32::try_from(n).map_err(|_| SqlError::new("22003", "OID out of range"))?
-            },
-        )),
-        (Value::TypeOid(oid), Type::Oid | Type::Int8) => Ok(Value::Integer(i64::from(oid))),
-        (Value::TypeOid(oid), Type::Int4) => Ok(Value::Integer(i64::from(oid as i32))),
+            };
+            Ok(if target == Type::Regnamespace {
+                Value::Namespace(oid)
+            } else {
+                Value::TypeOid(oid)
+            })
+        }
+        (Value::TypeOid(oid) | Value::Namespace(oid), Type::Oid | Type::Int8) => {
+            Ok(Value::Integer(i64::from(oid)))
+        }
+        (Value::TypeOid(oid) | Value::Namespace(oid), Type::Int4) => {
+            Ok(Value::Integer(i64::from(oid as i32)))
+        }
+        (Value::Namespace(oid), Type::Text | Type::Name) => cast_context(
+            Value::Text(namespace_output(oid, context)),
+            Type::Text,
+            target,
+            explicit,
+            context,
+        ),
         (Value::TypeOid(oid), Type::Text | Type::Name) => cast_context(
             Value::Text(output(oid, context)),
             Type::Text,

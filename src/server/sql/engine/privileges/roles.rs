@@ -120,6 +120,18 @@ impl Catalog {
             Schema(command) => {
                 candidate.schema_command(*command, self.effective_role(role)?.0, notices)?
             }
+            Comparison(name, definition) => {
+                if !path.public_visible(None) {
+                    return Err(SqlError::new("0A000", "public schema required"));
+                }
+                if let Some((function, commutator, negator)) = definition {
+                    candidate.create_comparison(name, function, commutator, negator)?;
+                    "CREATE OPERATOR"
+                } else {
+                    candidate.drop_comparison(&name)?;
+                    "DROP OPERATOR"
+                }
+            }
             DomainEquality(ty, function) => {
                 if !path.public_visible(None)
                     || candidate.enum_types().domain(ty.oid() as u32).is_none()
