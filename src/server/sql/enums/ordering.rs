@@ -152,7 +152,10 @@ impl Definition {
         if self.labels.contains(&label) {
             let message = format!("enum label \"{label}\" already exists");
             if change.if_not_exists {
-                notices.push(("42710", format!("{message}, skipping")));
+                notices.push(crate::sql::SqlError::new(
+                    "42710",
+                    format!("{message}, skipping"),
+                ));
                 return Ok(false);
             }
             return Err(SqlError::new("42710", message));

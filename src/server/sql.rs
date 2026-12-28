@@ -3,6 +3,7 @@ pub(crate) mod array;
 mod array_cast;
 mod array_constructor;
 mod array_position;
+mod base;
 mod binary_string;
 mod bind;
 pub(crate) mod bits;
@@ -115,7 +116,7 @@ pub use prepared::PreparedStatement;
 pub use relation::SearchPath;
 pub use settings::Settings;
 pub use transaction::{Database, Session};
-pub(crate) type Notice = (&'static str, String);
+pub(crate) type Notice = SqlError;
 pub use types::{BindingContext, EvaluationContext, SqlError, Type, Value};
 
 pub fn decode_text_value(

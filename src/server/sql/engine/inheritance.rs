@@ -58,7 +58,7 @@ pub(super) fn columns(
                     .cloned()
             });
             if let Some(existing) = result.iter_mut().find(|def| def.0 == column.name) {
-                notices.push((
+                notices.push(crate::sql::SqlError::new(
                     "00000",
                     format!(
                         "merging multiple inherited definitions of column \"{}\"",
@@ -84,7 +84,7 @@ pub(super) fn columns(
         }
         if let Some(index) = result.iter().position(|def| def.0 == name) {
             let prefix = if position == index { "" } else { "moving and " };
-            notices.push((
+            notices.push(crate::sql::SqlError::new(
                 "00000",
                 format!("{prefix}merging column \"{name}\" with inherited definition"),
             ));

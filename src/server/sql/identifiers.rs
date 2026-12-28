@@ -104,7 +104,10 @@ pub(super) fn bind(
         | (Function::ConcatWs, 2..=100) => Type::Text,
         (Function::ToDate, 2) => Type::Date,
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
-        (Function::ToChar, 2) | (Function::Repeat, 2) | (Function::Format, 1..=100) => Type::Text,
+        (Function::DescribeObject, 3)
+        | (Function::ToChar, 2)
+        | (Function::Repeat, 2)
+        | (Function::Format, 1..=100) => Type::Text,
         _ => return Err(invalid()),
     };
     for (i, arg) in args.iter_mut().enumerate() {
@@ -118,9 +121,10 @@ pub(super) fn bind(
             (Function::ToChar | Function::ToDate, 1) => Type::Text,
             (Function::Concat | Function::QuoteLiteral, 0) if arg.ty != Type::Unknown => continue,
             (Function::TextRight, 1) => Type::Int4,
+            (Function::DescribeObject, 0 | 1) => Type::Oid,
             (_, 0) => Type::Text,
             (Function::ParseIdent, 1) => Type::Bool,
-            (Function::Repeat, 1) => Type::Int4,
+            (Function::DescribeObject, 2) | (Function::Repeat, 1) => Type::Int4,
             _ if arg.ty != Type::Unknown => continue,
             _ => Type::Text,
         };
@@ -239,6 +243,13 @@ pub(super) fn evaluate(
                 .wire_with_context(context)
                 .ok_or_else(|| SqlError::new("XX000", "invalid literal"))?,
         ))),
+            Function::DescribeObject,
+            [
+                Value::Integer(class),
+                Value::Integer(obj),
+                Value::Integer(sub),
+            ],
+        ) => super::base::describe(*class, *obj, *sub, context),
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
         (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {

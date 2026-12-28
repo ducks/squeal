@@ -234,6 +234,7 @@ pub enum Type {
     AnyEnum,
     Any,
     Domain(super::domains::Domain),
+    Base(u32),
     Enum(u32),
     Hstore(u32),
     Int4Range,
@@ -359,6 +360,7 @@ impl Type {
             Self::AnyRange => "anyrange",
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
+            Self::Base(_) => "base",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -414,6 +416,7 @@ impl Type {
             Self::AnyRange => "anyrange",
             Self::AnyElement => "anyelement",
             Self::AnyEnum => "anyenum",
+            Self::Base(_) => "base",
             Self::Enum(_) => "enum",
             Self::Hstore(_) => "hstore",
             Self::Int4Range => "int4range",
@@ -470,7 +473,7 @@ impl Type {
             Self::AnyRange => 3831,
             Self::AnyElement => 2283,
             Self::AnyEnum => 3500,
-            Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
+            Self::Base(oid) | Self::Enum(oid) | Self::Hstore(oid) => oid as i32,
             Self::Int4Range => 3904,
             Self::Range(kind) => kind.oid(),
             // Native extension-compatible type, not a PostgreSQL-wide identity.
@@ -923,6 +926,9 @@ pub fn cast_context(
         || matches!(target, Type::Int4Range | Type::Range(_) | Type::AnyRange)
     {
         return super::int4range::cast(value, source, target, explicit, context);
+    }
+    if matches!(source, Type::Base(_)) || matches!(target, Type::Base(_)) {
+        return super::base::cast(value, source, target, explicit, context);
     }
     if matches!(source, Type::Enum(_) | Type::AnyEnum)
         || matches!(target, Type::Enum(_) | Type::AnyEnum)

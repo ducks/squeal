@@ -2,6 +2,7 @@ use super::relation::RelationName;
 use super::types::*;
 mod administration;
 mod anonymous;
+mod casts;
 pub use administration::{Administration, SchemaCommand};
 mod escape;
 pub(super) mod exists;
@@ -354,6 +355,7 @@ pub enum Statement {
     DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
+    CastDdl(Box<super::base::Ddl>),
     CreateEnum(RelationName, Vec<String>),
     CreateRange(RelationName, super::ranges::Definition),
     Mutation(
@@ -823,7 +825,8 @@ impl Parser<'_> {
         let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Enum(_)
+            Type::Base(_)
+            | Type::Enum(_)
             | Type::Domain(
                 super::domains::Domain::UserText(_) | super::domains::Domain::UserIntArray(_),
             )
@@ -927,6 +930,9 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
+            if self.enums.is_some_and(|r| r.base.types.contains_key(&oid)) {
+                return Ok(Type::Base(oid));
+            }
             if let Some(domain) = self.enums.and_then(|r| r.domain(oid)) {
                 return Ok(Type::Domain(domain));
             }
@@ -4338,8 +4344,14 @@ impl Parser<'_> {
             if self.eat("schema") {
                 return self.schema_definition();
             }
+            if self.eat("cast") {
+                return self.cast_ddl(false);
+            }
             if self.eat("type") {
                 let name = self.relation_name()?;
+                if !self.is("as") {
+                    return self.base_ddl(name);
+                }
                 self.expect("as")?;
                 if self.eat("range") {
                     return Ok(Statement::CreateRange(name, self.range_definition()?));
@@ -4969,11 +4981,33 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if self.eat("cascade") {
+                    return Ok(Statement::CastDdl(Box::new(
+                        super::base::Ddl::DropFunction(name, types),
+                    )));
+                }
                 self.eat("restrict");
                 return Ok(Statement::DropFunction(name, types));
             }
-            if self.is("type") {
-                return Err(SqlError::new("0A000", "DROP TYPE is not supported"));
+            if self.eat("cast") {
+                return self.cast_ddl(true);
+            }
+            if self.eat("type") {
+                let name = self.relation_name()?;
+                if !self.enums.is_some_and(|types| {
+                    types
+                        .resolve(name.schema.as_deref(), &name.name)
+                        .is_some_and(|id| types.base.types.contains_key(&id))
+                }) {
+                    return Err(SqlError::new("0A000", "DROP TYPE supports base types only"));
+                }
+                let cascade = self.eat("cascade");
+                if !cascade {
+                    self.eat("restrict");
+                }
+                return Ok(Statement::CastDdl(Box::new(super::base::Ddl::DropType(
+                    name, cascade,
+                ))));
             }
             if self.eat("sequence") {
                 if self.is("if") {
@@ -5778,6 +5812,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateSequence(_, _)
         | Statement::CreateRange(..)
         | Statement::AddEnumValue(_)
+        | Statement::CastDdl(_)
         | Statement::CreateEnum(_, _)
         | Statement::Checkpoint
         | Statement::Truncate(_)

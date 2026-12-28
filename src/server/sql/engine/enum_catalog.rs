@@ -87,7 +87,12 @@ impl Catalog {
         let def = registry
             .definitions
             .get_mut(&oid)
-            .filter(|d| d.range.is_none() && !d.text_domain && !d.int_array_domain)
+            .filter(|d| {
+                !registry.base.types.contains_key(&oid)
+                    && d.range.is_none()
+                    && !d.text_domain
+                    && !d.int_array_domain
+            })
             .ok_or_else(|| SqlError::new("42809", format!("\"{name}\" is not an enum")))?;
         self.check_relation_oid_capacity()?;
         let id = self.next_relation_oid.expect("checked allocator") as u32;

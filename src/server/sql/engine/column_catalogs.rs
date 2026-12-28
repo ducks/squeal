@@ -9,6 +9,8 @@ pub(super) struct ColumnCatalogs {
     roles: OnceLock<Result<Box<Table>>>,
     policy: OnceLock<Result<Box<Table>>>,
     extended: OnceLock<Result<Box<Table>>>,
+    casts: OnceLock<Result<Box<Table>>>,
+    depends: OnceLock<Result<Box<Table>>>,
     authid: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
@@ -74,6 +76,12 @@ impl ColumnCatalogs {
                     vec![],
                 )))
             }),
+            "pg_cast" => self
+                .casts
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
+            "pg_depend" => self
+                .depends
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
             "pg_authid" => self
                 .authid
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.authid()))),
@@ -148,6 +156,8 @@ impl ColumnCatalogs {
             "pg_roles" => &mut self.roles,
             "pg_policy" => &mut self.policy,
             "pg_statistic_ext" => &mut self.extended,
+            "pg_cast" => &mut self.casts,
+            "pg_depend" => &mut self.depends,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,
