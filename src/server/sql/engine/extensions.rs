@@ -95,6 +95,7 @@ impl Catalog {
         candidate.enum_type_catalog.take();
         candidate.routine_catalog.take();
         candidate.extension_catalog.take();
+        candidate.column_catalogs = Default::default();
         candidate.description_catalog.take();
         candidate.validate()?;
         *self = candidate;
