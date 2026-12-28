@@ -6,6 +6,7 @@ pub(super) fn is_reserved(name: &str) -> bool {
 }
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
+    let unlogged = catalog.unlogged_names();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
     for table in catalog.tables.values() {
@@ -84,6 +85,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
             Value::Byte(if namespace != 11 && catalog.temporary.is_some() {
                 b't'
+            } else if namespace != 11 && unlogged.contains(name) {
+                b'u'
             } else {
                 b'p'
             }),
@@ -168,6 +171,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     Table {
         tablespace: None,
         heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -326,6 +330,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
             Table {
                 tablespace: None,
                 heap: None,
+                unlogged: false,
                 autovacuum_disabled: false,
                 estimated_rows: None,
                 null_counts: None,
@@ -446,6 +451,7 @@ fn collations() -> Table {
     Table {
         tablespace: None,
         heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -496,6 +502,7 @@ fn type_catalog() -> Table {
     Table {
         tablespace: None,
         heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -741,6 +748,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
         heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -812,6 +820,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
         heap: None,
+        unlogged: false,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,

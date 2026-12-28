@@ -31,6 +31,7 @@ pub(super) mod subscripts;
 mod table_plan;
 mod tid_plan;
 mod truncate;
+mod unlogged;
 mod update;
 pub(super) use mutation::Mutation;
 mod casts;
@@ -342,6 +343,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 struct Table {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     heap: Option<Box<heap::Layout>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unlogged: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -859,6 +862,7 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
         }
+        self.validate_persistence()?;
         self.validate_sequence_state()?;
         for (name, table) in &self.tables {
             if name.is_empty()
@@ -1658,6 +1662,7 @@ pub(super) fn execute_from(
             let mut hash_ops = Vec::new();
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
+            let mut unlogged = false;
             let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
@@ -1669,6 +1674,7 @@ pub(super) fn execute_from(
                         hash_ops = options.hash_ops;
                         hash_bound = options.hash_bound;
                         range_keys = options.range_keys;
+                        unlogged = options.unlogged;
                         autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
                         sequences = options.sequences;
@@ -2024,6 +2030,7 @@ pub(super) fn execute_from(
                 Table {
                     tablespace,
                     heap: None,
+                    unlogged,
                     autovacuum_disabled,
                     estimated_rows: None,
                     null_counts: None,
