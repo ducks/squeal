@@ -191,8 +191,11 @@ impl Catalog {
                     "btree",
                     true,
                     keys.clone(),
-                    keys.into_iter().map(Into::into).collect(),
-                    String::new(),
+                    keys.into_iter()
+                        .chain(pk.include.iter().copied().map(column))
+                        .map(Into::into)
+                        .collect(),
+                    table_key::include(table, &pk.include),
                 );
             }
             for idx in &table.unique_indexes {
@@ -243,6 +246,12 @@ impl Catalog {
                     })
                     .collect();
                 let mut suffix = String::new();
+                let mut attrs = keys.clone();
+                if !idx.include.is_empty() {
+                    let payload = idx.include.iter().copied().map(column).collect::<Vec<_>>();
+                    suffix = format!(" INCLUDE ({})", payload.join(", "));
+                    attrs.extend(payload.into_iter().map(IndexKey::from));
+                }
                 if idx.nulls_not_distinct {
                     suffix.push_str(" NULLS NOT DISTINCT");
                 }
@@ -253,9 +262,9 @@ impl Catalog {
                 add(
                     &idx.name,
                     "btree",
-                    true,
-                    keys.iter().map(|k| k.sql.clone()).collect(),
-                    keys,
+                    idx.constraint != Some(table_key::Kind::Exclusion),
+                    keys.into_iter().map(|k| k.sql).collect(),
+                    attrs,
                     suffix,
                 );
             }

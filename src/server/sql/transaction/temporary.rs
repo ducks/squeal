@@ -235,6 +235,7 @@ impl Session {
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
             AddCheck(name, ..)
+            | AddKey(name, ..)
             | AddPrimaryKey(name, ..)
             | ChangeColumn(name, ..)
             | DropConstraint(name, ..)

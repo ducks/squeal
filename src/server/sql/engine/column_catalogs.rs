@@ -332,6 +332,7 @@ pub(super) fn oid_key(table: &Table, index: &str) -> Result<primary_key::Definit
         name: index.to_owned(),
         columns: vec![column],
         deferred: false,
+        include: vec![],
     };
     let mut keys = primary_key::Keys::primary(&key, table)?;
     for row in &table.rows {
@@ -635,7 +636,10 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                         table
                             .gist_indexes
                             .iter()
-                            .any(|i| i.name == index && i.exclusion),
+                            .any(|i| i.name == index && i.exclusion)
+                            || table.unique_indexes.iter().any(|i| {
+                                i.name == index && i.constraint == Some(table_key::Kind::Exclusion)
+                            }),
                     ),
                     Value::Scalar(Int2Vector, vector),
                     B(false),
@@ -644,15 +648,20 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             )
         };
         if let Some(key) = primary_key {
-            let columns: Vec<_> = key.columns.iter().map(|column| column + 1).collect();
-            add(&key.name, &columns, columns.len(), true, true, false)?;
+            let columns: Vec<_> = key
+                .columns
+                .iter()
+                .chain(&key.include)
+                .map(|column| column + 1)
+                .collect();
+            add(&key.name, &columns, key.columns.len(), true, true, false)?;
         }
         for index in &table.unique_indexes {
             add(
                 &index.name,
                 &index.attributes(),
                 index.columns.len(),
-                true,
+                index.constraint != Some(table_key::Kind::Exclusion),
                 false,
                 index.nulls_not_distinct,
             )?;

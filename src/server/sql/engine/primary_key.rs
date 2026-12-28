@@ -178,6 +178,7 @@ pub(super) fn add(
         })
         .collect::<Result<Vec<_>>>()?;
     let mut keys = Keys::new(indexes.clone(), target.columns.len())?;
+    keys.describe(&constraint, &target);
     for index in &indexes {
         super::super::array_cast::require_concrete(target.columns[*index].ty)?;
         if target.columns[*index].ty == Type::Json {
@@ -188,7 +189,8 @@ pub(super) fn add(
         }
     }
     for row in &target.rows {
-        keys.insert(row)?;
+        keys.insert(row)
+            .map_err(|e| index::build_error(e, &constraint))?;
     }
     let mut names = target.not_null_names.clone().unwrap_or_default();
     let mut used = target
@@ -216,6 +218,7 @@ pub(super) fn add(
     target.not_null_names = Some(names);
     let key = Definition {
         deferred: false,
+        include: vec![],
         name: constraint.clone(),
         columns: indexes,
     };
@@ -238,15 +241,21 @@ pub(super) struct Definition {
     pub(super) columns: Vec<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) deferred: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) include: Vec<usize>,
 }
 
 impl Definition {
     pub(super) fn bytes(&self) -> usize {
-        self.name.len() + self.columns.len() * std::mem::size_of::<usize>() + 64
+        self.name.len()
+            + (self.columns.len() + self.include.len()) * std::mem::size_of::<usize>()
+            + 64
     }
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
-        if self.name.is_empty()
+        if self.columns.len() + self.include.len() > 32
+            || self.include.iter().any(|&i| i >= table.columns.len())
+            || self.name.is_empty()
             || self.name.len() > 63
             || self.name.contains('\0')
             || table.checks.contains_key(&self.name)
@@ -288,6 +297,7 @@ pub(super) enum Expression {
 
 pub(super) struct Keys {
     constraint: Option<(String, String)>,
+    pub(super) exclusion: bool,
     columns: Vec<(usize, Expression)>,
     values: BTreeSet<Vec<Value>>,
     bytes: usize,
@@ -352,6 +362,7 @@ impl Keys {
         }
         Ok(Self {
             constraint: None,
+            exclusion: false,
             columns: columns
                 .into_iter()
                 .map(|i| (i, Expression::Column))
@@ -529,6 +540,9 @@ impl Keys {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
+                if self.exclusion {
+                    return Err(SqlError::new("23P01",format!("conflicting key value violates exclusion constraint \"{name}\"")).detail(format!("Key ({columns})=({values}) conflicts with existing key ({columns})=({values}).")));
+                }
                 return Err(SqlError::new(
                     "23505",
                     format!("duplicate key value violates unique constraint \"{name}\""),
@@ -669,6 +683,7 @@ fn stored_keys_enforce_prepared_writes_and_reject_invalid_recovery() {
     run("INSERT INTO keyed VALUES (1)", &mut catalog).unwrap();
     let definition = Definition {
         deferred: false,
+        include: vec![],
         name: "keyed_pkey".into(),
         columns: vec![0],
     };
@@ -766,6 +781,7 @@ fn recovery_rejects_json_key_even_without_rows() {
     .unwrap();
     catalog.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
         deferred: false,
+        include: vec![],
         name: "keyed_pkey".into(),
         columns: vec![0],
     });
@@ -793,6 +809,7 @@ fn delta_retains_keys_when_rows_are_shared() {
     let mut after = before.clone();
     after.tables.get_mut("keyed").unwrap().primary_key = Some(Definition {
         deferred: false,
+        include: vec![],
         name: "keyed_pkey".into(),
         columns: vec![0],
     });

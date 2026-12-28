@@ -1,0 +1,15 @@
+what = "Bind table constraints to B-tree keys with optional included columns"
+why = "Payload attributes belong to backing indexes without participating in uniqueness, exclusion or primary-key non-null checks."
+how = "Resolve column lists during staged creation and alteration. Retain existing index OIDs when promoting a standalone unique index."
+backup = "Reject inherited tables, duplicate columns, renaming on adoption and adoption of partial or expression indexes."
+[context]
+id = "236-covering-constraints"
+status = "complete"
+branch = "feature/covering-constraints"
+depends_on = ["235-unique-include"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including.sql"]
+acceptance = ["Check catalog definitions, key enforcement, index adoption and restart."]
+validation = ["cargo build --bin squeal && python3 tests/covering_constraints.py"]
+evidence = ["docs/COVERING-CONSTRAINTS.md"]

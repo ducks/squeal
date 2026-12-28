@@ -1,0 +1,15 @@
+what = "Keep included unique-index attributes separate from comparison keys"
+why = "INCLUDE changes index output and dependency columns while duplicate detection remains key-only."
+how = "Split the parsed key and payload positions and preserve their order through catalog rendering and validation."
+backup = "Retain the total 32-attribute bound and validate positions during recovery."
+[context]
+id = "235-unique-include"
+status = "complete"
+branch = "feature/unique-include"
+depends_on = ["234-gist-exclusion"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including.sql"]
+acceptance = ["Check duplicate errors during builds, inserts and updates, descriptor order and restart."]
+validation = ["cargo build --bin squeal && python3 tests/unique_include.py && python3 tests/unique_indexes.py"]
+evidence = ["docs/UNIQUE-INCLUDE.md"]
