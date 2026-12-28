@@ -49,7 +49,7 @@ def observe(port, restart=False, native=False):
                 (5,NULL,NULL),
                 (6,'empty','["a""a","b]b"]')""")
             if native:
-                for sql in ['CREATE TYPE bad AS RANGE (subtype=int4)',
+                for sql in ['CREATE TYPE bad AS RANGE (subtype=int2)',
                             'CREATE TYPE bad AS RANGE (subtype=text)',
                             'CREATE TYPE bad AS RANGE (subtype=text,collation="POSIX")']:
                     assert error_code(query(client, sql)) == '0A000', sql

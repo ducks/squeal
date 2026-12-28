@@ -143,7 +143,7 @@ fn hstore_installation_creates_type_functions_and_catalog_rows() {
 fn hstore_catalog_charge_covers_generated_caches() {
     let catalog = typed_catalog();
     let registry = catalog.enum_types();
-    let types = system_catalogs::with_enums(registry);
+    let types = system_catalogs::with_enums(&catalog);
     let extensions = system_catalogs::extensions(registry);
     assert!(
         registry.bytes()
@@ -221,7 +221,7 @@ fn extension_comments_are_real_bounded_metadata_and_legacy_defaults() {
     assert_eq!(serde_json::to_vec(&catalog).unwrap(), before);
     let maximum = "\\\"".repeat(crate::sql::extensions::MAX_COMMENT_BYTES / 2);
     catalog.comment_extension("hstore", Some(maximum)).unwrap();
-    let types = system_catalogs::with_enums(catalog.enum_types());
+    let types = system_catalogs::with_enums(&catalog);
     let extensions = system_catalogs::extensions(catalog.enum_types());
     let descriptions = system_catalogs::descriptions(catalog.enum_types());
     assert!(

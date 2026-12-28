@@ -288,6 +288,49 @@ impl Catalog {
                 EvaluationContext::default(),
             )?;
         }
+        let functions = self
+            .routines
+            .definitions
+            .iter()
+            .filter(|(oid, _)| ids.contains(&self.relation_owner(**oid)))
+            .map(|(_, f)| {
+                (
+                    RelationName::new(Some(f.schema.clone()), f.name.clone()),
+                    f.types(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (name, types) in functions {
+            self.drop_function(name, Some(&types), SearchPath::Public)?;
+        }
+        let types = self
+            .enum_types()
+            .definitions
+            .iter()
+            .rev()
+            .filter(|(oid, _)| ids.contains(&self.relation_owner(**oid)))
+            .map(|(_, t)| {
+                (
+                    RelationName::new(None, t.name.clone()),
+                    t.relation.is_some(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (name, composite) in types {
+            if composite {
+                self.cast_ddl(
+                    crate::sql::base::Ddl::DropType(name, false),
+                    EvaluationContext::default(),
+                    &mut Vec::new(),
+                )?;
+            } else {
+                self.change_enum(
+                    name,
+                    crate::sql::parser::EnumChange::Drop,
+                    SearchPath::Public,
+                )?;
+            }
+        }
         let acl = &mut self.namespaces.acls;
         acl.defaults
             .retain(|(owner, _, recipient)| !ids.contains(owner) && !ids.contains(recipient));

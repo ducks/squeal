@@ -351,6 +351,9 @@ impl Catalog {
                 sql,
             },
         );
+        if let Some(actor) = context.role_oid.filter(|_| old.is_none()) {
+            candidate.namespaces.acls.own(oid, actor);
+        }
         candidate.routine_catalog.take();
         candidate.validate()?;
         *self = candidate;
@@ -379,6 +382,7 @@ impl Catalog {
                 .expect("resolved function");
             self.routines.invalidate();
             self.routines.definitions.insert(oid, definition);
+            self.namespaces.acls.move_owner(old, oid);
         }
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
         self.routine_catalog.take();

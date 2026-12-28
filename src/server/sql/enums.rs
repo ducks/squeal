@@ -45,6 +45,8 @@ pub struct Definition {
     #[serde(skip)]
     pub(super) pending: BTreeSet<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub array_oid: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_oids: Vec<u32>,
@@ -317,7 +319,10 @@ impl Registry {
             {
                 return Err(invalid());
             }
-            if !definition.order_valid() {
+            if !definition.order_valid()
+                || (definition.relation.is_some()
+                    && (!self.base.composites.contains_key(oid) || definition.array_oid.is_none()))
+            {
                 return Err(invalid());
             }
             if let Some(array_oid) = definition.array_oid {
@@ -327,7 +332,10 @@ impl Registry {
                 {
                     return Err(invalid());
                 }
-                for id in std::iter::once(array_oid).chain(definition.label_oids.iter().copied()) {
+                for id in std::iter::once(array_oid)
+                    .chain(definition.label_oids.iter().copied())
+                    .chain(definition.relation)
+                {
                     if id < 16384
                         || !identities.insert(id)
                         || self
@@ -455,6 +463,7 @@ impl Registry {
                 enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
+                relation: None,
                 array_oid: None,
                 label_oids: Vec::new(),
                 name,
@@ -675,6 +684,7 @@ mod tests {
                 enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
+                relation: None,
                 array_oid: None,
                 label_oids: Vec::new(),
                 name: "mood".into(),
@@ -693,6 +703,7 @@ mod tests {
                 enum_domain: None,
                 order: Vec::new(),
                 pending: BTreeSet::new(),
+                relation: None,
                 array_oid: None,
                 label_oids: Vec::new(),
                 name: "vector".into(),

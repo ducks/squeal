@@ -27,6 +27,23 @@ impl Catalog {
         if self.effective_role(Some(actor))?.1 {
             return Ok(());
         }
+        if matches!(
+            statement,
+            CreateFunction(..) | CreateEnum(..) | CreateRange(..)
+        ) || matches!(statement,CastDdl(ddl) if matches!(ddl.as_ref(),crate::sql::base::Ddl::Composite(..)))
+        {
+            if !self
+                .namespaces
+                .acls
+                .schema_create(actor, "public", &self.namespaces)
+            {
+                return Err(SqlError::new(
+                    "42501",
+                    "permission denied for schema public",
+                ));
+            }
+            return Ok(());
+        }
         match statement {
             Create(name, ..) | CreateSequence(name, ..) | CreateView(name, ..)
                 if name.schema.as_deref() != Some("pg_temp") =>
@@ -151,6 +168,7 @@ impl Catalog {
             }
         }
         self.namespace_catalog.take();
+        self.enum_type_catalog.take();
         Ok(())
     }
 }
@@ -159,7 +177,7 @@ impl Privileges {
         self.schema_owners.get(&id).copied().unwrap_or(10)
     }
 
-    fn own(&mut self, id: u32, owner: u32) {
+    pub(in crate::sql::engine) fn own(&mut self, id: u32, owner: u32) {
         if owner == 10 {
             self.owners.remove(&id);
         } else {

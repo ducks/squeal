@@ -6565,7 +6565,8 @@ impl Parser<'_> {
                 "42601",
                 "type attribute \"subtype\" is required",
             )),
-            Some(Type::Float8) if collation.is_some() => Err(SqlError::new(
+            Some(Type::Int4) if diff.is_none() && collation.is_none() => Ok(Definition::Int4),
+            Some(Type::Int4 | Type::Float8) if collation.is_some() => Err(SqlError::new(
                 "42809",
                 "range collation specified but subtype does not support collation",
             )),
@@ -6590,7 +6591,7 @@ impl Parser<'_> {
             }
             _ => Err(SqlError::new(
                 "0A000",
-                "expected float8 or C-collated text range subtype",
+                "expected int4, float8 or C-collated text range subtype",
             )),
         }
     }

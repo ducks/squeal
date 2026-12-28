@@ -1,0 +1,16 @@
+what = "Transfer ownership of public composite types, enums, integer ranges and no-argument PL/pgSQL void functions."
+why = "Role dependencies include functions and user types. Composite pg_class and pg_type rows must agree before and after reassignment."
+how = "Validate schema permissions and persist ownership by OID, including a separate composite relation identity. Reuse dependency-checked drops."
+backup = "Restrict switched-role function creation to empty PL/pgSQL void blocks with no arguments."
+
+[context]
+id = "264-type-ownership"
+status = "complete"
+branch = "feature/type-ownership"
+depends_on = ["263-default-privileges"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/catalog/pg_shdepend.c","src/test/regress/sql/dependency.sql"]
+acceptance = ["Compare owner identities before and after restart, reassignment and cleanup.", "Check unchanged dependency.sql with test_setup."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/type_ownership.py","python3 tests/user_ranges.py"]
+evidence = ["docs/TYPE-OWNERSHIP.md"]

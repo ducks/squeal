@@ -166,12 +166,14 @@ impl Privileges {
             })
             || self.owners.iter().any(|(rel, id)| {
                 !ids.contains(id)
-                    || !catalog
-                        .tables
-                        .keys()
-                        .chain(catalog.views.keys())
-                        .chain(catalog.sequences.keys())
-                        .any(|n| catalog.relation_oids.get(n) == Some(rel))
+                    || !catalog.routines.definitions.contains_key(rel)
+                        && !catalog.enum_types().definitions.contains_key(rel)
+                        && !catalog
+                            .tables
+                            .keys()
+                            .chain(catalog.views.keys())
+                            .chain(catalog.sequences.keys())
+                            .any(|n| catalog.relation_oids.get(n) == Some(rel))
             })
         {
             return Err(limit("invalid stored role or ownership metadata"));
@@ -579,6 +581,45 @@ impl Catalog {
                             .find(|n| candidate.namespaces.oid(n) == Some(schema))
                             .ok_or_else(|| limit("invalid default grant schema"))?;
                         dependency.push(format!("{kind} default privileges on new relations belonging to role {creator_name} in schema {schema_name}"));
+                    }
+                }
+                for schema in candidate.namespaces.grants().into_keys() {
+                    if candidate
+                        .namespaces
+                        .oid(&schema)
+                        .is_some_and(|oid| acl.schema_owner(oid) == role.oid)
+                    {
+                        dependency.push(format!("owner of schema {}", regclass::quote(&schema)));
+                    }
+                }
+                for (&oid, &owner) in &acl.owners {
+                    if owner != role.oid {
+                        continue;
+                    }
+                    if let Some(f) = candidate.routines.definitions.get(&oid) {
+                        let args = f
+                            .types()
+                            .iter()
+                            .map(|t| t.name())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        dependency.push(format!(
+                            "owner of function {}({args})",
+                            regclass::quote(&f.name)
+                        ));
+                    } else if let Some(t) = candidate.enum_types().definitions.get(&oid) {
+                        dependency.push(format!("owner of type {}", regclass::quote(&t.name)));
+                    } else if let Some((name, _)) =
+                        candidate.relation_oids.iter().find(|(_, id)| **id == oid)
+                    {
+                        let kind = if candidate.views.contains_key(name) {
+                            "view"
+                        } else if candidate.sequences.contains_key(name) {
+                            "sequence"
+                        } else {
+                            "table"
+                        };
+                        dependency.push(format!("owner of {kind} {}", regclass::quote(name)));
                     }
                 }
                 if !dependency.is_empty() {

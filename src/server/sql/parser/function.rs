@@ -279,6 +279,15 @@ pub(in crate::sql) fn scalar_body(
     Ok(result)
 }
 
+pub(in crate::sql) fn empty_block(source: &str) -> Result<bool> {
+    let mut p = statement_parser(source, None, crate::sql::SearchPath::Public)?;
+    if !p.eat("begin") || !p.eat("end") {
+        return Ok(false);
+    }
+    p.eat(";");
+    Ok(p.cursor == p.tokens.len())
+}
+
 pub(in crate::sql) fn perform_handler(
     source: &str,
     enums: Option<&crate::sql::enums::Registry>,
