@@ -657,7 +657,6 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -670,6 +669,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
@@ -787,7 +787,6 @@ fn rewrite(
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -800,6 +799,7 @@ fn rewrite(
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)

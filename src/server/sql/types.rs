@@ -622,6 +622,8 @@ impl Type {
 pub enum Value {
     #[serde(skip)]
     Record(Box<super::record::Record>),
+    #[serde(skip)]
+    GeneratedExpression(Box<(String, String)>),
     Array(Box<super::array::Array>),
     Null,
     Bool(bool),
@@ -664,6 +666,7 @@ impl Value {
     pub fn wire_with_context(&self, context: EvaluationContext) -> Option<String> {
         match self {
             Self::Tid(b, o) => Some(format!("({b},{o})")),
+            Self::GeneratedExpression(pair) => Some(pair.0.clone()),
             Self::Record(value) => Some(value.output().to_owned()),
             Self::Array(value) => Some(super::array::output(value, context)),
             Self::Inet(v) => Some(v.output(false)),
@@ -709,6 +712,7 @@ impl Value {
     }
     pub fn bytes(&self) -> usize {
         match self {
+            Self::GeneratedExpression(pair) => pair.0.len() + pair.1.len() + 48,
             Self::Record(value) => value.bytes(),
             Self::Array(value) => super::array::bytes(value),
             Self::Range(v) => v.bytes(),
@@ -783,6 +787,11 @@ pub fn cast_context(
         return Ok(value);
     }
     if source == Type::PgNodeTree || target == Type::PgNodeTree {
+        if source == Type::PgNodeTree && target == Type::Text {
+            if let Value::GeneratedExpression(pair) = value {
+                return Ok(Value::Text(pair.0));
+            }
+        }
         if source == Type::PgNodeTree || value == Value::Null {
             return Ok(value);
         }
@@ -1061,6 +1070,7 @@ pub fn cast_context(
                 Value::Timestamptz(value) => {
                     super::timestamptz::output(value, context.timezone, context.postgres_date_style)
                 }
+                Value::GeneratedExpression(pair) => pair.0,
                 Value::Record(record) => record.output().to_owned(),
                 Value::Null => unreachable!(),
             };

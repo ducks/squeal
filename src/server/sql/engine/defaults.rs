@@ -299,6 +299,54 @@ fn literal_sql(value: &Value, ty: Type, catalog: &Catalog, label: bool) -> Resul
     }
 }
 
+fn generation_sql(
+    expr: &Expr,
+    catalog: &Catalog,
+    pretty: bool,
+    parent: u8,
+    right: bool,
+) -> Result<String> {
+    let (sql, precedence) = match &expr.kind {
+        ExprKind::Literal(v, ty) => return literal_sql(v, *ty, catalog, true),
+        ExprKind::Column(None, name) => return Ok(quote(name)),
+        ExprKind::UnaryPlus(child) | ExprKind::UnaryMinus(child) => {
+            let sign = if matches!(expr.kind, ExprKind::UnaryPlus(_)) {
+                "+"
+            } else {
+                "-"
+            };
+            (
+                format!(
+                    "{sign} {}",
+                    generation_sql(child, catalog, pretty, 3, true)?
+                ),
+                3,
+            )
+        }
+        ExprKind::Binary(op, a, b) => {
+            let level = match op.as_str() {
+                "+" | "-" => 1,
+                "*" | "/" | "%" => 2,
+                _ => return Err(limit("invalid generation operator")),
+            };
+            let a = generation_sql(a, catalog, pretty, level, false)?;
+            let b = generation_sql(b, catalog, pretty, level, true)?;
+            (format!("{a} {op} {b}"), level)
+        }
+        _ => return Err(limit("invalid generation expression")),
+    };
+    // Right children of the same precedence need parentheses to preserve grouping.
+    if !pretty
+        || precedence < parent
+        || (precedence == parent && right)
+        || (precedence == 3 && parent != 0)
+    {
+        Ok(format!("({sql})"))
+    } else {
+        Ok(sql)
+    }
+}
+
 impl Catalog {
     // Defaults have their own identity space, independent of relation OIDs.
     pub(super) fn default_ids(&self) -> Result<impl Iterator<Item = u32> + use<>> {
@@ -345,11 +393,20 @@ impl StoredDefault {
         self.source.is_none() && self.value == Value::Null && self.steps.is_empty()
     }
 
-    pub(super) fn expression(&self, catalog: &Catalog, target: Type) -> Result<String> {
-        self.bound(target)?;
+    pub(super) fn node_tree(&self, catalog: &Catalog, target: Type) -> Result<Value> {
         if let Some(Generation::Stored(sql) | Generation::Virtual(sql)) = &self.generation {
-            return Ok(format!("({sql})"));
+            self.bound(target)?;
+            let expr = super::super::parser::stored_expression(sql)?;
+            return Ok(Value::GeneratedExpression(Box::new((
+                generation_sql(&expr, catalog, false, 0, false)?,
+                generation_sql(&expr, catalog, true, 0, false)?,
+            ))));
         }
+        self.expression(catalog, target).map(Value::Text)
+    }
+
+    fn expression(&self, catalog: &Catalog, target: Type) -> Result<String> {
+        self.bound(target)?;
         let mut steps = self.steps.as_slice();
         let mut sql = match self.source {
             Some(Source::Nextval) => {
