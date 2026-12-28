@@ -159,6 +159,7 @@ fn envelope(pts: &[XY]) -> Rect {
 
 pub(in crate::sql) fn bounds(v: &Value) -> Result<Rect> {
     match v {
+        Value::Scalar(Kind::Point, s) => Ok([spatial::coordinates(s)?; 2]),
         Value::Scalar(Kind::Box, s) => spatial::bounds(s),
         Value::Scalar(Kind::Polygon, s) => Ok(envelope(&vertices(s)?)),
         _ => Err(limit("invalid geometric index key")),

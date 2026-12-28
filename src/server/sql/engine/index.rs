@@ -115,7 +115,7 @@ pub(super) fn create(
         | IndexKind::Hash { .. }
         | IndexKind::Brin
         | IndexKind::Gist
-        | IndexKind::SpGist => 0,
+        | IndexKind::SpGist(_) => 0,
     };
     for column in columns.iter().take(btree_keys) {
         if target
@@ -137,11 +137,16 @@ pub(super) fn create(
         .get_mut(&relation.name)
         .expect("resolved table");
     match kind {
-        IndexKind::Gist | IndexKind::SpGist => owner.gist_indexes.push(gist::Definition::build(
+        IndexKind::Gist | IndexKind::SpGist(_) => owner.gist_indexes.push(gist::Definition::build(
             name,
             &columns,
             target,
-            matches!(kind, IndexKind::SpGist),
+            matches!(kind, IndexKind::SpGist(_)),
+            if let IndexKind::SpGist(f) = kind {
+                f
+            } else {
+                None
+            },
         )?),
         IndexKind::Brin => owner
             .brin_indexes

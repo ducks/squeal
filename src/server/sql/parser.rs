@@ -178,7 +178,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
-    SpGist,
+    SpGist(Option<u8>),
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -874,6 +874,7 @@ impl Parser<'_> {
             | Type::Enum(_)
             | Type::Domain(
                 super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserVarchar(_)
                 | super::domains::Domain::UserText(_)
                 | super::domains::Domain::UserIntArray(_),
             )
@@ -2303,6 +2304,13 @@ impl Parser<'_> {
                         }
                         ExprKind::UnaryPlus(expr) | ExprKind::UnaryMinus(expr) => inner = expr,
                         ExprKind::Literal(_, literal) => break cast.unwrap_or(literal),
+                        ExprKind::Call(name, args)
+                            if name == "point"
+                                && args.len() == 2
+                                && args.iter().all(|e| matches!(e.kind, ExprKind::Literal(..))) =>
+                        {
+                            break cast.unwrap_or(&super::geometry::spatial::POINT);
+                        }
                         _ => return Err(SqlError::new("0A000", "VALUES requires literals")),
                     }
                 };
@@ -3702,7 +3710,7 @@ impl Parser<'_> {
                 self.expect("set")?;
                 return Ok(Statement::HashMaintenance(
                     name,
-                    Some(self.hash_fillfactor()?),
+                    Some(self.index_fillfactor()?),
                 ));
             }
             if self.eat("type") {
@@ -4058,10 +4066,13 @@ impl Parser<'_> {
                     }
                     self.expect(")")?;
                     self.expect(")")?;
-                } else if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
+                } else if !matches!(
+                    base,
+                    Type::Varchar(None) | Type::Text | Type::Array(super::array::Element::Int4)
+                ) {
                     return Err(SqlError::new(
                         "0A000",
-                        "only unconstrained text and integer array domains are supported",
+                        "only unconstrained text, varchar and integer array domains are supported",
                     ));
                 }
                 return Ok(Administration::CreateDomain(name, base, labels).statement());
@@ -4358,8 +4369,9 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if method == "hash" && self.eat("with") {
-                    Some(self.hash_fillfactor()?)
+                let fillfactor = if matches!(method.as_str(), "hash" | "spgist") && self.eat("with")
+                {
+                    Some(self.index_fillfactor()?)
                 } else {
                     None
                 };
@@ -4399,7 +4411,7 @@ impl Parser<'_> {
                     } else if method == "gin" {
                         IndexKind::Gin
                     } else if method == "spgist" {
-                        IndexKind::SpGist
+                        IndexKind::SpGist(fillfactor)
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {
@@ -5317,7 +5329,7 @@ impl Parser<'_> {
         Err(SqlError::new("0A000", "statement is not supported"))
     }
 
-    fn hash_fillfactor(&mut self) -> Result<u8> {
+    fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
         self.expect("=")?;

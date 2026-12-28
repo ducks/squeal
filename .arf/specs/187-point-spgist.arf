@@ -1,0 +1,15 @@
+what = "Index points with SP-GiST and honor fillfactor in spatial partitions"
+why = "Box containment near an epsilon boundary needs exact bounds while point equality accepts a tolerance."
+how = "Index points as degenerate envelopes and derive the partition leaf threshold from durable fillfactor metadata."
+backup = "Validate options before staging catalog changes and rebuild derived structures after invalidation."
+[context]
+id = "187-point-spgist"
+status = "complete"
+branch = "feature/point-spgist"
+depends_on = ["186-spatial-rescan","184-numeric-addition"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/spgist.sql"]
+acceptance = ["Compare containment and equality after writes and restart with PostgreSQL along with invalid fillfactors, ALTER and REINDEX."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/point_spgist.py && python3 tests/hash_indexes.py"]
+evidence = ["docs/POINT-SPGIST.md"]

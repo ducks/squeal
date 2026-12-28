@@ -12,8 +12,8 @@ pub(super) struct Partition {
 fn axis(rect: &Rect, d: usize) -> f64 {
     rect[d / 2][d % 2]
 }
-fn divide(entries: &mut [Entry], d: usize) {
-    if entries.len() <= LEAF {
+fn divide(entries: &mut [Entry], d: usize, leaf: usize) {
+    if entries.len() <= leaf {
         return;
     }
     let mid = entries.len() / 2;
@@ -21,8 +21,8 @@ fn divide(entries: &mut [Entry], d: usize) {
         axis(a, d).total_cmp(&axis(b, d)).then(i.cmp(j))
     });
     let (left, right) = entries.split_at_mut(mid);
-    divide(left, (d + 1) % 4);
-    divide(&mut right[1..], (d + 1) % 4);
+    divide(left, (d + 1) % 4, leaf);
+    divide(&mut right[1..], (d + 1) % 4, leaf);
 }
 
 fn search_range(op: &str, [lo, hi]: Rect) -> [[f64; 4]; 2] {
@@ -59,8 +59,14 @@ fn search_range(op: &str, [lo, hi]: Rect) -> [[f64; 4]; 2] {
     }
     [min, max]
 }
-fn walk(entries: &[Entry], d: usize, range: &[[f64; 4]; 2], emit: &mut impl FnMut(&Entry)) {
-    if entries.len() <= LEAF {
+fn walk(
+    entries: &[Entry],
+    d: usize,
+    leaf: usize,
+    range: &[[f64; 4]; 2],
+    emit: &mut impl FnMut(&Entry),
+) {
+    if entries.len() <= leaf {
         entries.iter().for_each(emit);
         return;
     }
@@ -69,11 +75,11 @@ fn walk(entries: &[Entry], d: usize, range: &[[f64; 4]; 2], emit: &mut impl FnMu
     let split = axis(&pivot.0, d);
     let next = (d + 1) % 4;
     if split >= range[0][d] {
-        walk(&entries[..mid], next, range, emit);
+        walk(&entries[..mid], next, leaf, range, emit);
     }
     emit(pivot);
     if split <= range[1][d] {
-        walk(&entries[mid + 1..], next, range, emit);
+        walk(&entries[mid + 1..], next, leaf, range, emit);
     }
 }
 
@@ -83,6 +89,9 @@ impl Partition {
     }
 }
 impl Definition {
+    pub(super) fn leaf_capacity(&self) -> usize {
+        (LEAF * usize::from(self.fillfactor.unwrap_or(80)) / 100).max(1)
+    }
     pub(super) fn partition(&self, table: &Table) -> Result<&Partition> {
         if let Some(p) = self.space.get() {
             return Ok(p);
@@ -103,7 +112,7 @@ impl Definition {
                 entries.push((bounds, slot));
             }
         }
-        divide(&mut entries, 0);
+        divide(&mut entries, 0, self.leaf_capacity());
         Ok(self.space.get_or_init(|| Arc::new(Partition { entries })))
     }
 }
@@ -134,11 +143,17 @@ impl Probe<'_> {
             let range = search_range(self.op, bounds);
             if !bitmap && self.covers(table) {
                 let mut matches = Vec::new();
-                walk(&p.entries, 0, &range, &mut |&(key, slot)| {
-                    if polygon::relation(self.op, key, bounds) {
-                        matches.push((slot, key));
-                    }
-                });
+                walk(
+                    &p.entries,
+                    0,
+                    self.index.leaf_capacity(),
+                    &range,
+                    &mut |&(key, slot)| {
+                        if polygon::relation(self.op, key, bounds) {
+                            matches.push((slot, key));
+                        }
+                    },
+                );
                 matches.sort_unstable_by_key(|item| item.0);
                 for (_, key) in matches {
                     if !emit(&[crate::sql::geometry::box_value(key)])? {
@@ -153,15 +168,21 @@ impl Probe<'_> {
                 Vec::new()
             };
 
-            walk(&p.entries, 0, &range, &mut |&(key, slot)| {
-                if polygon::relation(self.op, key, bounds) {
-                    if bitmap {
-                        bits[slot] = true;
-                    } else {
-                        slots.push(slot);
+            walk(
+                &p.entries,
+                0,
+                self.index.leaf_capacity(),
+                &range,
+                &mut |&(key, slot)| {
+                    if polygon::relation(self.op, key, bounds) {
+                        if bitmap {
+                            bits[slot] = true;
+                        } else {
+                            slots.push(slot);
+                        }
                     }
-                }
-            });
+                },
+            );
             if bitmap {
                 slots.extend(
                     bits.into_iter()
@@ -207,11 +228,11 @@ fn kd_walk_prunes_and_retains_duplicate_coordinates() {
         .map(|i| ([[i as f64; 2]; 2], i))
         .collect::<Vec<_>>();
     entries.extend([([[9.0; 2]; 2], 1024), ([[9.; 2]; 2], 1025)]);
-    divide(&mut entries, 0);
+    divide(&mut entries, 0, LEAF);
     let q = [[9.; 2]; 2];
     let mut visits = 0;
     let mut matches = 0;
-    walk(&entries, 0, &search_range("~=", q), &mut |&(r, _)| {
+    walk(&entries, 0, LEAF, &search_range("~=", q), &mut |&(r, _)| {
         visits += 1;
         if polygon::relation("~=", r, q) {
             matches += 1;

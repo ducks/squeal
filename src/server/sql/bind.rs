@@ -434,6 +434,17 @@ pub fn coerce_mode_with_context(
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
     {
+        if matches!(
+            expr.ty,
+            Type::Domain(super::domains::Domain::UserVarchar(_))
+        ) && target == Type::Text
+        {
+            return Ok(Bound {
+                ty: target,
+                label: expr.label.clone(),
+                kind: Kind::Cast(Box::new(expr), explicit),
+            });
+        }
         let base = expr.ty.domain_base();
         let source = if base != expr.ty {
             Bound {
@@ -855,7 +866,14 @@ pub(super) fn comparison(
             "operator does not exist for cstring",
         ));
     }
-    let target = match (a.ty.string_cast_type(), b.ty.string_cast_type()) {
+    let comparison_type = |ty: Type| {
+        if matches!(ty, Type::Domain(super::domains::Domain::UserVarchar(_))) {
+            Type::Text
+        } else {
+            ty.string_cast_type()
+        }
+    };
+    let target = match (comparison_type(a.ty), comparison_type(b.ty)) {
         (
             Type::Regtype,
             Type::Regtype | Type::Oid | Type::Int2 | Type::Int4 | Type::Int8 | Type::Unknown,
@@ -3051,7 +3069,7 @@ fn evaluate_scalar(
             context
                 .memberships
                 .ok_or_else(|| SqlError::new("XX000", "missing EXISTS scope"))?
-                .exists(*slot, &keys, parameters, context)?
+                .exists(*slot, &keys, row, parameters, context)?
         }
         Kind::CorrelatedScalar(slot, probes, filter) => {
             let values = probes

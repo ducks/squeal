@@ -454,6 +454,7 @@ impl<'a> Inputs<'a> {
         &self,
         slot: usize,
         key: &[Value],
+        outer: &[Value],
         parameters: &[Value],
         context: EvaluationContext,
     ) -> Result<Value> {
@@ -464,6 +465,27 @@ impl<'a> Inputs<'a> {
             .exists
             .get(slot)
             .ok_or_else(|| SqlError::new("XX000", "invalid EXISTS slot"))?;
+        let plan = &self.plans[slot];
+        if !plan.outer_parameters.is_empty() {
+            if self.scalar_pairs.fetch_add(1, Ordering::Relaxed) >= 10000 {
+                return Err(limit("dependent EXISTS call limit exceeded"));
+            }
+            let mut args = parameters.to_vec();
+            for &(i, _) in &plan.outer_parameters {
+                args.push(
+                    outer
+                        .get(i)
+                        .ok_or_else(|| SqlError::new("XX000", "invalid EXISTS correlation"))?
+                        .clone(),
+                );
+            }
+            let mut found = false;
+            plan.visit_rows(&args, context, &mut |_| {
+                found = true;
+                Ok(false)
+            })?;
+            return Ok(Value::Bool(found));
+        }
         let values = cell
             .get_or_init(|| {
                 let mut values = BTreeSet::new();

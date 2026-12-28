@@ -5,6 +5,7 @@ use crate::sql::discovery::Kind::{Box as BoxType, Point};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
+mod radix;
 mod space;
 const FANOUT: usize = 16;
 type Rect = [[f64; 2]; 2];
@@ -18,8 +19,12 @@ pub(super) struct Definition {
     tree: OnceLock<Arc<Tree>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) partitioned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fillfactor: Option<u8>,
     #[serde(skip)]
     space: OnceLock<Arc<space::Partition>>,
+    #[serde(skip)]
+    text: OnceLock<Arc<Vec<usize>>>,
 }
 
 struct Tree {
@@ -113,6 +118,7 @@ impl Definition {
         columns: &[usize],
         table: &Table,
         partitioned: bool,
+        fillfactor: Option<u8>,
     ) -> Result<Self> {
         let &[column] = columns else {
             return Err(SqlError::new("0A000", "spatial indexes require one column"));
@@ -122,7 +128,9 @@ impl Definition {
             column,
             tree: OnceLock::new(),
             partitioned,
+            fillfactor,
             space: OnceLock::new(),
+            text: OnceLock::new(),
         };
         index.validate(table)?;
         Ok(index)
@@ -132,15 +140,29 @@ impl Definition {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid GiST index name"));
         }
+        if self
+            .fillfactor
+            .is_some_and(|n| !self.partitioned || !(10..=100).contains(&n))
+        {
+            return Err(limit("invalid SP-GiST fillfactor"));
+        }
         if self.partitioned {
+            if table
+                .columns
+                .get(self.column)
+                .is_some_and(|c| c.ty.domain_base().string_cast_type() == Type::Text)
+            {
+                self.radix(table)?;
+                return Ok(());
+            }
             if !table
                 .columns
                 .get(self.column)
-                .is_some_and(|c| crate::sql::geometry::polygon::region(c.ty))
+                .is_some_and(|c| c.ty == POINT || crate::sql::geometry::polygon::region(c.ty))
             {
                 return Err(SqlError::new(
                     "0A000",
-                    "SP-GiST requires a box or polygon key",
+                    "SP-GiST requires a point, box, polygon or text key",
                 ));
             }
             self.partition(table)?;
@@ -156,6 +178,7 @@ impl Definition {
     pub(super) fn invalidate(&mut self) {
         self.tree.take();
         self.space.take();
+        self.text.take();
     }
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
@@ -197,6 +220,9 @@ impl<'a> Probe<'a> {
         let Kind::Binary(op, left, right) = &condition.kind else {
             return None;
         };
+        if op == "=" && left.ty == Type::Text {
+            return Self::text_probe(table, left, right);
+        }
         let (Kind::Column(column), Kind::Literal(key)) = (&left.kind, &right.kind) else {
             return None;
         };
@@ -292,6 +318,9 @@ impl<'a> Probe<'a> {
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         if self.index.partitioned {
+            if let Value::Text(key) = self.key {
+                return self.text_scan(table, key, bitmap, emit);
+            }
             return self.space_scan(table, bitmap, emit);
         }
         let query = match self.key {

@@ -160,6 +160,7 @@ impl Catalog {
             .unwrap();
         d.enum_domain = domain;
         d.text_domain = base == Type::Text;
+        d.varchar_domain = base == Type::Varchar(None);
         d.int_array_domain = base == Type::Array(crate::sql::array::Element::Int4);
         Ok(())
     }
@@ -224,6 +225,7 @@ impl Catalog {
                 !registry.base.types.contains_key(&oid)
                     && d.range.is_none()
                     && !d.text_domain
+                    && !d.varchar_domain
                     && !d.int_array_domain
                     && d.enum_domain.is_none()
             })

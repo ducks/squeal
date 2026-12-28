@@ -1,0 +1,15 @@
+what = "Support unconstrained user domains over varchar"
+why = "SP-GiST text operators need to compare domain values through the underlying text type."
+how = "Store the varchar base in durable domain metadata and lower comparisons to text."
+backup = "Keep constrained domains and length modifiers outside this slice."
+[context]
+id = "185-varchar-domains"
+status = "complete"
+branch = "feature/varchar-domains"
+depends_on = ["137-domain-equality","174-enum-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/spgist.sql"]
+acceptance = ["Compare type metadata, casts, storage and dependencies with PostgreSQL before and after restart."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/varchar_domains.py"]
+evidence = ["docs/VARCHAR-DOMAINS.md"]
