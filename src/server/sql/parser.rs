@@ -343,7 +343,7 @@ pub enum EnumChange {
 
 #[derive(Clone, Debug)]
 pub enum CursorCommand {
-    Declare(String, Box<Select>),
+    Declare(String, Box<Select>, bool),
     Fetch {
         name: String,
         count: usize,
@@ -3823,11 +3823,21 @@ impl Parser<'_> {
             let name = self.identifier()?;
             self.eat("scroll");
             self.expect("cursor")?;
+            let hold = if self.eat("with") {
+                self.expect("hold")?;
+                true
+            } else {
+                if self.eat("without") {
+                    self.expect("hold")?
+                }
+                false
+            };
             self.expect("for")?;
             self.expect("select")?;
             return Ok(Statement::Cursor(Box::new(CursorCommand::Declare(
                 name,
                 Box::new(self.select()?),
+                hold,
             ))));
         }
         let move_only = self.eat("move");

@@ -2,6 +2,8 @@ use super::*;
 use crate::sql::parser::CursorCommand;
 
 struct Cursor {
+    hold: bool,
+    committed: bool,
     headers: Option<(u32, usize, Vec<usize>)>,
     serial: u64,
     output: Output,
@@ -17,6 +19,14 @@ pub(super) struct Cursors {
 }
 
 impl Cursors {
+    pub(super) fn finish(&mut self, commit: bool) {
+        self.entries
+            .retain(|_, c| c.hold && (commit || c.committed));
+        for c in self.entries.values_mut() {
+            c.committed = true;
+            c.headers = None;
+        }
+    }
     pub(super) fn current(&self, name: &str) -> Result<(u32, u32, u16), SqlError> {
         let cursor = self
             .entries
@@ -58,7 +68,7 @@ impl Cursors {
         let missing =
             |name: &str| SqlError::new("34000", format!("cursor \"{name}\" does not exist"));
         match command {
-            CursorCommand::Declare(name, query) => {
+            CursorCommand::Declare(name, query, hold) => {
                 if self.entries.contains_key(&name) {
                     return Err(SqlError::new(
                         "42P03",
@@ -98,6 +108,8 @@ impl Cursors {
                 self.entries.insert(
                     name,
                     Cursor {
+                        hold,
+                        committed: false,
                         headers: plan.cursor_headers(catalog),
                         serial: self.serial,
                         output,
@@ -177,6 +189,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 struct State {
     names: BTreeSet<String>,
+    held: BTreeSet<String>,
     active: BTreeSet<String>,
     pending: Cursors,
 }
@@ -195,6 +208,12 @@ impl std::fmt::Debug for Frame<'_> {
 impl<'a> Frame<'a> {
     pub(super) fn new(catalog: &'a Catalog, cursors: &Cursors, active: Option<&str>) -> Self {
         let state = State {
+            held: cursors
+                .entries
+                .iter()
+                .filter(|(_, c)| c.hold)
+                .map(|(name, _)| name.clone())
+                .collect(),
             names: cursors.entries.keys().cloned().collect(),
             active: active.into_iter().map(str::to_owned).collect(),
             ..Default::default()
@@ -212,7 +231,7 @@ impl<'a> Frame<'a> {
             .map(|name| {
                 vec![
                     Value::Text(name.clone()),
-                    Value::Bool(false),
+                    Value::Bool(state.held.contains(name)),
                     Value::Bool(false),
                     Value::Bool(true),
                 ]
@@ -265,7 +284,7 @@ impl<'a> Frame<'a> {
         }
         let mut staged = Cursors::default();
         staged.run(
-            CursorCommand::Declare(name.clone(), block.query.clone()),
+            CursorCommand::Declare(name.clone(), block.query.clone(), false),
             self.catalog,
             context,
         )?;

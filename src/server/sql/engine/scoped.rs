@@ -133,7 +133,7 @@ impl Scope<'_> {
             Statement::Select(q) | Statement::Explain(q) => self.select(q)?,
             Statement::LockRows(q) => self.select(q)?,
             Statement::Cursor(c) => {
-                if let CursorCommand::Declare(_, q) = c.as_mut() {
+                if let CursorCommand::Declare(_, q, _) = c.as_mut() {
                     self.select(q)?
                 }
             }
