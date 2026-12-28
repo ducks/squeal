@@ -7,6 +7,7 @@ pub enum Administration {
     DomainEquality(Type, Option<RelationName>),
     CreateRole { name: String, options: RoleOptions },
     AlterRole(String, RoleOptions),
+    RenameRole(String, String),
     DropRole(String, bool),
     Owner(RelationName, String),
     CreateDomain(RelationName, Type, Vec<String>),
@@ -16,6 +17,7 @@ pub enum Administration {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoleOptions {
+    pub password: Option<Option<crate::sql::password::Input>>,
     pub login: Option<bool>,
     pub create_role: Option<bool>,
     pub superuser: Option<bool>,
@@ -126,6 +128,10 @@ impl Parser<'_> {
             self.expect("role")?
         }
         let name = self.identifier()?;
+        if alter && self.eat("rename") {
+            self.expect("to")?;
+            return Ok(Administration::RenameRole(name, self.identifier()?).statement());
+        }
         let with = self.eat("with");
         let mut options = RoleOptions::default();
         while let Some(Token {
@@ -133,6 +139,19 @@ impl Parser<'_> {
             ..
         }) = self.tokens.get(self.cursor)
         {
+            if matches!(word.as_str(), "password" | "encrypted") {
+                self.eat("encrypted");
+                self.expect("password")?;
+                if options.password.is_some() {
+                    return Err(self.fail("conflicting or redundant options"));
+                }
+                options.password = Some(if self.eat("null") {
+                    None
+                } else {
+                    Some(crate::sql::password::Input(self.string_literal()?))
+                });
+                continue;
+            }
             let positive = !word.starts_with("no");
             let slot = match word.strip_prefix("no").unwrap_or(word) {
                 "login" => &mut options.login,

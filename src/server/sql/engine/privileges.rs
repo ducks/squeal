@@ -86,7 +86,11 @@ impl Privileges {
             .map(|entry| 256 + entry.columns.len() * 64)
             .sum::<usize>()
             + self.owner.len()
-            + self.roles.len() * 192
+            + self
+                .roles
+                .values()
+                .map(|r| 224 + r.verifier.as_ref().map_or(0, String::len))
+                .sum::<usize>()
             + self.owners.len() * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {

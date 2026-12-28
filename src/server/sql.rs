@@ -64,6 +64,7 @@ mod order;
 mod parameter_tests;
 mod parameters;
 mod parser;
+mod password;
 mod path;
 mod pglz;
 mod plpgsql;

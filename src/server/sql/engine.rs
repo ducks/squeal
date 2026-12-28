@@ -1434,13 +1434,9 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
-        Statement::Administration(command, user) => catalog.administer(
-            command,
-            &user,
-            context.role_oid,
-            context.search_path,
-            notices,
-        ),
+        Statement::Administration(command, user) => {
+            catalog.administer(command, &user, context, notices)
+        }
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;

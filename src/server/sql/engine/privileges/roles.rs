@@ -1,5 +1,5 @@
 use super::*;
-use crate::sql::{SearchPath, parser::Administration};
+use crate::sql::{parser::Administration, password};
 
 const MAX_ROLES: usize = 128;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -18,10 +18,24 @@ pub(super) struct Role {
     replication: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     bypass_rls: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) verifier: Option<String>,
 }
 
 impl Role {
-    fn apply(&mut self, options: crate::sql::parser::RoleOptions) {
+    fn apply(
+        &mut self,
+        name: &str,
+        options: crate::sql::parser::RoleOptions,
+        context: EvaluationContext,
+        notices: &mut Vec<SqlError>,
+    ) -> Result<()> {
+        if let Some(input) = options.password {
+            self.verifier = match input {
+                None => None,
+                Some(input) => password::store(name, input, context.password_policy, notices)?,
+            };
+        }
         if let Some(v) = options.login {
             self.login = v;
         }
@@ -43,6 +57,7 @@ impl Role {
         if let Some(v) = options.bypass_rls {
             self.bypass_rls = v;
         }
+        Ok(())
     }
     fn auth_row(&self, name: &str) -> Vec<Value> {
         vec![
@@ -56,7 +71,7 @@ impl Role {
             Value::Bool(self.replication),
             Value::Bool(self.bypass_rls),
             Value::Integer(-1),
-            Value::Null,
+            self.verifier.clone().map_or(Value::Null, Value::Text),
             Value::Null,
         ]
     }
@@ -76,6 +91,7 @@ impl Privileges {
             replication: true,
             bypass_rls: true,
             no_inherit: false,
+            verifier: None,
         };
         std::iter::once(bootstrap.auth_row(self.owner()))
             .chain(self.roles.iter().map(|(n, r)| r.auth_row(n)))
@@ -91,6 +107,7 @@ impl Privileges {
                     || name.contains('\0')
                     || !(relation_identity::FIRST_USER_OID..catalog.next_relation_oid.unwrap_or(0))
                         .contains(&u64::from(r.oid))
+                    || r.verifier.as_deref().is_some_and(|s| !password::valid(s))
                     || !ids.insert(r.oid)
             })
             || self.owners.iter().any(|(rel, id)| {
@@ -141,11 +158,12 @@ impl Catalog {
         &mut self,
         cmd: Administration,
         user: &str,
-        role: Option<u32>,
-        path: SearchPath,
+        context: EvaluationContext,
         notices: &mut Vec<crate::sql::Notice>,
     ) -> Result<Output> {
         use Administration::*;
+        let role = context.role_oid;
+        let path = context.search_path;
         if let SecurityLabel(provider) = cmd {
             return Err(SqlError::new(
                 "22023",
@@ -216,6 +234,40 @@ impl Catalog {
                     "DROP OPERATOR"
                 }
             }
+            RenameRole(name, new) => {
+                let roles = &mut candidate.namespaces.acls.roles;
+                if name == user {
+                    return Err(SqlError::new("0A000", "session user cannot be renamed"));
+                }
+                if new.starts_with("pg_") || matches!(new.as_str(), "public" | "none") {
+                    return Err(SqlError::new(
+                        "42939",
+                        format!("role name \"{new}\" is reserved"),
+                    ));
+                }
+                if new == user || roles.contains_key(&new) {
+                    return Err(SqlError::new(
+                        "42710",
+                        format!("role \"{new}\" already exists"),
+                    ));
+                }
+                let mut target = roles.remove(&name).ok_or_else(|| {
+                    SqlError::new("42704", format!("role \"{name}\" does not exist"))
+                })?;
+                if target
+                    .verifier
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with("md5"))
+                {
+                    target.verifier = None;
+                    notices.push(SqlError::new(
+                        "00000",
+                        "MD5 password cleared because of role rename",
+                    ));
+                }
+                roles.insert(new, target);
+                "ALTER ROLE"
+            }
             AlterRole(name, options) => {
                 let target = candidate
                     .namespaces
@@ -225,7 +277,7 @@ impl Catalog {
                     .ok_or_else(|| {
                         SqlError::new("42704", format!("role \"{name}\" does not exist"))
                     })?;
-                target.apply(options);
+                target.apply(&name, options, context, notices)?;
                 "ALTER ROLE"
             }
             CreateRole { name, options } => {
@@ -250,7 +302,7 @@ impl Catalog {
                     oid,
                     ..Role::default()
                 };
-                role.apply(options);
+                role.apply(&name, options, context, notices)?;
                 candidate.namespaces.acls.roles.insert(name, role);
                 "CREATE ROLE"
             }

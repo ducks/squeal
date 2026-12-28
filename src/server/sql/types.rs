@@ -33,6 +33,7 @@ pub struct EvaluationContext<'a> {
     pub extra_float_digits: i8,
     pub allow_in_place_tablespaces: bool,
     pub check_function_bodies: bool,
+    pub(crate) password_policy: super::password::Policy,
     pub routines: Option<&'a super::routines::Registry>,
 }
 impl Default for EvaluationContext<'_> {
@@ -59,6 +60,7 @@ impl Default for EvaluationContext<'_> {
             allow_in_place_tablespaces: false,
             scans: Default::default(),
             check_function_bodies: true,
+            password_policy: Default::default(),
             routines: None,
         }
     }
@@ -112,6 +114,7 @@ impl<'a> EvaluationContext<'a> {
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             scans: self.scans,
             check_function_bodies: self.check_function_bodies,
+            password_policy: self.password_policy,
             routines: Some(&relations.routines),
         }
     }
