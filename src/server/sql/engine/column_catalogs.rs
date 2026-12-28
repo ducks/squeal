@@ -243,6 +243,7 @@ pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,

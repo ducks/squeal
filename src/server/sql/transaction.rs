@@ -1764,6 +1764,7 @@ impl Session {
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::StorageOptions(..)
                 | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)

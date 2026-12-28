@@ -233,6 +233,10 @@ impl Session {
                 return Ok(true);
             }
             CreateIndex(_, name, ..) => sources.table(self, name),
+            StorageOptions(name, ..) if self.is_temporary(name) => {
+                name.schema = None;
+                return Ok(true);
+            }
             AddCheck(name, ..)
             | AddKey(name, ..)
             | AddPrimaryKey(name, ..)
@@ -333,7 +337,10 @@ impl Session {
         let mut working = slot.clone().unwrap_or_default();
         let allocating = matches!(
             statement,
-            Statement::Create(..) | Statement::CreateIndex(..) | Statement::CreateAs(..)
+            Statement::Create(..)
+                | Statement::CreateIndex(..)
+                | Statement::CreateAs(..)
+                | Statement::StorageOptions(..)
         );
         let delete = match &statement {
             Statement::Create(name, _, _, options) if options.delete_on_commit => {

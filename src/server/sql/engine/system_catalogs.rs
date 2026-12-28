@@ -24,7 +24,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
         }
     }
-    let row = |name: &str, oid: u32, namespace, kind| {
+    let row = |name: &str, oid: u32, namespace, kind, options: Option<&[String]>| {
         let table = catalog
             .tables
             .get(name)
@@ -82,9 +82,14 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             Value::Integer(0), // No typed tables.
             Value::Integer(method),
             Value::Integer(
-                crate::sql::regclass::bootstrap::TOAST
-                    .iter()
-                    .find_map(|&(id, toast)| (id == oid).then_some(i64::from(toast)))
+                table
+                    .and_then(|t| t.options.as_ref()?.toast_oid)
+                    .map(i64::from)
+                    .or_else(|| {
+                        crate::sql::regclass::bootstrap::TOAST
+                            .iter()
+                            .find_map(|&(id, toast)| (id == oid).then_some(i64::from(toast)))
+                    })
                     .unwrap_or(0),
             ),
             Value::Bool(indexed || (namespace == 11 && kind == b'r')),
@@ -109,16 +114,12 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 b'n'
             }),
             Value::Bool(catalog.partitions.children.contains_key(name)),
-            if table.is_some_and(|t| t.autovacuum_disabled) {
-                use crate::sql::array::{Array, Dimension, Element};
-                Value::Array(Box::new(Array {
-                    element: Element::Text,
-                    dimensions: vec![Dimension {
-                        length: 1,
-                        lower: 1,
-                    }],
-                    values: vec![Value::Text("autovacuum_enabled=false".into())],
-                }))
+            if let Some(values) = options {
+                super::reloptions::array(values)
+            } else if let Some(opts) = table.and_then(|t| t.options.as_deref()) {
+                super::reloptions::array(&opts.main)
+            } else if table.is_some_and(|t| t.autovacuum_disabled) {
+                super::reloptions::array(&["autovacuum_enabled=false".into()])
             } else {
                 Value::Null
             },
@@ -145,11 +146,12 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 b'r'
             },
+            None,
         )
     });
     let indexes = crate::sql::regclass::bootstrap::PRIMARY
         .iter()
-        .map(|p| row(p.name, p.index, 11, b'i'));
+        .map(|p| row(p.name, p.index, 11, b'i', None));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
         let kind = if catalog.materialized(name) {
             b'm'
@@ -172,6 +174,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 .as_ref()
                 .map_or(2200, |t| i64::from(t.namespace)),
             kind,
+            None,
         )
     });
     Table {
@@ -179,6 +182,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -228,13 +232,27 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         rows: builtins
             .chain(indexes)
             .chain(public)
-            .chain(
-                catalog
-                    .namespaces
-                    .scoped
-                    .values()
-                    .map(|entry| row(&entry.name, entry.oid, i64::from(entry.namespace), b'r')),
-            )
+            .chain(catalog.tables.iter().filter_map(|(name, t)| {
+                let opts = t.options.as_ref()?;
+                let oid = opts.toast_oid?;
+                let parent = catalog.relation_oids.get(name)?;
+                Some(row(
+                    &format!("pg_toast_{parent}"),
+                    oid,
+                    99,
+                    b't',
+                    Some(&opts.toast),
+                ))
+            }))
+            .chain(catalog.namespaces.scoped.values().map(|entry| {
+                row(
+                    &entry.name,
+                    entry.oid,
+                    i64::from(entry.namespace),
+                    b'r',
+                    None,
+                )
+            }))
             .collect::<Vec<_>>()
             .into(),
     }
@@ -338,6 +356,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 heap: None,
                 unlogged: false,
                 autovacuum_disabled: false,
+                options: None,
                 estimated_rows: None,
                 null_counts: None,
                 primary_key: None,
@@ -459,6 +478,7 @@ fn collations() -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -510,6 +530,7 @@ fn type_catalog() -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -764,6 +785,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,
@@ -836,6 +858,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         heap: None,
         unlogged: false,
         autovacuum_disabled: false,
+        options: None,
         estimated_rows: None,
         null_counts: None,
         primary_key: None,

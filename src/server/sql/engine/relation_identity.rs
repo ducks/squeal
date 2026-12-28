@@ -226,6 +226,20 @@ impl Catalog {
                 return Err(invalid());
             }
         }
+        for opts in self.tables.values().filter_map(|t| t.options.as_ref()) {
+            if opts.toast_oid.is_some_and(|id| {
+                !(FIRST_USER_OID..next).contains(&u64::from(id)) || !seen.insert(id)
+            }) || opts.toast_oid.is_none() && !opts.toast.is_empty()
+                || opts.main.len() + opts.toast.len() > 64
+                || opts
+                    .main
+                    .iter()
+                    .chain(&opts.toast)
+                    .any(|s| s.len() > 1100 || s.contains('\0'))
+            {
+                return Err(limit("invalid stored relation options"));
+            }
+        }
         self.validate_constraint_oids(&mut seen, next)?;
         Ok(())
     }
