@@ -1926,7 +1926,7 @@ pub(super) fn execute_with_notices(
         Statement::Explain(select) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
-            explain::plan(&query)
+            explain::plan(&query, context.scans)
         }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
@@ -3330,7 +3330,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let table = table_plan::Plan::build(self);
+        let table = table_plan::Plan::build(self, context.scans);
         let physical = series_plan::Plan::build(self);
         let mut groups = physical
             .as_ref()

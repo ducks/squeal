@@ -285,5 +285,5 @@ fn function(
         name.push_str(&quote(alias));
     }
     node(lines, depth, &name);
-    explain::clauses(lines, depth, "Filter", &scan.filters, sources)
+    explain::clauses(lines, depth, "Filter", &scan.filters, sources, None)
 }

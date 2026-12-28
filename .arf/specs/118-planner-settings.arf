@@ -1,0 +1,16 @@
+what = "Honor session scan preferences and use B-tree and hash indexes for simple enum predicates."
+why = "The enum regression forces scans through unique B-tree and hash indexes. The current session rejects these settings and the integer-only planner cannot use enum keys."
+how = "Pass scan preferences through the evaluation context. Select direct, covering, bitmap or sequential access, materialize exact bitmap candidates in heap order and recheck them. Seek full enum bounds in snapshot permutations and recheck enum hash buckets."
+backup = "Prefer a disabled sequential scan if the available index paths cannot serve a query. Keep the general executor for unsupported shapes and reject unsupported EXPLAIN nodes."
+
+[context]
+id = "118-planner-settings"
+status = "complete"
+branch = "feature/planner-settings"
+depends_on = ["108-table-plans","112-enum-add-value","117-upstream-enum-order"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/misc/guc_tables.c","src/backend/optimizer/path/costsize.c","src/backend/executor/nodeBitmapHeapscan.c","src/backend/executor/nodeBitmapIndexscan.c","src/test/regress/sql/enum.sql"]
+acceptance = ["Compare plans and execution across scan settings, transactions, restart, multiple bitmap words, enum ordering and hash collisions. Probe unchanged enum.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/planner_settings.py","python3 tests/table_plans.py","python3 tests/enum_storage.py","python3 tests/enum_add_value.py"]
+evidence = ["docs/PLANNER-SETTINGS.md"]
