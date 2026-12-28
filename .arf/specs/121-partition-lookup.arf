@@ -1,0 +1,16 @@
+what = "Support partition ancestry lookups and literal VALUES arms in catalog membership tests."
+why = "psql combines a set-returning ancestor lookup with a fallback relation OID when checking foreign keys."
+how = "Resolve regclass arguments, inspect the statement pg_class and pg_inherits snapshots, and compare membership keys by OID."
+backup = "Keep unsupported partition DDL, lateral references and arbitrary target-list set functions explicit."
+
+[context]
+id = "121-partition-lookup"
+status = "complete"
+branch = "feature/partition-lookup"
+depends_on = ["011b128-union","011b134-in-subqueries","110-relation-details"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/partitionfuncs.c","src/bin/psql/describe.c","src/include/catalog/pg_proc.dat"]
+acceptance = ["Compare ordinary, inherited, unknown and NULL relation inputs plus OID membership and set arms."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/partition_lookup.py && python3 tests/in_subqueries.py"]
+evidence = ["docs/PARTITION-LOOKUP.md"]

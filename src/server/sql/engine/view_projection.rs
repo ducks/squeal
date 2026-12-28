@@ -141,6 +141,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
+            SourceKind::PartitionAncestors(..) => true,
             SourceKind::Series(args) => args.iter().any(bind::volatile),
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
             SourceKind::Inherited(..) | SourceKind::Table(..) => false,

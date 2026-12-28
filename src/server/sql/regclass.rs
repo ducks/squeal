@@ -414,6 +414,14 @@ pub(super) fn source(
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }
+        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+            for arg in args {
+                if matches!(arg.kind, ExprKind::Literal(_, Type::Unknown)) {
+                    arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
+                }
+                resolve_expr_collect(arg, relations, targets, path)?;
+            }
+        }
         Source::Function(_, args) | Source::Series(_, args) | Source::Subscripts(_, args) => {
             for arg in args {
                 resolve_expr_collect(arg, relations, targets, path)?;
