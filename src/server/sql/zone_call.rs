@@ -1,0 +1,129 @@
+use super::{
+    bind::{self, Bound, Kind},
+    discovery::Kind as Scalar,
+    timezone::TimeZone,
+    types::*,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Operation {
+    Setting,
+    Convert,
+}
+
+pub(super) fn bind(name: &str, mut args: Vec<Bound>, position: usize) -> Result<Bound> {
+    let invalid =
+        || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
+    let text = |arg: &mut Bound| -> Result<()> {
+        if !matches!(
+            arg.ty,
+            Type::Text | Type::Name | Type::Varchar(_) | Type::Unknown
+        ) {
+            return Err(invalid());
+        }
+        *arg = bind::coerce(arg.clone(), Type::Text)?;
+        Ok(())
+    };
+    let (operation, ty) = match (name, args.as_mut_slice()) {
+        ("current_setting", [key]) => {
+            text(key)?;
+            (Operation::Setting, Type::Text)
+        }
+        ("timezone", [val]) if matches!(val.ty, Type::Timetz(_)) => {
+            (Operation::Convert, Type::Timetz(None))
+        }
+        ("timezone", [zone, val]) if matches!(val.ty, Type::Timetz(_)) => {
+            if zone.ty != Type::Scalar(Scalar::Interval) {
+                text(zone)?;
+            }
+            (Operation::Convert, Type::Timetz(None))
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(Bound {
+        kind: Kind::Zone(operation, args),
+        ty,
+        label: name.into(),
+    })
+}
+
+fn offset(zone: TimeZone, context: EvaluationContext) -> Result<i32> {
+    if zone == TimeZone::Utc {
+        return Ok(0);
+    }
+    let instant = context
+        .transaction_timestamp
+        .or(context.statement_timestamp)
+        .ok_or_else(|| {
+            SqlError::new("0A000", "named time zones require a transaction timestamp")
+        })?;
+    Ok(zone.offset(instant)?.0)
+}
+
+fn named(text: &str, context: EvaluationContext) -> Result<i32> {
+    if let Some(zone) = TimeZone::from_name(text) {
+        return offset(zone, context);
+    }
+    if let Some(east) = super::timetz::fixed_offset(text) {
+        return Ok(east);
+    }
+    // POSIX zone names specify the displacement west of UTC.
+    let upper = text.to_ascii_uppercase();
+    if let Some(value) = upper
+        .strip_prefix("UTC")
+        .or_else(|| upper.strip_prefix("GMT"))
+    {
+        if value.is_empty() {
+            return Ok(0);
+        }
+        if value.starts_with(['+', '-']) {
+            return Ok(-(super::timestamptz::numeric_offset(value)? / 1_000_000) as i32);
+        }
+    }
+    Err(SqlError::new("0A000", "unsupported time zone name"))
+}
+
+pub(super) fn evaluate(
+    op: Operation,
+    args: &[Bound],
+    row: &[Value],
+    params: &[Value],
+    ctx: EvaluationContext,
+) -> Result<Value> {
+    let values = args
+        .iter()
+        .map(|arg| bind::evaluate(arg, row, params, ctx))
+        .collect::<Result<Vec<_>>>()?;
+    if values.contains(&Value::Null) {
+        return Ok(Value::Null);
+    }
+    if matches!(op, Operation::Setting) {
+        if let [Value::Text(key)] = values.as_slice() {
+            if key.eq_ignore_ascii_case("timezone") {
+                return Ok(Value::Text(
+                    match ctx.timezone {
+                        TimeZone::Utc => "UTC",
+                        TimeZone::LosAngeles => "America/Los_Angeles",
+                    }
+                    .into(),
+                ));
+            }
+        }
+        return Err(SqlError::new(
+            "0A000",
+            "current_setting supports TimeZone only",
+        ));
+    }
+    let invalid = || SqlError::new("XX000", "invalid time zone operands");
+    let Some((Value::Timetz(time), zone)) = values.split_last() else {
+        return Err(invalid());
+    };
+    let east = match zone {
+        [] => offset(ctx.timezone, ctx)?,
+        [Value::Text(s)] => named(s, ctx)?,
+        [Value::Scalar(Scalar::Interval, s)] => super::clock_types::zone_offset(s)?,
+        _ => return Err(invalid()),
+    };
+    let micros = (time.micros + i64::from(east - time.east) * 1_000_000).rem_euclid(86_400_000_000);
+    Ok(Value::Timetz(super::timetz::TimeTz { micros, east }))
+}

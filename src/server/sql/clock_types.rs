@@ -459,3 +459,52 @@ pub(super) fn time_part(unit: Value, input: Value, float: bool) -> Result<Value>
     };
     Ok(Value::Numeric(super::numeric::input(&number)?))
 }
+
+pub(super) fn zone_offset(text: &str) -> Result<i32> {
+    let invalid =
+        |reason: &str| SqlError::new("22023", format!("interval time zone \"{text}\" {reason}"));
+    if text.ends_with("infinity") {
+        return Err(invalid("must be finite"));
+    }
+    let v = Interval::read(text)?;
+    if v.months != 0 || v.days != 0 {
+        return Err(invalid("must not include months or days"));
+    }
+    let seconds = v.micros / SECOND;
+    if seconds.abs() >= 16 * 3600 {
+        return Err(SqlError::new(
+            "0A000",
+            "time zone displacement exceeds supported range",
+        ));
+    }
+    Ok(seconds as i32)
+}
+
+pub(super) fn verbose_zone_interval(text: &str) -> Result<String> {
+    let value = Interval::read(text)?;
+    if value.days != 0 || value.months != 0 {
+        return Err(unsupported());
+    }
+    let us = value.micros.abs();
+    let mut fields = Vec::new();
+    for (n, unit) in [(us / HOUR, "hour"), (us / MINUTE % 60, "min")] {
+        if n != 0 {
+            fields.push(format!("{n} {unit}{}", if n == 1 { "" } else { "s" }));
+        }
+    }
+    if us % MINUTE != 0 {
+        fields.push(format!(
+            "{}{} sec{}",
+            us / SECOND % 60,
+            fraction(us),
+            if us % MINUTE == SECOND { "" } else { "s" }
+        ));
+    }
+    if fields.is_empty() {
+        fields.push("0".into());
+    }
+    if value.micros < 0 {
+        fields.push("ago".into());
+    }
+    Ok(format!("@ {}", fields.join(" ")))
+}

@@ -31,6 +31,7 @@ fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>)
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

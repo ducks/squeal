@@ -357,6 +357,7 @@ fn resolve_expr_collect(
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

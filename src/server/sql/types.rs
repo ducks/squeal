@@ -26,6 +26,7 @@ pub struct EvaluationContext<'a> {
     pub enums: Option<&'a super::enums::Registry>,
     pub bytea_escape: bool,
     pub iso_interval: bool,
+    pub verbose_interval: bool,
     pub postgres_date_style: bool,
     pub extra_float_digits: i8,
     pub allow_in_place_tablespaces: bool,
@@ -49,6 +50,7 @@ impl Default for EvaluationContext<'_> {
             transaction_timestamp: None,
             bytea_escape: false,
             iso_interval: false,
+            verbose_interval: false,
             postgres_date_style: false,
             extra_float_digits: 1,
             allow_in_place_tablespaces: false,
@@ -92,6 +94,7 @@ impl<'a> EvaluationContext<'a> {
             memberships: self.memberships,
             search_path: self.search_path,
             timezone: self.timezone,
+            verbose_interval: self.verbose_interval,
             relations: Some(relations),
             enums: Some(&relations.enums),
             statement_deadline: self.statement_deadline,
@@ -110,6 +113,7 @@ impl<'a> EvaluationContext<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub verbose_interval: bool,
     pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
     pub(super) membership_types: &'a [Vec<Type>],
@@ -131,6 +135,7 @@ impl<'a> BindingContext<'a> {
             enums: Some(enums),
             search_path: self.search_path,
             timezone: self.timezone,
+            verbose_interval: self.verbose_interval,
             routines: self.routines,
         }
     }
@@ -138,6 +143,7 @@ impl<'a> BindingContext<'a> {
         BindingContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            verbose_interval: self.verbose_interval,
             routines: None,
             visible_columns: None,
             working_columns: &[],
@@ -149,6 +155,7 @@ impl<'a> BindingContext<'a> {
         EvaluationContext {
             search_path: self.search_path,
             timezone: self.timezone,
+            verbose_interval: self.verbose_interval,
             enums: self.enums,
             routines: self.routines,
             ..EvaluationContext::default()
@@ -164,6 +171,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
             membership_types: &[],
             search_path: context.search_path,
             timezone: context.timezone,
+            verbose_interval: context.verbose_interval,
             enums: context.enums,
             routines: context.routines,
         }

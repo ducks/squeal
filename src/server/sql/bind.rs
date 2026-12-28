@@ -57,6 +57,7 @@ pub enum Kind {
     Subscripts(Box<Bound>, Box<Bound>, bool),
     Identifier(super::functions::Function, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
+    Zone(super::zone_call::Operation, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -195,6 +196,7 @@ pub(super) fn validate_enum_references(
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -291,6 +293,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -697,6 +700,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
@@ -857,6 +861,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Field(..)
         | ExprKind::Exists(..)
         | ExprKind::Row(..)
+        | ExprKind::AtZone(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
@@ -1531,6 +1536,11 @@ fn bind_scalar(
             return super::record::bind_field(child(inner)?, name, expr.position);
         }
         ExprKind::Row(_) => unreachable!("rows are bound before scalar dispatch"),
+        ExprKind::AtZone(args) => {
+            let mut values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+            values.reverse();
+            return super::zone_call::bind("timezone", values, expr.position);
+        }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
@@ -1638,6 +1648,13 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if matches!(name.as_str(), "timezone" | "current_setting") {
+                return super::zone_call::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                );
+            }
             if matches!(name.as_str(), "date_part" | "extract") && args.len() == 2 {
                 let unit = child(&args[0])?;
                 let time = child(&args[1])?;
@@ -2868,6 +2885,7 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::identifiers::evaluate(*function, &values, context)?
         }
+        Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
             evaluate(&args[0], row, parameters, context)?,
             evaluate(&args[1], row, parameters, context)?,

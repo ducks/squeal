@@ -27,6 +27,7 @@ pub enum ExprKind {
     Attribute(String, usize, Type),
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     ExtractEpoch(Box<Expr>),
+    AtZone(Vec<Expr>),
     UnaryPlus(Box<Expr>),
     BitNot(Box<Expr>),
     UnaryMinus(Box<Expr>),
@@ -1423,6 +1424,24 @@ impl Parser<'_> {
                 left = Expr {
                     position,
                     kind: ExprKind::Binary("[]".into(), Box::new(left), Box::new(index)),
+                };
+                continue;
+            }
+            if minimum <= 10
+                && self.is("at")
+                && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Word(w)) if matches!(w.as_str(),"local"|"time"))
+            {
+                let at = self.tokens[self.cursor].position;
+                self.cursor += 1;
+                let mut args = vec![left];
+                if !self.eat("local") {
+                    self.expect("time")?;
+                    self.expect("zone")?;
+                    args.push(self.expr(11)?);
+                }
+                left = Expr {
+                    position: at,
+                    kind: ExprKind::AtZone(args),
                 };
                 continue;
             }
@@ -3015,6 +3034,12 @@ impl Parser<'_> {
         }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
+        }
+        if self.eat("table") {
+            let source = Source::Table(self.relation_name()?, None);
+            return self
+                .select_tail(Self::all_columns(source))
+                .map(Statement::Select);
         }
         if self.eat("select") {
             return Ok(Statement::Select(self.select()?));
@@ -4880,6 +4905,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

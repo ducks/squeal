@@ -126,6 +126,7 @@ impl Settings {
                 .expect("validated timezone setting"),
             bytea_escape: self.bytea_output == "escape",
             iso_interval: self.interval_style == "iso_8601",
+            verbose_interval: self.interval_style == "postgres_verbose",
             postgres_date_style: self.date_style.starts_with("Postgres"),
             extra_float_digits: self
                 .extra_float_digits

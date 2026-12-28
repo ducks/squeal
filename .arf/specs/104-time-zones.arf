@@ -1,0 +1,16 @@
+what = "Convert time with time zone by session setting, named offset or interval."
+why = "The final timetz queries compare AT LOCAL, timezone and AT TIME ZONE in a stored view."
+how = "Keep the parsed expression form in the stored query. Compute target offsets at evaluation, and render single-table projection definitions from resolved attribute references."
+backup = "Reject unimplemented conversion signatures, zone names and view forms explicitly."
+
+[context]
+id = "104-time-zones"
+status = "complete"
+branch = "feature/time-zones"
+depends_on = ["011b83-view-query-bindings","007i1-session-settings","102-timetz"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/adt/date.c","src/backend/utils/adt/ruleutils.c","src/test/regress/sql/timetz.sql"]
+acceptance = ["Compare converted values, metadata, session changes, view SQL and unchanged timetz output."]
+validation = ["make lint test", "python3 tests/time_zones.py"]
+evidence = ["docs/TIME-ZONES.md"]
