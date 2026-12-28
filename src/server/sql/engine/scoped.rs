@@ -64,10 +64,10 @@ impl Scope<'_> {
         if !self.path.iter().any(|s| custom(s)) {
             return Ok(false);
         }
+        // Session-local catalog snapshots have no persistent relation OID.
         if !create
-            && crate::sql::regclass::CATALOGS
-                .iter()
-                .any(|(name, _)| *name == n.name)
+            && (system_catalogs::is_reserved(&n.name)
+                || matches!(n.name.as_str(), "pg_locks" | "pg_prepared_statements"))
         {
             return Ok(false);
         }
@@ -163,7 +163,7 @@ impl Scope<'_> {
             }
             Statement::Insert(n, ..)
             | Statement::Mutation(n, ..)
-            | Statement::DropView(n)
+            | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
             | Statement::AlterNotNull(n, ..)
             | Statement::AlterDefault(n, ..)
@@ -250,7 +250,7 @@ impl Catalog {
             ))
         }
         for name in views.into_iter().rev() {
-            staged.drop_view(name, crate::sql::SearchPath::Public)?
+            staged.drop_view(name, crate::sql::SearchPath::Public, false, &mut Vec::new())?
         }
         if !tables.is_empty() {
             drop_tables::execute(&mut staged, &tables, crate::sql::SearchPath::Public)?;
