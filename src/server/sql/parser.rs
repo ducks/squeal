@@ -3,7 +3,7 @@ use super::types::*;
 mod administration;
 mod anonymous;
 mod casts;
-pub use administration::{Administration, SchemaCommand};
+pub use administration::{Administration, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -3688,6 +3688,9 @@ impl Parser<'_> {
             return self.security_label();
         }
         if self.eat("alter") {
+            if self.is("role") || self.is("user") {
+                return self.role_statement(true);
+            }
             if self.eat("event") {
                 return self.login_trigger("alter");
             }
@@ -4003,7 +4006,7 @@ impl Parser<'_> {
                 return self.login_trigger("create");
             }
             if self.is("role") || self.is("user") {
-                return self.create_role();
+                return self.role_statement(false);
             }
             if self.eat("domain") {
                 let name = self.relation_name()?;

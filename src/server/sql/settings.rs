@@ -77,6 +77,9 @@ pub struct Settings {
     row_security: bool,
     allow_in_place_tablespaces: bool,
     check_function_bodies: bool,
+    password_encryption: &'static str,
+    scram_iterations: String,
+    md5_password_warnings: bool,
     client_encoding: &'static str,
     client_min_messages: String,
     standard_conforming_strings: String,
@@ -102,6 +105,9 @@ impl Default for Settings {
             row_security: true,
             allow_in_place_tablespaces: false,
             check_function_bodies: true,
+            password_encryption: "scram-sha-256",
+            scram_iterations: "4096".into(),
+            md5_password_warnings: true,
             client_encoding: "UTF8",
             client_min_messages: "notice".into(),
             extra_float_digits: "1".into(),
@@ -176,6 +182,14 @@ impl Settings {
             allow_in_place_tablespaces: self.allow_in_place_tablespaces,
             scans: self.scans,
             check_function_bodies: self.check_function_bodies,
+            password_policy: super::password::Policy {
+                md5: self.password_encryption == "md5",
+                warn: self.md5_password_warnings,
+                iterations: self
+                    .scram_iterations
+                    .parse()
+                    .expect("validated SCRAM iteration count"),
+            },
             statement_deadline: None,
             statement_timestamp: None,
             transaction_timestamp: None,
@@ -216,6 +230,9 @@ impl Settings {
             "timezone" => Ok("TimeZone"),
             "datestyle" => Ok("DateStyle"),
             "search_path" => Ok("search_path"),
+            "password_encryption" => Ok("password_encryption"),
+            "scram_iterations" => Ok("scram_iterations"),
+            "md5_password_warnings" => Ok("md5_password_warnings"),
             "extra_float_digits" => Ok("extra_float_digits"),
             "bytea_output" => Ok("bytea_output"),
             "statement_timeout" => Ok("statement_timeout"),
@@ -308,6 +325,15 @@ impl Settings {
             "TimeZone" => &self.timezone,
             "DateStyle" => &self.date_style,
             "search_path" => &self.search_path,
+            "password_encryption" => self.password_encryption,
+            "scram_iterations" => &self.scram_iterations,
+            "md5_password_warnings" => {
+                if self.md5_password_warnings {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             "extra_float_digits" => &self.extra_float_digits,
             "bytea_output" => &self.bytea_output,
             "statement_timeout" => &self.statement_timeout.display,
@@ -437,6 +463,7 @@ impl Settings {
                 self.xmloption = mode;
             }
             "allow_in_place_tablespaces"
+            | "md5_password_warnings"
             | "check_function_bodies"
             | "row_security"
             | "enable_hashagg"
@@ -458,6 +485,7 @@ impl Settings {
                 };
                 match name {
                     "allow_in_place_tablespaces" => self.allow_in_place_tablespaces = parsed,
+                    "md5_password_warnings" => self.md5_password_warnings = parsed,
                     "check_function_bodies" => self.check_function_bodies = parsed,
                     "row_security" => self.row_security = parsed,
                     "enable_hashagg" => self.scans.hashagg = parsed,
@@ -494,6 +522,24 @@ impl Settings {
                     return Err(invalid().hint("Available values: escape, hex."));
                 }
                 self.bytea_output = lower;
+            }
+            "password_encryption" => {
+                self.password_encryption = match lower.as_str() {
+                    "md5" => "md5",
+                    "scram-sha-256" => "scram-sha-256",
+                    _ => return Err(invalid().hint("Available values: md5, scram-sha-256.")),
+                }
+            }
+            "scram_iterations" => {
+                let n = value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(invalid)?;
+                if n > super::password::MAX_ITERATIONS {
+                    return Err(SqlError::new("54000", "SCRAM iteration limit exceeded"));
+                }
+                self.scram_iterations = n.to_string();
             }
             "extra_float_digits" => {
                 let number: i32 = value.trim().parse().map_err(|_| {

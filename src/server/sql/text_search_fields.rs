@@ -355,12 +355,6 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
             }
         }
     }
-    if to.contains('\\') {
-        return Err(SqlError::new(
-            "0A000",
-            "replacement escapes are unsupported",
-        ));
-    }
     if pattern.len() > MAX_PATTERN
         || text.len() > 256 * 1024
         || (pattern.len() + 1).saturating_mul(text.len() + 1) > MAX_STEPS
@@ -371,6 +365,15 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
         ));
     }
 
+    if to.contains('\\') {
+        if global {
+            return Err(SqlError::new(
+                "0A000",
+                "global replacement escapes are unsupported",
+            ));
+        }
+        return replace_captures(text, pattern, to);
+    }
     let mut pattern = pattern.chars().peekable();
     let mut longest = vec![0; text.len() + 1];
     loop {
@@ -402,6 +405,52 @@ pub(super) fn regexp_replace(text: &str, pattern: &str, to: &str, flags: &str) -
         return Err(SqlError::new("54000", "replacement result too large"));
     }
     result.push_str(&text[copied..]);
+    Ok(result)
+}
+
+fn replace_captures(text: &str, pattern: &str, to: &str) -> Result<String> {
+    // Restrict the capture engine to a single greedy branch in the C locale.
+    let unsupported = || SqlError::new("0A000", "unsupported capture replacement syntax");
+    let mut chars = pattern.chars().peekable();
+    branch(&mut chars)?;
+    if chars.next().is_some()
+        || !text.is_ascii()
+        || !pattern.is_ascii()
+        || ["&&", "~~", "--"].iter().any(|s| pattern.contains(s))
+    {
+        return Err(unsupported());
+    }
+    let re = regex::RegexBuilder::new(pattern)
+        .dot_matches_new_line(true)
+        .size_limit(MAX_STEPS)
+        .build()
+        .map_err(|_| unsupported())?;
+    let Some(groups) = re.captures(text) else {
+        return Ok(text.to_owned());
+    };
+    let matched = groups.get(0).unwrap();
+    let mut result = String::from(&text[..matched.start()]);
+    let mut replacement = to.chars();
+    while let Some(c) = replacement.next() {
+        if c == '\\' {
+            match replacement.next() {
+                Some(n @ '1'..='9') => {
+                    if let Some(v) = groups.get(n as usize - '0' as usize) {
+                        result.push_str(v.as_str())
+                    }
+                }
+                Some('&') => result.push_str(matched.as_str()),
+                Some('\\') => result.push('\\'),
+                _ => return Err(unsupported()),
+            }
+        } else {
+            result.push(c);
+        }
+        if result.len() + text.len() - matched.end() > MAX_BYTES {
+            return Err(SqlError::new("54000", "replacement result too large"));
+        }
+    }
+    result.push_str(&text[matched.end()..]);
     Ok(result)
 }
 

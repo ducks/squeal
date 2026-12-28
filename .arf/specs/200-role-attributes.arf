@@ -1,0 +1,16 @@
+what = "Store and alter PostgreSQL role attributes, including independent login and administrative flags."
+why = "The roleattributes regression reads pg_authid after each CREATE and ALTER ROLE or USER."
+how = "Parse optional boolean attributes, apply changes to the staged catalog and derive pg_authid and pg_roles from one representation."
+backup = "Keep the bootstrap administration boundary. Do not implement password authentication or accept unsupported role options."
+
+[context]
+id = "200-role-attributes"
+status = "complete"
+branch = "feature/role-attributes"
+depends_on = ["168-schema-roles"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/user.c", "src/include/catalog/pg_authid.h", "src/test/regress/sql/roleattributes.sql"]
+acceptance = ["Compare independent flags, rollback, role defaults, restart and unchanged roleattributes.sql with PostgreSQL 18.7."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/role_attributes.py", "python3 tests/schema_roles.py", "python3 tests/psql_policies.py"]
+evidence = ["docs/ROLE-ATTRIBUTES.md"]

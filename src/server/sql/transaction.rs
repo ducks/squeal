@@ -1769,6 +1769,13 @@ impl Session {
         };
         if self.settings.allows_notice() {
             self.notices.extend(notices);
+        } else {
+            self.notices.extend(
+                notices
+                    .into_iter()
+                    .filter(|n| n.code.starts_with("01"))
+                    .filter_map(|n| self.settings.warning(n)),
+            );
         }
         Ok((output, notice))
     }

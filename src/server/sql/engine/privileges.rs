@@ -86,7 +86,11 @@ impl Privileges {
             .map(|entry| 256 + entry.columns.len() * 64)
             .sum::<usize>()
             + self.owner.len()
-            + self.roles.len() * 192
+            + self
+                .roles
+                .values()
+                .map(|r| 224 + r.verifier.as_ref().map_or(0, String::len))
+                .sum::<usize>()
             + self.owners.len() * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {
@@ -106,20 +110,32 @@ impl Privileges {
             .auth_rows()
             .into_iter()
             .map(|row| {
-                let [oid, name, admin, create, login]: [Value; 5] =
-                    row.try_into().expect("auth row");
+                let [
+                    oid,
+                    name,
+                    admin,
+                    inherit,
+                    create,
+                    db,
+                    login,
+                    replication,
+                    bypass,
+                    limit,
+                    _,
+                    until,
+                ]: [Value; 12] = row.try_into().expect("auth row");
                 vec![
                     name,
-                    admin.clone(),
-                    Value::Bool(true),
-                    create,
-                    admin.clone(),
-                    login,
-                    admin.clone(),
-                    Value::Integer(-1),
-                    Value::Text("********".into()),
-                    Value::Null,
                     admin,
+                    inherit,
+                    create,
+                    db,
+                    login,
+                    replication,
+                    limit,
+                    Value::Text("********".into()),
+                    until,
+                    bypass,
                     Value::Null,
                     oid,
                 ]
@@ -153,8 +169,15 @@ impl Privileges {
                 ("oid", Type::Oid),
                 ("rolname", Type::Name),
                 ("rolsuper", Type::Bool),
+                ("rolinherit", Type::Bool),
                 ("rolcreaterole", Type::Bool),
+                ("rolcreatedb", Type::Bool),
                 ("rolcanlogin", Type::Bool),
+                ("rolreplication", Type::Bool),
+                ("rolbypassrls", Type::Bool),
+                ("rolconnlimit", Type::Int4),
+                ("rolpassword", Type::Text),
+                ("rolvaliduntil", Type::Timestamptz(None)),
             ],
             self.auth_rows(),
         )
@@ -255,7 +278,6 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
         "pg_class" => &[
             1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23, 34,
         ],
-        "pg_authid" => &[1, 2, 3, 5, 7],
         "pg_database" => &[1, 2, 8],
         "pg_am" => &[1, 2, 4],
         "pg_type" => &[1, 2, 14, 11, 16, 7, 26, 29],
