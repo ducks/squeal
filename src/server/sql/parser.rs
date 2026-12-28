@@ -721,6 +721,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 symbol.push(chars[i]);
                 i += 1;
             }
+            if matches!(symbol.as_str(), "|" | "||") && chars.get(i) == Some(&'/') {
+                symbol.push('/');
+                i += 1;
+            }
             if matches!(symbol.as_str(), "~" | "!~") && chars.get(i) == Some(&'*') {
                 symbol.push('*');
                 i += 1;
@@ -1760,6 +1764,9 @@ impl Parser<'_> {
                 self.identifier()?,
             ),
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "|/" || s == "||/" => {
+                ExprKind::Call(s, vec![self.expr(7)?])
+            }
             TokenKind::Symbol(s) if s == "@@" => {
                 ExprKind::Call("center".into(), vec![self.expr(7)?])
             }
