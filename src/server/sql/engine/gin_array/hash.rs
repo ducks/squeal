@@ -225,6 +225,19 @@ pub(in crate::sql::engine) fn maintain(
             }
             index.invalidate();
         } else if let Some(pos) = table
+            .ordered_indexes
+            .iter()
+            .position(|i| i.name.as_ref() == name.name)
+        {
+            if let Some(factor) = fillfactor {
+                table.ordered_indexes[pos].fillfactor = Some(factor);
+            } else {
+                let mut idx = table.ordered_indexes[pos].clone();
+                idx.rebuild(table)?;
+                table.ordered_indexes[pos] = idx;
+            }
+            staged.class_catalog.take();
+        } else if let Some(pos) = table
             .gin_indexes
             .iter()
             .position(|i| i.name == name.name && i.hash)

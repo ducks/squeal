@@ -7,10 +7,16 @@ pub(super) fn is_reserved(name: &str) -> bool {
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let unlogged = catalog.unlogged_names();
+    let mut factors = std::collections::BTreeMap::new();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
     for table in catalog.tables.values() {
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
+        for index in &table.ordered_indexes {
+            if let Some(f) = index.fillfactor {
+                factors.insert(index.name.as_ref(), f);
+            }
+        }
         for index in &table.gist_indexes {
             methods.insert(
                 index.name.as_str(),
@@ -114,7 +120,9 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 b'n'
             }),
             Value::Bool(catalog.partitions.children.contains_key(name)),
-            if let Some(values) = options {
+            if let Some(factor) = factors.get(name) {
+                super::reloptions::array(&[format!("fillfactor={factor}")])
+            } else if let Some(values) = options {
                 super::reloptions::array(values)
             } else if let Some(opts) = table.and_then(|t| t.options.as_deref()) {
                 super::reloptions::array(&opts.main)

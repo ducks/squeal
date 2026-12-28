@@ -188,6 +188,7 @@ pub enum IndexKind {
         fillfactor: Option<u8>,
     },
     Ordinary {
+        fillfactor: Option<u8>,
         classes: Vec<IndexClass>,
         predicate: Option<String>,
         order: Vec<IndexOrder>,
@@ -4662,8 +4663,38 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if matches!(method.as_str(), "hash" | "spgist") && self.eat("with")
-                {
+                let fillfactor = if method == "btree" && !unique && self.eat("with") {
+                    let mut factor = None;
+                    for (key, val) in self.storage_options(false)? {
+                        if key != "fillfactor" {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!("unrecognized parameter \"{key}\""),
+                            ));
+                        }
+                        if factor.is_some() {
+                            return Err(SqlError::new(
+                                "22023",
+                                "parameter \"fillfactor\" specified more than once",
+                            ));
+                        }
+                        let n = val.parse::<i32>().map_err(|_| {
+                            SqlError::new(
+                                "22023",
+                                format!("invalid value for integer option \"fillfactor\": {val}"),
+                            )
+                        })?;
+                        if !(10..=100).contains(&n) {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!("value {n} out of bounds for option \"fillfactor\""),
+                            )
+                            .detail("Valid values are between \"10\" and \"100\"."));
+                        }
+                        factor = Some(n as u8);
+                    }
+                    factor
+                } else if matches!(method.as_str(), "hash" | "spgist") && self.eat("with") {
                     Some(self.index_fillfactor()?)
                 } else {
                     None
@@ -4726,6 +4757,7 @@ impl Parser<'_> {
                         }
                     } else {
                         IndexKind::Ordinary {
+                            fillfactor,
                             classes,
                             predicate,
                             order,

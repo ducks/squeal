@@ -9,6 +9,8 @@ type Directory = Arc<Vec<(i64, usize)>>;
 pub(super) struct Definition {
     pub(super) name: Box<str>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fillfactor: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) include: Option<Box<Included>>,
     pub(super) columns: Box<[usize]>,
     // Legacy definitions omit ordering and use ASC NULLS LAST for every key.
@@ -148,6 +150,7 @@ impl Definition {
         order: Vec<IndexOrder>,
         predicate: Option<String>,
         expressions: Vec<String>,
+        fillfactor: Option<u8>,
         table: &Table,
     ) -> Result<Self> {
         let include = (columns.len() > order.len()).then(|| {
@@ -158,6 +161,7 @@ impl Definition {
         });
         let mut index = Self {
             name: name.into(),
+            fillfactor,
             include,
             columns: columns.into(),
             order: order
@@ -182,6 +186,13 @@ impl Definition {
             include.charge(&table.rows, &positions, 0, &mut available)?;
         }
         self.sort(table, &[], &mut positions)?;
+        if let Some(factor) = self.fillfactor {
+            let slots = (positions.len() * 100).div_ceil(usize::from(factor));
+            if slots > MAX_BYTES / std::mem::size_of::<usize>() {
+                return Err(limit("btree fillfactor allocation exceeds budget"));
+            }
+            positions.reserve_exact(slots - positions.len());
+        }
         self.positions = positions;
         let reserved = self.directory.take().map_or(0, |g| g.capacity());
         self.directory = OnceLock::from(self.index_keys(&table.rows, reserved));
@@ -210,6 +221,9 @@ impl Definition {
     }
 
     fn check_columns(&self, table: &Table) -> Result<()> {
+        if self.fillfactor.is_some_and(|f| !(10..=100).contains(&f)) {
+            return Err(limit("invalid btree fillfactor"));
+        }
         if self.name.is_empty()
             || self.name.len() > 63
             || self.name.contains('\0')
