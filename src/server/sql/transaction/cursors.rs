@@ -244,7 +244,7 @@ impl<'a> Frame<'a> {
             positions: cursors
                 .entries
                 .iter()
-                .map(|(n, c)| (n.clone(), (c.position.clone(), c.output.rows.len())))
+                .map(|(n, c)| (n.clone(), (c.position.clone(), c.tuples.ends.len())))
                 .collect(),
             held: cursors
                 .entries
@@ -373,7 +373,7 @@ impl<'a> Frame<'a> {
             staged
                 .entries
                 .iter()
-                .map(|(n, c)| (n.clone(), (c.position.clone(), c.output.rows.len()))),
+                .map(|(n, c)| (n.clone(), (c.position.clone(), c.tuples.ends.len()))),
         );
         state.pending.entries.extend(staged.entries);
         Ok(())

@@ -202,6 +202,8 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "xmlmap" => {
             "standalone: declares its own objects and tests mapping errors on the pinned no-libxml build"
         }
+        "namespace" => "standalone: creates its own schemas and objects for namespace checks",
+        "sysviews" => "standalone: reads built-in views using its own session objects",
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
@@ -312,6 +314,18 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if matches!(name, "create_operator" | "create_role") {
         return (
             "requires test_setup: public schema CREATE privilege for delegated roles",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "float8" {
+        return (
+            "requires test_setup: original float8_tbl after temporary table drop",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "dependency" {
+        return (
+            "requires test_setup: public schema CREATE for delegated table owners",
             vec!["test_setup".into()],
         );
     }

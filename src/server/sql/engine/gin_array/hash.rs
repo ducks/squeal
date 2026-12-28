@@ -236,7 +236,7 @@ pub(in crate::sql::engine) fn maintain(
                 table.ordered_indexes[pos].fillfactor = Some(factor);
             } else {
                 let mut idx = table.ordered_indexes[pos].clone();
-                idx.rebuild(table)?;
+                idx.rebuild_with_context(table, context)?;
                 table.ordered_indexes[pos] = idx;
             }
             staged.class_catalog.take();
