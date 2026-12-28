@@ -11,6 +11,9 @@ pub(super) fn plan(
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
     }
+    if let Some(plan) = predicate::explain(query)? {
+        return Ok(plan);
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
@@ -98,7 +101,7 @@ fn typed_expression(
                 .nth(*i)
                 .ok_or_else(unsupported)?;
             let name = quote(&col.name);
-            if qualify && sources.len() > 1 {
+            if qualify && (sources.len() > 1 || matches!(sources[0].kind, SourceKind::Join(..))) {
                 format!(
                     "{}.{name}",
                     quote(col.qualifier.as_deref().ok_or_else(unsupported)?)
@@ -115,8 +118,12 @@ fn typed_expression(
                 .name;
             format!("'{}'::{}", value.label.replace('\'', "''"), quote(name))
         }
-        Kind::Literal(Value::Text(s)) if expr.ty == Type::Text => {
-            format!("'{}'::text", s.replace('\'', "''"))
+        Kind::Literal(Value::Float8(n)) => {
+            format!("'{}'::double precision", crate::sql::float8::render(*n, 1))
+        }
+        Kind::Literal(Value::Float4(n)) => format!("'{}'::real", crate::sql::float4::render(*n, 1)),
+        Kind::Literal(Value::Text(s)) if matches!(expr.ty, Type::Text | Type::Name) => {
+            format!("'{}'::{}", s.replace('\'', "''"), expr.ty.name())
         }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {

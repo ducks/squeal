@@ -1,4 +1,5 @@
 mod alter_default;
+mod alter_not_null;
 mod brin;
 #[cfg(test)]
 mod capacity_tests;
@@ -19,10 +20,12 @@ mod folding;
 mod index_definition;
 mod join_using;
 mod mutation;
+mod predicate;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
+mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
 mod delta;
@@ -839,7 +842,7 @@ impl Catalog {
                 index.validate(table)?;
                 // Recovery populates the derived key directory after the
                 // original metadata charge. Account for its allocation too.
-                bytes = write::budget(bytes, index.bytes().saturating_sub(before))?;
+                bytes = write::catalog_budget(bytes, index.bytes().saturating_sub(before))?;
             }
             for index in &table.unique_indexes {
                 index.keys(table)?;
@@ -1286,6 +1289,7 @@ pub(super) fn execute_with_notices(
             | Statement::DropView(..)
             | Statement::AddPrimaryKey(..)
             | Statement::DropConstraint(..)
+            | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
     ) {
         catalog.class_catalog.take();
@@ -1425,6 +1429,7 @@ pub(super) fn execute_with_notices(
         | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
+        | Statement::Checkpoint
         | Statement::Setting(_) => Err(SqlError::new(
             "0A000",
             "transaction control requires a session",
@@ -1433,6 +1438,9 @@ pub(super) fn execute_with_notices(
             require_writable_with_path(&name, context.search_path, "relation")?;
             table_with_path(catalog, &name, context.search_path)?;
             Ok(Output::command("LOCK TABLE"))
+        }
+        Statement::HashMaintenance(name, fillfactor) => {
+            gin_array::maintain(catalog, name, fillfactor, context)
         }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
@@ -1527,6 +1535,9 @@ pub(super) fn execute_with_notices(
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::AlterNotNull(name, column, set, only) => {
+            alter_not_null::execute(catalog, name, column, set, only, context.search_path)
+        }
         Statement::AlterDefault(name, column, default) => {
             alter_default::execute(catalog, name, column, default, context.into())
         }
@@ -1900,6 +1911,10 @@ pub(super) fn execute_with_notices(
                 }
             }
             Ok(Output::command(tag))
+        }
+        Statement::Truncate(names) => {
+            truncate::execute(catalog, &names, context.search_path)?;
+            Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {
             drop_tables::execute(catalog, &names, context.search_path)?;
@@ -2306,6 +2321,16 @@ fn bind_source_columns<'a>(
             } else {
                 join_using::bind(&keys, &columns, &mut visible, split, context)?
             };
+            if matches!(join_type, super::parser::JoinType::Full)
+                && (!matches!(left.kind, SourceKind::Table(..))
+                    || !matches!(right.kind, SourceKind::Table(..))
+                    || equality_pair(&on, left.columns.len()).is_none())
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "FULL JOIN requires a direct integer equality between two tables",
+                ));
+            }
             return Ok((
                 SourcePlan {
                     columns,
@@ -2697,6 +2722,28 @@ fn source_rows(
             Ok(vec![row])
         }
         SourceKind::Join(left, right, on, join_type) => {
+            if matches!(join_type, super::parser::JoinType::Full) {
+                return predicate::full_join(left, right, on, context);
+            }
+            if matches!(join_type, super::parser::JoinType::Left)
+                && matches!(on.kind, Kind::Literal(Value::Bool(false)))
+                && matches!(right.kind, SourceKind::Table(..))
+            {
+                let left = source_rows(left, depth + 1, parameters, context)?;
+                if let SourceKind::Table(table, _) = &right.kind {
+                    if left.len().saturating_mul(table.rows.len()) > MAX_ROWS {
+                        return Err(limit("cross join row limit exceeded"));
+                    }
+                }
+                return join_rows(
+                    left,
+                    &[],
+                    None,
+                    parameters,
+                    Some(right.columns.len()),
+                    context,
+                );
+            }
             let null_columns =
                 matches!(join_type, super::parser::JoinType::Left).then_some(right.columns.len());
             let left = source_rows(left, depth + 1, parameters, context)?;
@@ -3288,6 +3335,7 @@ fn prepare_select_arm<'a>(
         count,
         distinct: select.distinct,
     })?;
+    predicate::optimize(&mut plan);
     plan_comma_join(&mut plan);
     view_execution::inherit_parameters(&mut plan);
     Ok(plan)

@@ -12,7 +12,7 @@ enum Access<'a> {
     Primary,
     Ordinary(&'a ordered_index::Definition),
     EnumUnique,
-    EnumHash(&'a gin_array::Definition),
+    Hash(&'a gin_array::Definition),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +20,7 @@ enum Scalar<'a> {
     Min,
     Integer(i64),
     Enum(&'a crate::sql::enums::EnumValue),
+    Hash(&'a Value),
     Null,
 }
 
@@ -66,12 +67,19 @@ fn range<'a>(expr: &'a Bound, index: &Index<'_>) -> Option<(Endpoint<'a>, Endpoi
     let Kind::Binary(op, a, b) = &expr.kind else {
         return None;
     };
-    let (Kind::Column(slot), Kind::Literal(value @ (Value::Integer(_) | Value::Enum(_)))) =
-        (&a.kind, &b.kind)
-    else {
+    let (Kind::Column(slot), Kind::Literal(value)) = (&a.kind, &b.kind) else {
         return None;
     };
-    if *slot != index.column || (matches!(index.access, Access::EnumHash(_)) && op != "=") {
+    if *slot != index.column {
+        return None;
+    }
+    if let Access::Hash(hash) = index.access {
+        if op != "=" || !hash.usable(value) {
+            return None;
+        }
+        return Some(((Scalar::Hash(value), false), (Scalar::Hash(value), true)));
+    }
+    if !matches!(value, Value::Integer(_) | Value::Enum(_)) {
         return None;
     }
     let n = scalar(value);
@@ -122,10 +130,10 @@ fn indexes(table: &Table) -> impl Iterator<Item = Index<'_>> {
         })
     });
     let hashes = table.gin_indexes.iter().filter_map(|idx| {
-        (idx.hash && matches!(table.columns[idx.column].ty, Type::Enum(_))).then_some(Index {
+        idx.hash.then_some(Index {
             name: &idx.name,
             column: idx.column,
-            access: Access::EnumHash(idx),
+            access: Access::Hash(idx),
         })
     });
     primary
@@ -246,7 +254,7 @@ impl<'a> Plan<'a> {
                 }
             }
             if scans.indexscan
-                && !matches!(index.access, Access::EnumHash(_))
+                && !matches!(index.access, Access::Hash(_))
                 && order.is_some_and(|(slot, _)| slot == index.column)
             {
                 score += 1;
@@ -260,11 +268,11 @@ impl<'a> Plan<'a> {
             plan.disabled = false;
             plan.bitmap = !scans.indexscan;
             plan.direction = order
-                .filter(|_| !plan.bitmap && !matches!(index.access, Access::EnumHash(_)))
+                .filter(|_| !plan.bitmap && !matches!(index.access, Access::Hash(_)))
                 .filter(|(slot, _)| *slot == index.column)
                 .map(|(_, desc)| desc);
             plan.filters.retain(|term| {
-                if matches!(index.access, Access::EnumHash(_)) && !plan.conditions.is_empty() {
+                if matches!(index.access, Access::Hash(_)) && !plan.conditions.is_empty() {
                     return true;
                 }
                 if let Some((lower, upper)) = range(term, index) {
@@ -332,6 +340,9 @@ impl<'a> Plan<'a> {
         context: EvaluationContext,
         visit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
+        if self.empty() {
+            return Ok(());
+        }
         let rows = &self.table.rows;
         if let Some(pair) = &self.pair {
             return pair.scan(rows, context, parameters, self.count_rows, visit);
@@ -340,7 +351,7 @@ impl<'a> Plan<'a> {
             || self
                 .index
                 .as_ref()
-                .is_some_and(|idx| matches!(idx.access, Access::EnumHash(_)));
+                .is_some_and(|idx| matches!(idx.access, Access::Hash(_)));
         let mut emit = |row: &[Value]| {
             context.check_timeout()?;
             for filter in self
@@ -410,11 +421,11 @@ impl<'a> Plan<'a> {
                 |(n, _)| Scalar::Integer(*n),
                 |&(n, pos)| visit(pos, Some(n)),
             ),
-            Access::EnumHash(hash) => {
-                let Scalar::Enum(value) = self.bounds.0.0 else {
+            Access::Hash(hash) => {
+                let Scalar::Hash(value) = self.bounds.0.0 else {
                     unreachable!("hash equality")
                 };
-                for pos in hash.enum_matches(value) {
+                for pos in hash.matches(value) {
                     if !visit(pos, None)? {
                         break;
                     }
@@ -483,6 +494,12 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    fn empty(&self) -> bool {
+        self.filters
+            .iter()
+            .any(|expr| matches!(expr.kind, Kind::Literal(Value::Bool(false))))
+    }
+
     pub(super) fn explain(&self, query: &PreparedSelect<'_>) -> Result<Output> {
         let mut lines = Vec::new();
         let mut depth = 0;
@@ -497,6 +514,10 @@ impl<'a> Plan<'a> {
         if self.count_rows {
             explain::node(&mut lines, depth, "Aggregate");
             depth += 1;
+        }
+        if self.empty() {
+            predicate::empty(&mut lines, depth);
+            return Ok(explain::output(lines));
         }
         let mut target = quote(self.name);
         if let Some(alias) = query.plans[0]
