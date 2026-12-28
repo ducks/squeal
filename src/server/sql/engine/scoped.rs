@@ -163,7 +163,7 @@ impl Scope<'_> {
             }
             Statement::Insert(n, ..)
             | Statement::Mutation(n, ..)
-            | Statement::DropView(n)
+            | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
             | Statement::AlterNotNull(n, ..)
             | Statement::AlterDefault(n, ..)
@@ -250,7 +250,7 @@ impl Catalog {
             ))
         }
         for name in views.into_iter().rev() {
-            staged.drop_view(name, crate::sql::SearchPath::Public)?
+            staged.drop_view(name, crate::sql::SearchPath::Public, false, &mut Vec::new())?
         }
         if !tables.is_empty() {
             drop_tables::execute(&mut staged, &tables, crate::sql::SearchPath::Public)?;
