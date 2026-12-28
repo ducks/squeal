@@ -4,6 +4,7 @@ use crate::sql::{order, parser::WindowOrder};
 pub(super) struct Plan {
     key: Key,
     lag: bool,
+    pub(super) rank: bool,
     destination: usize,
     descending: bool,
     nulls_first: bool,
@@ -38,7 +39,7 @@ impl Plan {
         let lag = matches!(projections[destination].kind, Kind::Lag(_));
         let key = if let Some(i) = projections.iter().position(|v| v == &key) {
             Key::Output(i)
-        } else if let (true, Kind::Column(slot)) = (lag, key.kind) {
+        } else if let (true, Kind::Column(slot)) = (lag || window.rank, key.kind) {
             Key::Source(slot)
         } else {
             return Err(SqlError::new(
@@ -48,11 +49,26 @@ impl Plan {
         };
         Ok(Self {
             lag,
+            rank: window.rank,
             key,
             destination,
             descending: window.descending,
             nulls_first: window.nulls_first,
         })
+    }
+
+    pub(super) fn spatial_key<'a>(&self, projections: &'a [Bound]) -> Option<&'a Bound> {
+        if !self.rank || self.descending || self.nulls_first {
+            return None;
+        }
+        if let Key::Output(i) = self.key {
+            let key = &projections[i];
+            if matches!(&key.kind,Kind::Binary(op,l,_) if op=="<->"&&crate::sql::geometry::polygon::region(l.ty))
+            {
+                return Some(key);
+            }
+        }
+        None
     }
 
     pub(super) fn hidden_key(&self) -> Option<usize> {
@@ -86,13 +102,23 @@ impl Plan {
             if reverse { cmp.reverse() } else { cmp }
         });
         let mut previous = Value::Null;
-        for (index, (row, keys, _)) in rows.iter_mut().enumerate() {
+        let mut rank = 1;
+        for (index, entry) in rows.iter_mut().enumerate() {
+            if self.rank {
+                let key = self.value(entry);
+                if !order::compare(&previous, key).is_eq() {
+                    rank = index as i64 + 1;
+                    previous = key.clone();
+                }
+            }
+            let (row, keys, _) = entry;
             if self.lag {
                 // Shift the already materialized argument, preserving NULLs
                 // and never re-evaluating a volatile source expression.
                 std::mem::swap(&mut previous, &mut row[self.destination]);
             } else {
-                row[self.destination] = Value::Integer(index as i64 + 1);
+                row[self.destination] =
+                    Value::Integer(if self.rank { rank } else { index as i64 + 1 });
             }
             for ((key, _), value) in order.iter().zip(keys) {
                 if matches!(key, order::Key::Output(i) if *i == self.destination) {

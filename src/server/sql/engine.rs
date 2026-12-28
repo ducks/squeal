@@ -1897,7 +1897,7 @@ pub(super) fn execute_from(
                     let context = context.with_relations(&plan.relations);
                     plan.validate_execution(&[], context)?;
                     plan.visit_rows(&[], context, &mut |row| {
-                        if values.len() == MAX_ROWS {
+                        if values.len() == MAX_TABLE_ROWS {
                             return Err(limit("CREATE TABLE AS row limit exceeded"));
                         }
                         // Catch unsupported projected representations before the WAL commit.
@@ -3146,13 +3146,20 @@ fn prepare_select_arm<'a>(
                 });
             }
             Item::RowNumber(alias, _, order) => {
+                let rank = order.as_ref().is_some_and(|w| w.rank);
                 if order.is_some() {
                     window = order;
                 }
                 projections.push(Bound {
                     kind: Kind::RowNumber,
                     ty: Type::Int8,
-                    label: alias.unwrap_or_else(|| "row_number".into()),
+                    label: alias.unwrap_or_else(|| {
+                        if rank {
+                            "rank".into()
+                        } else {
+                            "row_number".into()
+                        }
+                    }),
                 });
             }
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
@@ -3738,7 +3745,7 @@ impl PreparedSelect<'_> {
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
         let unique = distinct_on.map(|keys| distinct_on::Plan::build(self, keys, context.scans));
-        let table = if window.is_none() && unique.is_none() {
+        let table = if window.as_ref().is_none_or(|w| w.rank) && unique.is_none() {
             table_plan::Plan::build(self, context.scans)
         } else {
             None

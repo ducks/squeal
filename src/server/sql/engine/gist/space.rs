@@ -119,31 +119,56 @@ impl Probe<'_> {
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
         let p = self.index.partition(table)?;
-        let bounds = polygon::bounds(self.key)?;
-        let range = search_range(self.op, bounds);
-        let mut bits = if bitmap {
-            vec![false; table.rows.len()]
-        } else {
-            Vec::new()
-        };
         let mut slots = Vec::new();
-        walk(&p.entries, 0, &range, &mut |&(key, slot)| {
-            if polygon::relation(self.op, key, bounds) {
-                if bitmap {
-                    bits[slot] = true;
-                } else {
-                    slots.push(slot);
-                }
-            }
-        });
-        if bitmap {
-            slots.extend(
-                bits.into_iter()
-                    .enumerate()
-                    .filter_map(|(slot, set)| set.then_some(slot)),
-            );
+        if self.op == "<->" {
+            slots.extend(p.entries.iter().map(|entry| entry.1));
         } else {
-            slots.sort_unstable();
+            let bounds = polygon::bounds(self.key)?;
+            let range = search_range(self.op, bounds);
+            let mut bits = if bitmap {
+                vec![false; table.rows.len()]
+            } else {
+                Vec::new()
+            };
+
+            walk(&p.entries, 0, &range, &mut |&(key, slot)| {
+                if polygon::relation(self.op, key, bounds) {
+                    if bitmap {
+                        bits[slot] = true;
+                    } else {
+                        slots.push(slot);
+                    }
+                }
+            });
+            if bitmap {
+                slots.extend(
+                    bits.into_iter()
+                        .enumerate()
+                        .filter_map(|(slot, set)| set.then_some(slot)),
+                );
+            } else {
+                slots.sort_unstable();
+            }
+        }
+        if let Some(key) = self.distance {
+            // Exact reordering of lossy polygon envelope candidates. Null
+            // entries omitted from the partition come last on an open scan.
+            let mut ranked = Vec::with_capacity(slots.len());
+            for slot in slots.drain(..) {
+                let distance = polygon::evaluate(
+                    "<->",
+                    table.rows[slot][self.index.column].clone(),
+                    key.clone(),
+                )?;
+                ranked.push((distance, slot));
+            }
+            ranked.sort_unstable();
+            slots.extend(ranked.into_iter().map(|(_, slot)| slot));
+            if self.op == "<->" {
+                slots.extend(table.rows.iter().enumerate().filter_map(|(slot, row)| {
+                    matches!(row[self.index.column], Value::Null).then_some(slot)
+                }));
+            }
         }
         for slot in slots {
             if !emit(&table.rows[slot])? {

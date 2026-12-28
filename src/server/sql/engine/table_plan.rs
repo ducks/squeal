@@ -38,6 +38,8 @@ pub(super) struct Plan<'a> {
     bitmap: bool,
     count_rows: bool,
     spatial: Option<gist::Probe<'a>>,
+    window: bool,
+    spatial_order: Option<&'a Bound>,
     pair: Option<bitmap::Pair<'a>>,
     disabled: bool,
     bounds: (Endpoint<'a>, Endpoint<'a>),
@@ -159,7 +161,9 @@ fn simple(expr: &Bound) -> bool {
         Kind::Binary(op, a, b)
             if matches!(
                 op.as_str(),
-                "~=" | "<@"
+                "<->"
+                    | "~="
+                    | "<@"
                     | "@>"
                     | "&&"
                     | "<<"
@@ -209,7 +213,10 @@ impl<'a> Plan<'a> {
             || (!query.aggregates.is_empty() && !count_rows)
             || !query.group_by.is_empty()
             || query.having.is_some()
-            || !query.projections.iter().all(simple)
+            || !query
+                .projections
+                .iter()
+                .all(|p| simple(p) || query.window.is_some() && matches!(p.kind, Kind::RowNumber))
             || query.filter.as_ref().is_some_and(|f| !simple(f))
             || query
                 .order
@@ -245,6 +252,8 @@ impl<'a> Plan<'a> {
             bitmap: false,
             count_rows,
             spatial: None,
+            window: query.window.is_some(),
+            spatial_order: None,
             pair: None,
             disabled: !scans.seqscan,
             bounds: ((Scalar::Min, false), (Scalar::Null, true)),
@@ -257,6 +266,22 @@ impl<'a> Plan<'a> {
             || (!scans.indexscan && !scans.bitmapscan)
         {
             return Some(plan);
+        }
+        if scans.indexscan && plan.filters.len() <= 1 {
+            if let Some(key) = query
+                .window
+                .as_ref()
+                .and_then(|w| w.spatial_key(&query.projections))
+            {
+                if let Some(probe) = gist::Probe::ordered(table, plan.filters.first().copied(), key)
+                {
+                    plan.spatial = Some(probe);
+                    plan.spatial_order = Some(key);
+                    plan.disabled = false;
+                    plan.conditions = std::mem::take(&mut plan.filters);
+                    return Some(plan);
+                }
+            }
         }
         if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
@@ -347,7 +372,7 @@ impl<'a> Plan<'a> {
     ) -> Result<()> {
         let rows = &self.table.rows;
         if rows.len()
-            > if self.count_rows {
+            > if self.count_rows || self.window {
                 MAX_TABLE_ROWS
             } else {
                 MAX_ROWS
@@ -557,6 +582,18 @@ impl<'a> Plan<'a> {
             explain::node(&mut lines, depth, "Aggregate");
             depth += 1;
         }
+        if self.window {
+            let key = self.spatial_order.ok_or_else(explain::unsupported)?;
+            explain::node(&mut lines, depth, "WindowAgg");
+            let expr = explain::expression(key, &query.plans, false)?;
+            explain::detail(
+                &mut lines,
+                depth,
+                "Window",
+                &format!("w1 AS (ORDER BY {expr} ROWS UNBOUNDED PRECEDING)"),
+            );
+            depth += 1;
+        }
         if self.empty() {
             predicate::empty(&mut lines, depth);
             return Ok(explain::output(lines));
@@ -643,6 +680,14 @@ impl<'a> Plan<'a> {
             &query.plans,
             Some(&query.relations.enums),
         )?;
+        if let Some(key) = self.spatial_order {
+            explain::detail(
+                &mut lines,
+                depth,
+                "Order By",
+                &explain::expression(key, &query.plans, false)?,
+            );
+        }
         explain::clauses(
             &mut lines,
             depth,

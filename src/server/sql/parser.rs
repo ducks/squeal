@@ -80,6 +80,7 @@ pub enum Item {
 }
 #[derive(Clone, Debug)]
 pub struct WindowOrder {
+    pub rank: bool,
     pub key: Expr,
     pub descending: bool,
     pub nulls_first: bool,
@@ -2797,7 +2798,7 @@ impl Parser<'_> {
         }
         self.expect("by")?;
         let key = self.expr(0)?;
-        if !matches!(key.kind, ExprKind::Column(..)) {
+        if !matches!(key.kind, ExprKind::Column(..) | ExprKind::Binary(..)) {
             return Err(unsupported());
         }
         let descending = self.eat("desc");
@@ -2818,6 +2819,7 @@ impl Parser<'_> {
             return Err(unsupported());
         }
         Ok(Some(Box::new(WindowOrder {
+            rank: false,
             key,
             descending,
             nulls_first,
@@ -2893,16 +2895,28 @@ impl Parser<'_> {
                 items.push(Item::Star(Some(name)));
             } else {
                 let expr = self.expr(0)?;
-                if matches!(&expr.kind, ExprKind::Call(name, args) if name == "row_number" && args.is_empty())
+                if matches!(&expr.kind, ExprKind::Call(name, args) if matches!(name.as_str(),"row_number"|"rank") && args.is_empty())
                 {
+                    let rank = matches!(&expr.kind,ExprKind::Call(name,_) if name=="rank");
                     if !self.eat("over") {
                         return Err(SqlError::new(
                             "42809",
-                            "window function row_number requires an OVER clause",
+                            format!(
+                                "window function {} requires an OVER clause",
+                                if rank { "rank" } else { "row_number" }
+                            ),
                         )
                         .at(expr.position));
                     }
-                    let window = self.window_order()?;
+                    let mut window = self.window_order()?;
+                    if rank {
+                        window
+                            .as_mut()
+                            .ok_or_else(|| {
+                                SqlError::new("0A000", "rank requires one ordering expression")
+                            })?
+                            .rank = true;
+                    }
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,

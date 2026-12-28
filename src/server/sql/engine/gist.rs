@@ -189,6 +189,7 @@ pub(super) struct Probe<'a> {
     index: &'a Definition,
     key: &'a Value,
     op: &'a str,
+    distance: Option<&'a Value>,
 }
 
 impl<'a> Probe<'a> {
@@ -221,7 +222,12 @@ impl<'a> Probe<'a> {
                 .gist_indexes
                 .iter()
                 .find(|i| i.partitioned && i.column == *column)?;
-            return Some(Self { index, key, op });
+            return Some(Self {
+                index,
+                key,
+                op,
+                distance: None,
+            });
         }
         if !matches!(
             (op.as_str(), key),
@@ -233,8 +239,48 @@ impl<'a> Probe<'a> {
             .gist_indexes
             .iter()
             .find(|idx| idx.column == *column)?;
-        Some(Self { index, key, op })
+        Some(Self {
+            index,
+            key,
+            op,
+            distance: None,
+        })
     }
+    pub(super) fn ordered(
+        table: &'a Table,
+        condition: Option<&'a Bound>,
+        distance: &'a Bound,
+    ) -> Option<Self> {
+        let Kind::Binary(op, left, right) = &distance.kind else {
+            return None;
+        };
+        let (Kind::Column(column), Kind::Literal(point @ Value::Scalar(Point, _))) =
+            (&left.kind, &right.kind)
+        else {
+            return None;
+        };
+        let index = table
+            .gist_indexes
+            .iter()
+            .find(|i| i.partitioned && i.column == *column)?;
+        let mut probe = if let Some(condition) = condition {
+            let p = Self::resolve(table, condition)?;
+            if p.index.column != *column {
+                return None;
+            }
+            p
+        } else {
+            Self {
+                index,
+                key: point,
+                op,
+                distance: None,
+            }
+        };
+        probe.distance = Some(point);
+        Some(probe)
+    }
+
     pub(super) fn name(&self) -> &str {
         &self.index.name
     }
