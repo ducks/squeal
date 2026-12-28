@@ -629,7 +629,11 @@ impl Parser<'_> {
         if !self.is("[") {
             return Ok(scalar);
         }
-        let element = super::array::Element::from_type(scalar).ok_or_else(|| {
+        let element = match scalar {
+            Type::Enum(oid) => self.enums.and_then(|r| r.array_element(oid)),
+            _ => super::array::Element::from_type(scalar),
+        }
+        .ok_or_else(|| {
             SqlError::new(
                 "0A000",
                 format!("arrays of {} are not supported", scalar.display_name()),
@@ -667,6 +671,12 @@ impl Parser<'_> {
                     _ => unreachable!("user datatype ends with its identifier"),
                 }
             }
+            Type::Array(super::array::Element::Enum(oid, _)) if !internal_name => self
+                .enums
+                .and_then(|r| r.definition(oid))
+                .expect("resolved enum")
+                .name
+                .clone(),
             Type::Array(element) if !internal_name => element.ty().name().into(),
             _ => ty.name().into(),
         };
@@ -718,6 +728,19 @@ impl Parser<'_> {
                     oid,
                     dimensions: None,
                 }));
+            }
+        }
+        if name.starts_with('_') && self.search_path.public_visible(schema) {
+            if let Some(element) = self.enums.and_then(|r| {
+                r.definitions.iter().find_map(|(&oid, def)| {
+                    if def.array_name() == name {
+                        r.array_element(oid)
+                    } else {
+                        None
+                    }
+                })
+            }) {
+                return Ok(Type::Array(element));
             }
         }
         let internal_char = name == "char" && (quoted || schema == Some("pg_catalog"));
@@ -4937,6 +4960,11 @@ fn validate_enum_type(ty: Type, enums: &super::enums::Registry) -> Result<()> {
     }
     if matches!(ty, Type::Range(kind) if !kind.registered(enums)) {
         return Err(SqlError::new("42704", "range type does not exist"));
+    }
+    if let Type::Array(element @ super::array::Element::Enum(oid, _)) = ty {
+        if enums.array_element(oid) != Some(element) {
+            return Err(SqlError::new("42704", "enum array type does not exist"));
+        }
     }
     if let Type::Enum(oid) = ty {
         if enums.definition(oid).is_none() {

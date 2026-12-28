@@ -12,6 +12,9 @@ impl Catalog {
             Type::Array(super::super::array::Element::Range(super::super::ranges::Kind::User(
                 ..,
             ))) => false,
+            Type::Array(element @ super::super::array::Element::Enum(oid, _)) => {
+                self.enum_types().array_element(oid) == Some(element)
+            }
             Type::Enum(oid) => self.enum_types().definition(oid).is_some(),
             Type::Hstore(oid) => self.enum_types().hstore_oid() == Some(oid),
             Type::Halfvec(identity) => identity.registered(self.enum_types()),
@@ -57,6 +60,17 @@ impl Catalog {
             }
         }
         for (oid, definition) in &self.enum_types().definitions {
+            if definition
+                .array_oid
+                .iter()
+                .chain(&definition.label_oids)
+                .any(|id| {
+                    u64::from(*id) >= self.next_relation_oid.unwrap_or(0)
+                        || self.relation_oids.values().any(|v| v == id)
+                })
+            {
+                return Err(limit("invalid stored enum auxiliary identity"));
+            }
             if u64::from(*oid) >= self.next_relation_oid.unwrap_or(0)
                 || self.relation_oids.values().any(|value| value == oid)
                 || self.tables.contains_key(&definition.name)
@@ -83,14 +97,24 @@ impl Catalog {
         self.check_relation_oid_capacity()?;
         let oid = self.next_relation_oid.expect("checked allocator") as u32;
         let mut registry = self.enum_types().clone();
+        let count = if range.is_none() { 2 + labels.len() } else { 1 };
         registry.insert_type(oid, name, labels, range)?;
+        registry
+            .definitions
+            .get_mut(&oid)
+            .expect("new type")
+            .assign_ids(oid)?;
+        registry.validate()?;
         let bytes = self.metadata_bytes().saturating_add(registry.bytes() * 2);
         if bytes > MAX_BYTES {
             return Err(limit("enum catalog exceeds memory budget"));
         }
-        self.reserve_relation_oid()?;
+        for _ in 0..count {
+            self.reserve_relation_oid()?;
+        }
         self.enums = Some(registry);
         self.enum_type_catalog.take();
+        self.enum_label_catalog.take();
         self.range_catalog.take();
         Ok(())
     }
@@ -106,11 +130,16 @@ impl Catalog {
                 return Err(limit("type identity collision"));
             }
             let registry = self.enums.as_mut().expect("created type registry");
-            let definition = registry.definitions.remove(&old).expect("resolved type");
+            let mut definition = registry.definitions.remove(&old).expect("resolved type");
+            definition.assign_ids(oid)?;
             registry.definitions.insert(oid, definition);
         }
-        self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
+        let def = &self.enum_types().definitions[&oid];
+        let next =
+            u64::from(oid) + 1 + u64::from(def.array_oid.is_some()) + def.label_oids.len() as u64;
+        self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(next));
         self.enum_type_catalog.take();
+        self.enum_label_catalog.take();
         self.range_catalog.take();
         Ok(())
     }

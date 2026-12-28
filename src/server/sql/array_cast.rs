@@ -40,6 +40,7 @@ pub fn validate(source: Type, target: Type) -> Result<()> {
     let target = target.string_cast_type();
     match (source, target) {
         (Type::AnyArray, Type::AnyArray) | (Type::Unknown, Type::AnyArray) => Ok(()),
+        (Type::Array(a), Type::Array(b)) if a == b => Ok(()),
         (Type::Array(a), Type::Array(b)) => {
             cast_mode(Value::Null, a.ty(), b.ty(), true)?;
             Ok(())

@@ -140,6 +140,8 @@ pub struct Catalog {
     #[serde(skip)]
     enum_type_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
+    enum_label_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
     namespace_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(skip)]
     extension_catalog: std::sync::OnceLock<Box<Table>>,
@@ -173,6 +175,7 @@ impl Default for Catalog {
             enums: Some(super::enums::Registry::default()),
             range_catalog: std::sync::OnceLock::new(),
             enum_type_catalog: std::sync::OnceLock::new(),
+            enum_label_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
             description_catalog: std::sync::OnceLock::new(),
@@ -267,6 +270,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             })),
             range_catalog: std::sync::OnceLock::new(),
             enum_type_catalog: std::sync::OnceLock::new(),
+            enum_label_catalog: std::sync::OnceLock::new(),
             namespace_catalog: std::sync::OnceLock::new(),
             extension_catalog: std::sync::OnceLock::new(),
             description_catalog: std::sync::OnceLock::new(),
@@ -842,10 +846,12 @@ impl Catalog {
                 }
             }
             if !table.defaults.values().any(|d| d.generation.is_some())
-                && !table
-                    .columns
-                    .iter()
-                    .any(|column| matches!(column.ty, Type::Enum(_)))
+                && !table.columns.iter().any(|column| {
+                    matches!(
+                        column.ty,
+                        Type::Enum(_) | Type::Array(super::array::Element::Enum(..))
+                    )
+                })
                 && table
                     .rows
                     .validation_matches(&table.columns, &table.not_null, &table.checks)
@@ -869,7 +875,7 @@ impl Catalog {
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
                     let valid = stored_value_valid(value, column.ty)
-                        && (!matches!(value,Value::Enum(v) if !super::enums::valid_value(v,self.enum_types())));
+                        && super::enums::valid_members(value, self.enum_types());
                     if !valid {
                         return Err(limit("stored value does not match column type"));
                     }
@@ -902,6 +908,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         | (Value::Byte(_), Type::Char)
         | (Value::Procedure(_), Type::Regproc)
         | (Value::Relation(_), Type::Regclass)
+        | (Value::TypeOid(_), Type::Regtype)
         | (Value::Integer(_), Type::Int8)
         | (Value::Float4(_), Type::Float4)
         | (Value::Float8(_), Type::Float8)
@@ -1058,6 +1065,22 @@ fn lookup_table<'a>(
         return Ok(catalog
             .range_catalog
             .get_or_init(|| Box::new(system_catalogs::with_ranges(catalog.enum_types()))));
+    }
+    if name.catalog_visible() && name.name == "pg_enum" {
+        if catalog
+            .enum_types()
+            .definitions
+            .values()
+            .any(|d| d.labels.len() != d.label_oids.len())
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "legacy enum labels have no catalog OIDs",
+            ));
+        }
+        return Ok(catalog
+            .enum_label_catalog
+            .get_or_init(|| Box::new(system_catalogs::enum_labels(catalog.enum_types()))));
     }
     if name.catalog_visible()
         && name.name == "pg_type"
@@ -3263,7 +3286,7 @@ impl PreparedSelect<'_> {
             if matches!(value,Value::Hstore(oid, _) if relations.enums.hstore_oid() != Some(*oid)) {
                 return Err(SqlError::new("22P02", "invalid hstore parameter identity"));
             }
-            if matches!(value,Value::Enum(v) if !super::enums::valid_value(v,&relations.enums)) {
+            if !super::enums::valid_members(value, &relations.enums) {
                 return Err(SqlError::new("22P02", "invalid enum parameter identity"));
             }
         }

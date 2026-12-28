@@ -133,12 +133,13 @@ pub(super) fn bind_aggregate(
                     | Type::Float8
                     | Type::Timestamp(_)
                     | crate::sql::tid::TYPE
+                    | Type::Enum(_)
                     | Type::PgLsn
                     | Type::Timestamptz(_)
             ) {
                 return Err(SqlError::new(
                     "0A000",
-                    "only integer, floating point, TID, pg_lsn and timestamp MIN and MAX inputs are supported",
+                    "only integer, floating point, enum, TID, pg_lsn and timestamp MIN and MAX inputs are supported",
                 )
                 .at(expr.position));
             }
@@ -250,8 +251,11 @@ impl State {
                 (
                     op @ (Operation::Min(_) | Operation::Max(_)),
                     Some(
-                        n
-                        @ (Value::PgLsn(_) | Value::Tid(..) | Value::Float4(_) | Value::Float8(_)),
+                        n @ (Value::Enum(_)
+                        | Value::PgLsn(_)
+                        | Value::Tid(..)
+                        | Value::Float4(_)
+                        | Value::Float8(_)),
                     ),
                 ) => {
                     let best = self.extrema.entry(index).or_insert_with(|| n.clone());

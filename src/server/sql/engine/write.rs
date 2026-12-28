@@ -300,6 +300,7 @@ fn prepare_bound(
                             target,
                             Type::Oid
                                 | Type::PgLsn
+                                | Type::Regtype
                                 | Type::Int2
                                 | Type::Int4
                                 | Type::Int8
@@ -468,10 +469,13 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
                 )
                 | (Type::Oid, Type::Int4 | Type::Int8)
                 | (Type::Int2 | Type::Int4 | Type::Int8, Type::Oid)
-                | (Type::Regclass, Type::Int4 | Type::Int8 | Type::Oid)
+                | (
+                    Type::Regclass | Type::Regtype,
+                    Type::Int4 | Type::Int8 | Type::Oid
+                )
                 | (
                     Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid,
-                    Type::Regclass
+                    Type::Regclass | Type::Regtype
                 )
                 | (Type::Regproc, Type::Int4 | Type::Int8 | Type::Oid)
                 | (

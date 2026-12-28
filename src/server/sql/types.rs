@@ -253,6 +253,7 @@ pub enum Type {
     Oid,
     Regproc,
     Regclass,
+    Regtype,
     Text,
     Varchar(Option<u32>),
     Character(u32),
@@ -327,6 +328,7 @@ impl Type {
             "oid" => Ok(Self::Oid),
             "regproc" => Ok(Self::Regproc),
             "regclass" => Ok(Self::Regclass),
+            "regtype" => Ok(Self::Regtype),
             "pg_node_tree" => Ok(Self::PgNodeTree),
             "cstring" => Ok(Self::Cstring),
             _ => Err(SqlError::new(
@@ -372,6 +374,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Regtype => "regtype",
             Self::Name => "name",
             Self::Char => "char",
             Self::AclArray => "_aclitem",
@@ -423,6 +426,7 @@ impl Type {
             Self::Oid => "oid",
             Self::Regproc => "regproc",
             Self::Regclass => "regclass",
+            Self::Regtype => "regtype",
             Self::Text => "text",
             Self::Bit(_) => "bit",
             Self::Varbit(_) => "bit varying",
@@ -479,6 +483,7 @@ impl Type {
             Self::Oid => 26,
             Self::Regproc => 24,
             Self::Regclass => 2205,
+            Self::Regtype => 2206,
             Self::Name => 19,
             Self::Char => 18,
             Self::AclArray => 1034,
@@ -516,6 +521,7 @@ impl Type {
             | Self::Oid
             | Self::Regproc
             | Self::Regclass
+            | Self::Regtype
             | Self::Date
             | Self::Enum(_)
             | Self::AnyEnum => 4,
@@ -626,6 +632,7 @@ pub enum Value {
     Text(String),
     Byte(u8),
     Procedure(u32),
+    TypeOid(u32),
     Relation(u32),
     Timestamp(i64),
     Timestamptz(i64),
@@ -686,6 +693,7 @@ impl Value {
             Self::Scalar(_, v) | Self::Bits(v) | Self::Text(v) | Self::Json(v) => Some(v.clone()),
             Self::Byte(v) => Some(super::char_type::output(*v)),
             Self::Procedure(v) => Some(super::regproc::output_with_context(*v, context)),
+            Self::TypeOid(v) => Some(super::regtype::output(*v, context)),
             Self::Relation(v) => Some(super::regclass::output_with_path(
                 *v,
                 context.relations,
@@ -894,6 +902,9 @@ pub fn cast_context(
     if source.is_numeric() || target.is_numeric() {
         return super::numeric::cast(value, source, target, explicit, context);
     }
+    if source == Type::Regtype || target == Type::Regtype {
+        return super::regtype::cast(value, source, target, explicit, context);
+    }
     if source == Type::Regclass || target == Type::Regclass {
         return super::regclass::cast(value, source, target, explicit, context);
     }
@@ -1039,6 +1050,7 @@ pub fn cast_context(
                 Value::Range(v) => v.output(context),
                 Value::Byte(value) => super::char_type::output(value),
                 Value::Procedure(value) => super::regproc::output_with_context(value, context),
+                Value::TypeOid(value) => super::regtype::output(value, context),
                 Value::Relation(value) => {
                     super::regclass::output_with_path(value, context.relations, context.search_path)
                 }

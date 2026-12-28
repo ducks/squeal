@@ -43,7 +43,12 @@ pub(super) fn bind(
             || matches!(
                 (source, target),
                 (
-                    Type::Int2 | Type::Int4 | Type::Int8 | Type::Regclass | Type::Regproc,
+                    Type::Int2
+                        | Type::Int4
+                        | Type::Int8
+                        | Type::Regclass
+                        | Type::Regproc
+                        | Type::Regtype,
                     Type::Oid
                 ) | (Type::Int2, Type::Int4)
             )
@@ -191,7 +196,11 @@ pub(super) fn definition(args: &[Value], context: EvaluationContext) -> Result<V
     ))
 }
 
-fn format_type(oid: u32, modifier: Option<i32>, context: EvaluationContext) -> Result<String> {
+pub(super) fn format_type(
+    oid: u32,
+    modifier: Option<i32>,
+    context: EvaluationContext,
+) -> Result<String> {
     use super::vector_catalog::Kind::{Dense, Half};
     match oid {
         0 => return Ok("-".into()),
@@ -211,6 +220,9 @@ fn format_type(oid: u32, modifier: Option<i32>, context: EvaluationContext) -> R
     let registry = context
         .enums
         .unwrap_or_else(|| super::enums::empty_registry());
+    if let Some(super::array::Element::Enum(element, _)) = registry.enum_array(oid) {
+        return Ok(format!("{}[]", format_type(element, None, context)?));
+    }
     let name = if let Some(definition) = registry.definition(oid) {
         super::regclass::quote(&definition.name)
     } else if registry.hstore_oid() == Some(oid) {
