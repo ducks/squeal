@@ -49,3 +49,7 @@ LC_ALL=C TZ=UTC "$REGRESS/pg_regress" --bindir="$REF/install/bin" \
 On this branch alone pg_regress reports a failure. The first 277 lines of
 timetz.out match byte for byte. The first difference is the CREATE VIEW
 statement using AT LOCAL. Timezone projection and view deparsing are separate.
+
+The catalog cases in `make test-sql` include OID 1266. The targeted run of
+`catalog_cases.check_protocol` passed all 14 PostgreSQL comparisons and
+verified the native inventory.
