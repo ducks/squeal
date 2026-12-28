@@ -99,6 +99,9 @@ pub(super) fn evaluate(
     }
     if matches!(op, Operation::Setting) {
         if let [Value::Text(key)] = values.as_slice() {
+            if let Some(value) = ctx.scans.value(&key.to_ascii_lowercase()) {
+                return Ok(Value::Text(value));
+            }
             if key.eq_ignore_ascii_case("timezone") {
                 return Ok(Value::Text(
                     match ctx.timezone {
@@ -111,7 +114,7 @@ pub(super) fn evaluate(
         }
         return Err(SqlError::new(
             "0A000",
-            "current_setting supports TimeZone only",
+            "unsupported current_setting parameter",
         ));
     }
     let invalid = || SqlError::new("XX000", "invalid time zone operands");

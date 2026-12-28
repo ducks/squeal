@@ -26,6 +26,10 @@ pub(super) fn bind(
         .try_into()
         .map_err(|args: Vec<Bound>| invalid(&args))?;
     let (input, ty) = match (function, input.ty.domain_base().string_cast_type()) {
+        (Function::RelationSize, Type::Oid | Type::Regclass | Type::Unknown) => (
+            coerce_with_context(input, Type::Regclass, context)?,
+            Type::Int8,
+        ),
         (Function::SizePretty, Type::Int8 | Type::Numeric) => (input, Type::Text),
         (Function::SizePretty, Type::Unknown | Type::Int2 | Type::Int4) => {
             let message = format!("function {name}({}) is not unique", input.ty.display_name());
@@ -46,9 +50,27 @@ pub(super) fn bind(
     })
 }
 
-pub(super) fn evaluate(function: Function, value: Value) -> Result<Value> {
+pub(super) fn evaluate(
+    function: Function,
+    value: Value,
+    context: EvaluationContext,
+) -> Result<Value> {
     match (function, value) {
         (_, Value::Null) => Ok(Value::Null),
+        (Function::RelationSize, Value::Relation(oid)) => {
+            let relations = context.relations.ok_or_else(|| {
+                SqlError::new("0A000", "relation sizes require a catalog snapshot")
+            })?;
+            if let Some(&bytes) = relations.sizes.get(&oid) {
+                return Ok(Value::Integer(bytes as i64));
+            }
+            if super::regclass::catalog_name(oid).is_some()
+                || relations.names.values().any(|&value| value == oid)
+            {
+                return Err(SqlError::new("0A000", "unsupported relation size"));
+            }
+            Ok(Value::Null)
+        }
         (Function::SizePretty, Value::Integer(n)) => pretty(numeric::input(&n.to_string())?),
         (Function::SizePretty, Value::Numeric(n)) => pretty(n),
         (Function::SizeBytes, Value::Text(text)) => bytes(&text).map(Value::Integer),

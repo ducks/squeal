@@ -2114,7 +2114,10 @@ fn bind_scalar(
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
             }
-            if let Some(function @ (Function::SizePretty | Function::SizeBytes)) = named(name) {
+            if let Some(
+                function @ (Function::SizePretty | Function::SizeBytes | Function::RelationSize),
+            ) = named(name)
+            {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::dbsize::bind(function, name, inputs, expr.position, context);
             }
@@ -2593,9 +2596,11 @@ fn evaluate_scalar(
             *explicit,
             context,
         )?,
-        Kind::Size(function, inner) => {
-            super::dbsize::evaluate(*function, evaluate(inner, row, parameters, context)?)?
-        }
+        Kind::Size(function, inner) => super::dbsize::evaluate(
+            *function,
+            evaluate(inner, row, parameters, context)?,
+            context,
+        )?,
         Kind::Abs(inner) => match evaluate(inner, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Integer(value) => {

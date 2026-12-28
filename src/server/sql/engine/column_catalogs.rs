@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default)]
 pub(super) struct ColumnCatalogs {
+    pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
     spaces: OnceLock<Result<Box<Table>>>,
     initial: OnceLock<Result<Box<Table>>>,
     authid: OnceLock<Result<Box<Table>>>,

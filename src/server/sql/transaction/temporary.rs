@@ -112,7 +112,7 @@ impl Session {
                     sources.table(self, name);
                 }
             }
-            Vacuum(Some(name), _) | Analyze(Some(name)) | Insert(name, ..) => {
+            Vacuum(Some(name), ..) | Analyze(Some(name)) | Insert(name, ..) => {
                 sources.table(self, name)
             }
             Explain(query) | Select(query) => sources.select(self, query),

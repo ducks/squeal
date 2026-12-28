@@ -51,6 +51,7 @@ mod table_like;
 mod trigram_tests;
 #[cfg(test)]
 mod unaccent_tests;
+mod vacuum;
 #[cfg(test)]
 mod vector_tests;
 mod view_cursor;
@@ -618,6 +619,13 @@ impl Catalog {
         let definitions = self.index_definitions();
         charge(&mut bytes, definitions.bytes, budget)?;
         catalog.column_catalogs.definitions = std::sync::OnceLock::from(definitions);
+        // pg_class can supply OIDs for relations not otherwise present in
+        // this portal. Other snapshots compute sizes from retained sources.
+        if classes.is_some() {
+            let sizes = self.sizes();
+            charge(&mut bytes, sizes.len() * 64, budget)?;
+            catalog.column_catalogs.snapshot_sizes = Some(sizes);
+        }
         for (name, table) in columns {
             charge(
                 &mut bytes,
@@ -794,7 +802,11 @@ impl Catalog {
                 index.validate(table)?;
             }
             for index in &table.ordered_indexes {
+                let before = index.bytes();
                 index.validate(table)?;
+                // Recovery populates the derived key directory after the
+                // original metadata charge. Account for its allocation too.
+                bytes = write::budget(bytes, index.bytes().saturating_sub(before))?;
             }
             for index in &table.unique_indexes {
                 index.keys(table)?;
@@ -1402,9 +1414,9 @@ pub(super) fn execute_with_notices(
             Ok(Output::command("REINDEX"))
         }
         statement @ (Statement::Vacuum(..) | Statement::Analyze(_)) => {
-            let (target, vacuum, analyze) = match statement {
-                Statement::Vacuum(target, analyze) => (target, true, analyze),
-                Statement::Analyze(target) => (target, false, true),
+            let (target, vacuum, analyze, parallel) = match statement {
+                Statement::Vacuum(target, analyze, parallel) => (target, true, analyze, parallel),
+                Statement::Analyze(target) => (target, false, true, None),
                 _ => unreachable!(),
             };
             if let Some(name) = &target {
@@ -1415,7 +1427,9 @@ pub(super) fn execute_with_notices(
                 if target.as_ref().is_some_and(|t| &t.name != name) {
                     continue;
                 }
-                // All live rows fit the default statistics sample.
+                if vacuum {
+                    vacuum::clean(table, parallel, context)?;
+                }
                 table.estimated_rows = Some(table.rows.len());
                 if analyze && !table.rows.is_empty() {
                     let mut counts = vec![0; table.columns.len()];

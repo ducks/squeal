@@ -80,6 +80,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -137,6 +138,7 @@ impl RelationNames {
                 .values()
                 .map(|entries| 256 + entries.values().map(|text| 512 + text.len()).sum::<usize>())
                 .sum::<usize>()
+            + self.sizes.len() * 64
             + self.indexes.bytes
             + self.enums.bytes()
             + self.routines.bytes()
@@ -370,6 +372,13 @@ fn resolve_expr_collect(
         ExprKind::Binary(_, left, right) | ExprKind::ScalarArray(_, left, right, _) => {
             resolve_expr_collect(left, relations, targets, path)?;
             resolve_expr_collect(right, relations, targets, path)?;
+        }
+        ExprKind::Call(name, args) if name == "pg_relation_size" && args.len() == 1 => {
+            let arg = &mut args[0];
+            if matches!(arg.kind, ExprKind::Literal(Value::Text(_), Type::Unknown)) {
+                arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);
+            }
+            resolve_expr_collect(arg, relations, targets, path)?;
         }
         ExprKind::Array(args, _)
         | ExprKind::Call(_, args)

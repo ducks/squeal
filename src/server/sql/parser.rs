@@ -253,7 +253,7 @@ pub enum Statement {
     GrantSelect(RelationName, Vec<String>, bool, String),
     ReindexTable(RelationName, bool),
     LockTable(RelationName),
-    Vacuum(Option<RelationName>, bool),
+    Vacuum(Option<RelationName>, bool, Option<u16>),
     Analyze(Option<RelationName>),
     Do(String),
     CreateTrigger(String, RelationName, String, TriggerWhen, RelationName),
@@ -3047,11 +3047,36 @@ impl Parser<'_> {
         }
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
+            let mut parallel = None;
             if vacuum && self.eat("(") {
-                if !self.eat("freeze") {
-                    return Err(SqlError::new("0A000", "VACUUM options are not supported"));
+                let mut freeze = false;
+                let mut cleanup = false;
+                loop {
+                    if !freeze && self.eat("freeze") {
+                        freeze = true;
+                    } else if parallel.is_none() && self.eat("parallel") {
+                        let n = self.sequence_integer()?;
+                        if !(0..=1024).contains(&n) {
+                            return Err(SqlError::new(
+                                "22023",
+                                "invalid number of parallel workers",
+                            ));
+                        }
+                        parallel = Some(n as u16);
+                    } else if !cleanup && self.eat("index_cleanup") {
+                        self.expect("on")?;
+                        cleanup = true;
+                    } else {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported or repeated VACUUM option",
+                        ));
+                    }
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
                 }
-                self.expect(")")?;
             } else if vacuum {
                 self.eat("freeze");
             }
@@ -3068,7 +3093,7 @@ impl Parser<'_> {
                 Some(self.relation_name()?)
             };
             return Ok(if vacuum {
-                Statement::Vacuum(table, analyze)
+                Statement::Vacuum(table, analyze, parallel)
             } else {
                 Statement::Analyze(table)
             });
@@ -4102,7 +4127,10 @@ impl Parser<'_> {
                     return Err(SqlError::new("0A000", "unsupported table storage option"));
                 }
                 self.expect("=")?;
-                if !self.setting_value(false)?.eq_ignore_ascii_case("false") {
+                if !matches!(
+                    self.setting_value(false)?.to_ascii_lowercase().as_str(),
+                    "off" | "false"
+                ) {
                     return Err(SqlError::new(
                         "0A000",
                         "background autovacuum is not available",
