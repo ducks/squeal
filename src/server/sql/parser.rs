@@ -2611,6 +2611,20 @@ impl Parser<'_> {
                     && (types[i] == Type::Numeric || *ty == Type::Numeric)
                 {
                     types[i] = Type::Numeric;
+                } else if (types[i] == Type::Float8 || *ty == Type::Float8)
+                    && [types[i], *ty].iter().all(|t| {
+                        matches!(
+                            t,
+                            Type::Float4
+                                | Type::Float8
+                                | Type::Numeric
+                                | Type::Int2
+                                | Type::Int4
+                                | Type::Int8
+                        )
+                    })
+                {
+                    types[i] = Type::Float8;
                 } else if types[i] != *ty && *ty != Type::Unknown {
                     return Err(SqlError::new(
                         "0A000",
@@ -2645,7 +2659,9 @@ impl Parser<'_> {
                 let Item::Expr(expr, _) = item else {
                     unreachable!()
                 };
-                if *ty != Type::Unknown && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
+                if *ty == Type::Float8
+                    || *ty != Type::Unknown
+                        && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
                     || *ty == Type::Numeric
                         && matches!(
                             expr.kind,
