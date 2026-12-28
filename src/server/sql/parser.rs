@@ -5147,8 +5147,26 @@ impl Parser<'_> {
                     Materialize::Create(Box::new(self.select()?)),
                 ));
             }
+            let temp_view = (self.is("temp") || self.is("temporary"))
+                && matches!(self.tokens.get(self.cursor+1).map(|t|&t.kind),Some(TokenKind::Word(word)) if word=="view");
+            if temp_view {
+                self.cursor += 1;
+            }
             if self.eat("view") {
-                let name = self.relation_name()?;
+                let mut name = self.relation_name()?;
+                if temp_view {
+                    if name
+                        .schema
+                        .as_deref()
+                        .is_some_and(|schema| schema != "pg_temp")
+                    {
+                        return Err(SqlError::new(
+                            "42P16",
+                            "cannot create temporary relation in non-temporary schema",
+                        ));
+                    }
+                    name.schema = Some("pg_temp".into());
+                }
                 let mut columns = Vec::new();
                 if self.eat("(") {
                     loop {

@@ -128,12 +128,14 @@ def observe(port, native=False):
             assert error_code(events) == '42803', events
             error = next(e['fields'] for e in events if e['tag'] == 'E')
             results.append((sql, error['M'], error['P']))
+        check("CREATE VIEW grouped AS SELECT n FROM stats GROUP BY n")
+        check("SELECT n + 0 FROM grouped ORDER BY n")
+        check("DROP VIEW grouped")
         if native:
             for sql, code in [
                 ('SELECT n FROM stats GROUP BY ' + ','.join(['n'] * 129), '54000'),
                 ('SELECT gen_random_uuid() GROUP BY 1', '0A000'),
                 ('SELECT 1 FROM stats GROUP BY ()', '0A000'),
-                ('CREATE VIEW grouped AS SELECT n FROM stats GROUP BY n', '0A000'),
                 ("SELECT set_config('search_path','',false) GROUP BY 1", '0A000'),
                 ("SELECT nextval('seq') GROUP BY 1", '0A000'),
             ]:

@@ -112,6 +112,25 @@ pub(super) fn drop(
     }
     proposed.description_catalog.take();
     proposed.refresh_constraints(&name.name)?;
+    // Rebind against the proposed catalog so only actual grouping dependencies block DROP.
+    let oid = catalog.relation_identity(&name)?.oid;
+    for (view, bytes) in catalog.views.iter().chain(&catalog.materializations) {
+        let stored = view_query::StoredQuery::decode(bytes.as_bytes())?;
+        if stored.depends_on(oid) {
+            if let Err(error) = stored.prepare(&proposed, BindingContext::default()) {
+                if error.code != "42803" {
+                    return Err(error);
+                }
+                let object = format!("constraint {constraint} on table {}", name.name);
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop {object} because other objects depend on it"),
+                )
+                .detail(format!("view {view} depends on {object}"))
+                .hint("Use DROP ... CASCADE to drop the dependent objects too."));
+            }
+        }
+    }
     proposed.validate()?;
     *catalog = proposed;
     Ok(Output::command("ALTER TABLE"))

@@ -168,12 +168,6 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
-        if !query.group_by.is_empty() {
-            return Err(SqlError::new(
-                "0A000",
-                "grouped view definitions are not supported",
-            ));
-        }
         Self::capture_materialized(
             query,
             catalog,

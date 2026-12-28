@@ -1,0 +1,15 @@
+what = "Store grouped queries in local and ordinary views."
+why = "Dropping a key can invalidate grouped views, even inside nested queries."
+how = "Rebind stored dependencies before removing the key and route local views through the session catalog."
+backup = "Reject mixed catalog references and unsupported aggregate views."
+[context]
+id = "315-group-views"
+status = "complete"
+branch = "feature/group-views"
+depends_on = ["314-group-plans","256-recursive-view-locks"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/functional_deps.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/group_views.py"]
+evidence = ["docs/GROUP-VIEWS.md"]
