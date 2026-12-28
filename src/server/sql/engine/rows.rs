@@ -15,6 +15,7 @@ struct Data {
     encoded_bytes: OnceLock<usize>,
     encoded_prefix: Option<(usize, usize)>,
     validated: OnceLock<RowSchema>,
+    primary: OnceLock<(usize, Vec<(i64, usize)>)>,
 }
 
 #[derive(Clone)]
@@ -106,6 +107,31 @@ impl Rows {
         Ok(bytes)
     }
 
+    // Cache a single sorted integer key per immutable row snapshot. Changing
+    // a key definition does not rewrite rows, so verify the column on reuse.
+    pub(super) fn primary(&self, column: usize) -> std::borrow::Cow<'_, [(i64, usize)]> {
+        let build = || {
+            let mut entries: Vec<_> = self
+                .iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let Value::Integer(n) = row[column] else {
+                        unreachable!("validated integer primary key")
+                    };
+                    (n, i)
+                })
+                .collect();
+            entries.sort_unstable();
+            entries
+        };
+        let (cached, entries) = self.0.primary.get_or_init(|| (column, build()));
+        if *cached == column {
+            std::borrow::Cow::Borrowed(entries)
+        } else {
+            std::borrow::Cow::Owned(build())
+        }
+    }
+
     pub(super) fn extend(&mut self, values: Vec<Vec<Value>>) {
         if values.is_empty() {
             return;
@@ -119,6 +145,7 @@ impl Rows {
             data.encoded_prefix = Some((data.values.len(), bytes));
         }
         data.validated.take();
+        data.primary.take();
         data.bytes = data.bytes.saturating_add(additional);
         data.values.extend(values);
     }
@@ -159,6 +186,7 @@ impl From<Vec<Vec<Value>>> for Rows {
             encoded_bytes: OnceLock::new(),
             encoded_prefix: None,
             validated: OnceLock::new(),
+            primary: OnceLock::new(),
         }))
     }
 }
@@ -198,6 +226,39 @@ impl<'de> serde::Deserialize<'de> for Rows {
 mod tests {
     use super::*;
     use crate::sql::{Catalog, run};
+
+    #[test]
+    fn primary_cache_is_lazy_and_isolated_across_appends_and_key_changes() {
+        let mut catalog = Catalog::default();
+        run(
+            "CREATE TABLE t (id int PRIMARY KEY, other int)",
+            &mut catalog,
+        )
+        .unwrap();
+        run("INSERT INTO t VALUES (2,10),(1,20)", &mut catalog).unwrap();
+        run(
+            "EXPLAIN (COSTS OFF) SELECT id FROM t WHERE id=1",
+            &mut catalog,
+        )
+        .unwrap();
+        assert!(catalog.tables["t"].rows.0.primary.get().is_none());
+        run("SELECT id FROM t WHERE id=1", &mut catalog).unwrap();
+        let snapshot = catalog.tables["t"].rows.clone();
+        assert_eq!(snapshot.0.primary.get().unwrap().1, [(1, 1), (2, 0)]);
+        run("INSERT INTO t VALUES (3,30)", &mut catalog).unwrap();
+        assert!(catalog.tables["t"].rows.0.primary.get().is_none());
+        assert_eq!(snapshot.primary(0).as_ref(), [(1, 1), (2, 0)]);
+        assert_eq!(
+            catalog.tables["t"].rows.primary(0).as_ref(),
+            [(1, 1), (2, 0), (3, 2)]
+        );
+        run("ALTER TABLE t DROP CONSTRAINT t_pkey", &mut catalog).unwrap();
+        run("ALTER TABLE t ADD PRIMARY KEY (other)", &mut catalog).unwrap();
+        let rows = run("SELECT id FROM t WHERE other=10", &mut catalog)
+            .unwrap()
+            .rows;
+        assert_eq!(rows, [vec![Value::Integer(2)]]);
+    }
 
     #[test]
     fn compact_reclaims_spare_capacity_without_replacing_snapshots() {

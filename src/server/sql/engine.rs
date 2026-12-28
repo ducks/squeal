@@ -11,12 +11,14 @@ mod comments;
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod explain;
 mod index_definition;
 mod join_using;
 mod mutation;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
+mod table_plan;
 mod update;
 pub(super) use mutation::Mutation;
 mod delta;
@@ -1884,7 +1886,7 @@ pub(super) fn execute_with_notices(
         Statement::Explain(select) => {
             let query =
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
-            series_plan::explain(&query)
+            explain::plan(&query)
         }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
@@ -1923,7 +1925,7 @@ struct SourcePlan<'a> {
 }
 
 enum SourceKind<'a> {
-    Table(&'a [Vec<Value>], Option<&'a [usize]>),
+    Table(&'a Table, String),
     Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
@@ -2411,7 +2413,7 @@ fn source_rows(
         return Err(limit("join nesting limit exceeded"));
     }
     match &plan.kind {
-        SourceKind::Table(rows, _) => Ok(rows.to_vec()),
+        SourceKind::Table(table, _) => Ok(table.rows.to_vec()),
         SourceKind::Inherited(parts) => inheritance::rows(parts),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
@@ -2501,11 +2503,12 @@ fn scan_rows<'a>(
 ) -> Result<Cow<'a, [Vec<Value>]>> {
     if let [
         SourcePlan {
-            kind: SourceKind::Table(rows, _),
+            kind: SourceKind::Table(table, _),
             ..
         },
     ] = plans
     {
+        let rows = &table.rows;
         // Keep the candidate budget charged before filters or early LIMIT exits,
         // just as the generic join path does, without copying stored values.
         if rows.len() > MAX_ROWS {
@@ -3267,6 +3270,7 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let table = table_plan::Plan::build(self);
         let physical = series_plan::Plan::build(self);
         let mut groups = physical
             .as_ref()
@@ -3276,7 +3280,9 @@ impl PreparedSelect<'_> {
             if let Some(filter) = if grouped {
                 having.as_ref()
             } else {
-                filter.as_ref().filter(|_| physical.is_none())
+                filter
+                    .as_ref()
+                    .filter(|_| physical.is_none() && table.is_none())
             } {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
@@ -3336,6 +3342,8 @@ impl PreparedSelect<'_> {
                 visit(&[])?;
             } else if let Some(plan) = &physical {
                 plan.scan(parameters, context, &mut visit)?;
+            } else if let Some(plan) = &table {
+                plan.scan(parameters, context, &mut visit)?;
             } else if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
@@ -3348,25 +3356,27 @@ impl PreparedSelect<'_> {
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        results.sort_by(|(_, a, _), (_, b, _)| {
-            for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
-                let ordering = match (a, b) {
-                    (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-                    (Value::Null, _) => std::cmp::Ordering::Greater,
-                    (_, Value::Null) => std::cmp::Ordering::Less,
-                    _ => a.cmp(b),
-                };
-                let ordering = if *descending {
-                    ordering.reverse()
-                } else {
-                    ordering
-                };
-                if !ordering.is_eq() {
-                    return ordering;
+        if !table.as_ref().is_some_and(|plan| plan.ordered()) {
+            results.sort_by(|(_, a, _), (_, b, _)| {
+                for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
+                    let ordering = match (a, b) {
+                        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+                        (Value::Null, _) => std::cmp::Ordering::Greater,
+                        (_, Value::Null) => std::cmp::Ordering::Less,
+                        _ => a.cmp(b),
+                    };
+                    let ordering = if *descending {
+                        ordering.reverse()
+                    } else {
+                        ordering
+                    };
+                    if !ordering.is_eq() {
+                        return ordering;
+                    }
                 }
-            }
-            std::cmp::Ordering::Equal
-        });
+                std::cmp::Ordering::Equal
+            });
+        }
         if *distinct && physical.is_some() && groups.is_none() {
             // The plan requires the sort keys to cover all distinct columns.
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);

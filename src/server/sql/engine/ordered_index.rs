@@ -17,7 +17,7 @@ pub(super) struct Definition {
     // Expression slots follow the physical columns in the comparison row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expressions: Option<Box<[String]>>,
-    positions: Vec<usize>,
+    pub(super) positions: Vec<usize>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]

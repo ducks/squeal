@@ -79,8 +79,8 @@ impl<'a> Cursor<'a> {
             return Err(limit("join nesting limit exceeded"));
         }
         Ok(match &plan.kind {
-            SourceKind::Table(rows, _) => Self::Rows {
-                rows: Cow::Borrowed(rows),
+            SourceKind::Table(table, _) => Self::Rows {
+                rows: Cow::Borrowed(&table.rows),
                 position: 0,
             },
             SourceKind::Inherited(..)

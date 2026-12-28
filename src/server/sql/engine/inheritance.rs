@@ -177,10 +177,7 @@ pub(super) fn source<'a>(
         catalog.descendants(name)
     };
     if children.is_empty() {
-        return Ok(SourceKind::Table(
-            &root.rows,
-            root.primary_key.as_ref().map(|key| key.columns.as_slice()),
-        ));
+        return Ok(SourceKind::Table(root, name.into()));
     }
     let mut parts = vec![Part {
         rows: &root.rows,
