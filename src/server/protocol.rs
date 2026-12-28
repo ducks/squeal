@@ -293,13 +293,27 @@ async fn description(
 }
 
 async fn send_notices(stream: &mut TcpStream, notices: Vec<sql::Notice>, name: &str) -> Result<()> {
-    for (code, message) in notices {
+    for sql::SqlError {
+        code,
+        message,
+        position,
+        detail,
+        ..
+    } in notices
+    {
         let severity = if code.starts_with("01") {
             "WARNING"
         } else {
             "NOTICE"
         };
-        let fields = format!("S{severity}\0V{severity}\0C{code}\0M{message}\0\0");
+        let mut fields = format!("S{severity}\0V{severity}\0C{code}\0M{message}\0");
+        if let Some(detail) = detail {
+            fields.push_str(&format!("D{detail}\0"));
+        }
+        if let Some(pos) = position {
+            fields.push_str(&format!("P{pos}\0"));
+        }
+        fields.push('\0');
         send(stream, b'N', &message_bytes(&fields, name)).await?;
     }
     Ok(())

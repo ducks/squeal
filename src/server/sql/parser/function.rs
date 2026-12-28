@@ -45,6 +45,7 @@ impl Parser<'_> {
 
     pub(super) fn create_function(&mut self, replace: bool) -> Result<Statement> {
         let name = self.relation_name()?;
+        let argpos = self.tokens.get(self.cursor + 1).map_or(1, |t| t.position);
         let args = self.function_arguments(true)?;
         self.expect("returns")?;
         let event = self.eat("event_trigger");
@@ -120,10 +121,11 @@ impl Parser<'_> {
             }
         }
         if let Some(language) = language.as_deref() {
-            if let Some(builtin) = body
-                .as_ref()
-                .filter(|b| language == "internal" && crate::sql::functions::named(b).is_none())
-            {
+            if let Some(builtin) = body.as_ref().filter(|b| {
+                language == "internal"
+                    && !matches!(b.as_str(), "textout" | "int4out")
+                    && crate::sql::functions::named(b).is_none()
+            }) {
                 return Err(SqlError::new(
                     "42883",
                     format!("there is no built-in function named \"{builtin}\""),
@@ -147,7 +149,8 @@ impl Parser<'_> {
             None
         };
         let sql = match (language.as_deref(), result) {
-            (Some("sql" | "c" | "plpgsql"), Some(result)) => Some(Signature {
+            (Some("sql" | "c" | "plpgsql" | "internal"), Some(result)) => Some(Signature {
+                internal: language.as_deref() == Some("internal"),
                 plpgsql: language.as_deref() == Some("plpgsql"),
                 module,
                 args,
@@ -176,15 +179,23 @@ impl Parser<'_> {
                 ));
             }
         };
-        Ok(Statement::CreateFunction(
-            name,
-            Body {
-                event,
-                source: body.ok_or_else(|| self.fail("no function body specified"))?,
-                sql,
-            },
-            replace,
-        ))
+        let body = Body {
+            event,
+            source: body.ok_or_else(|| self.fail("no function body specified"))?,
+            sql,
+        };
+        if language.as_deref() == Some("internal") {
+            if replace {
+                return Err(SqlError::new(
+                    "0A000",
+                    "cannot replace internal I/O functions",
+                ));
+            }
+            return Ok(Statement::CastDdl(Box::new(
+                crate::sql::base::Ddl::Internal(name, body, argpos),
+            )));
+        }
+        Ok(Statement::CreateFunction(name, body, replace))
     }
 }
 

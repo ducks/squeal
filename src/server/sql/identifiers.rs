@@ -82,7 +82,10 @@ pub(super) fn bind(
         || SqlError::new("42883", format!("unsupported function signature: {name}")).at(position);
     let result = match (function, args.len()) {
         (Function::ParseIdent, 1 | 2) => Type::Array(Element::Text),
-        (Function::ToChar, 2) | (Function::Repeat, 2) | (Function::Format, 1..=64) => Type::Text,
+        (Function::DescribeObject, 3)
+        | (Function::ToChar, 2)
+        | (Function::Repeat, 2)
+        | (Function::Format, 1..=64) => Type::Text,
         _ => return Err(invalid()),
     };
     for (i, arg) in args.iter_mut().enumerate() {
@@ -91,9 +94,10 @@ pub(super) fn bind(
             (Function::ToChar, 0) if arg.ty != Type::Unknown => Type::Int4,
             (Function::ToChar, 0) => return Err(invalid()),
             (Function::ToChar, 1) => Type::Text,
+            (Function::DescribeObject, 0 | 1) => Type::Oid,
             (_, 0) => Type::Text,
             (Function::ParseIdent, 1) => Type::Bool,
-            (Function::Repeat, 1) => Type::Int4,
+            (Function::DescribeObject, 2) | (Function::Repeat, 1) => Type::Int4,
             _ if arg.ty != Type::Unknown => continue,
             _ => Type::Text,
         };
@@ -159,6 +163,14 @@ pub(super) fn evaluate(
             Ok(Value::Text(out))
         }
         (_, args) if args.contains(&Value::Null) => Ok(Value::Null),
+        (
+            Function::DescribeObject,
+            [
+                Value::Integer(class),
+                Value::Integer(obj),
+                Value::Integer(sub),
+            ],
+        ) => super::base::describe(*class, *obj, *sub, context),
         (Function::ParseIdent, [Value::Text(input)]) => parse(input, true),
         (Function::ParseIdent, [Value::Text(input), Value::Bool(strict)]) => parse(input, *strict),
         (Function::ToChar, [Value::Date(d), Value::Text(mask)]) => {

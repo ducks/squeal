@@ -396,6 +396,9 @@ pub fn coerce_mode_with_context(
             ),
         ));
     }
+    if matches!(expr.ty, Type::Base(_)) || matches!(target, Type::Base(_)) {
+        return super::base::coerce(expr, target, explicit, context);
+    }
     super::column_functions::validate_cast(expr.ty, target)?;
     super::regtype::validate_cast(expr.ty, target)?;
     super::timetz::validate_cast(expr.ty, target)?;
@@ -1747,7 +1750,8 @@ fn bind_scalar(
                     r.named(schema, &name.name),
                     args.iter().map(child).collect::<Result<_>>()?,
                     context,
-                );
+                )
+                .map_err(|e| e.at(expr.position));
             }
             return Err(SqlError::new(
                 "42883",
@@ -1787,7 +1791,8 @@ fn bind_scalar(
                         r.named("public", name),
                         args.iter().map(child).collect::<Result<_>>()?,
                         context,
-                    );
+                    )
+                    .map_err(|e| e.at(expr.position));
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
@@ -2113,6 +2118,7 @@ fn bind_scalar(
             }
             if let Some(
                 function @ (Function::ParseIdent
+                | Function::DescribeObject
                 | Function::Repeat
                 | Function::Format
                 | Function::ToChar),

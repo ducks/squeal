@@ -11,6 +11,8 @@ const MAX_NAME: usize = 63;
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, skip_serializing_if = "super::base::Registry::empty")]
+    pub(super) base: super::base::Registry,
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hstore: Option<super::extensions::HstoreInstallation>,
@@ -122,9 +124,12 @@ impl Registry {
         })
     }
     pub fn definition(&self, oid: u32) -> Option<&Definition> {
-        self.definitions
-            .get(&oid)
-            .filter(|d| d.range.is_none() && !d.text_domain && !d.int_array_domain)
+        self.definitions.get(&oid).filter(|d| {
+            !self.base.types.contains_key(&oid)
+                && d.range.is_none()
+                && !d.text_domain
+                && !d.int_array_domain
+        })
     }
     pub fn domain(&self, oid: u32) -> Option<super::domains::Domain> {
         let d = self.definitions.get(&oid)?;
@@ -137,6 +142,7 @@ impl Registry {
     }
     pub fn valid_domain(&self, ty: Type) -> bool {
         match ty {
+            Type::Base(id) => self.base.types.contains_key(&id),
             Type::Domain(d) | Type::Array(super::array::Element::Domain(d)) => match d {
                 super::domains::Domain::UserText(oid)
                 | super::domains::Domain::UserIntArray(oid) => self.domain(oid) == Some(d),
@@ -153,7 +159,8 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        self.hstore.as_ref().map_or(0, |h| h.bytes())
+        self.base.bytes()
+            + self.hstore.as_ref().map_or(0, |h| h.bytes())
             + self.pg_trgm.as_ref().map_or(0, |t| t.bytes())
             + self.unaccent.as_ref().map_or(0, |u| u.bytes())
             + self.vector.bytes()

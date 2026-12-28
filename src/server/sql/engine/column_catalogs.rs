@@ -6,6 +6,8 @@ pub(super) struct ColumnCatalogs {
     pub(super) snapshot_sizes: Option<std::sync::Arc<std::collections::BTreeMap<u32, usize>>>,
     spaces: OnceLock<Result<Box<Table>>>,
     initial: OnceLock<Result<Box<Table>>>,
+    casts: OnceLock<Result<Box<Table>>>,
+    depends: OnceLock<Result<Box<Table>>>,
     authid: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
@@ -29,6 +31,12 @@ impl ColumnCatalogs {
             "pg_init_privs" => self
                 .initial
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.initial()))),
+            "pg_cast" => self
+                .casts
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
+            "pg_depend" => self
+                .depends
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
             "pg_authid" => self
                 .authid
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.authid()))),
@@ -97,6 +105,8 @@ impl ColumnCatalogs {
     pub(super) fn retain(&mut self, name: &str, table: &Table) {
         let slot = match name {
             "pg_tablespace" => &mut self.spaces,
+            "pg_cast" => &mut self.casts,
+            "pg_depend" => &mut self.depends,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,

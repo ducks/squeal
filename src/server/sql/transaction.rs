@@ -205,7 +205,8 @@ impl Database {
         // Reserve all identities for a multi-object DDL statement together across rollback.
         let reserve_ids = matches!(
             statement,
-            Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+            Statement::CastDdl(_)
+                | Statement::LoginEvent(super::parser::login::Command::Create(..), _)
                 | Statement::CreateHashClass(..)
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(..)
@@ -1657,6 +1658,7 @@ impl Session {
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
                 | Statement::AddEnumValue(_)
+                | Statement::CastDdl(_)
                 | Statement::CreateEnum(..)
                 | Statement::CreateRange(..)
                 | Statement::AlterNotNull(..)

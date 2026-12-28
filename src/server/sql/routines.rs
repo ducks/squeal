@@ -145,7 +145,9 @@ impl Registry {
                         "unsupported scalar PL/pgSQL signature",
                     ));
                 }
-                if let Some(path) = &sql.module {
+                if sql.internal {
+                    super::base::internal(&definition.body, sql)?;
+                } else if let Some(path) = &sql.module {
                     super::regress_module::validate(path, &definition.body, sql)?;
                 } else if sql.polymorphic() {
                     sql.shape(&definition.body, Some(enums))?;
@@ -217,6 +219,8 @@ pub struct Body {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Signature {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
     #[serde(default)]
     pub plpgsql: bool,
     pub args: Vec<(Option<String>, Type)>,
@@ -247,7 +251,8 @@ impl Definition {
 fn supported(ty: Type) -> bool {
     matches!(
         ty.domain_base(),
-        Type::Array(super::array::Element::Int4)
+        Type::Base(_)
+            | Type::Array(super::array::Element::Int4)
             | Type::Bool
             | Type::Int2
             | Type::Int4
@@ -461,20 +466,32 @@ pub(super) fn bind_call<'a>(
     context: BindingContext,
 ) -> Result<Bound> {
     let missing = || {
-        SqlError::new(
-            "42883",
-            format!("function {name} does not exist for these argument types"),
-        )
+        let types = args
+            .iter()
+            .map(|a| {
+                context.enums.map_or_else(
+                    || a.ty.display_name().to_owned(),
+                    |e| super::base::name(a.ty, e),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        SqlError::new("42883",format!("function {name}({types}) does not exist"))
+            .hint("No function matches the given name and argument types. You might need to add explicit type casts.")
     };
     let mut matches = Vec::new();
     let mut best = 0;
     for (oid, d) in candidates {
         let types = d.types();
         if args.len() != types.len()
-            || !args
-                .iter()
-                .zip(&types)
-                .all(|(a, t)| *t == Type::AnyElement || implicit(a.ty, *t))
+            || !args.iter().zip(&types).all(|(a, t)| {
+                *t == Type::AnyElement
+                    || implicit(a.ty, *t)
+                    || context
+                        .enums
+                        .and_then(|e| e.base.find(a.ty, *t))
+                        .is_some_and(|(_, c)| c.implicit)
+            })
         {
             continue;
         }
@@ -581,6 +598,9 @@ impl Call {
         let sql = definition.sql.as_ref().ok_or_else(missing)?;
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
+        }
+        if sql.internal {
+            return super::base::invoke(&definition.body, sql, values, context);
         }
         if sql.module.is_some() {
             return super::regress_module::invoke(&definition.body, values, context);

@@ -178,7 +178,10 @@ impl Catalog {
                 let Some(role) = acl.roles.remove(&name) else {
                     let message = format!("role \"{name}\" does not exist");
                     if missing_ok {
-                        notices.push(("00000", format!("{message}, skipping")));
+                        notices.push(crate::sql::SqlError::new(
+                            "00000",
+                            format!("{message}, skipping"),
+                        ));
                         return Ok(Output::command("DROP ROLE"));
                     }
                     return Err(SqlError::new("42704", message));

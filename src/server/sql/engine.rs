@@ -29,6 +29,7 @@ mod table_plan;
 mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
+mod casts;
 mod delta;
 mod enum_catalog;
 mod extensions;
@@ -510,6 +511,8 @@ impl Catalog {
         for relation in [
             "pg_attribute",
             "pg_init_privs",
+            "pg_cast",
+            "pg_depend",
             "pg_authid",
             "pg_attrdef",
             "pg_index",
@@ -745,6 +748,7 @@ impl Catalog {
         self.namespaces.validate()?;
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
+        self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
         self.validate_hash_classes()?;
@@ -863,7 +867,8 @@ impl Catalog {
             }
             let mut names = BTreeSet::new();
             for column in &table.columns {
-                if !self.enum_type_valid(column.ty)
+                if matches!(column.ty, Type::Base(_))
+                    || !self.enum_type_valid(column.ty)
                     || !column.ty.valid_numeric_modifier()
                     || column.name.is_empty()
                     || column.name.contains('\0')
@@ -1417,6 +1422,7 @@ pub(super) fn execute_with_notices(
             catalog.add_enum_value(change, context.search_path, notices)?;
             Ok(Output::command("ALTER TYPE"))
         }
+        Statement::CastDdl(ddl) => catalog.cast_ddl(*ddl, context, notices),
         Statement::CreateEnum(name, labels) => {
             catalog.create_user_type(name, labels, None)?;
             Ok(Output::command("CREATE TYPE"))
@@ -1700,6 +1706,12 @@ pub(super) fn execute_with_notices(
                 .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
+                if matches!(ty, Type::Base(_)) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "base types in table columns are unsupported",
+                    ));
+                }
                 if matches!(
                     ty,
                     Type::PgNodeTree

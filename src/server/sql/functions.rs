@@ -139,6 +139,7 @@ pub enum Function {
     TidSmaller = 2796,
     MacaddrIn = 436,
     Macaddr8In = 4110,
+    DescribeObject = 3537,
     MacTrunc = 753,
     MacSet7 = 4125,
     MacNot = 3144,
@@ -197,6 +198,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("octet_length", Function::OctetLength),
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
+    ("pg_describe_object", Function::DescribeObject),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
     ("to_char", Function::ToChar),
@@ -621,6 +623,7 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::DescribeObject => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),
                 Function::CircleArea | Function::Center => format!("SELECT {name}(NULL::circle)"),
                 Function::Version
