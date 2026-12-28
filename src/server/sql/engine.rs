@@ -2245,7 +2245,9 @@ fn integer_column(expr: &Bound) -> Option<usize> {
         Kind::Cast(inner, _)
             if matches!(
                 (inner.ty, expr.ty),
-                (Type::Int2, Type::Int4 | Type::Int8) | (Type::Int4, Type::Int8)
+                (Type::Int2, Type::Int4 | Type::Int8)
+                    | (Type::Int4, Type::Int8)
+                    | (Type::Regproc | Type::Regclass | Type::Regtype, Type::Oid)
             ) =>
         {
             inner.as_ref()
@@ -2285,6 +2287,9 @@ impl JoinKey {
     fn extract(self, row: &[Value]) -> Option<(i64, Option<i64>)> {
         let integer = |i: usize| match row[i] {
             Value::Integer(n) => Some(n),
+            Value::Procedure(oid) | Value::Relation(oid) | Value::TypeOid(oid) => {
+                Some(i64::from(oid))
+            }
             _ => None,
         };
         Some((
@@ -2365,6 +2370,52 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
         }
     }
     None
+}
+
+// Probe the first WHERE condition without moving any fallible or volatile expressions.
+fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
+    let [left, right] = plan.plans.as_slice() else {
+        return;
+    };
+    let (SourceKind::Table(a, _), SourceKind::Table(b, _)) = (&left.kind, &right.kind) else {
+        return;
+    };
+    if a.rows.len().saturating_mul(b.rows.len()) <= MAX_ROWS {
+        return;
+    }
+    let Some(mut key) = plan.filter.as_ref() else {
+        return;
+    };
+    let mut residual = false;
+    while let Kind::Binary(op, first, _) = &key.kind {
+        if op != "and" {
+            break;
+        }
+        key = first;
+        residual = true;
+    }
+    let Some((l, r)) = equality_pair(key, left.columns.len()) else {
+        return;
+    };
+    // NULL AND expr can still evaluate expr. Do not skip those pairs.
+    if residual
+        && (a.rows.iter().any(|row| row[l] == Value::Null)
+            || b.rows.iter().any(|row| row[r] == Value::Null))
+    {
+        return;
+    }
+    let columns = left.columns.iter().chain(&right.columns).cloned().collect();
+    let right = plan.plans.pop().unwrap();
+    let left = plan.plans.pop().unwrap();
+    plan.plans.push(SourcePlan {
+        columns,
+        kind: SourceKind::Join(
+            Box::new(left),
+            Box::new(right),
+            key.clone(),
+            super::parser::JoinType::Inner,
+        ),
+    });
 }
 
 fn join_rows(
@@ -3127,6 +3178,7 @@ fn prepare_select_arm<'a>(
         count,
         distinct: select.distinct,
     })?;
+    plan_comma_join(&mut plan);
     view_execution::inherit_parameters(&mut plan);
     Ok(plan)
 }
