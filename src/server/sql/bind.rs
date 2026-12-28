@@ -53,6 +53,7 @@ pub enum Kind {
     CaseMap(super::collation::Transform, Box<Bound>),
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
+    PartitionRoot(Box<Bound>),
     Publishable(Box<Bound>),
     ArrayUpper(Box<Bound>, Box<Bound>),
     CurrentSchemas(Box<Bound>),
@@ -188,6 +189,7 @@ pub(super) fn validate_enum_references(
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -312,6 +314,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -2621,15 +2624,24 @@ fn bind_scalar(
                 }
                 return super::mac::bind_unary(Some(function), input, name, expr.position);
             }
-            if named(name) == Some(Function::Publishable) {
+            if matches!(
+                named(name),
+                Some(Function::Publishable | Function::PartitionRoot)
+            ) {
                 let [arg] = args.as_slice() else {
-                    return Err(SqlError::new(
-                        "42883",
-                        "pg_relation_is_publishable requires one argument",
-                    )
-                    .at(expr.position));
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires one argument"))
+                            .at(expr.position),
+                    );
                 };
                 let arg = coerce(child(arg)?, Type::Regclass)?;
+                if named(name) == Some(Function::PartitionRoot) {
+                    return Ok(Bound {
+                        kind: Kind::PartitionRoot(Box::new(arg)),
+                        ty: Type::Regclass,
+                        label: name.clone(),
+                    });
+                }
                 return Ok(Bound {
                     kind: Kind::Publishable(Box::new(arg)),
                     ty: Type::Bool,
@@ -4250,6 +4262,15 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::PartitionRoot(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Relation(id) => context
+                .relations
+                .and_then(|r| r.partition_roots.get(&id))
+                .copied()
+                .map_or(Value::Null, Value::Relation),
+            _ => return Err(SqlError::new("XX000", "invalid partition argument")),
+        },
         Kind::Publishable(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Relation(oid) => super::regclass::publishable(oid, context),

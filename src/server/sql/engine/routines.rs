@@ -31,6 +31,8 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (6121, "pg_relation_is_publishable", Bool, &[Regclass], b's'),
         (2092, "array_upper", Int4, &[AnyArray, Int4], b'i'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
+        (3423, "pg_partition_tree", Record, &[Regclass], b'v'),
+        (3424, "pg_partition_root", Regclass, &[Regclass], b's'),
         (3425, "pg_partition_ancestors", Regclass, &[Regclass], b'v'),
         (3528, "enum_first", AnyEnum, &[AnyEnum], b's'),
         (3529, "enum_last", AnyEnum, &[AnyEnum], b's'),
@@ -62,7 +64,10 @@ fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
                 Value::Bool(false),
                 Value::Byte(b's'),
                 Value::Byte(b'f'),
-                Value::Bool(oid == Function::PartitionAncestors as u32),
+                Value::Bool(
+                    oid == Function::PartitionAncestors as u32
+                        || oid == Function::PartitionTree as u32,
+                ),
                 Value::Bool(matches!(oid, 60 | 84)),
                 Value::Scalar(
                     super::super::discovery::Kind::OidVector,

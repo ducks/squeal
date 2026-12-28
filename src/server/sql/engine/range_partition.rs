@@ -26,6 +26,15 @@ impl Catalog {
 
     fn check_range(&self, name: &str, parent: &str, lower: i64, upper: i64) -> Result<usize> {
         let key = self.range_key(parent)?;
+        if self.partitions.lists.contains(parent) && lower.checked_add(1) != Some(upper) {
+            return Err(limit("invalid list bound"));
+        }
+        if self.tables[parent].columns[key].ty == Type::Int8 && upper == i64::MAX {
+            return Err(SqlError::new(
+                "0A000",
+                "unbounded bigint partition endpoints are unsupported",
+            ));
+        }
         if lower >= upper {
             return Err(SqlError::new(
                 "42P17",
@@ -47,10 +56,17 @@ impl Catalog {
         name: &str,
         parents: &[String],
         (lower, upper): (i64, i64),
+        list: bool,
     ) -> Result<()> {
         let [parent] = parents else {
             return Err(limit("missing partition parent"));
         };
+        if list != self.partitions.lists.contains(parent) {
+            return Err(SqlError::new(
+                "42P17",
+                "partition bound is incompatible with partitioning method",
+            ));
+        }
         self.check_range(name, parent, lower, upper)?;
         self.partitions
             .children
@@ -69,6 +85,10 @@ impl Catalog {
             .tables
             .get(name)
             .ok_or_else(|| limit("missing range partition"))?;
+        if let Some((root, start, end)) = self.partitions.children.get(parent) {
+            let root_key = self.range_key(root)?;
+            if !self.partitions.lists.contains(parent)||self.partitioned(name)||t.rows.iter().any(|row|!matches!(row.get(root_key),Some(Value::Integer(n)) if (start..end).contains(&n))){return Err(limit("invalid nested partition"));}
+        }
         if !matches!(t.parents.as_slice(),[p] if p==parent)
             || t.columns
                 .iter()
@@ -111,6 +131,10 @@ impl Catalog {
         }
         let mut candidate = self.clone();
         for (name, rows) in batches {
+            if candidate.partitioned(name) {
+                candidate.route_rows(name, rows)?;
+                continue;
+            }
             let table = candidate
                 .tables
                 .get_mut(name)

@@ -10,11 +10,15 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     let mut factors = std::collections::BTreeMap::new();
     let mut methods = std::collections::BTreeMap::new();
     let mut referenced = std::collections::BTreeSet::new();
+    let mut partitioned_indexes = std::collections::BTreeSet::new();
     let mut index_owners = std::collections::BTreeMap::new();
     for (name, table) in &catalog.tables {
         if let Some(id) = catalog.relation_oids.get(name) {
             let owner = catalog.relation_owner(*id);
             for index in table.index_names() {
+                if catalog.partitioned(name) {
+                    partitioned_indexes.insert(index);
+                }
                 index_owners.insert(index, owner);
             }
         }
@@ -52,7 +56,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         });
         let method = match kind {
             b'r' => 2,
-            b'i' => methods.get(name).copied().unwrap_or(403),
+            b'i' | b'I' => methods.get(name).copied().unwrap_or(403),
             _ => 0,
         };
         vec![
@@ -139,7 +143,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 b'n'
             }),
-            Value::Bool(catalog.partitions.children.contains_key(name)),
+            Value::Bool(
+                catalog.partitions.children.contains_key(name)
+                    || catalog.partitions.indexes.contains_key(name),
+            ),
             if let Some(factor) = factors.get(name) {
                 super::reloptions::array(&[format!("fillfactor={factor}")])
             } else if let Some(values) = options {
@@ -198,6 +205,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             b'S'
         } else if catalog.views.contains_key(name) {
             b'v'
+        } else if partitioned_indexes.contains(name.as_str()) {
+            b'I'
         } else {
             b'i'
         };
