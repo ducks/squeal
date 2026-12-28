@@ -1499,19 +1499,7 @@ fn bind_scalar(
                     .values()
                     .any(|o| o.name == name && o.code != 0)
                 {
-                    let args = vec![a, child(b)?];
-                    let mut call = super::routines::bind_call(
-                        name,
-                        registry
-                            .operators
-                            .values()
-                            .filter(|o| o.name == name && o.code != 0)
-                            .map(|o| (o.code, &registry.definitions[&o.code])),
-                        args,
-                        context,
-                    )?;
-                    call.label = "?column?".into();
-                    return Ok(call);
+                    return super::operator::bind(name, vec![a, child(b)?], context);
                 }
             }
             if op == "[]" && a.ty == super::geometry::spatial::POINT {
@@ -1981,6 +1969,15 @@ fn bind_scalar(
                 *greatest,
                 args.iter().map(child).collect::<Result<_>>()?,
                 &positions,
+                context,
+            );
+        }
+        ExprKind::Call(name, args)
+            if name.starts_with("\0prefix.") && context.search_path.public_visible(None) =>
+        {
+            return super::operator::bind(
+                &name[8..],
+                args.iter().map(child).collect::<Result<_>>()?,
                 context,
             );
         }
@@ -3358,6 +3355,12 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "factorial" => {
+                    super::operator::factorial(a, evaluate(b, row, parameters, context)?)?
+                }
+                "path_inter" => {
+                    super::geometry::path_inter(a, evaluate(b, row, parameters, context)?)?
+                }
                 "+" | "-" | "*" | "/"
                     if types.0 == super::money::TYPE || types.1 == super::money::TYPE =>
                 {

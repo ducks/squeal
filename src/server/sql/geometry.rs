@@ -471,3 +471,29 @@ pub(in crate::sql) fn box_value([lo, hi]: polygon::Rect) -> Value {
         ),
     )
 }
+
+pub(super) fn path_inter(a: Value, b: Value) -> Result<Value> {
+    let (Value::Scalar(Kind::Path, a), Value::Scalar(Kind::Path, b)) = (a, b) else {
+        return Ok(Value::Null);
+    };
+    fn edges(text: &str) -> Result<Vec<[f64; 2]>> {
+        let count = text.bytes().filter(|b| *b == b',').count().div_ceil(2);
+        let (open, points) = reader(text, "path").path(count, true)?;
+        let mut points = points
+            .into_iter()
+            .map(|p| p.map(|x| x.get()))
+            .collect::<Vec<_>>();
+        if !open && !points.is_empty() {
+            points.push(points[0])
+        }
+        Ok(points)
+    }
+    let (a, b) = (edges(&a)?, edges(&b)?);
+    if a.len() * b.len() > 1_000_000 {
+        return Err(SqlError::new("54000", "path comparison limit exceeded"));
+    }
+    Ok(Value::Bool(a.windows(2).any(|p| {
+        b.windows(2)
+            .any(|q| polygon::intersection(p[0], p[1], q[0], q[1]).is_some())
+    })))
+}

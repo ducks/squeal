@@ -1,12 +1,13 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlError {
+    pub info: bool,
     pub code: &'static str,
     pub message: String,
     pub position: Option<usize>,
     pub hint: Option<Box<str>>,
     pub detail: Option<Box<str>>,
     pub context: Option<Box<str>>,
-    pub constraint: Option<Box<str>>,
+    pub constraint: Option<std::sync::Arc<String>>,
 }
 pub type Result<T> = std::result::Result<T, SqlError>;
 
@@ -211,6 +212,7 @@ impl SqlError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
+            info: false,
             message: message.into(),
             position: None,
             hint: None,

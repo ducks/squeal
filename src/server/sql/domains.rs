@@ -127,7 +127,7 @@ impl Domain {
                 self.name()
             ),
         );
-        error.constraint = Some(constraint.into());
+        error.constraint = Some(constraint.to_owned().into());
         Err(error)
     }
 }

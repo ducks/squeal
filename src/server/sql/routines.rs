@@ -742,6 +742,18 @@ impl Call {
             .routines
             .and_then(|r| r.definitions.get(&self.oid))
             .ok_or_else(missing)?;
+        if let Some(role) = context.role_oid {
+            if context
+                .relations
+                .and_then(|r| r.restricted.get(&self.oid))
+                .is_some_and(|roles| !roles.contains(&role))
+            {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied for function {}", definition.name),
+                ));
+            }
+        }
         let sql = definition.sql.as_ref().ok_or_else(missing)?;
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);

@@ -1179,6 +1179,18 @@ impl Session {
                     self.execute_block(&body).await.map(|output| (output, None))
                 }
                 Ok(statement) => {
+                    if let Statement::Administration(
+                        super::parser::Administration::Operator(op),
+                        _,
+                    ) = &statement
+                    {
+                        for key in &op.warnings {
+                            self.notices.extend(self.settings.warning(SqlError::new(
+                                "01000",
+                                format!("operator attribute \"{key}\" not recognized"),
+                            )))
+                        }
+                    }
                     self.execute_statement_partial(statement, &mut failure)
                         .await
                 }
@@ -1240,7 +1252,7 @@ impl Session {
         }
         let result = parser::execute_anonymous(body, self.command_context(), &mut self.notices);
         if !self.settings.allows_notice() {
-            self.notices.clear();
+            self.notices.retain(|n| n.info);
         }
         let Some(program) = result? else {
             return Ok(Output::command("DO"));

@@ -3,6 +3,7 @@ use crate::sql::operator::{Action, Command, Options};
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    Grant(Box<crate::sql::operator::Grant>),
     Schema(Box<SchemaCommand>),
     Operator(Box<Command>),
     Comparison(String, Option<(String, Option<String>, Option<String>)>),
@@ -45,7 +46,8 @@ impl Parser<'_> {
         }) = self.tokens.get(self.cursor)
         {
             if next.is_some_and(|n| n != *position)
-                || !s.chars().all(|c| "<>=!|#@~%^&?".contains(c))
+                || !(s.chars().all(|c| "<>=!|#@~%^&?*".contains(c))
+                    || s == "-" && name.chars().any(|c| "!|#@~%^&?".contains(c)))
             {
                 break;
             }
@@ -81,7 +83,7 @@ impl Parser<'_> {
                     self.expect("false")?;
                     false
                 };
-                if slot.replace(v).is_some() {
+                if slot.replace(v).is_some_and(|old| old != v) {
                     return Err(self.fail("repeated operator option"));
                 }
             }
@@ -118,11 +120,68 @@ impl Parser<'_> {
             name,
             args: [left, right],
             action: Action::Alter(opts),
+            schema: None,
+            warnings: vec![],
+        }))
+        .statement())
+    }
+    fn operator_argument(&mut self) -> Result<Type> {
+        if self.eat("setof") {
+            return Err(SqlError::new(
+                "42P13",
+                "SETOF type not allowed for operator argument",
+            ));
+        }
+        self.datatype()
+    }
+    fn operator_types(&mut self) -> Result<[Type; 2]> {
+        let left = if self.eat("none") {
+            Type::Unknown
+        } else {
+            self.datatype()?
+        };
+        self.expect(",")?;
+        if self.eat("none") {
+            return Err(SqlError::new(
+                "0A000",
+                "postfix operators are not supported",
+            ));
+        }
+        Ok([left, self.datatype()?])
+    }
+    pub(super) fn operator_comment(&mut self) -> Result<Statement> {
+        let name = self.operator_name()?;
+        self.expect("(")?;
+        let args = self.operator_types()?;
+        self.expect(")")?;
+        self.expect("is")?;
+        if !self.eat("null") {
+            self.string_literal()?;
+        }
+        Ok(Administration::Operator(Box::new(Command {
+            name,
+            schema: None,
+            warnings: vec![],
+            args,
+            action: Action::Comment,
         }))
         .statement())
     }
     pub(super) fn domain_equality(&mut self, create: bool) -> Result<Statement> {
+        let schema = if self.at_identifier() {
+            let s = self.identifier()?;
+            self.expect(".")?;
+            Some(s)
+        } else {
+            None
+        };
+        let mut warnings = vec![];
+        let pos = self.tokens.get(self.cursor).map_or(1, |t| t.position);
         let symbol = self.operator_name()?;
+        if symbol == "=>" {
+            return Err(SqlError::new("42601", "syntax error at or near \"=>\"").at(pos));
+        }
+
         let mut opts = Options::default();
         self.expect("(")?;
         let (left, right, function) = if create {
@@ -132,38 +191,88 @@ impl Parser<'_> {
                 match key.as_str() {
                     "leftarg" if left.is_none() => {
                         self.expect("=")?;
-                        left = Some(self.datatype()?)
+                        left = Some(self.operator_argument()?)
                     }
                     "rightarg" if right.is_none() => {
                         self.expect("=")?;
-                        right = Some(self.datatype()?)
+                        right = Some(self.operator_argument()?)
                     }
                     "function" | "procedure" if function.is_none() => {
                         self.expect("=")?;
                         function = Some(self.relation_name()?)
                     }
-                    _ => self.operator_option(&mut opts, &key)?,
+                    "sort1" | "sort2" | "ltcmp" | "gtcmp" => opts.merges = Some(true),
+                    "negator" | "commutator" | "hashes" | "merges" | "restrict" | "join" => {
+                        self.operator_option(&mut opts, &key)?
+                    }
+                    "leftarg" | "rightarg" | "procedure" | "function" => {
+                        return Err(self.fail("repeated operator attribute"));
+                    }
+                    _ => {
+                        if self.eat("=") && self.identifier().is_err() {
+                            self.operator_name()?;
+                        }
+                        warnings.push(key)
+                    }
                 }
                 if !self.eat(",") {
                     break;
                 }
             }
-            let (Some(left), Some(right), Some(function)) = (left, right, function) else {
-                return Err(self.fail("incomplete binary operator"));
+            let Some(f) = function else {
+                self.expect(")")?;
+                return Ok(Administration::Operator(Box::new(Command {
+                    name: symbol,
+                    schema,
+                    warnings,
+                    args: [Type::Unknown; 2],
+                    action: Action::Invalid,
+                }))
+                .statement());
             };
-            (left, right, Some(function))
+            let Some(right) = right else {
+                if left.is_none() {
+                    return Err(SqlError::new(
+                        "42P13",
+                        "operator argument types must be specified",
+                    ));
+                }
+                return Err(SqlError::new(
+                    "42P13",
+                    "operator right argument type must be specified",
+                )
+                .detail("Postfix operators are not supported."));
+            };
+            (left.unwrap_or(Type::Unknown), right, Some(f))
         } else {
-            let left = self.datatype()?;
-            self.expect(",")?;
-            (left, self.datatype()?, None)
+            let [left, right] = self.operator_types()?;
+            (left, right, None)
         };
         self.expect(")")?;
-        if [left, right].iter().all(|t| {
-            matches!(
-                t,
-                Type::Bool | Type::Float4 | Type::Float8 | Type::Int4 | Type::Text
-            )
-        }) {
+        let bigint = left == Type::Int8
+            && right == Type::Int8
+            && function.as_ref().is_none_or(|f| {
+                matches!(
+                    f.name.as_str(),
+                    "int8eq" | "int8ne" | "int8lt" | "int8gt" | "int8le" | "int8ge"
+                )
+            });
+        if !bigint
+            && [left, right].iter().all(|t| {
+                matches!(
+                    t,
+                    Type::Unknown
+                        | Type::Bool
+                        | Type::Float4
+                        | Type::Float8
+                        | Type::Int4
+                        | Type::Text
+                        | Type::Int8
+                        | Type::Enum(_)
+                        | Type::Scalar(crate::sql::discovery::Kind::Path)
+                )
+            })
+        {
             let action = if let Some(f) = function {
                 if f.schema.as_deref().is_some_and(|n| n != "public") {
                     return Err(self.fail("expected public function"));
@@ -174,12 +283,16 @@ impl Parser<'_> {
             };
             return Ok(Administration::Operator(Box::new(Command {
                 name: symbol,
+                schema,
+                warnings,
                 args: [left, right],
                 action,
             }))
             .statement());
         }
-        if opts.hashes.is_some()
+        if schema.is_some()
+            || !warnings.is_empty()
+            || opts.hashes.is_some()
             || opts.merges.is_some()
             || opts.join.is_some()
             || opts.restrict.is_some()

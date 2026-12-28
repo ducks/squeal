@@ -60,7 +60,7 @@ pub(super) fn check_references(
                     format!("update or delete on table \"{table_name}\" violates foreign key constraint \"{}\" on table \"{child}\"", fk.name),
                 )
                 .detail(format!("Key ({field})=({value}) is still referenced from table \"{child}\"."));
-                error.constraint = Some(fk.name.clone().into_boxed_str());
+                error.constraint = Some(fk.name.clone().into());
                 return Err(error);
             }
         }

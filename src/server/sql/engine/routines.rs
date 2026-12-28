@@ -442,6 +442,7 @@ impl Catalog {
                 format!("cannot drop function {name} because other objects depend on it"),
             )
         })?;
+        self.namespaces.acls.remove_rights(oid);
         self.remove_hash_support(oid);
         self.routines = remaining;
         self.routine_catalog.take();

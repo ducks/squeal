@@ -86,6 +86,7 @@ pub(super) fn table(catalog: &Catalog) -> Table {
         ("oprcanmerge", Type::Bool),
         ("oprcanhash", Type::Bool),
         ("oprresult", Type::Oid),
+        ("oprowner", Type::Oid),
         ("ctid", crate::sql::tid::TYPE),
     ];
     // Built-in bigint comparisons from pg_operator.dat share the catalog
@@ -128,6 +129,7 @@ pub(super) fn table(catalog: &Catalog) -> Table {
                     Value::Bool(id == 410),
                     Value::Bool(id == 410),
                     Value::Integer(16),
+                    Value::Integer(10),
                     Value::Tid(0, (i + 1) as u16),
                 ]
             },
@@ -138,7 +140,11 @@ pub(super) fn table(catalog: &Catalog) -> Table {
         rows.push(vec![
             oid(id),
             Value::Text(o.name.clone()),
-            oid(o.args[0].oid() as u32),
+            oid(if o.args[0] == Type::Unknown {
+                0
+            } else {
+                o.args[0].oid() as u32
+            }),
             oid(o.args[1].oid() as u32),
             oid(o.links[0]),
             oid(o.links[1]),
@@ -148,6 +154,7 @@ pub(super) fn table(catalog: &Catalog) -> Table {
             Value::Bool(o.merges),
             Value::Bool(o.hashes),
             oid(o.result(&catalog.routines).map_or(0, |t| t.oid() as u32)),
+            oid(o.owner),
             Value::Tid(0, (rows.len() + 1) as u16),
         ]);
     }
