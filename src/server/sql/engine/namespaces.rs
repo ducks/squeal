@@ -428,7 +428,7 @@ impl Catalog {
                 } else {
                     format!("{}.", crate::sql::regclass::quote(&name))
                 };
-                notices.push((
+                notices.push(SqlError::new(
                     "00000",
                     format!(
                         "drop cascades to table {prefix}{}",
