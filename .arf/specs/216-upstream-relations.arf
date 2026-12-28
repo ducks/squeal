@@ -1,0 +1,15 @@
+what = "Measure relation, tuple, geometry and role behavior in the complete schedule."
+why = "Standalone comparisons need verification in the shared regression database."
+how = "Audit prerequisites and run the unchanged standalone and full profiles on a clean tree."
+backup = "Keep skips, mismatches and unmet prerequisites out of the qualified count."
+[context]
+id = "216-upstream-relations"
+status = "in_progress"
+branch = "feature/upstream-relations"
+depends_on = ["175-upstream-schema-enum", "178-temp-ctas", "179-materialized-views", "180-polygon-operators", "181-region-spgist", "182-spatial-rank", "183-box-regression", "190-tidscan", "191-current-tid", "192-tidrangescan", "200-role-attributes", "201-role-passwords", "202-reg-aliases", "210-partition-keys", "211-full-join-conditions", "212-hash-partitions", "213-mixed-joins", "214-unlogged-tables", "215-catalog-sanity"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/hash_part.sql","src/test/regress/sql/tid.sql","src/test/regress/sql/box.sql","src/test/regress/sql/roleattributes.sql"]
+acceptance = ["Track exact matches and qualifying dependencies for all 235 scheduled scripts."]
+validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

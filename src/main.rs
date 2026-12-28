@@ -205,6 +205,16 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "float4" => {
             "standalone: creates the real table and temporary conversion type used for round trips"
         }
+        "roleattributes" => "standalone: creates its own roles and reads their attributes",
+        "password" => {
+            "standalone: creates local roles and examines password storage under session settings"
+        }
+        "box" => "standalone: builds its own box tables and compares spatial scans",
+        "polygon" => "standalone: creates polygons and indexes from literals and generated rows",
+        "tid" => "standalone: exercises tuple pointers with its own heap and views",
+        "tidrangescan" => "standalone: builds a local heap for tuple range scans",
+        "regproc" => "standalone: resolves registered aliases against builtin objects",
+        "misc_sanity" => "standalone: checks bootstrap metadata and catalog invariants",
         "drop_operator" => "standalone: creates and removes pairs of bigint comparison operators",
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
@@ -268,6 +278,12 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
 fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if let Some(audit) = standalone_audit(name) {
         return (audit, vec![]);
+    }
+    if name == "hash_part" {
+        return (
+            "requires test_setup: uses tenk1 and its registered hash operator classes",
+            vec!["test_setup".into()],
+        );
     }
     if name == "point" {
         return (
