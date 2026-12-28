@@ -451,6 +451,7 @@ pub enum Statement {
         Ctas,
         Vec<(Type, Value)>,
     ),
+    ReplicaIdentity(RelationName, super::engine::replica::Identity),
     AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
@@ -4433,6 +4434,22 @@ impl Parser<'_> {
             let only = self.eat("only");
             let name = self.relation_name()?;
             self.typed_alter(&name)?;
+            if self.eat("replica") {
+                use super::engine::replica::Identity;
+                self.expect("identity")?;
+                let identity = if self.eat("full") {
+                    Identity::Full
+                } else if self.eat("nothing") {
+                    Identity::Nothing
+                } else if self.eat("default") {
+                    Identity::Default
+                } else {
+                    self.expect("using")?;
+                    self.expect("index")?;
+                    Identity::Index(self.identifier()?)
+                };
+                return Ok(Statement::ReplicaIdentity(name, identity));
+            }
             if self.is("reset")
                 || (self.is("set")
                     && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Symbol(s)) if s=="("))
@@ -7279,6 +7296,7 @@ pub(super) fn validate_enum_references(
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::ReplicaIdentity(..)
         | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
         | Statement::AddCheck(..)

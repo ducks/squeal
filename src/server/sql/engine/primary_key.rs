@@ -107,6 +107,11 @@ pub(super) fn drop(
         .get_mut(&name.name)
         .expect("resolved table")
         .primary_key = None;
+    proposed
+        .tables
+        .get_mut(&name.name)
+        .expect("resolved table")
+        .forget_replica_index(&constraint);
     if let Some(oid) = proposed.relation_oids.remove(&constraint) {
         proposed.relation_comments.remove(&oid);
     }

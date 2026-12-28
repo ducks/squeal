@@ -173,6 +173,7 @@ impl Scope<'_> {
             | Statement::Mutation(n, ..)
             | Statement::DropView(n, ..)
             | Statement::ChangeColumn(n, ..)
+            | Statement::ReplicaIdentity(n, ..)
             | Statement::AlterNotNull(n, ..)
             | Statement::AlterDefault(n, ..)
             | Statement::LockTable(n, ..)

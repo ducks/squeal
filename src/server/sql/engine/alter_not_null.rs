@@ -125,6 +125,14 @@ pub(super) fn execute(
                     format!("column \"{column}\" is in a primary key"),
                 ));
             }
+            if let Some(index) = original.replica_index() {
+                if original.replica_columns(index)?.contains(&i) {
+                    return Err(SqlError::new(
+                        "42P16",
+                        format!("column \"{column}\" is in index used as replica identity"),
+                    ));
+                }
+            }
             table.not_null.remove(&i);
             names.remove(&i);
             candidate.refresh_constraints(target)?;

@@ -300,6 +300,7 @@ impl Session {
             AddCheck(name, ..)
             | ChangeColumn(name, ..)
             | CommentRelation(name, ..)
+            | ReplicaIdentity(name, ..)
             | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)

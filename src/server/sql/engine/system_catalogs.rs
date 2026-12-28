@@ -134,8 +134,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             ),
             Value::Bool(false), // Row security is unavailable.
             Value::Bool(false),
-            Value::Byte(if kind == b'r' && namespace != 11 {
-                b'd'
+            Value::Byte(if matches!(kind, b'r' | b'p') && namespace != 11 {
+                table.map_or(b'd', Table::replica_mode)
             } else {
                 b'n'
             }),
@@ -233,6 +233,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -411,6 +412,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
                 checks: Default::default(),
                 not_null: Default::default(),
                 constraint_oids: Default::default(),
+                replica: None,
                 not_null_format: Some(1),
                 not_null_names: Some(Default::default()),
                 defaults: Default::default(),
@@ -544,6 +546,7 @@ fn collations() -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -599,6 +602,7 @@ fn type_catalog() -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -862,6 +866,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),
@@ -936,6 +941,7 @@ pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
         checks: Default::default(),
         not_null: Default::default(),
         constraint_oids: Default::default(),
+        replica: None,
         not_null_format: Some(1),
         not_null_names: Some(Default::default()),
         defaults: Default::default(),

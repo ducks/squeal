@@ -29,6 +29,7 @@ mod index_definition;
 mod join_using;
 mod mutation;
 mod predicate;
+pub(super) mod replica;
 mod series;
 mod series_plan;
 mod server_views;
@@ -405,6 +406,8 @@ struct Table {
     not_null: BTreeSet<usize>,
     #[serde(default)]
     not_null_format: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replica: Option<Box<replica::Identity>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     constraint_oids: BTreeMap<String, constraint_catalog::Identity>,
     #[serde(default)]
@@ -945,6 +948,7 @@ impl Catalog {
                 return Err(limit("stored catalog exceeds memory budget"));
             }
             table.validate_not_null_names()?;
+            table.validate_replica()?;
             triggers::validate(self, table)?;
             rules::validate(table)?;
             if let Some(key) = &table.primary_key {
@@ -1496,6 +1500,7 @@ pub(super) fn execute_from(
             | Statement::AddPrimaryKey(..)
             | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
+            | Statement::ReplicaIdentity(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
     ) {
@@ -1827,6 +1832,7 @@ pub(super) fn execute_from(
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
+        Statement::ReplicaIdentity(name, identity) => replica::alter(catalog, name, identity),
         Statement::AlterNotNull(name, column, set, only) => {
             alter_not_null::execute(catalog, name, column, set, only, context.search_path)
         }
@@ -2284,6 +2290,7 @@ pub(super) fn execute_from(
                     rows,
                     not_null,
                     constraint_oids: Default::default(),
+                    replica: None,
                     not_null_format: Some(1),
                     not_null_names: Some(not_null_names),
                     defaults,
