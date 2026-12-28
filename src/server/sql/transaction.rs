@@ -1,3 +1,4 @@
+mod advisory;
 mod copy_export;
 mod cursors;
 #[cfg(test)]
@@ -23,6 +24,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 pub struct Database {
     login_flag: Arc<std::sync::atomic::AtomicBool>,
     generation: u64,
+    advisory: advisory::Hub,
     notifications: notify::Hub,
     catalog: Catalog,
     store: Option<crate::storage::Store>,
@@ -31,6 +33,12 @@ pub struct Database {
 
 impl Database {
     pub(crate) fn configure(&mut self, name: &str) -> Arc<std::sync::atomic::AtomicBool> {
+        static NEXT_DB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(16384);
+        self.catalog.database_oid = if name == "postgres" {
+            5
+        } else {
+            NEXT_DB.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        };
         self.catalog.database_name = name.to_owned();
         self.login_flag.store(
             self.catalog.login_flag(),
@@ -45,6 +53,7 @@ impl Database {
             failed: None,
             login_flag: Default::default(),
             generation: 0,
+            advisory: Default::default(),
             notifications: Default::default(),
         }
     }
@@ -61,6 +70,7 @@ impl Database {
             failed: None,
             login_flag: Default::default(),
             generation: 0,
+            advisory: Default::default(),
             notifications: Default::default(),
         };
         if sequences_migrated
@@ -272,6 +282,7 @@ impl Database {
 }
 
 struct Savepoint {
+    held: advisory::Held,
     cursor_mark: u64,
     notification_count: usize,
     temporary: Option<Box<Catalog>>,
@@ -282,6 +293,7 @@ struct Savepoint {
 }
 
 struct Transaction {
+    held: advisory::Held,
     cursors: cursors::Cursors,
     notifications: Vec<notify::Command>,
     temporary: Option<Box<Catalog>>,
@@ -374,6 +386,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    lock_owner: Arc<()>,
     pub(crate) user: String,
     pub(crate) endpoint: notify::Endpoint,
     temporary: Option<Box<Catalog>>,
@@ -753,6 +766,7 @@ impl Session {
 
     pub fn with_settings(catalog: Arc<Mutex<Database>>, defaults: super::Settings) -> Self {
         Self {
+            lock_owner: Default::default(),
             user: "postgres".into(),
             temporary: None,
             statement_deadline: None,
@@ -919,6 +933,7 @@ impl Session {
                 let working = committed.catalog.clone();
                 self.settings.begin();
                 self.ownership = Ownership::Implicit(Transaction {
+                    held: Default::default(),
                     notifications: Vec::new(),
                     cursors: Default::default(),
                     temporary: self.temporary.clone(),
@@ -1330,6 +1345,7 @@ impl Session {
                     return Err(SqlError::new("54000", "savepoint nesting limit exceeded"));
                 }
                 tx.points.push(Savepoint {
+                    held: tx.held.clone(),
                     cursor_mark: tx.cursors.mark(),
                     notification_count: tx.notifications.len(),
                     temporary: tx.temporary.clone(),
@@ -1354,6 +1370,7 @@ impl Session {
             tx.points.truncate(index + 1);
             let point = &tx.points[index];
             tx.notifications.truncate(point.notification_count);
+            tx.held.clone_from(&point.held);
             tx.cursors.rollback(point.cursor_mark);
             tx.temporary = point.temporary.clone();
             tx.working = point.working.clone();
@@ -1459,6 +1476,9 @@ impl Session {
             return Ok((output, None));
         }
         if let Statement::Select(select) = &statement {
+            if let Some(out) = Box::pin(self.advisory_select(select)).await? {
+                return Ok((out, None));
+            }
             if let Some(call) = super::session_call::Call::prepare(select, None)? {
                 let idle = matches!(self.ownership, Ownership::Idle);
                 self.start_extended_command().await?;

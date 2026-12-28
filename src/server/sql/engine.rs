@@ -117,6 +117,8 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub struct Catalog {
     #[serde(skip)]
     pub(in crate::sql) database_name: String,
+    #[serde(skip)]
+    pub(in crate::sql) database_oid: u32,
     #[serde(skip_serializing_if = "login::Events::empty")]
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -171,6 +173,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Self {
             database_name: "postgres".into(),
+            database_oid: 5,
             events: Default::default(),
             hash_classes: Vec::new(),
             relation_comments: Default::default(),
@@ -268,6 +271,7 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         }
         Ok(Self {
             database_name: "postgres".into(),
+            database_oid: 5,
             events: stored.events,
             hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
@@ -2871,6 +2875,7 @@ fn prepare_select_arm<'a>(
     }
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(&catalog.routines);
+    binding.database = Some(&catalog.database_name);
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();

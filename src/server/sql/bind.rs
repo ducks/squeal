@@ -1717,6 +1717,16 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if name == "current_database" && args.is_empty() {
+                let db = context.database.ok_or_else(|| {
+                    SqlError::new("0A000", "current_database needs a database context")
+                })?;
+                return Ok(Bound {
+                    kind: Kind::Literal(Value::Text(db.into())),
+                    ty: Type::Name,
+                    label: name.clone(),
+                });
+            }
             if context.search_path == super::SearchPath::Public {
                 if let Some(r) = context
                     .routines
