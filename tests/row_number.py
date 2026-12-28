@@ -52,8 +52,10 @@ def observe(port, native=False):
             record('bind', client.named_bind('ordered', values=params))
             record('execute', client.named_execute())
             client.sync()
+        check('SELECT id, row_number() OVER (ORDER BY id DESC) n FROM posts ORDER BY n LIMIT 3')
+        check('SELECT id, row_number() OVER (ORDER BY id) n FROM posts ORDER BY id DESC')
         if native:
-            for window in ('(PARTITION BY topic_id)', '(ORDER BY id)', '(ROWS CURRENT ROW)', 'w'):
+            for window in ('(PARTITION BY topic_id)', '(ORDER BY id, topic_id)', '(ROWS CURRENT ROW)', 'w'):
                 sql = f'SELECT row_number() OVER {window} FROM posts'
                 assert error_code(query(client, sql)) == '0A000', sql
             sql = 'CREATE VIEW ranked AS SELECT row_number() OVER () FROM posts'

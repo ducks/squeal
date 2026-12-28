@@ -64,7 +64,7 @@ pub enum ExprKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     #[serde(skip)]
-    RowNumber(Option<String>, usize),
+    RowNumber(Option<String>, usize, Option<Box<WindowOrder>>),
     #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
     #[serde(skip)]
@@ -72,6 +72,13 @@ pub enum Item {
     Star(Option<String>),
     Expr(Expr, Option<String>),
 }
+#[derive(Clone, Debug)]
+pub struct WindowOrder {
+    pub key: Expr,
+    pub descending: bool,
+    pub nulls_first: bool,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum JoinType {
     Inner,
@@ -2033,7 +2040,9 @@ impl Parser<'_> {
                 };
                 if rows.is_empty() {
                     types.push(*ty);
-                } else if types[i] != *ty {
+                } else if types[i] == Type::Unknown {
+                    types[i] = *ty;
+                } else if types[i] != *ty && *ty != Type::Unknown {
                     return Err(SqlError::new(
                         "0A000",
                         "mixed VALUES types are not supported",
@@ -2057,6 +2066,18 @@ impl Parser<'_> {
             });
             if !self.eat(",") {
                 break;
+            }
+        }
+        // VALUES resolves each column across all rows before folding UNION ALL.
+        for row in &mut rows {
+            for (item, ty) in row.items.iter_mut().zip(&types) {
+                let Item::Expr(expr, _) = item else {
+                    unreachable!()
+                };
+                if *ty != Type::Unknown && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
+                {
+                    expr.kind = ExprKind::Cast(Box::new(expr.clone()), *ty, None, None);
+                }
             }
         }
         let mut rows = rows.into_iter();
@@ -2458,6 +2479,51 @@ impl Parser<'_> {
         query
     }
 
+    fn row_number_window(&mut self) -> Result<Option<Box<WindowOrder>>> {
+        let unsupported = || {
+            SqlError::new(
+                "0A000",
+                "row_number requires an empty window or a single ORDER BY column",
+            )
+        };
+        if !self.eat("(") {
+            return Err(unsupported());
+        }
+        if self.eat(")") {
+            return Ok(None);
+        }
+        if !self.eat("order") {
+            return Err(unsupported());
+        }
+        self.expect("by")?;
+        let key = self.expr(0)?;
+        if !matches!(key.kind, ExprKind::Column(..)) {
+            return Err(unsupported());
+        }
+        let descending = self.eat("desc");
+        if !descending {
+            self.eat("asc");
+        }
+        let nulls_first = if self.eat("nulls") {
+            if self.eat("first") {
+                true
+            } else {
+                self.expect("last")?;
+                false
+            }
+        } else {
+            descending
+        };
+        if !self.eat(")") {
+            return Err(unsupported());
+        }
+        Ok(Some(Box::new(WindowOrder {
+            key,
+            descending,
+            nulls_first,
+        })))
+    }
+
     fn select_arm(&mut self) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
@@ -2519,13 +2585,11 @@ impl Parser<'_> {
                         )
                         .at(expr.position));
                     }
-                    if !self.eat("(") || !self.eat(")") {
-                        return Err(SqlError::new("0A000", "row_number supports only OVER ()")
-                            .at(expr.position));
-                    }
+                    let window = self.row_number_window()?;
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,
+                        window,
                     ));
                 } else {
                     let alias = self.optional_relation_alias()?;
@@ -3857,8 +3921,13 @@ impl Parser<'_> {
                 }
                 self.expect("as")?;
                 let wrapped = self.eat("(");
-                self.expect("select")?;
-                let query = self.select()?;
+                let query = if self.eat("values") {
+                    let values = self.values_query()?;
+                    self.select_tail(values)?
+                } else {
+                    self.expect("select")?;
+                    self.select()?
+                };
                 if wrapped {
                     self.expect(")")?;
                 }

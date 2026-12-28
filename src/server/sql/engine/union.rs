@@ -39,7 +39,7 @@ pub(super) fn prepare<'a>(
             .map_while(|item| match item {
                 Item::Expr(expr, _) => Some(expr.position),
                 Item::Star(_) => None,
-                Item::RowNumber(_, position)
+                Item::RowNumber(_, position, _)
                 | Item::ArraySelect(_, _, position)
                 | Item::Subscripts(_, _, position) => Some(*position),
             })

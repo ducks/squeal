@@ -31,6 +31,7 @@ mod foreign_key;
 mod generated;
 mod gin_array;
 mod grouping;
+mod window;
 use super::parser::Generation;
 mod btree_class;
 mod hash_class;
@@ -2684,6 +2685,7 @@ fn scan_rows<'a>(
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
     union: Option<Box<union::Tail<'a>>>,
+    window: Option<window::Plan>,
     memberships: Vec<PreparedSelect<'a>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
@@ -2889,6 +2891,7 @@ fn prepare_select_arm<'a>(
         None
     };
     let mut aggregates = Vec::new();
+    let mut window = None;
     let mut projections: Vec<Bound> = Vec::new();
     let mut positions = Vec::new();
     for item in select.items {
@@ -2897,11 +2900,16 @@ fn prepare_select_arm<'a>(
             _ => None,
         };
         match item {
-            Item::RowNumber(alias, _) => projections.push(Bound {
-                kind: Kind::RowNumber,
-                ty: Type::Int8,
-                label: alias.unwrap_or_else(|| "row_number".into()),
-            }),
+            Item::RowNumber(alias, _, order) => {
+                if order.is_some() {
+                    window = order;
+                }
+                projections.push(Bound {
+                    kind: Kind::RowNumber,
+                    ty: Type::Int8,
+                    label: alias.unwrap_or_else(|| "row_number".into()),
+                });
+            }
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
                 &query, alias, &columns, &aliases, binding,
             )?),
@@ -3174,7 +3182,11 @@ fn prepare_select_arm<'a>(
                 });
         grouping::validate(&group_by, checks.chain(ordering), &plans, &columns)?;
     }
+    let window = window
+        .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
+        .transpose()?;
     let mut plan = view_projection::inline(PreparedSelect {
+        window,
         union: None,
         memberships,
         relations: catalog.relation_names(),
@@ -3396,6 +3408,7 @@ impl PreparedSelect<'_> {
         let Self {
             relations,
             union: _,
+            window,
             memberships: _,
             parameter_types: _,
             plans,
@@ -3435,8 +3448,16 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let table = table_plan::Plan::build(self, context.scans);
-        let physical = series_plan::Plan::build(self);
+        let table = if window.is_none() {
+            table_plan::Plan::build(self, context.scans)
+        } else {
+            None
+        };
+        let physical = if window.is_none() {
+            series_plan::Plan::build(self)
+        } else {
+            None
+        };
         let mut groups = physical
             .as_ref()
             .filter(|plan| plan.hash_distinct())
@@ -3494,6 +3515,7 @@ impl PreparedSelect<'_> {
             };
             results.push((projected, keys, source));
             if !distinct
+                && window.is_none()
                 && order.is_empty()
                 && count.is_some_and(|count| results.len() as u64 >= offset.saturating_add(count))
             {
@@ -3514,6 +3536,9 @@ impl PreparedSelect<'_> {
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;
             }
+        }
+        if let Some(window) = window {
+            window.number(&mut results, order);
         }
         if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,

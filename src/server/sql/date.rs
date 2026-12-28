@@ -171,6 +171,50 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     ))
 }
 
+pub(super) fn part(field: &str, date: i32, float: bool) -> Result<Value> {
+    if matches!(date, i32::MAX | i32::MIN) {
+        return Err(SqlError::new(
+            "0A000",
+            "extracting fields from infinite dates is unsupported",
+        ));
+    }
+    let (year, month, day) = super::timestamp::julian_to_date(i64::from(date) + EPOCH);
+    let n = match field.to_ascii_lowercase().as_str() {
+        "year" | "years" => {
+            if year <= 0 {
+                year - 1
+            } else {
+                year
+            }
+        }
+        "month" | "months" => month,
+        "day" | "days" => day,
+        "quarter" => (month - 1) / 3 + 1,
+        _ => return Err(SqlError::new("0A000", "unsupported date field")),
+    };
+    if float {
+        Ok(Value::Float8(super::float8::Float8::new(n as f64)))
+    } else {
+        Ok(Value::Numeric(super::numeric::input(&n.to_string())?))
+    }
+}
+
+pub(super) fn month_name(date: i32, mask: &str) -> Result<Value> {
+    if matches!(date, i32::MAX | i32::MIN) {
+        return Ok(Value::Null);
+    }
+    let (_, month, _) = super::timestamp::julian_to_date(i64::from(date) + EPOCH);
+    let name = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][month as usize - 1];
+    Ok(Value::Text(match mask {
+        "Mon" => name.into(),
+        "MON" => name.to_ascii_uppercase(),
+        "mon" => name.to_ascii_lowercase(),
+        _ => return Err(SqlError::new("0A000", "unsupported date format")),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
