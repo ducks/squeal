@@ -1,0 +1,16 @@
+what = "Drop multiple named tables as an atomic group."
+why = "The PostgreSQL LIKE regression drops originals and copies together, including jointly owned dependencies."
+how = "Resolve all targets and verify surviving dependencies before removing tables, their indexes and owned sequences."
+backup = "Reject CASCADE and unsupported drop options explicitly."
+
+[context]
+id = "116-drop-tables"
+status = "complete"
+branch = "feature/drop-tables"
+depends_on = ["042-setup-inheritance","011b22-sequence-ownership","036-temp-tables","106-identity-generated"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/backend/catalog/dependency.c","src/test/regress/sql/create_table_like.sql"]
+acceptance = ["Compare grouped drops with internal and external dependencies, missing targets, rollback and restart."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/drop_tables.py"]
+evidence = ["docs/DROP-TABLES.md"]

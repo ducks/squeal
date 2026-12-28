@@ -140,29 +140,29 @@ impl Catalog {
         Ok(Output::command("ALTER SEQUENCE"))
     }
 
-    pub(super) fn remove_owned_sequences(&mut self, table: &str) -> Result<()> {
+    pub(super) fn remove_owned_sequences(&mut self, targets: &BTreeSet<&str>) -> Result<()> {
         let owned: BTreeSet<_> = self
             .sequence_owners
             .iter()
-            .filter(|(_, owner)| owner.table == table)
+            .filter(|(_, owner)| targets.contains(owner.table.as_str()))
             .map(|(id, _)| *id)
             .collect();
-        if self
-            .tables
-            .iter()
-            .filter(|(name, _)| name.as_str() != table)
-            .any(|(_, target)| {
-                target
-                    .defaults
-                    .values()
-                    .filter_map(defaults::StoredDefault::sequence_id)
-                    .any(|id| owned.contains(&id))
-            })
-        {
-            return Err(SqlError::new(
-                "2BP01",
-                format!("cannot drop table {table} because other objects depend on it"),
-            ));
+        for (name, target) in &self.tables {
+            if targets.contains(name.as_str()) {
+                continue;
+            }
+            if let Some(id) = target
+                .defaults
+                .values()
+                .filter_map(defaults::StoredDefault::sequence_id)
+                .find(|id| owned.contains(id))
+            {
+                let table = &self.sequence_owners[&id].table;
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop table {table} because other objects depend on it"),
+                ));
+            }
         }
         let names: Vec<_> = self
             .sequence_ids

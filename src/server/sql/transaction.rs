@@ -1386,15 +1386,17 @@ impl Session {
             self.ownership = Ownership::Explicit(tx);
             return Ok((Output::command("BEGIN"), None));
         }
-        if let Statement::Drop(name) = &statement {
+        if let Statement::Drop(names) = &statement {
             self.snapshot_leases
                 .retain(|lease| lease.strong_count() > 0);
-            if self
-                .snapshot_leases
-                .iter()
-                .filter_map(std::sync::Weak::upgrade)
-                .any(|lease| name.public_visible() && lease.references_table(&name.name))
-            {
+            if let Some(name) = names.iter().find(|name| {
+                name.public_visible()
+                    && self
+                        .snapshot_leases
+                        .iter()
+                        .filter_map(std::sync::Weak::upgrade)
+                        .any(|lease| lease.references_table(&name.name))
+            }) {
                 return Err(SqlError::new(
                     "55006",
                     format!(

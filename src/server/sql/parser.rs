@@ -296,7 +296,7 @@ pub enum Statement {
         Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
-    Drop(RelationName),
+    Drop(Vec<RelationName>),
     DropSequence(RelationName),
     CopyFrom(
         RelationName,
@@ -4123,7 +4123,15 @@ impl Parser<'_> {
                 return Ok(Statement::DropSequence(self.relation_name()?));
             }
             self.expect("table")?;
-            return Ok(Statement::Drop(self.relation_name()?));
+            let mut names = vec![self.relation_name()?];
+            while self.eat(",") {
+                if names.len() >= 1024 {
+                    return Err(SqlError::new("54000", "too many DROP TABLE targets"));
+                }
+                names.push(self.relation_name()?);
+            }
+            self.eat("restrict");
+            return Ok(Statement::Drop(names));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
     }

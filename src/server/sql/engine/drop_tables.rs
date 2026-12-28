@@ -1,0 +1,64 @@
+use super::*;
+
+pub(super) fn execute(
+    catalog: &mut Catalog,
+    names: &[RelationName],
+    path: super::super::SearchPath,
+) -> Result<()> {
+    let mut targets = BTreeSet::new();
+    let mut indexes = Vec::new();
+    for name in names {
+        require_writable_with_path(name, path, "table")?;
+        if !targets.insert(name.name.as_str()) {
+            continue;
+        }
+        catalog.require_no_view_dependents(&name.name)?;
+        if catalog.views.contains_key(&name.name) {
+            return Err(
+                SqlError::new("42809", format!("\"{}\" is not a table", name.name))
+                    .hint("Use DROP VIEW to remove a view."),
+            );
+        }
+        if catalog.sequences.contains_key(&name.name) {
+            return Err(
+                SqlError::new("42809", format!("\"{}\" is not a table", name.name))
+                    .hint("Use DROP SEQUENCE to remove a sequence."),
+            );
+        }
+
+        indexes.extend(table(catalog, name)?.index_names().map(str::to_owned));
+    }
+    for index in &indexes {
+        catalog.require_no_view_dependents(index)?;
+    }
+    // Only dependencies from relations that survive this statement can block it.
+    for (child, table) in &catalog.tables {
+        if targets.contains(child.as_str()) {
+            continue;
+        }
+        if let Some(name) = table.parents.iter().find(|p| targets.contains(p.as_str())) {
+            return Err(SqlError::new(
+                "2BP01",
+                format!("cannot drop table {name} because other objects depend on it"),
+            ));
+        }
+    }
+    for name in &targets {
+        foreign_key::require_unreferenced(catalog, name, &targets)?;
+    }
+    catalog.remove_owned_sequences(&targets)?;
+    for index in indexes {
+        if let Some(oid) = catalog.relation_oids.remove(&index) {
+            catalog.relation_comments.remove(&oid);
+        }
+    }
+    for name in targets {
+        catalog.tables.remove(name);
+        if let Some(oid) = catalog.relation_oids.remove(name) {
+            catalog.namespaces.acls.remove(oid);
+            catalog.relation_comments.remove(&oid);
+        }
+    }
+    catalog.description_catalog.take();
+    Ok(())
+}
