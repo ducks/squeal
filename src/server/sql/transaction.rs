@@ -5,6 +5,7 @@ mod cursors;
 mod lock_timeout_tests;
 mod login;
 mod maintenance;
+mod sql_prepare;
 mod temporary;
 use super::notify;
 use super::parser::Statement;
@@ -403,6 +404,7 @@ pub struct SyncOutcome {
 }
 
 pub struct Session {
+    prepared: BTreeMap<String, sql_prepare::Entry>,
     lock_owner: Arc<()>,
     pub(crate) user: String,
     pub(crate) endpoint: notify::Endpoint,
@@ -676,7 +678,6 @@ impl Session {
         })
     }
 
-    #[cfg(test)]
     pub async fn execute_bound(
         &mut self,
         statement: &super::PreparedStatement,
@@ -793,6 +794,7 @@ impl Session {
             ownership: Ownership::Idle,
             transaction_ended: false,
             snapshot_leases: Vec::new(),
+            prepared: Default::default(),
             settings: super::settings_state::SettingsState::new(defaults),
             sequence_currvals: BTreeMap::new(),
             sequence_last: None,
@@ -1099,6 +1101,7 @@ impl Session {
             Err(Self::unsynchronized_query())
         } else {
             match self.parse_statement(sql).await {
+                Ok(Statement::Prepared(cmd)) => Box::pin(self.sql_prepared(*cmd, sql)).await,
                 Ok(Statement::Do(body)) => {
                     self.execute_block(&body).await.map(|output| (output, None))
                 }
@@ -1699,6 +1702,8 @@ impl Session {
             |select, catalog: &Catalog, local: Option<&Catalog>, failure: &mut Option<SqlError>| {
                 let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
                 let catalog = combined.as_ref().unwrap_or(catalog);
+                let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;
+                let catalog = session_catalog.as_ref().unwrap_or(catalog);
                 let mut plan = engine::prepare_select_with_parameters_with_context(
                     select,
                     catalog,

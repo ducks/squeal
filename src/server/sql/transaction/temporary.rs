@@ -190,8 +190,18 @@ impl Session {
                     sources.select(self, query);
                 }
             }
-            CreateAs(_, _, query, _) => {
+            CreateAs(name, _, query, ..) => {
                 sources.select(self, query);
+                if name.schema.as_deref() == Some("pg_temp") {
+                    if sources.local && sources.persistent {
+                        return Err(unsupported());
+                    }
+                    // Preserve the target qualifier until execution when we need a shared snapshot.
+                    if sources.local {
+                        name.schema = None;
+                    }
+                    return Ok(true);
+                }
                 if sources.local {
                     return Err(unsupported());
                 }
@@ -232,29 +242,30 @@ impl Session {
 
     pub(super) async fn execute_temporary(
         &mut self,
-        statement: Statement,
+        mut statement: Statement,
     ) -> Result<Output, SqlError> {
         let mut context = self.command_context();
         context.search_path = SearchPath::Public;
         let encoding = self.client_encoding();
         let idle = matches!(self.ownership, Ownership::Idle);
         let mut idle_guard = if idle { Some(self.lock().await?) } else { None };
-        let (slot, db) = match &mut self.ownership {
+        let (slot, db, snapshot) = match &mut self.ownership {
             Ownership::Idle => (
                 &mut self.temporary,
                 idle_guard.as_deref_mut().expect("idle command"),
+                None,
             ),
             Ownership::Explicit(tx) | Ownership::Implicit(tx) => {
                 tx.committed.available()?;
                 tx.executed = true;
-                (&mut tx.temporary, &mut *tx.committed)
+                (&mut tx.temporary, &mut *tx.committed, Some(&tx.working))
             }
             Ownership::FailedExplicit => return Err(Self::aborted()),
         };
         let mut working = slot.clone().unwrap_or_default();
         let allocating = matches!(
             statement,
-            Statement::Create(..) | Statement::CreateIndex(..)
+            Statement::Create(..) | Statement::CreateIndex(..) | Statement::CreateAs(..)
         );
         let delete = match &statement {
             Statement::Create(name, _, _, options) if options.delete_on_commit => {
@@ -263,7 +274,15 @@ impl Session {
             _ => None,
         };
         working.start_temporary(&db.catalog)?;
-        let output = engine::execute_with_context(statement, &mut working, context)?;
+        let source = match &mut statement {
+            Statement::CreateAs(name, ..) if name.schema.as_deref() == Some("pg_temp") => {
+                name.schema = None;
+                Some(snapshot.unwrap_or(&db.catalog))
+            }
+            _ => None,
+        };
+        let output =
+            engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
         crate::sql::encoding::check_output(&output, encoding, context)?;
         context.check_timeout()?;
         working.update_temporary(context.role_oid.unwrap_or(10), delete.as_deref());

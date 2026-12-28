@@ -1,0 +1,15 @@
+what = "Materialize a SELECT into a temporary table."
+why = "Spatial regression queries compare scans in session-local tables."
+how = "Bind to the transaction snapshot and write only to the temporary catalog."
+backup = "Reject mixed inputs and persistent destinations with temporary inputs."
+[context]
+id = "178-temp-ctas"
+status = "complete"
+branch = "feature/temp-ctas"
+depends_on = ["175-upstream-schema-enum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/createas.c","src/test/regress/sql/polygon.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/temp_ctas.py"]
+evidence = ["docs/TEMP-CTAS.md"]

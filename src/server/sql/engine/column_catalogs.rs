@@ -23,6 +23,7 @@ pub(super) struct ColumnCatalogs {
     indexes: OnceLock<Result<Box<Table>>>,
     constraints: OnceLock<Result<Box<Table>>>,
     locks: OnceLock<Result<Box<Table>>>,
+    prepared: Option<Box<Table>>,
     database: OnceLock<Result<Box<Table>>>,
     events: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
@@ -120,19 +121,34 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(Clone::clone));
             }
+            "pg_prepared_statements" => return self.prepared.as_deref().map(Ok),
             "pg_database" => self.database.get_or_init(|| {
+                let mut rows = vec![vec![
+                    Value::Integer(catalog.database_oid.into()),
+                    Value::Text(catalog.database_name.clone()),
+                    Value::Bool(false),
+                    Value::Bool(true),
+                    Value::Bool(catalog.login_flag()),
+                ]];
+                if catalog.database_name != "postgres" {
+                    rows.push(vec![
+                        Value::Integer(5),
+                        Value::Text("postgres".into()),
+                        Value::Bool(false),
+                        Value::Bool(true),
+                        Value::Bool(false),
+                    ]);
+                }
                 Ok(Box::new(relation(
                     "pg_database",
                     &[
                         ("oid", Type::Oid),
                         ("datname", Type::Name),
+                        ("datistemplate", Type::Bool),
+                        ("datallowconn", Type::Bool),
                         ("dathasloginevt", Type::Bool),
                     ],
-                    vec![vec![
-                        Value::Integer(catalog.database_oid.into()),
-                        Value::Text(catalog.database_name.clone()),
-                        Value::Bool(catalog.login_flag()),
-                    ]],
+                    rows,
                 )))
             }),
             "pg_event_trigger" => self
@@ -585,5 +601,26 @@ impl Catalog {
             ],
             rows,
         ))));
+    }
+}
+
+impl Catalog {
+    pub(in crate::sql) fn with_sql_prepared(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.prepared = Some(Box::new(relation(
+            "pg_prepared_statements",
+            &[
+                ("name", Type::Text),
+                ("statement", Type::Text),
+                ("prepare_time", Type::Timestamptz(None)),
+                ("parameter_types", Type::RegtypeArray),
+                ("result_types", Type::RegtypeArray),
+                ("from_sql", Type::Bool),
+                ("generic_plans", Type::Int8),
+                ("custom_plans", Type::Int8),
+            ],
+            rows,
+        )));
+        catalog
     }
 }
