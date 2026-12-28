@@ -14,13 +14,14 @@ nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-setup'
 nix-shell --run 'make CORE_REFERENCE=.cache/core-reference test-core-release'
 ```
 
-Omit the override when .cache/reference is clean. At 0953452 both standalone
-batches passed all 51. The schedule completed with pg_regress exit 1,
-173 mismatches and 62 raw matches. The ICU collation test
+Omit the override when .cache/reference is clean. At 2c17bb6 both standalone
+batches passed all 62. The schedule completed with pg_regress exit 1,
+157 mismatches and 78 raw matches. The ICU collation test
 exited early because ICU collations were absent. Its raw match remains blocked.
 The select_distinct_on output matched but create_index failed, so it remains blocked.
-Setup qualified char, varchar, text, int2, int4, int8, point and portals_p2.
-The [milestone](../evidence/milestones/175-upstream-schema-enum.json) records the
+The 76 qualified passes include 62 standalone scripts, test_setup and 13 scripts
+that require its fixtures.
+The [milestone](../evidence/milestones/216-upstream-relations.json) records the
 revision, selections, checksums and status counts.
 
 ## Report fields
@@ -43,13 +44,15 @@ Raw output matches never clear blockers on their own. Qualification walks the
 upstream schedule order, so a raw match whose setup failed cannot establish a
 prerequisite for a later test. An omitted prerequisite also blocks qualification.
 The standalone audit in `src/main.rs` covers
-`boolean`, `name`, `oid`, `float4`, `bit`, `uuid`, `enum`, `money`, `pg_lsn`, `md5`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `init_privs`, `security_label`, `drop_operator`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `bitmapops`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`. These files use built-ins, their own objects or the pinned
+`boolean`, `name`, `oid`, `float4`, `bit`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `roleattributes`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `spgist`, `init_privs`, `security_label`, `drop_operator`, `password`, `async`, `dbsize`, `tid`, `tidrangescan`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `bitmapops`, `combocid`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`. These files use built-ins, their own objects or the pinned
 [regression module](REGRESS-MODULE.md). The encoding test requires the runner's UTF8
 database. The standalone batch passes the selected names to pg_regress in
 schedule order in one fresh database. Use an individual name as the profile
 for a fresh database per file or a negative control.
 The portals_p2 script reads onek and onek2. The point script reads POINT_TBL.
-Both require test_setup. Other unaudited scripts retain
+Both require test_setup. Hash partitioning uses its operator classes, prepare uses
+tenk1 and road, numerology reads its numeric tables, and tidscan and write_parallel
+use tenk1. These scripts also require test_setup. Other unaudited scripts retain
 the conservative closure of all earlier schedule stages. An output match alone does not
 establish a smaller set of prerequisites.
 

@@ -2,16 +2,21 @@
 
 Updated 2026-12-28 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/175-upstream-schema-enum.json)
-at 0953452 qualified **60/235**. All 30 scripts from the
-[previous baseline](../evidence/milestones/123-upstream-scan-settings.json)
-still pass. Both engines matched all 51 standalone scripts. Setup passed
-and qualified eight more scripts. ICU skipped and DISTINCT ON remains
-blocked by prerequisites. [Reproduction](COMPATIBILITY-REPORTING.md).
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/216-upstream-relations.json)
+at 2c17bb6 qualified **76/235**. All 60 passes from the
+[previous milestone](../evidence/milestones/175-upstream-schema-enum.json) held.
+Both engines passed the 62 standalone scripts. Squeal also passed setup
+and 13 scripts that rely on it. See [reproduction steps](COMPATIBILITY-REPORTING.md).
+
+The 16 gains cover geometry, tuple identifiers, role attributes and passwords,
+catalog checks, prepared statements, transaction IDs, hash partitions,
+numeric expressions and parallel writes. See [spatial indexes](REGION-SPGIST.md),
+[tuple ranges](TID-RANGES.md), [parallel writes](PARALLEL-WRITES.md) and
+[catalog capacity](CATALOG-CAPACITY.md) for implementation limits.
 
 The [56-pass milestone](../evidence/milestones/152-upstream-hash-types.json)
 added hash indexes, scalar types, advisory locks and operator links.
-The final four passes cover schema creation, user casts, real arithmetic
+The next four passes cover schema creation, user casts, real arithmetic
 and enum behavior. See [schema elements](SCHEMA-ELEMENTS.md),
 [casts](CREATE-CAST.md), [real arithmetic](FLOAT4-ARITHMETIC.md) and
 [enum domains](ENUM-DOMAINS.md) for scope and limits.
@@ -810,11 +815,11 @@ bounded Bind-time snapshots, schema revalidation and extended-cycle transaction
 ownership remain covered by the existing driver and protocol checks.
 Portal suspension, broader catalog/schema support and constant-folding/error-phase
 differences remain separate work. See .arf/ROADMAP.md for the application gates.
-The latest verified whole-test score is 60/235.
+The latest verified whole-test score is 76/235.
 
 - Target: PostgreSQL 18.7, official source archive and regression fixtures verified.
 - Reference PostgreSQL: **235/235 unchanged upstream tests passed**.
-- Squeal: **60/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `bit`, `uuid`, `enum`, `money`, `pg_lsn`, `md5`, `point`, `lseg`, `line`, `path`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `init_privs`, `security_label`, `drop_operator`, `async`, `dbsize`, `psql_crosstab`, `psql_pipeline`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `bitmapops`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`.
+- Squeal: **76/235 unchanged upstream tests passed** including `test_setup`, `boolean`, `char`, `name`, `varchar`, `text`, `int2`, `int4`, `int8`, `oid`, `float4`, `bit`, `txid`, `uuid`, `enum`, `money`, `pg_lsn`, `regproc`, `md5`, `numerology`, `point`, `lseg`, `line`, `box`, `path`, `polygon`, `circle`, `time`, `timetz`, `macaddr`, `macaddr8`, `misc_sanity`, `comments`, `unicode`, `mvcc`, `euc_kr`, `copyselect`, `copyencoding`, `create_function_c`, `create_schema`, `create_cast`, `roleattributes`, `infinite_recurse`, `sanity_check`, `select_implicit`, `select_having`, `case`, `hash_index`, `delete`, `spgist`, `init_privs`, `security_label`, `drop_operator`, `password`, `async`, `dbsize`, `tid`, `tidscan`, `tidrangescan`, `psql_crosstab`, `psql_pipeline`, `write_parallel`, `vacuum_parallel`, `maintain_every`, `portals_p2`, `bitmapops`, `combocid`, `advisory_lock`, `json_encoding`, `jsonpath_encoding`, `prepare`, `hash_part`, `predicate`, `numa`, `compression_pglz`, `event_trigger_login`.
 - In-memory tables, inserts, cross joins, filtering, ordering, typed scalar values,
   boolean casts and three-valued logic work.
 - Explicit transactions support commit, rollback, failed states and transactional DDL
