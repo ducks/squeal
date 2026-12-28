@@ -2,6 +2,30 @@ use super::parser::{Expr, ExprKind, Item, Select, Source};
 use super::types::*;
 use std::collections::BTreeMap;
 
+pub(crate) type Attribute = (
+    i64,
+    &'static str,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    bool,
+    bool,
+    i64,
+    u8,
+);
+pub(crate) struct Primary {
+    pub rel: u32,
+    pub table: &'static str,
+    pub index: u32,
+    pub name: &'static str,
+    pub oid: u32,
+    pub key: &'static [usize],
+}
+#[path = "engine/bootstrap_data.rs"]
+pub(crate) mod bootstrap;
+
 pub(super) const NUMA_VIEW: &str = "pg_shmem_allocations_numa";
 pub(super) const CATALOGS: &[(&str, u32)] = &[
     (NUMA_VIEW, 12138),
@@ -16,6 +40,10 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_init_privs", 3394),
     ("pg_cast", 2605),
     ("pg_depend", 2608),
+    ("pg_shdepend", 1214),
+    ("pg_largeobject", 2613),
+    ("pg_largeobject_metadata", 2995),
+    ("pg_replication_origin", 6000),
     ("pg_authid", 1260),
     ("pg_attribute", 1249),
     ("pg_am", 2601),
@@ -43,6 +71,11 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
 
 // Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
 pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
+    (
+        "pg_largeobject_metadata",
+        "pg_largeobject_metadata_oid_index",
+        2996,
+    ),
     ("pg_database", "pg_database_oid_index", 2672),
     ("pg_policy", "pg_policy_oid_index", 3257),
     ("pg_statistic_ext", "pg_statistic_ext_oid_index", 3380),
@@ -85,9 +118,9 @@ pub(super) fn catalog_oid(name: &str) -> Option<u32> {
         .iter()
         .find_map(|&(n, oid)| (name == n).then_some(oid))
         .or_else(|| {
-            OID_INDEXES
+            bootstrap::PRIMARY
                 .iter()
-                .find_map(|&(_, index, oid)| (index == name).then_some(oid))
+                .find_map(|p| (p.name == name).then_some(p.index))
         })
 }
 
@@ -96,9 +129,9 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
         .iter()
         .find_map(|&(name, id)| (oid == id).then_some(name))
         .or_else(|| {
-            OID_INDEXES
+            bootstrap::PRIMARY
                 .iter()
-                .find_map(|&(_, index, id)| (oid == id).then_some(index))
+                .find_map(|p| (p.index == oid).then_some(p.name))
         })
 }
 
@@ -139,12 +172,44 @@ impl IndexDefinitions {
         // Bootstrap definitions never change and are shared by all portal snapshots.
         static BUILTINS: std::sync::OnceLock<BTreeMap<u32, IndexDefinition>> =
             std::sync::OnceLock::new();
-        self.entries.get(&oid).or_else(|| BUILTINS.get_or_init(|| {
-            OID_INDEXES.iter().map(|&(table, index, id)| {
-                let sql = format!("CREATE UNIQUE INDEX {index} ON pg_catalog.{table} USING btree (oid)");
-                (id, IndexDefinition { sql, columns: vec!["oid".to_owned().into()] })
-            }).collect()
-        }).get(&oid))
+        self.entries.get(&oid).or_else(|| {
+            BUILTINS
+                .get_or_init(|| {
+                    bootstrap::PRIMARY
+                        .iter()
+                        .map(|p| {
+                            let cols: Vec<_> = p
+                                .key
+                                .iter()
+                                .map(|&num| {
+                                    bootstrap::ATTRIBUTES
+                                        .iter()
+                                        .find(|a| a.0 == i64::from(p.rel) && a.4 == num as i64)
+                                        .expect("bootstrap key column")
+                                        .1
+                                })
+                                .collect();
+                            let sql = format!(
+                                "CREATE UNIQUE INDEX {} ON pg_catalog.{} USING btree ({})",
+                                p.name,
+                                p.table,
+                                cols.join(", ")
+                            );
+                            (
+                                p.index,
+                                IndexDefinition {
+                                    sql,
+                                    columns: cols
+                                        .into_iter()
+                                        .map(|c| c.to_owned().into())
+                                        .collect(),
+                                },
+                            )
+                        })
+                        .collect()
+                })
+                .get(&oid)
+        })
     }
 }
 
