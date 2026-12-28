@@ -30,6 +30,9 @@ async fn main() -> Result<()> {
                 println!("squeal {}", include_str!("../../VERSION").trim());
                 return Ok(());
             }
+            "--regress-module" => sql::regress_module::configure(
+                args.next().context("missing regression module path")?,
+            )?,
             "--listen" => address = args.next().context("missing listen address")?.parse()?,
             "--wal-layout" => {
                 preallocate = match args.next().context("missing WAL layout")?.as_str() {
@@ -74,7 +77,7 @@ async fn main() -> Result<()> {
                 ))
             }
             _ => anyhow::bail!(
-                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--copy-from-dir ABSOLUTE_PATH] [--copy-scratch-dir ABSOLUTE_PATH] [--database NAME] [--checkpoint-every N] [--wal-layout preallocated|append]"
+                "unknown option {arg}; usage: squeal [--listen 127.0.0.1:55432] [--data-dir PATH] [--copy-from-dir ABSOLUTE_PATH] [--copy-scratch-dir ABSOLUTE_PATH] [--database NAME] [--regress-module ABSOLUTE_PATH] [--checkpoint-every N] [--wal-layout preallocated|append]"
             ),
         }
     }

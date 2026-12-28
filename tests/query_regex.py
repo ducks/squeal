@@ -19,6 +19,7 @@ def observe(port, native=False):
             results.append((sql, code, rows(events)))
 
         check(r"SELECT pg_catalog.regexp_replace('''red'':* <-> ''pepper'' <12> ''oil''', '<->|<\d+>', '&', 'g')")
+        check("SELECT regexp_replace('aba','a','X'), regexp_replace('a[bb]a','[a].*a','x')")
         check("SELECT regexp_replace(NULL,'a','b','g'), regexp_replace('a',NULL,'b','g'), "
               "regexp_replace('a','a',NULL,'g'), regexp_replace('a','a','b',NULL)")
         check("SELECT regexp_replace('aaa','a','','gcst')")

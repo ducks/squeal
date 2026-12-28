@@ -73,6 +73,7 @@ pub(crate) mod ranges;
 pub(crate) mod record;
 pub mod regclass;
 mod regproc;
+pub(crate) mod regress_module;
 pub(crate) mod regtype;
 mod relation;
 pub(crate) mod routines;

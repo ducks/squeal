@@ -1298,6 +1298,10 @@ impl Session {
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
         }
+        if let Statement::Load(path) = &statement {
+            super::regress_module::load(path)?;
+            return Ok((Output::command("LOAD"), None));
+        }
         if let Statement::Notify(command) = statement {
             let idle = matches!(self.ownership, Ownership::Idle);
             self.start_extended_command().await?;

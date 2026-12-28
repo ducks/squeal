@@ -1053,6 +1053,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Ok(PreparedUtility { statement, columns }),
         _ => Err(SqlError::new(

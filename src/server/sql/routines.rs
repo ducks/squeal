@@ -113,7 +113,9 @@ impl Registry {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
             if let Some(sql) = &definition.sql {
-                if sql.polymorphic() {
+                if let Some(path) = &sql.module {
+                    super::regress_module::validate(path, &definition.body, sql)?;
+                } else if sql.polymorphic() {
                     sql.shape(&definition.body)?;
                 } else {
                     if sql.result == Type::AnyElement {
@@ -181,6 +183,8 @@ pub struct Body {
 pub struct Signature {
     pub args: Vec<(Option<String>, Type)>,
     pub result: Type,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     pub strict: bool,
     #[serde(default)]
     pub leakproof: bool,
@@ -243,7 +247,7 @@ fn implicit(from: Type, to: Type) -> bool {
         || matches!(
             (from, to),
             (Type::Int2, Type::Int4 | Type::Int8)
-                | (Type::Int4, Type::Int8)
+                | (Type::Int4, Type::Int8 | Type::Oid)
                 | (Type::Varchar(_) | Type::Name, Type::Text)
         )
 }
@@ -485,6 +489,9 @@ impl Call {
         let sql = definition.sql.as_ref().ok_or_else(missing)?;
         if sql.strict && values.contains(&Value::Null) {
             return Ok(Value::Null);
+        }
+        if sql.module.is_some() {
+            return super::regress_module::invoke(&definition.body, values, context);
         }
         let registry = context.routines.ok_or_else(missing)?;
         let specialized;
