@@ -21,6 +21,8 @@ struct Grants {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Privileges {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    defaults: BTreeSet<(u32, u32, u32)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     table_rights: BTreeMap<u32, Vec<tables::Entry>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -91,7 +93,8 @@ fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
 
 impl Privileges {
     pub(super) fn empty(&self) -> bool {
-        self.table_rights.is_empty()
+        self.defaults.is_empty()
+            && self.table_rights.is_empty()
             && self.updates.is_empty()
             && self.rights.is_empty()
             && self.schema_rights.is_empty()
@@ -106,6 +109,7 @@ impl Privileges {
             .map(|entry| 256 + entry.columns.len() * 64)
             .sum::<usize>()
             + self.owner.len()
+            + self.defaults.len() * 64
             + self
                 .table_rights
                 .values()

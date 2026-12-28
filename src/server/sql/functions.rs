@@ -35,6 +35,8 @@ pub enum Function {
     Length = 1317,
     ParseIdent = 1268,
     ArrayToString = 395,
+    ArrayLength = 2176,
+    UserById = 1642,
     Repeat = 1622,
     Format = 3539,
     ToChar = 1773,
@@ -191,6 +193,8 @@ pub enum Function {
     BoolNe = 84,
     InputIsValid = 6210,
     InputErrorInfo = 6211,
+    PartitionTree = 3423,
+    PartitionRoot = 3424,
     PartitionAncestors = 3425,
 }
 
@@ -234,6 +238,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("length", Function::Length),
     ("parse_ident", Function::ParseIdent),
     ("array_to_string", Function::ArrayToString),
+    ("array_length", Function::ArrayLength),
+    ("pg_get_userbyid", Function::UserById),
     ("pg_describe_object", Function::DescribeObject),
     ("repeat", Function::Repeat),
     ("format", Function::Format),
@@ -393,6 +399,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("boolne", Function::BoolNe),
     ("pg_input_is_valid", Function::InputIsValid),
     ("pg_input_error_info", Function::InputErrorInfo),
+    ("pg_partition_tree", Function::PartitionTree),
+    ("pg_partition_root", Function::PartitionRoot),
     ("pg_partition_ancestors", Function::PartitionAncestors),
 ];
 
@@ -640,9 +648,12 @@ mod tests {
                 );
                 continue;
             }
-            if *function == Function::PartitionAncestors {
+            if matches!(
+                function,
+                Function::PartitionAncestors | Function::PartitionTree
+            ) {
                 assert!(
-                    run(&format!("SELECT {name}(NULL)"), &mut catalog)
+                    run(&format!("SELECT * FROM {name}(NULL)"), &mut catalog)
                         .unwrap()
                         .rows
                         .is_empty()
@@ -698,6 +709,8 @@ mod tests {
             }
             let sql = match function {
                 Function::SchemaPrivilege => format!("SELECT {name}(NULL,NULL,NULL)"),
+                Function::UserById => format!("SELECT {name}(NULL::oid)"),
+                Function::ArrayLength => format!("SELECT {name}(NULL::int[],1)"),
                 Function::ArrayToString => format!("SELECT {name}(NULL::int[],NULL)"),
                 Function::DescribeObject => format!("SELECT {name}(NULL,NULL,NULL)"),
                 Function::MacTrunc => format!("SELECT {name}(NULL::macaddr)"),

@@ -158,7 +158,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::Join(a, b, on, _) => {
                 bind::volatile(on) || volatile_source(a) || volatile_source(b)
             }
-            SourceKind::PartitionAncestors(..) => true,
+            SourceKind::PartitionLookup(..) => true,
             SourceKind::Series(args) => args.iter().any(bind::volatile),
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
             SourceKind::Inherited(..) | SourceKind::Heap(..) | SourceKind::Table(..) => false,
@@ -659,6 +659,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -710,6 +711,7 @@ pub(super) fn columns_outside(expression: &Bound, keys: &[Bound], used: &mut BTr
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -808,6 +810,7 @@ fn rewrite(
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -859,6 +862,7 @@ fn rewrite(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)

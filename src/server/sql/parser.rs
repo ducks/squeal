@@ -192,6 +192,7 @@ pub enum IndexKind {
     },
     Ordinary {
         fillfactor: Option<u8>,
+        only: bool,
         classes: Vec<IndexClass>,
         predicate: Option<String>,
         order: Vec<IndexOrder>,
@@ -309,6 +310,8 @@ pub struct CreateOptions {
     pub exclusion: Option<Vec<String>>,
     pub hash_ops: Vec<Option<String>>,
     pub range_bound: Option<(i64, i64)>,
+    pub list_key: bool,
+    pub list_bound: bool,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
@@ -396,7 +399,9 @@ pub enum Statement {
     GrantSelect(RelationName, Vec<String>, bool, bool, String),
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
+    Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
+    AttachIndex(RelationName, RelationName),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
     Truncate(Vec<RelationName>),
@@ -720,6 +725,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>> {
                 .contains(&format!("{symbol}{}", chars[i]).as_str())
             {
                 symbol.push(chars[i]);
+                i += 1;
+            }
+            if matches!(symbol.as_str(), "|" | "||") && chars.get(i) == Some(&'/') {
+                symbol.push('/');
                 i += 1;
             }
             if matches!(symbol.as_str(), "~" | "!~") && chars.get(i) == Some(&'*') {
@@ -1491,21 +1500,11 @@ impl Parser<'_> {
         };
         if query.distinct
             || !query.unions.is_empty()
-            || !query.memberships.is_empty()
             || query.having.is_some()
             || !query.group_by.is_empty()
             || query.limit.is_some()
             || query.offset.is_some()
-            || !matches!(
-                query.items.as_slice(),
-                [Item::Expr(
-                    Expr {
-                        kind: ExprKind::Column(..),
-                        ..
-                    },
-                    _
-                )]
-            )
+            || !matches!(query.items.as_slice(), [Item::Expr(..)])
             || !query.order.iter().all(|(e, _)| {
                 matches!(
                     e.kind,
@@ -1515,16 +1514,44 @@ impl Parser<'_> {
         {
             return Err(unsupported());
         }
-        let ExprKind::ScalarArray(op, key, outer, false) =
-            query.filter.take().ok_or_else(unsupported)?.kind
-        else {
-            return Err(unsupported());
-        };
         let local = alias.as_ref().unwrap_or(&name.name);
-        if op != "="
-            || !matches!(&key.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v|v==local))
-            || !matches!(&outer.kind,ExprKind::Column(Some(q),_) if q!=local)
-        {
+        let mut condition = query.filter.take().ok_or_else(unsupported)?;
+        // Keep restrictions on the local relation inside its ordered scan.
+        while let ExprKind::Binary(op, left, right) = condition.kind {
+            if op != "and" {
+                condition.kind = ExprKind::Binary(op, left, right);
+                break;
+            }
+            query.filter = Some(match query.filter.take() {
+                Some(previous) => Expr {
+                    position: right.position,
+                    kind: ExprKind::Binary("and".into(), right, Box::new(previous)),
+                },
+                None => *right,
+            });
+            condition = *left;
+        }
+        let (key, outer) = match condition.kind {
+            ExprKind::ScalarArray(op, key, outer, false)
+                if op == "="
+                    && matches!(&outer.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v| v!=local)) =>
+            {
+                (key, outer)
+            }
+            ExprKind::Binary(op, key, outer)
+                if op == "=" && matches!(&outer.kind,ExprKind::Column(Some(q),_) if q!=local) =>
+            {
+                (
+                    key,
+                    Box::new(Expr {
+                        position: outer.position,
+                        kind: ExprKind::Array(vec![*outer], None),
+                    }),
+                )
+            }
+            _ => return Err(unsupported()),
+        };
+        if !matches!(&key.kind,ExprKind::Column(q,_) if q.as_ref().is_none_or(|v|v==local)) {
             return Err(unsupported());
         }
         query.items.push(Item::Expr(*key, None));
@@ -1761,6 +1788,9 @@ impl Parser<'_> {
                 self.identifier()?,
             ),
             TokenKind::Parameter(index) => ExprKind::Parameter(index, None),
+            TokenKind::Symbol(s) if s == "|/" || s == "||/" => {
+                ExprKind::Call(s, vec![self.expr(7)?])
+            }
             TokenKind::Symbol(s) if s == "@@" => {
                 ExprKind::Call("center".into(), vec![self.expr(7)?])
             }
@@ -2087,6 +2117,15 @@ impl Parser<'_> {
                         self.enums?.collations.get(&collation.name).copied()
                     })
                     .ok_or_else(unsupported)?;
+                if locale == super::collation::Locale::C
+                    && matches!(left.kind, ExprKind::Column(..))
+                {
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Call("\0collate_c".into(), vec![left]),
+                    };
+                    continue;
+                }
                 let ExprKind::Literal(_, ty @ (Type::Unknown | Type::Text)) = &mut left.kind else {
                     return Err(unsupported());
                 };
@@ -2605,6 +2644,20 @@ impl Parser<'_> {
                     && (types[i] == Type::Numeric || *ty == Type::Numeric)
                 {
                     types[i] = Type::Numeric;
+                } else if (types[i] == Type::Float8 || *ty == Type::Float8)
+                    && [types[i], *ty].iter().all(|t| {
+                        matches!(
+                            t,
+                            Type::Float4
+                                | Type::Float8
+                                | Type::Numeric
+                                | Type::Int2
+                                | Type::Int4
+                                | Type::Int8
+                        )
+                    })
+                {
+                    types[i] = Type::Float8;
                 } else if types[i] != *ty && *ty != Type::Unknown {
                     return Err(SqlError::new(
                         "0A000",
@@ -2639,7 +2692,9 @@ impl Parser<'_> {
                 let Item::Expr(expr, _) = item else {
                     unreachable!()
                 };
-                if *ty != Type::Unknown && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
+                if *ty == Type::Float8
+                    || *ty != Type::Unknown
+                        && matches!(expr.kind, ExprKind::Literal(_, Type::Unknown))
                     || *ty == Type::Numeric
                         && matches!(
                             expr.kind,
@@ -2737,7 +2792,12 @@ impl Parser<'_> {
                     Some(alias),
                 ));
             }
-            if name.catalog_visible() && name.name == "pg_partition_ancestors" {
+            if name.catalog_visible()
+                && matches!(
+                    name.name.as_str(),
+                    "pg_partition_ancestors" | "pg_partition_tree"
+                )
+            {
                 let source = Source::Function(name.name, self.arguments()?);
                 if let Some(alias) = self.optional_relation_alias()? {
                     return self.derived_source(Self::all_columns(source), Some(alias));
@@ -4232,6 +4292,11 @@ impl Parser<'_> {
             self.eat("nowait");
             return Ok(Statement::LockTable(target, mode, only));
         }
+        if self.eat("cluster") {
+            let name = self.relation_name()?;
+            self.expect("using")?;
+            return Ok(Statement::Rewrite(name, Some(self.identifier()?)));
+        }
         if self.eat("reindex") {
             if self.eat("index") {
                 return Ok(Statement::HashMaintenance(self.relation_name()?, None));
@@ -4243,6 +4308,9 @@ impl Parser<'_> {
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
             let mut parallel = None;
+            if vacuum && self.eat("full") {
+                return Ok(Statement::Rewrite(self.relation_name()?, None));
+            }
             if vacuum && self.eat("(") {
                 let mut freeze = false;
                 let mut cleanup = false;
@@ -4319,6 +4387,23 @@ impl Parser<'_> {
                 self.expect("for")?;
                 self.expect("role")?;
                 let role = self.identifier()?;
+                if self.eat("in") {
+                    self.expect("schema")?;
+                    let schema = self.identifier()?;
+                    let grant = self.eat("grant");
+                    if !grant {
+                        self.expect("revoke")?;
+                    }
+                    self.expect("all")?;
+                    self.eat("privileges");
+                    self.expect("on")?;
+                    self.expect("tables")?;
+                    self.expect(if grant { "to" } else { "from" })?;
+                    return Ok(
+                        RoleCommand::DefaultGrant(role, schema, self.identifier()?, grant)
+                            .statement(),
+                    );
+                }
                 let grant = self.eat("grant");
                 if !grant {
                     self.expect("revoke")?;
@@ -4343,6 +4428,14 @@ impl Parser<'_> {
             }
             if self.eat("schema") {
                 let name = self.identifier()?;
+                if self.eat("rename") {
+                    self.expect("to")?;
+                    return Ok(Administration::Schema(Box::new(SchemaCommand::Rename(
+                        name,
+                        self.identifier()?,
+                    )))
+                    .statement());
+                }
                 self.expect("owner")?;
                 self.expect("to")?;
                 return Ok(RoleCommand::SchemaOwner(name, self.identifier()?, false).statement());
@@ -4358,6 +4451,10 @@ impl Parser<'_> {
             }
             if self.eat("index") {
                 let name = self.relation_name()?;
+                if self.eat("attach") {
+                    self.expect("partition")?;
+                    return Ok(Statement::AttachIndex(name, self.relation_name()?));
+                }
                 if self.eat("alter") {
                     self.eat("column");
                     let pos = self.sequence_integer()?;
@@ -4948,12 +5045,19 @@ impl Parser<'_> {
                     Some(self.identifier()?)
                 };
                 self.expect("on")?;
+                let only = self.eat("only");
                 let table = self.relation_name()?;
                 let method = if self.eat("using") {
                     self.identifier()?
                 } else {
                     "btree".into()
                 };
+                if only && (unique || method != "btree") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "ONLY requires an ordinary B-tree index",
+                    ));
+                }
                 let obsolete = method == "rtree";
                 let method = if obsolete { "gist".to_owned() } else { method };
                 match method.as_str() {
@@ -5050,7 +5154,7 @@ impl Parser<'_> {
                             numeric_keys.push((columns.len(), NumericKey::Abs));
                             columns.push(self.identifier()?);
                             self.expect(")")?;
-                        } else if ordinary && name == "left" && self.is("(") {
+                        } else if ordinary && name != "lower" && self.is("(") {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
                             self.arguments()?;
@@ -5313,6 +5417,7 @@ impl Parser<'_> {
                     } else {
                         IndexKind::Ordinary {
                             fillfactor,
+                            only,
                             classes,
                             predicate,
                             order,
@@ -5563,24 +5668,8 @@ impl Parser<'_> {
                 let parent = self.relation_name()?;
                 self.expect("for")?;
                 self.expect("values")?;
-                if self.eat("from") {
-                    self.expect("(")?;
-                    let start = self.sequence_integer()?;
-                    self.expect(")")?;
-                    self.expect("to")?;
-                    self.expect("(")?;
-                    let end = self.sequence_integer()?;
-                    self.expect(")")?;
-                    return Ok(Statement::Create(
-                        name,
-                        Vec::new(),
-                        Vec::new(),
-                        Box::new(CreateOptions {
-                            parents: vec![parent],
-                            range_bound: Some((start, end)),
-                            ..Default::default()
-                        }),
-                    ));
+                if self.is("in") || self.is("from") {
+                    return self.integer_partition(name, parent);
                 }
                 for token in ["with", "(", "modulus"] {
                     self.expect(token)?
@@ -6047,7 +6136,8 @@ impl Parser<'_> {
             if self.eat("partition") {
                 self.expect("by")?;
                 let hash = self.eat("hash");
-                if !hash {
+                options.list_key = !hash && self.eat("list");
+                if !hash && !options.list_key {
                     self.expect("range")?;
                 }
                 self.expect("(")?;
@@ -6509,6 +6599,53 @@ impl Parser<'_> {
         }
         Ok(options)
     }
+    fn integer_partition(&mut self, name: RelationName, parent: RelationName) -> Result<Statement> {
+        let list_bound = self.eat("in");
+        let bounds = if list_bound {
+            self.expect("(")?;
+            let value = self.sequence_integer()?;
+            self.expect(")")?;
+            (
+                value,
+                value
+                    .checked_add(1)
+                    .ok_or_else(|| SqlError::new("22003", "list bound exceeds supported range"))?,
+            )
+        } else {
+            self.expect("from")?;
+            self.expect("(")?;
+            let start = if self.eat("minvalue") {
+                i64::MIN
+            } else {
+                self.sequence_integer()?
+            };
+            self.expect(")")?;
+            self.expect("to")?;
+            self.expect("(")?;
+            let end = if self.eat("maxvalue") {
+                i64::MAX
+            } else {
+                self.sequence_integer()?
+            };
+            self.expect(")")?;
+            (start, end)
+        };
+        let mut options = CreateOptions {
+            parents: vec![parent],
+            range_bound: Some(bounds),
+            list_bound,
+            ..Default::default()
+        };
+        if !list_bound && self.eat("partition") {
+            self.expect("by")?;
+            self.expect("list")?;
+            self.expect("(")?;
+            options.range_keys.push(self.identifier()?);
+            self.expect(")")?;
+            options.list_key = true;
+        }
+        Ok(Statement::Create(name, vec![], vec![], Box::new(options)))
+    }
     fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
@@ -6646,7 +6783,8 @@ impl Parser<'_> {
                 "42601",
                 "type attribute \"subtype\" is required",
             )),
-            Some(Type::Float8) if collation.is_some() => Err(SqlError::new(
+            Some(Type::Int4) if diff.is_none() && collation.is_none() => Ok(Definition::Int4),
+            Some(Type::Int4 | Type::Float8) if collation.is_some() => Err(SqlError::new(
                 "42809",
                 "range collation specified but subtype does not support collation",
             )),
@@ -6671,7 +6809,7 @@ impl Parser<'_> {
             }
             _ => Err(SqlError::new(
                 "0A000",
-                "expected float8 or C-collated text range subtype",
+                "expected int4, float8 or C-collated text range subtype",
             )),
         }
     }
@@ -7339,8 +7477,10 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::AttachIndex(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
+        | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)
         | Statement::Vacuum(..)

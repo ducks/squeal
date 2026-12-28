@@ -87,7 +87,11 @@ fn local_offset(
     micros: i64,
     context: EvaluationContext,
 ) -> Result<i32> {
-    if let Some(east) = fixed_offset(zone) {
+    if let Some(east) = context
+        .abbreviation_set
+        .override_offset(zone)
+        .or_else(|| fixed_offset(zone))
+    {
         return Ok(east);
     }
     let tz = match zone {

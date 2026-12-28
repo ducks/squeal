@@ -35,6 +35,13 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_available_extensions", 12081),
     ("pg_available_extension_versions", 12085),
     ("pg_config", 12130),
+    ("pg_timezone_names", 12126),
+    ("pg_timezone_abbrevs", 12122),
+    ("pg_stat_slru", 12236),
+    ("pg_stat_wal", 12305),
+    ("pg_settings", 12104),
+    ("pg_wait_events", 12351),
+    ("pg_backend_memory_contexts", 12142),
     ("pg_file_settings", 12110),
     ("pg_hba_file_rules", 12114),
     ("pg_ident_file_mappings", 12118),
@@ -146,6 +153,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
+    pub(crate) partition_roots: BTreeMap<u32, u32>,
     pub(crate) hash_keys: BTreeMap<u32, Vec<(super::Type, Option<u32>)>>,
     pub(crate) publishable: std::sync::Arc<std::collections::BTreeSet<u32>>,
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
@@ -261,6 +269,7 @@ impl RelationNames {
                 .values()
                 .map(|s| s.len() + 80)
                 .sum::<usize>()
+            + self.partition_roots.len() * 32
             + self.publishable.len() * 32
             + self.sizes.len() * 64
             + self.indexes.bytes
@@ -550,7 +559,7 @@ fn resolve_expr_collect(
         ExprKind::Call(name, args)
             if matches!(
                 name.as_str(),
-                "pg_relation_size" | "pg_relation_is_publishable"
+                "pg_relation_size" | "pg_relation_is_publishable" | "pg_partition_root"
             ) && args.len() == 1 =>
         {
             let arg = &mut args[0];
@@ -619,7 +628,12 @@ pub(super) fn source(
         Source::Derived(query, ..) | Source::Recursive(query, ..) => {
             targets.extend(resolve_select(query, relations, path)?)
         }
-        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+        Source::Function(name, args)
+            if matches!(
+                name.as_str(),
+                "pg_partition_ancestors" | "pg_partition_tree"
+            ) =>
+        {
             for arg in args {
                 if matches!(arg.kind, ExprKind::Literal(_, Type::Unknown)) {
                     arg.kind = ExprKind::Cast(Box::new(arg.clone()), Type::Regclass, None, None);

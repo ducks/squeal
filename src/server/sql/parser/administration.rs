@@ -514,6 +514,13 @@ impl Parser<'_> {
 
 #[derive(Clone, Debug)]
 pub enum SchemaCommand {
+    Elements {
+        name: String,
+        path: String,
+        if_not_exists: bool,
+        statements: Vec<Statement>,
+    },
+    Rename(String, String),
     Create {
         name: Option<String>,
         owner: Option<String>,
@@ -524,8 +531,10 @@ pub enum SchemaCommand {
 }
 impl Parser<'_> {
     pub(super) fn schema_definition(&mut self) -> Result<Statement> {
-        if self.is("if") {
-            return Err(self.fail("unsupported schema option"));
+        let if_not_exists = self.eat("if");
+        if if_not_exists {
+            self.expect("not")?;
+            self.expect("exists")?;
         }
         let name = if self.is("authorization") {
             None
@@ -533,7 +542,46 @@ impl Parser<'_> {
             Some(self.identifier()?)
         };
         if !self.eat("authorization") {
-            return Ok(Statement::CreateSchema(name.unwrap()));
+            let name = name.unwrap();
+            if !if_not_exists && !self.is("create") {
+                return Ok(Statement::CreateSchema(name));
+            }
+            if if_not_exists && self.is("create") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "CREATE SCHEMA IF NOT EXISTS cannot include schema elements",
+                )
+                .at(self.tokens[self.cursor].position));
+            }
+            let mut statements = vec![];
+            while self.is("create") {
+                if statements.len() >= 32 {
+                    return Err(SqlError::new("54000", "too many schema elements"));
+                }
+                self.cursor += 1;
+                if !(self.is("table") || self.is("view") || self.is("unique") || self.is("index")) {
+                    return Err(self.fail("unsupported schema element"));
+                }
+                self.cursor -= 1;
+                let element = self.statement()?;
+                if !matches!(
+                    element,
+                    Statement::Create(..) | Statement::CreateView(..) | Statement::CreateIndex(..)
+                ) {
+                    return Err(self.fail("unsupported schema element"));
+                }
+                statements.push(element);
+            }
+            return Ok(Administration::Schema(Box::new(SchemaCommand::Elements {
+                name,
+                path: "public".into(),
+                if_not_exists,
+                statements,
+            }))
+            .statement());
+        }
+        if if_not_exists {
+            return Err(self.fail("unsupported schema authorization"));
         }
         let owner = if self.eat("current_role") || self.eat("current_user") {
             None
@@ -613,6 +661,7 @@ pub struct MemberOptions {
 }
 #[derive(Clone, Debug)]
 pub enum RoleCommand {
+    DefaultGrant(String, String, String, bool),
     DropOwned(Vec<String>),
     TableGrant(TableGrant),
     Reassign(String, String),

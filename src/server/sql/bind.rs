@@ -53,6 +53,7 @@ pub enum Kind {
     CaseMap(super::collation::Transform, Box<Bound>),
     Md5(Box<Bound>),
     TableIsVisible(Box<Bound>),
+    PartitionRoot(Box<Bound>),
     Publishable(Box<Bound>),
     ArrayUpper(Box<Bound>, Box<Bound>),
     CurrentSchemas(Box<Bound>),
@@ -74,6 +75,7 @@ pub enum Kind {
     XmlMapping(super::xml_mapping::Operation, Vec<Bound>),
     HashValue(bool, Vec<Bound>),
     AclCall(bool, Vec<Bound>),
+    FloatMath(super::float_math::Op, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -187,6 +189,7 @@ pub(super) fn validate_enum_references(
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -237,6 +240,7 @@ pub(super) fn validate_enum_references(
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -310,6 +314,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Registered(e, ..)
         | Kind::Perform(e, ..)
         | Kind::Cast(e, _)
+        | Kind::PartitionRoot(e)
         | Kind::Publishable(e)
         | Kind::TableIsVisible(e)
         | Kind::CurrentSchemas(e)
@@ -357,6 +362,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::FloatMath(_, args)
         | Kind::AclCall(_, args)
         | Kind::HashValue(_, args)
         | Kind::XmlMapping(_, args)
@@ -885,6 +891,11 @@ pub(super) fn arithmetic(
             b = coerce_with_context(b, ty, context)?;
             ty
         }
+        ("^", left, right) if super::product::result_type(left, right) == Some(Type::Numeric) => {
+            a = coerce_with_context(a, Type::Numeric, context)?;
+            b = coerce_with_context(b, Type::Numeric, context)?;
+            Type::Numeric
+        }
         (
             "^",
             Type::Int2 | Type::Int4 | Type::Int8 | Type::Float8 | Type::Unknown,
@@ -1248,7 +1259,19 @@ fn bind_depth(
             label: "row".into(),
         });
     }
-    bind_scalar(expr, columns, depth, inaccessible, aliases, context)
+    // Bind left-associative chains before entering the large scalar dispatch frame.
+    let left = match &expr.kind {
+        ExprKind::Binary(_, a, _) => Some(bind_depth(
+            a,
+            columns,
+            depth + 1,
+            inaccessible,
+            aliases,
+            context,
+        )?),
+        _ => None,
+    };
+    bind_scalar(expr, columns, depth, inaccessible, aliases, context, left)
 }
 
 fn bind_scalar(
@@ -1258,6 +1281,7 @@ fn bind_scalar(
     inaccessible: Option<&BTreeSet<String>>,
     aliases: Option<&BTreeMap<String, String>>,
     context: BindingContext,
+    left: Option<Bound>,
 ) -> Result<Bound> {
     let child = |e: &Expr| bind_depth(e, columns, depth + 1, inaccessible, aliases, context);
     let coerce = |expr, target| coerce_with_context(expr, target, context);
@@ -1522,8 +1546,8 @@ fn bind_scalar(
             Type::Bool,
             "?column?".into(),
         ),
-        ExprKind::Binary(op, a, b) => {
-            let mut a = child(a)?;
+        ExprKind::Binary(op, _, b) => {
+            let mut a = left.expect("binary left operand bound at entry");
             if let Some(registry) = context
                 .routines
                 .filter(|_| op.starts_with("public.") || context.search_path.public_visible(None))
@@ -2061,6 +2085,23 @@ fn bind_scalar(
                 context,
             );
         }
+        ExprKind::Call(name, args) if name == "\0collate_c" => {
+            let [arg] = args.as_slice() else {
+                return Err(SqlError::new("42601", "invalid COLLATE expression"));
+            };
+            let input = child(arg)?;
+            if !matches!(input.ty, Type::Text | Type::Varchar(_) | Type::Name) {
+                return Err(SqlError::new(
+                    "42804",
+                    format!(
+                        "collations are not supported by type {}",
+                        input.ty.display_name()
+                    ),
+                )
+                .at(expr.position));
+            }
+            return Ok(input);
+        }
         ExprKind::Call(name, args)
             if name.starts_with("\0prefix.") && context.search_path.public_visible(None) =>
         {
@@ -2121,6 +2162,13 @@ fn bind_scalar(
             if matches!(name.as_str(), "makeaclitem" | "array_fill") {
                 return super::acl_functions::bind_call(
                     name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                );
+            }
+            if let Some(op) = super::float_math::named(name) {
+                return super::float_math::bind_call(
+                    name,
+                    op,
                     args.iter().map(child).collect::<Result<_>>()?,
                 );
             }
@@ -2565,17 +2613,35 @@ fn bind_scalar(
                 let [arg] = args.as_slice() else {
                     return Err(SqlError::new("42883", "expected a MAC address").at(expr.position));
                 };
-                return super::mac::bind_unary(Some(function), child(arg)?, name, expr.position);
+                let input = child(arg)?;
+                if function == Function::MacTrunc && matches!(input.ty, Type::Float4 | Type::Float8)
+                {
+                    return super::float_math::bind_call(
+                        name,
+                        super::float_math::Op::Trunc,
+                        vec![input],
+                    );
+                }
+                return super::mac::bind_unary(Some(function), input, name, expr.position);
             }
-            if named(name) == Some(Function::Publishable) {
+            if matches!(
+                named(name),
+                Some(Function::Publishable | Function::PartitionRoot)
+            ) {
                 let [arg] = args.as_slice() else {
-                    return Err(SqlError::new(
-                        "42883",
-                        "pg_relation_is_publishable requires one argument",
-                    )
-                    .at(expr.position));
+                    return Err(
+                        SqlError::new("42883", format!("{name} requires one argument"))
+                            .at(expr.position),
+                    );
                 };
                 let arg = coerce(child(arg)?, Type::Regclass)?;
+                if named(name) == Some(Function::PartitionRoot) {
+                    return Ok(Bound {
+                        kind: Kind::PartitionRoot(Box::new(arg)),
+                        ty: Type::Regclass,
+                        label: name.clone(),
+                    });
+                }
                 return Ok(Bound {
                     kind: Kind::Publishable(Box::new(arg)),
                     ty: Type::Bool,
@@ -2629,6 +2695,8 @@ fn bind_scalar(
             }
             if let Some(
                 function @ (Function::ParseIdent
+                | Function::ArrayLength
+                | Function::UserById
                 | Function::ArrayToString
                 | Function::DescribeObject
                 | Function::Repeat
@@ -3663,6 +3731,13 @@ fn evaluate_scalar(
                     _ => return Err(SqlError::new("XX000", "invalid addition operands")),
                 },
                 "*" => super::product::evaluate(a, evaluate(b, row, parameters, context)?)?,
+                "^" if expr.ty == Type::Numeric => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Numeric(x), Value::Numeric(y)) => Value::Numeric(x.power(&y)?),
+                        _ => return Err(SqlError::new("XX000", "invalid numeric power operands")),
+                    }
+                }
                 "^" if expr.ty == Type::Float8 => {
                     match (a, evaluate(b, row, parameters, context)?) {
                         (Value::Null, _) | (_, Value::Null) => Value::Null,
@@ -3956,6 +4031,9 @@ fn evaluate_scalar(
                 context,
             )?
         }
+        Kind::FloatMath(op, args) => {
+            super::float_math::evaluate(*op, args, row, parameters, context)?
+        }
         Kind::AclCall(fill, args) => {
             super::acl_functions::evaluate(*fill, args, row, parameters, context)?
         }
@@ -4184,6 +4262,15 @@ fn evaluate_scalar(
                 return Err(SqlError::new("XX000", "invalid timestamp input arguments"));
             }
         }
+        Kind::PartitionRoot(input) => match evaluate(input, row, parameters, context)? {
+            Value::Null => Value::Null,
+            Value::Relation(id) => context
+                .relations
+                .and_then(|r| r.partition_roots.get(&id))
+                .copied()
+                .map_or(Value::Null, Value::Relation),
+            _ => return Err(SqlError::new("XX000", "invalid partition argument")),
+        },
         Kind::Publishable(input) => match evaluate(input, row, parameters, context)? {
             Value::Null => Value::Null,
             Value::Relation(oid) => super::regclass::publishable(oid, context),

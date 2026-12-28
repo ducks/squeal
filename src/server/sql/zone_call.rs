@@ -64,7 +64,11 @@ fn named(text: &str, context: EvaluationContext) -> Result<i32> {
     if let Some(zone) = TimeZone::from_name(text) {
         return offset(zone, context);
     }
-    if let Some(east) = super::timetz::fixed_offset(text) {
+    if let Some(east) = context
+        .abbreviation_set
+        .override_offset(text)
+        .or_else(|| super::timetz::fixed_offset(text))
+    {
         return Ok(east);
     }
     // POSIX zone names specify the displacement west of UTC.
@@ -101,6 +105,12 @@ pub(super) fn evaluate(
         if let [Value::Text(key)] = values.as_slice() {
             if let Some(value) = ctx.scans.value(&key.to_ascii_lowercase()) {
                 return Ok(Value::Text(value));
+            }
+            if key.eq_ignore_ascii_case("search_path") {
+                let path = ctx
+                    .path_text
+                    .ok_or_else(|| SqlError::new("0A000", "search path requires a session"))?;
+                return Ok(Value::Text(path.into()));
             }
             if key.eq_ignore_ascii_case("timezone") {
                 return Ok(Value::Text(

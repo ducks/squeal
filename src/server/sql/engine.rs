@@ -465,7 +465,12 @@ pub(super) fn collect_query_sources<'a>(
             Source::Recursive(query, ..) | Source::Derived(query, ..) => {
                 collect_query_sources(query, names)?
             }
-            Source::Function(name, _) if name == "pg_partition_ancestors" => {
+            Source::Function(name, _)
+                if matches!(
+                    name.as_str(),
+                    "pg_partition_ancestors" | "pg_partition_tree"
+                ) =>
+            {
                 names.insert(&partition_lookup::CLASS);
                 names.insert(&partition_lookup::INHERITS);
             }
@@ -825,6 +830,7 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<()> {
         self.validate_hash_partitions()?;
+        self.validate_index_partitions()?;
         self.validate_typed_tables()?;
         for (name, keys) in &self.range_keys {
             let table = self
@@ -918,7 +924,6 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || (table.columns.is_empty() && self.temporary.is_none())
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_TABLE_ROWS
                 || table
@@ -1310,7 +1315,7 @@ fn lookup_table<'a>(
     {
         return Ok(catalog
             .enum_type_catalog
-            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog.enum_types()))));
+            .get_or_init(|| Box::new(system_catalogs::with_enums(catalog))));
     }
     if let Some(table) = name
         .catalog_visible()
@@ -1442,6 +1447,7 @@ pub(super) fn execute_with_notices(
         let output = execute_from(statement, catalog, context, notices, None)?;
         if let Some(name) = new {
             catalog.own_relation(&name, actor)?;
+            catalog.apply_default_grants(&name, actor);
         }
         return Ok(output);
     }
@@ -1689,11 +1695,11 @@ pub(super) fn execute_from(
         }
         Statement::CastDdl(ddl) => catalog.cast_ddl(*ddl, context, notices),
         Statement::CreateEnum(name, labels) => {
-            catalog.create_user_type(name, labels, None)?;
+            catalog.create_owned_type(name, labels, None, context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::CreateRange(name, definition) => {
-            catalog.create_user_type(name, vec![], Some(definition))?;
+            catalog.create_owned_type(name, vec![], Some(definition), context.role_oid)?;
             Ok(Output::command("CREATE TYPE"))
         }
         Statement::Savepoint(_)
@@ -1715,16 +1721,53 @@ pub(super) fn execute_from(
             "25P01",
             "LOCK TABLE can only be used in transaction blocks",
         )),
+        Statement::AttachIndex(parent, child) => catalog.attach_index(parent, child, context),
         Statement::IndexStatistics(name, pos, target) => {
             index_attribute::statistics(catalog, name, pos, target, context)
         }
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
+        Statement::Rewrite(name, index) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            catalog.require_ordinary(&name.name)?;
+            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
+            let context = context.maintenance();
+            let tag = if let Some(index) = index {
+                let mut order = table
+                    .ordered_indexes
+                    .iter()
+                    .find(|i| i.name.as_ref() == index)
+                    .ok_or_else(|| SqlError::new("42704", "missing ordinary clustering index"))?
+                    .clone();
+                if order.predicate.is_some() {
+                    return Err(SqlError::new("0A000", "cannot cluster on partial index"));
+                }
+                order.rebuild_with_context(&table, context)?;
+                table.rows = rows::Rows::from(
+                    order
+                        .positions
+                        .iter()
+                        .map(|i| table.rows[*i].clone())
+                        .collect::<Vec<_>>(),
+                );
+                "CLUSTER"
+            } else {
+                table.rows = rows::Rows::from(table.rows.to_vec());
+                "VACUUM"
+            };
+            table.heap = None;
+            table.rebuild_with_context(context)?;
+            table.estimated_rows = Some(table.rows.len());
+            catalog.tables.insert(name.name, table);
+            catalog.class_catalog.take();
+            catalog.validate()?;
+            Ok(Output::command(tag))
+        }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
-            table.rebuild_indexes()?;
+            table.rebuild_with_context(context.maintenance())?;
             if concurrent {
                 // The replacement indexes have new identities but retain their comments.
                 for index in table.index_names() {
@@ -1780,6 +1823,10 @@ pub(super) fn execute_from(
                         }
                     }
                     table.null_counts = Some((table.rows.len(), counts));
+                    for mut index in std::mem::take(&mut table.ordered_indexes) {
+                        index.analyze(table, context.maintenance())?;
+                        table.ordered_indexes.push(index);
+                    }
                 }
             }
             catalog.class_catalog.take();
@@ -1845,6 +1892,8 @@ pub(super) fn execute_from(
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut explain_data = None;
             let mut hash_ops = Vec::new();
+            let mut list_key = false;
+            let mut list_bound = false;
             let mut range_bound = None;
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
@@ -1867,6 +1916,8 @@ pub(super) fn execute_from(
                         }
                         hash_ops = options.hash_ops;
                         range_bound = options.range_bound;
+                        list_key = options.list_key;
+                        list_bound = options.list_bound;
                         hash_bound = options.hash_bound;
                         if options.if_not_exists && catalog.relation_oids.contains_key(&name.name) {
                             name.require_public_write()?;
@@ -2007,12 +2058,6 @@ pub(super) fn execute_from(
                 return Err(SqlError::new(
                     "42P07",
                     format!("relation \"{name}\" already exists"),
-                ));
-            }
-            if definitions.is_empty() && catalog.temporary.is_none() {
-                return Err(SqlError::new(
-                    "0A000",
-                    "zero-column tables are not supported",
                 ));
             }
             if definitions.len() > MAX_COLUMNS
@@ -2252,10 +2297,23 @@ pub(super) fn execute_from(
                 if !hash_ops.is_empty() {
                     catalog.add_hash_keys(&name, &columns, &range_keys, hash_ops)?;
                 }
+                if list_key {
+                    if range_keys.len() != 1
+                        || !columns.iter().any(|c| {
+                            c.name == range_keys[0] && matches!(c.ty, Type::Int2 | Type::Int4)
+                        })
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "list partitions require one smallint or integer key",
+                        ));
+                    }
+                    catalog.partitions.lists.insert(name.clone());
+                }
                 catalog.range_keys.insert(name.clone(), range_keys);
             }
             if let Some(bound) = range_bound {
-                catalog.add_range_child(&name, &parents, bound)?;
+                catalog.add_range_child(&name, &parents, bound, list_bound)?;
             }
             if let Some(bound) = hash_bound {
                 catalog.add_hash_child(&name, &parents, bound)?;
@@ -2525,7 +2583,7 @@ enum SourceKind<'a> {
     Recursive(Box<recursive::Plan<'a>>),
     Working,
     NumaAllocations,
-    PartitionAncestors(Box<Bound>, &'a Table, &'a Table),
+    PartitionLookup(Box<Bound>, &'a Table, &'a Table, bool),
     InputErrorInfo(Box<[Bound; 2]>),
     Series(Vec<Bound>),
     Join(
@@ -2711,7 +2769,12 @@ fn bind_source_columns<'a>(
             "0A000",
             "generate_subscripts requires an ARRAY projection",
         )),
-        Source::Function(name, args) if name == "pg_partition_ancestors" => {
+        Source::Function(name, args)
+            if matches!(
+                name.as_str(),
+                "pg_partition_ancestors" | "pg_partition_tree"
+            ) =>
+        {
             add_qualifier(qualifiers, &name)?;
             partition_lookup::plan(name, args, catalog, context)
         }
@@ -3213,10 +3276,11 @@ fn source_rows(
             "XX000",
             "libnuma initialization failed or NUMA is not supported on this platform",
         )),
-        SourceKind::PartitionAncestors(arg, classes, parents) => partition_lookup::rows(
+        SourceKind::PartitionLookup(arg, classes, parents, tree) => partition_lookup::rows(
             bind::evaluate(arg, &[], parameters, context)?,
             classes,
             parents,
+            *tree,
         ),
         SourceKind::Series(args) => series::rows(args, parameters, context),
         SourceKind::InputErrorInfo(args) => {
@@ -4122,7 +4186,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         }
         SourceKind::View(_) => {}
         SourceKind::Derived(inner, _) => finish_nested_inference(inner)?,
-        SourceKind::PartitionAncestors(arg, ..) => super::inference::finish(arg)?,
+        SourceKind::PartitionLookup(arg, ..) => super::inference::finish(arg)?,
         SourceKind::Series(args) => {
             for arg in args {
                 super::inference::finish(arg)?;

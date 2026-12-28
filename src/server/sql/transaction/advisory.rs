@@ -272,6 +272,30 @@ impl Session {
                     tid.map_or(Value::Null, |(_, o)| Value::Integer(o.into())),
                 ]);
             }
+            let virtual_id = Value::Text(tx.identity.virtual_id(self.endpoint.id));
+            for row in &mut rows {
+                row.push(Value::Null);
+                row.push(if row[5] == Value::Integer(self.endpoint.id.into()) {
+                    virtual_id.clone()
+                } else {
+                    Value::Null
+                });
+            }
+            rows.push(vec![
+                Value::Text("virtualxid".into()),
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Integer(self.endpoint.id.into()),
+                Value::Text("ExclusiveLock".into()),
+                Value::Bool(true),
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                virtual_id.clone(),
+                virtual_id,
+            ]);
             catalog.set_lock_snapshot(rows);
             let plan = engine::prepare_select_with_parameters_with_context(
                 query.clone(),

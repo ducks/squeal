@@ -1,0 +1,15 @@
+what = "Implement double precision math, special functions and degree trigonometry."
+why = "Applications need PostgreSQL floating point domain and overflow behavior."
+how = "Use libm with explicit domain checks and degree reduction, including exact quadrant values."
+backup = "Leave unsupported overloads outside the float binder."
+[context]
+id = "340-float-math"
+status = "complete"
+branch = "feature/float-math"
+depends_on = ["166-float4-arithmetic"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/float8.sql","src/backend/utils/adt/float.c"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/float_math.py"]
+evidence = ["docs/FLOAT-MATH.md"]

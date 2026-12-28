@@ -5,6 +5,13 @@ pub(super) const NAMES: &[&str] = &[
     "pg_available_extensions",
     "pg_available_extension_versions",
     "pg_config",
+    "pg_timezone_names",
+    "pg_timezone_abbrevs",
+    "pg_stat_slru",
+    "pg_stat_wal",
+    "pg_settings",
+    "pg_wait_events",
+    "pg_backend_memory_contexts",
     "pg_file_settings",
     "pg_hba_file_rules",
     "pg_ident_file_mappings",
@@ -13,6 +20,25 @@ pub(super) const NAMES: &[&str] = &[
 ];
 pub(super) fn fixed(name: &str) -> Option<&'static Table> {
     match name {
+        "pg_wait_events" => {
+            static VIEW: OnceLock<Table> = OnceLock::new();
+            Some(VIEW.get_or_init(|| {
+                let rows = include_str!("wait_events.txt")
+                    .lines()
+                    .filter(|line| !line.starts_with("//"))
+                    .map(|line| line.split('\t').map(|s| Value::Text(s.into())).collect())
+                    .collect();
+                relation(
+                    name,
+                    &[
+                        ("type", Type::Text),
+                        ("name", Type::Text),
+                        ("description", Type::Text),
+                    ],
+                    rows,
+                )
+            }))
+        }
         "pg_config" => {
             static VIEW: OnceLock<Table> = OnceLock::new();
             Some(VIEW.get_or_init(|| {

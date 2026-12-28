@@ -32,6 +32,7 @@ mod extended_transaction_tests;
 pub(crate) mod extensions;
 pub(crate) mod float4;
 pub(crate) mod float8;
+mod float_math;
 mod functions;
 mod geometry;
 pub(crate) mod halfvec;

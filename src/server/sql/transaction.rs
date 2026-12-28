@@ -533,6 +533,11 @@ impl Session {
     async fn parse_statement(&mut self, sql: &str) -> Result<Statement, SqlError> {
         let mut statement = self.parse_unscoped(sql).await?;
         let path = self.settings.search_path();
+        if let Statement::Administration(parser::Administration::Schema(cmd), _) = &mut statement {
+            if let parser::SchemaCommand::Elements { path: outer, .. } = cmd.as_mut() {
+                *outer = path.to_owned();
+            }
+        }
         let named = !matches!(path, "" | "\"\"" | "public" | "\"$user\", public");
         if (named || sql.contains('.'))
             && !matches!(
@@ -1544,6 +1549,7 @@ impl Session {
         if matches!(
             statement,
             Statement::Vacuum(..)
+                | Statement::Rewrite(_, None)
                 | Statement::ReindexTable(_, true)
                 | Statement::CreateIndex(_, _, _, _, true)
         ) {
@@ -1897,8 +1903,10 @@ impl Session {
                 | Statement::GrantSelect(..)
                 | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
+                | Statement::AttachIndex(..)
                 | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
+                | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)
@@ -1946,7 +1954,11 @@ impl Session {
                 | Statement::CreateSequence(..)
                 | Statement::DropSequence(..)
         );
-        let context = self.command_context();
+        let path = self.settings.search_path().to_owned();
+        let context = super::EvaluationContext {
+            path_text: Some(&path),
+            ..self.command_context()
+        };
         let notice_for = |catalog: &Catalog, statement: &Statement| {
             if let Statement::CreateExtension(name, _, true) = statement {
                 if catalog.enum_types().extension_installed(name) {
@@ -1975,6 +1987,20 @@ impl Session {
             };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
+            let zones=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_timezone_names"|"pg_timezone_abbrevs") && n.catalog_visible())){
+                Some(catalog.with_zone_views(context,context.abbreviation_set.name())?)
+            }else{None};
+            let catalog = zones.as_ref().unwrap_or(catalog);
+            let runtime=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if matches!(n.name.as_str(),"pg_stat_slru"|"pg_stat_wal") && n.catalog_visible())){
+                Some(catalog.with_runtime_stats()?)
+            }else{None};
+            let catalog = runtime.as_ref().unwrap_or(catalog);
+            let planner_catalog=if select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_settings" && n.catalog_visible())){
+                Some(catalog.with_planner_settings(self.settings.planner_rows()?))
+            }else{None};
+            let catalog = planner_catalog.as_ref().unwrap_or(catalog);
+            let memory_catalog=select.sources.iter().any(|s|matches!(s,parser::Source::Table(n,_) if n.name=="pg_backend_memory_contexts" && n.catalog_visible())).then(|| catalog.with_memory_contexts(cursors.memory_rows(&self.prepared,&self.sequence_currvals)));
+            let catalog = memory_catalog.as_ref().unwrap_or(catalog);
             let cursor_catalog = matches!(select.sources.as_slice(),[parser::Source::Table(n,_)] if n.name=="pg_cursors" && n.catalog_visible()).then(||catalog.with_cursors(frame.rows()));
             let catalog = cursor_catalog.as_ref().unwrap_or(catalog);
             let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;

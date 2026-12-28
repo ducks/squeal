@@ -39,7 +39,14 @@ pub(super) fn execute(
         .partitions
         .children
         .iter()
-        .filter(|(_, (p, _, _))| targets.contains(p.as_str()))
+        .filter(|(_, (p, _, _))| {
+            targets.contains(p.as_str())
+                || catalog
+                    .partitions
+                    .children
+                    .get(p)
+                    .is_some_and(|(root, ..)| targets.contains(root.as_str()))
+        })
         .map(|(n, _)| n.clone())
         .collect();
     for child in &children {
@@ -68,6 +75,7 @@ pub(super) fn execute(
     }
     catalog.remove_owned_sequences(&targets)?;
     for index in indexes {
+        catalog.partitions.indexes.remove(&index);
         if let Some(oid) = catalog.relation_oids.remove(&index) {
             catalog.relation_comments.remove(&oid);
         }
@@ -75,6 +83,7 @@ pub(super) fn execute(
     for name in targets {
         catalog.partitions.children.remove(name);
         catalog.partitions.roots.remove(name);
+        catalog.partitions.lists.remove(name);
         catalog.range_keys.remove(name);
         if let Some(e) = &mut catalog.enums {
             e.base.tables.remove(name);

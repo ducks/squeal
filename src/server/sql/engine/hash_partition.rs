@@ -4,13 +4,20 @@ type Key = (Type, Option<u32>);
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Partitions {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) indexes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) lists: BTreeSet<String>,
     pub(super) roots: BTreeMap<String, Vec<Key>>,
     pub(super) children: BTreeMap<String, (String, i64, i64)>,
 }
 
 impl Partitions {
     pub(super) fn empty(&self) -> bool {
-        self.roots.is_empty() && self.children.is_empty()
+        self.indexes.is_empty()
+            && self.lists.is_empty()
+            && self.roots.is_empty()
+            && self.children.is_empty()
     }
 }
 fn invalid(message: impl Into<String>) -> SqlError {
@@ -102,6 +109,13 @@ impl Catalog {
         Ok(())
     }
     pub(super) fn validate_hash_partitions(&self) -> Result<()> {
+        for n in &self.partitions.lists {
+            if self.partitions.roots.contains_key(n)
+                || self.range_keys.get(n).is_none_or(|k| k.len() != 1)
+            {
+                return Err(limit("invalid list partition key"));
+            }
+        }
         for (n, keys) in &self.partitions.roots {
             let names = self
                 .range_keys

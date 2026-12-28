@@ -31,6 +31,8 @@ pub(in crate::sql) fn builtin_signatures() -> &'static [BuiltinSignature] {
         (6121, "pg_relation_is_publishable", Bool, &[Regclass], b's'),
         (2092, "array_upper", Int4, &[AnyArray, Int4], b'i'),
         (2079, "pg_table_is_visible", Bool, &[Oid], b's'),
+        (3423, "pg_partition_tree", Record, &[Regclass], b'v'),
+        (3424, "pg_partition_root", Regclass, &[Regclass], b's'),
         (3425, "pg_partition_ancestors", Regclass, &[Regclass], b'v'),
         (3528, "enum_first", AnyEnum, &[AnyEnum], b's'),
         (3529, "enum_last", AnyEnum, &[AnyEnum], b's'),
@@ -62,7 +64,10 @@ fn builtin_rows() -> impl Iterator<Item = Vec<Value>> {
                 Value::Bool(false),
                 Value::Byte(b's'),
                 Value::Byte(b'f'),
-                Value::Bool(oid == Function::PartitionAncestors as u32),
+                Value::Bool(
+                    oid == Function::PartitionAncestors as u32
+                        || oid == Function::PartitionTree as u32,
+                ),
                 Value::Bool(matches!(oid, 60 | 84)),
                 Value::Scalar(
                     super::super::discovery::Kind::OidVector,
@@ -249,6 +254,13 @@ impl Catalog {
 
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate(self.enum_types())?;
+        for table in self.tables.values() {
+            for index in &table.ordered_indexes {
+                if let Some(r) = &index.routine {
+                    r.validate(&self.routines)?;
+                }
+            }
+        }
         for oid in self.routines.operators.keys() {
             if !self.available_user_oid(oid)
                 || self.routines.definitions.contains_key(oid)
@@ -351,6 +363,9 @@ impl Catalog {
                 sql,
             },
         );
+        if let Some(actor) = context.role_oid.filter(|_| old.is_none()) {
+            candidate.namespaces.acls.own(oid, actor);
+        }
         candidate.routine_catalog.take();
         candidate.validate()?;
         *self = candidate;
@@ -379,6 +394,7 @@ impl Catalog {
                 .expect("resolved function");
             self.routines.invalidate();
             self.routines.definitions.insert(oid, definition);
+            self.namespaces.acls.move_owner(old, oid);
         }
         self.next_relation_oid = Some(self.next_relation_oid.unwrap_or(0).max(u64::from(oid) + 1));
         self.routine_catalog.take();
@@ -412,6 +428,14 @@ impl Catalog {
             first.map(|(oid, _)| oid)
         }
         .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
+        for definition in self.materializations.values() {
+            if view_query::StoredQuery::decode(definition.as_bytes())?.uses_function(oid) {
+                return Err(SqlError::new(
+                    "2BP01",
+                    format!("cannot drop function {name} because other objects depend on it"),
+                ));
+            }
+        }
         let base = &self.enum_types().base;
         if base
             .types
@@ -426,6 +450,11 @@ impl Catalog {
                 .tables
                 .values()
                 .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
+            || self.tables.values().any(|t| {
+                t.ordered_indexes
+                    .iter()
+                    .any(|i| i.routine.as_ref().is_some_and(|r| r.references(oid)))
+            })
             || self.events.references(oid)
         {
             return Err(SqlError::new(

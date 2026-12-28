@@ -20,11 +20,19 @@ impl Parser<'_> {
                     layout = Some(Layout::Text)
                 }
                 "alignment" if !alignment && self.eat("int4") => alignment = true,
-                "like"
-                    if layout.is_none()
-                        && matches!(self.datatype()?, Type::Float4 | Type::Int4) =>
-                {
-                    layout = Some(Layout::Int4)
+                "like" if layout.is_none() => {
+                    let pos = self.tokens.get(self.cursor).map(|t| t.position);
+                    let like = self.datatype().map_err(|mut e| {
+                        if e.code == "42704" && e.position.is_none() {
+                            e.position = pos;
+                        }
+                        e
+                    })?;
+                    layout = Some(match like {
+                        Type::Float4 | Type::Int4 => Layout::Int4,
+                        Type::Float8 | Type::Int8 => Layout::Int8,
+                        _ => return Err(SqlError::new("0A000", "unsupported base type layout")),
+                    })
                 }
                 _ => {
                     return Err(SqlError::new(

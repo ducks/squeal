@@ -14,7 +14,13 @@ impl Privileges {
             .collect()
     }
 
+    pub(in crate::sql::engine) fn move_owner(&mut self, old: u32, new: u32) {
+        if let Some(owner) = self.owners.remove(&old) {
+            self.owners.insert(new, owner);
+        }
+    }
     pub(in crate::sql::engine) fn remove_rights(&mut self, oid: u32) {
+        self.owners.remove(&oid);
         self.rights.remove(&oid);
     }
     pub(super) fn role_rights(&self, id: u32) -> bool {

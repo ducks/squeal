@@ -96,6 +96,15 @@ impl Session {
             ) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
+            CreateFunction(name, body, false) => {
+                name.schema.as_deref().is_none_or(|s| s == "public")
+                    && body.sql.as_ref().is_some_and(|s| {
+                        s.plpgsql && s.result == crate::sql::types::Type::Void && s.args.is_empty()
+                    })
+                    && crate::sql::parser::function::empty_block(&body.source)?
+            }
+            CastDdl(ddl) => matches!(ddl.as_ref(), crate::sql::base::Ddl::Composite(..)),
+            CreateEnum(..) | CreateRange(..) => true,
             CreateSchema(_) | CreateSequence(..) | AlterDefault(..) | AlterSequenceOwner(..) => {
                 true
             }
@@ -151,7 +160,7 @@ impl Session {
                         || (n.catalog_visible()
                             && (matches!(
                                 n.name.as_str(),
-                                "pg_class" | "pg_namespace" | "pg_locks"
+                                "pg_class" | "pg_type" | "pg_namespace" | "pg_locks"
                             ) || superuser
                                 && crate::sql::regclass::catalog_oid(&n.name).is_some()))
                 })
@@ -307,6 +316,7 @@ impl Session {
             | WriteRule(_, name, _)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
+            | Rewrite(name, _)
             | ReindexTable(name, _)
             | LockTable(name, ..)
             | CopyFrom(name, ..)

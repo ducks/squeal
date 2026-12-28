@@ -26,15 +26,21 @@ impl Catalog {
             .resolve(name.schema.as_deref(), &name.name)
             .filter(|_| path.public_visible(name.schema.as_deref()))
             .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
-        if self.enum_types().definition(oid).is_none() {
+        if self.enum_types().definition(oid).is_none()
+            && !(matches!(change, EnumChange::Drop)
+                && self.enum_types().definitions[&oid].range.is_some())
+        {
             return Err(SqlError::new("42809", format!("\"{name}\" is not an enum")));
         }
+        self.range_catalog.take();
         self.enum_type_catalog.take();
         self.enum_label_catalog.take();
         self.column_catalogs = Default::default();
         let registry = self.enums.as_mut().unwrap();
-        let uses_type =
-            |ty| matches!(ty,Type::Enum(id)|Type::Array(Element::Enum(id,_)) if id==oid);
+        let uses_type = |ty| {
+            matches!(ty,Type::Range(crate::sql::ranges::Kind::User(id,_)) if id==oid)
+                || matches!(ty,Type::Enum(id)|Type::Array(Element::Enum(id,_)) if id==oid)
+        };
         match change {
             EnumChange::Drop => {
                 let dependent = || {
@@ -339,6 +345,7 @@ impl Catalog {
                 .array_oid
                 .iter()
                 .chain(&definition.label_oids)
+                .chain(&definition.relation)
                 .any(|id| {
                     u64::from(*id) >= self.next_relation_oid.unwrap_or(0)
                         || self.relation_oids.values().any(|v| v == id)
@@ -352,6 +359,24 @@ impl Catalog {
             {
                 return Err(limit("invalid stored enum identity"));
             }
+        }
+        Ok(())
+    }
+    pub(super) fn create_owned_type(
+        &mut self,
+        name: RelationName,
+        labels: Vec<String>,
+        range: Option<crate::sql::ranges::Definition>,
+        actor: Option<u32>,
+    ) -> Result<()> {
+        let key = name.name.clone();
+        self.create_user_type(name, labels, range)?;
+        if let Some(owner) = actor {
+            let oid = self
+                .enum_types()
+                .resolve(None, &key)
+                .ok_or_else(|| limit("missing created type"))?;
+            self.namespaces.acls.own(oid, owner);
         }
         Ok(())
     }
@@ -408,6 +433,7 @@ impl Catalog {
             let mut definition = registry.definitions.remove(&old).expect("resolved type");
             definition.assign_ids(oid)?;
             registry.definitions.insert(oid, definition);
+            self.namespaces.acls.move_owner(old, oid);
         }
         let def = &self.enum_types().definitions[&oid];
         let next =

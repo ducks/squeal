@@ -13,6 +13,9 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+// Process-wide successful syncs, including the frame header and checksum.
+pub(crate) static WAL_TOTALS: Mutex<(i64, u64)> = Mutex::new((0, 0));
+
 mod preallocated;
 
 const FILE_HEADER: u64 = 40;
@@ -605,6 +608,11 @@ impl Store {
             self.wal.sync_all()?;
         }
         self.boundary = new_boundary;
+        {
+            let mut totals = WAL_TOTALS.lock().unwrap();
+            totals.0 = totals.0.saturating_add(1);
+            totals.1 = totals.1.saturating_add(record.len() as u64);
+        }
         trace.mark("wal_sync");
         fault::point("after_wal_sync");
         self.sequence = next;

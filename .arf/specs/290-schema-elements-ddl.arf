@@ -1,0 +1,16 @@
+what = "Execute ordinary CREATE SCHEMA elements in dependency order and support OID-preserving rename."
+why = "An embedded table, view and index share one atomic schema operation and an augmented search path. An error must leave both catalog and session settings intact."
+how = "Parse a bounded list of table, view and index statements, apply them to the staged candidate in PostgreSQL dependency order, and resolve references with the new schema first. Track rename through stable namespace keys."
+backup = "Keep AUTHORIZATION on its existing path, reject unsupported nested DDL, and disallow rename with unsupported dependencies."
+
+[context]
+id = "290-schema-elements-ddl"
+status = "complete"
+branch = "feature/schema-elements-ddl"
+depends_on = ["287-named-relations"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_utilcmd.c","src/backend/commands/schemacmds.c","src/test/regress/sql/namespace.sql"]
+acceptance = ["Match schema creation, qualified and outer view lookup, rollback, rename, and drop against PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/schemas.py","python3 tests/schema_elements.py"]
+evidence = ["docs/SCHEMA-ELEMENTS-DDL.md"]

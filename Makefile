@@ -314,6 +314,7 @@ bench-compare:
 	python3 scripts/bench-compare.py
 
 CORE_REFERENCE ?= .cache/reference
+CORE_TIMEOUT ?= 1500
 UPSTREAM_RUN = cargo run -- run --reference-build "$(CORE_REFERENCE)" --timeout-secs 600
 
 .PHONY: test-standalone test-standalone-reference test-core test-upstream-sql
@@ -335,7 +336,7 @@ test-setup:
 
 test-core-release:
 	cargo build --release
-	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs 1500 --engine squeal --server target/release/squeal --profile core-diagnostic
+	target/release/squeal-regress run --reference-build "$(CORE_REFERENCE)" --timeout-secs $(CORE_TIMEOUT) --engine squeal --server target/release/squeal --profile core-diagnostic
 
 test-upstream-sql:
 	cargo build --bin squeal
@@ -490,6 +491,20 @@ test-upstream-sql:
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
 	python3 tests/whole_row.py
+	python3 tests/catalog_acl_arrays.py
+	python3 tests/default_privileges.py
+	python3 tests/type_ownership.py
+	python3 tests/partition_tree.py
+	python3 tests/cursor_memory.py
+	python3 tests/double_casts.py
+	python3 tests/float_math.py
+	python3 tests/float_values.py
+	python3 tests/numeric_powers.py
+	python3 tests/planner_catalog.py
+	python3 tests/routine_indexes.py
+	python3 tests/routine_maintenance.py
+	python3 tests/runtime_stats.py
+	python3 tests/timezone_views.py
 	python3 tests/aggregate_filter.py
 	python3 tests/constant_values.py
 	python3 tests/database_acls.py
