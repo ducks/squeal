@@ -31,6 +31,12 @@ def observe(port):
               "WHERE oid IN (60,84,6210,6211) ORDER BY oid")
         check("SELECT abs(-1::int2),abs(-2),abs(-3::bigint),abs(-4::float4),"
               "abs(-5::float8),abs(-6::numeric)")
+        check("SELECT proname, proargtypes, pronamespace FROM pg_proc "
+              "WHERE (proname, pronamespace) > ('abs', 0) "
+              "ORDER BY proname, proargtypes, pronamespace LIMIT 1")
+        check("SELECT proname, proargtypes, pronamespace FROM pg_proc "
+              "WHERE (proname, pronamespace) < ('abs', 1_000_000) "
+              "ORDER BY proname DESC, proargtypes DESC, pronamespace DESC LIMIT 1")
     return results
 
 

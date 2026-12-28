@@ -27,11 +27,11 @@ constraints.
 
 Run `cargo build --bin squeal && python3 tests/constraint_catalog.py`
 with the pinned PostgreSQL 18.7 reference available. The differential
-checks 24 statements including the psql attribute join, key order, deferred
+checks 25 statements including the psql attribute join, key order, deferred
 status, inherited constraints and both definition forms. It compares OIDs
 within each database, repeats reads after native restart and checks
 rollback and drop/recreate behavior.
 
-The unchanged standalone create_table_like probe on this branch reaches
-the first identity table description, where the incoming foreign key query
-needs UNION ALL VALUES. This slice alone does not pass that file.
+The integrated psql incoming foreign key query succeeds, including
+pg_partition_ancestors and the VALUES fallback. The subsequent row
+policy query in create_table_like needs a nested ARRAY subquery in CASE.
