@@ -154,7 +154,7 @@ impl Session {
             Some("pg_temp") => true,
             None => catalog
                 .as_ref()
-                .is_some_and(|c| c.contains_table(&name.name)),
+                .is_some_and(|c| c.contains_table(&name.name) || c.has_view(&name.name)),
             _ => false,
         }
     }
@@ -239,8 +239,16 @@ impl Session {
                     return Err(unsupported());
                 }
             }
-            CreateView(_, query, ..) => {
+            DropView(name, ..) => sources.table(self, name),
+            CreateView(name, query, ..) => {
                 sources.select(self, query);
+                if name.schema.as_deref() == Some("pg_temp") {
+                    if sources.persistent {
+                        return Err(unsupported());
+                    }
+                    name.schema = None;
+                    return Ok(true);
+                }
                 if sources.local {
                     return Err(unsupported());
                 }
@@ -362,6 +370,9 @@ impl Session {
         let allocating = matches!(
             statement,
             Statement::Create(..)
+                | Statement::CreateView(..)
+                | Statement::AddKey(..)
+                | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::CreateAs(..)
                 | Statement::StorageOptions(..)
