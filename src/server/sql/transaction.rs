@@ -1323,10 +1323,10 @@ impl Session {
                         "DECLARE CURSOR can only be used in transaction blocks",
                     )),
                     super::parser::CursorCommand::Close(None) => {
-                        Ok((Output::command("CLOSE CURSOR"), None))
+                        Ok((Output::command("CLOSE CURSOR ALL"), None))
                     }
                     super::parser::CursorCommand::Close(Some(name))
-                    | super::parser::CursorCommand::Fetch(name, _) => Err(SqlError::new(
+                    | super::parser::CursorCommand::Fetch { name, .. } => Err(SqlError::new(
                         "34000",
                         format!("cursor \"{name}\" does not exist"),
                     )),

@@ -256,7 +256,12 @@ pub struct AddEnumValue {
 #[derive(Clone, Debug)]
 pub enum CursorCommand {
     Declare(String, Box<Select>),
-    Fetch(String, usize),
+    Fetch {
+        name: String,
+        count: usize,
+        backward: bool,
+        move_only: bool,
+    },
     Close(Option<String>),
 }
 
@@ -3052,7 +3057,12 @@ impl Parser<'_> {
                 Box::new(self.select()?),
             ))));
         }
-        if self.eat("fetch") {
+        let move_only = self.eat("move");
+        if move_only || self.eat("fetch") {
+            let backward = self.eat("backward");
+            if !backward {
+                self.eat("forward");
+            }
             let count = if self.eat("all") {
                 usize::MAX
             } else if let Some(TokenKind::Number(n)) = self.tokens.get(self.cursor).map(|t| &t.kind)
@@ -3071,10 +3081,12 @@ impl Parser<'_> {
             if !self.eat("in") {
                 self.eat("from");
             }
-            return Ok(Statement::Cursor(Box::new(CursorCommand::Fetch(
-                self.identifier()?,
+            return Ok(Statement::Cursor(Box::new(CursorCommand::Fetch {
+                name: self.identifier()?,
                 count,
-            ))));
+                backward,
+                move_only,
+            })));
         }
         if self.eat("close") {
             let name = if self.eat("all") {

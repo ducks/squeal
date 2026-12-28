@@ -16,7 +16,7 @@ def observe(port):
             assert error_code(events) == code, (sql, events)
             fields = [(c['name'], c['oid'], c['modifier']) for e in events
                       if e['tag'] == 'T' for c in e['columns']]
-            results.append((sql, fields, rows(events), code))
+            results.append((sql, fields, rows(events), [e['command'] for e in events if e['tag']=='C'], code))
 
         def check(sql, code=None):
             record(sql, query(client, sql), code)
@@ -27,6 +27,10 @@ def observe(port):
         check("BEGIN")
         for i in range(15):
             check(f"DECLARE c{i} CURSOR FOR SELECT * FROM t ORDER BY a")
+        for operation in ["MOVE FORWARD ALL", "MOVE BACKWARD 10000", "MOVE BACKWARD ALL",
+                          "FETCH 2", "FETCH BACKWARD 1", "MOVE FORWARD 2", "FETCH ALL",
+                          "FETCH BACKWARD ALL", "MOVE 1", "FETCH NEXT", "MOVE BACKWARD ALL"]:
+            check(f"{operation} FROM c2")
         check("INSERT INTO t VALUES (4)")
         check("FETCH NEXT FROM c0")
         check("SAVEPOINT here")

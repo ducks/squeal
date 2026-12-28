@@ -1,9 +1,17 @@
 use super::*;
 use crate::sql::parser::CursorCommand;
 
+struct Cursor {
+    serial: u64,
+    output: Output,
+    bytes: usize,
+    // Rows are 1-based. Zero and len + 1 are the two boundaries.
+    position: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Cursors {
-    entries: BTreeMap<String, (u64, Output, usize)>,
+    entries: BTreeMap<String, Cursor>,
     serial: u64,
 }
 
@@ -13,7 +21,7 @@ impl Cursors {
     }
     pub(super) fn rollback(&mut self, mark: u64) {
         // PostgreSQL keeps movement and CLOSE on pre-existing cursors.
-        self.entries.retain(|_, (serial, _, _)| *serial <= mark);
+        self.entries.retain(|_, c| c.serial <= mark);
     }
 
     pub(super) fn run(
@@ -57,23 +65,53 @@ impl Cursors {
                                 .sum::<usize>()
                         })
                         .sum::<usize>();
-                if bytes + self.entries.values().map(|(_, _, n)| n).sum::<usize>()
-                    > 32 * 1024 * 1024
+                if bytes + self.entries.values().map(|c| c.bytes).sum::<usize>() > 32 * 1024 * 1024
                 {
                     return Err(SqlError::new("54000", "cursor storage limit exceeded"));
                 }
                 self.serial += 1;
-                self.entries.insert(name, (self.serial, output, bytes));
+                self.entries.insert(
+                    name,
+                    Cursor {
+                        serial: self.serial,
+                        output,
+                        bytes,
+                        position: 0,
+                    },
+                );
                 Ok(Output::command("DECLARE CURSOR"))
             }
-            CursorCommand::Fetch(name, count) => {
-                let (_, output, _) = self.entries.get_mut(&name).ok_or_else(|| missing(&name))?;
-                let n = count.min(output.rows.len());
+            CursorCommand::Fetch {
+                name,
+                count,
+                backward,
+                move_only,
+            } => {
+                let cursor = self.entries.get_mut(&name).ok_or_else(|| missing(&name))?;
+                let output = &cursor.output;
+                let len = output.rows.len();
+                let pos = cursor.position;
+                let (start, end) = if backward {
+                    let end = pos.saturating_sub(1);
+                    cursor.position = pos.saturating_sub(count);
+                    (end.saturating_sub(count), end)
+                } else {
+                    cursor.position = pos.saturating_add(count).min(len + 1);
+                    (pos.min(len), cursor.position.min(len))
+                };
+                let n = end - start;
+                if move_only {
+                    return Ok(Output::command(format!("MOVE {n}")));
+                }
+                let mut rows = output.rows[start..end].to_vec();
+                if backward {
+                    rows.reverse();
+                }
                 Ok(Output {
                     is_query: true,
                     relations: output.relations.clone(),
                     columns: output.columns.clone(),
-                    rows: output.rows.drain(..n).collect(),
+                    rows,
                     tag: format!("FETCH {n}"),
                 })
             }
@@ -82,6 +120,7 @@ impl Cursors {
                     self.entries.remove(&name).ok_or_else(|| missing(&name))?;
                 } else {
                     self.entries.clear();
+                    return Ok(Output::command("CLOSE CURSOR ALL"));
                 }
                 Ok(Output::command("CLOSE CURSOR"))
             }

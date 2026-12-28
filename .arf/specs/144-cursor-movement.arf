@@ -1,0 +1,16 @@
+what = "Support forward and backward SQL cursor positioning."
+why = "Hash index regression checks backward traversal after reaching the end."
+how = "Keep materialized rows and an explicit before-first or after-last position. MOVE returns only the traversal count."
+backup = "Reject unsupported offsets and preserve the materialization budget."
+
+[context]
+id = "144-cursor-movement"
+status = "complete"
+branch = "feature/cursor-movement"
+depends_on = ["139-sql-cursors"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/portalcmds.c","src/test/regress/sql/hash_index.sql"]
+acceptance = ["Compare MOVE and FETCH command tags and data at both boundaries."]
+validation = ["make lint test","cargo build && python3 tests/sql_cursors.py"]
+evidence = ["docs/SQL-CURSORS.md"]
