@@ -65,6 +65,7 @@ mod namespace_tests;
 mod ordered_index;
 mod partition_lookup;
 mod primary_key;
+mod range_partition;
 mod table_like;
 #[cfg(test)]
 mod trigram_tests;
@@ -1673,6 +1674,7 @@ pub(super) fn execute_from(
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
             let mut hash_ops = Vec::new();
+            let mut range_bound = None;
             let mut hash_bound = None;
             let mut range_keys = Vec::new();
             let mut unlogged = false;
@@ -1685,6 +1687,7 @@ pub(super) fn execute_from(
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
                         hash_ops = options.hash_ops;
+                        range_bound = options.range_bound;
                         hash_bound = options.hash_bound;
                         if options.if_not_exists && catalog.relation_oids.contains_key(&name.name) {
                             name.require_public_write()?;
@@ -2038,6 +2041,9 @@ pub(super) fn execute_from(
                     catalog.add_hash_keys(&name, &columns, &range_keys, hash_ops)?;
                 }
                 catalog.range_keys.insert(name.clone(), range_keys);
+            }
+            if let Some(bound) = range_bound {
+                catalog.add_range_child(&name, &parents, bound)?;
             }
             if let Some(bound) = hash_bound {
                 catalog.add_hash_child(&name, &parents, bound)?;

@@ -284,6 +284,7 @@ pub struct Reference {
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
     pub hash_ops: Vec<Option<String>>,
+    pub range_bound: Option<(i64, i64)>,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
     pub range_keys: Vec<String>,
@@ -3089,7 +3090,16 @@ impl Parser<'_> {
                 ),
             ] = items.as_mut_slice()
             {
-                if name == "pg_partition_ancestors" {
+                if name == "generate_series" {
+                    sources.push(Source::Series(name.clone(), std::mem::take(args)));
+                    items[0] = Item::Expr(
+                        Expr {
+                            kind: ExprKind::Column(None, name.clone()),
+                            position: *position,
+                        },
+                        alias.take(),
+                    );
+                } else if name == "pg_partition_ancestors" {
                     sources.push(Source::Function(name.clone(), std::mem::take(args)));
                     items[0] = Item::Expr(
                         Expr {
@@ -4829,7 +4839,28 @@ impl Parser<'_> {
             if !temporary && self.eat("partition") {
                 self.expect("of")?;
                 let parent = self.relation_name()?;
-                for token in ["for", "values", "with", "(", "modulus"] {
+                self.expect("for")?;
+                self.expect("values")?;
+                if self.eat("from") {
+                    self.expect("(")?;
+                    let start = self.sequence_integer()?;
+                    self.expect(")")?;
+                    self.expect("to")?;
+                    self.expect("(")?;
+                    let end = self.sequence_integer()?;
+                    self.expect(")")?;
+                    return Ok(Statement::Create(
+                        name,
+                        Vec::new(),
+                        Vec::new(),
+                        Box::new(CreateOptions {
+                            parents: vec![parent],
+                            range_bound: Some((start, end)),
+                            ..Default::default()
+                        }),
+                    ));
+                }
+                for token in ["with", "(", "modulus"] {
                     self.expect(token)?
                 }
                 let modulus = self.sequence_integer()?;
