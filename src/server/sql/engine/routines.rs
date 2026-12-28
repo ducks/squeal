@@ -471,6 +471,7 @@ impl Catalog {
             parents: Vec::new(),
             foreign_keys: Vec::new(),
             triggers: Vec::new(),
+            rules: Vec::new(),
             unique_indexes: Vec::new(),
             ordered_indexes: Vec::new(),
             gist_indexes: Vec::new(),
@@ -568,7 +569,7 @@ mod tests {
         let oid = catalog.function_oid("routines", "guard", &[]).unwrap();
         let invoke = |c: &Catalog| {
             c.routines
-                .invoke(oid, &[], &[], EvaluationContext::default())
+                .invoke(oid, &[], &[], EvaluationContext::default(), "INSERT", false)
         };
         assert_eq!(
             invoke(&catalog).unwrap(),
@@ -608,7 +609,7 @@ mod tests {
         assert_eq!(
             restored
                 .routines
-                .invoke(oid, &[], &[], EvaluationContext::default())
+                .invoke(oid, &[], &[], EvaluationContext::default(), "INSERT", false)
                 .unwrap_err()
                 .code,
             "42601"

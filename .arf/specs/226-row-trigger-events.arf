@@ -1,0 +1,15 @@
+what = "Fire row triggers on insert, update and delete before or after changes."
+why = "COPY writes must observe the same trigger effects as ordinary writes."
+how = "Bind trigger variables, evaluate notice arguments and queue after events in statement order."
+backup = "Bound notices and decline unsupported trigger conditions."
+[context]
+id = "226-row-trigger-events"
+status = "complete"
+branch = "feature/row-trigger-events"
+depends_on = ["225-copy-returning"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/trigger.c","src/test/regress/sql/copydml.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/row_trigger_events.py"]
+evidence = ["docs/ROW-TRIGGER-EVENTS.md"]

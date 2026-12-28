@@ -38,6 +38,7 @@ static IDS: Mutex<History> = Mutex::new(History {
 pub struct Transaction {
     id: OnceLock<i64>,
     notices: Mutex<Vec<SqlError>>,
+    copy_boundaries: Mutex<Option<Vec<usize>>>,
 }
 impl Transaction {
     pub fn assign(&self) -> i64 {
@@ -59,6 +60,23 @@ impl Transaction {
             }
         }
     }
+    pub fn start_copy_rows(&self) {
+        *self.copy_boundaries.lock().unwrap() = Some(Vec::new());
+    }
+    pub fn finish_copy_rows(&self) -> Vec<usize> {
+        self.copy_boundaries
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_default()
+    }
+    // A materialized write can emit notices before each CopyData frame.
+    pub fn returning_row(&self) {
+        if let Some(counts) = self.copy_boundaries.lock().unwrap().as_mut() {
+            counts.push(self.notices.lock().unwrap().len());
+        }
+    }
+
     pub fn notice(&self, message: &str) -> Result<()> {
         let mut notices = self.notices.lock().unwrap();
         if notices.len() >= 128 {

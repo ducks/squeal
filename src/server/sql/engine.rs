@@ -94,6 +94,7 @@ mod relation_identity;
 mod routines;
 pub(super) use routines::builtin_signatures;
 mod rows;
+pub(super) mod rules;
 mod sequence_catalog;
 mod sequence_ownership;
 pub(super) mod serial;
@@ -364,6 +365,8 @@ struct Table {
     foreign_keys: Vec<foreign_key::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<triggers::Definition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rules: Vec<rules::Rule>,
     #[serde(default)]
     unique_indexes: Vec<index::Definition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -909,6 +912,7 @@ impl Catalog {
             }
             table.validate_not_null_names()?;
             triggers::validate(self, table)?;
+            rules::validate(table)?;
             if let Some(key) = &table.primary_key {
                 key.validate(table)?;
             }
@@ -1454,6 +1458,13 @@ pub(super) fn execute_from(
             )?;
             Ok(Output::command("CREATE TRIGGER"))
         }
+        Statement::WriteRule(name, relation, rule) => rules::change(
+            catalog,
+            relation,
+            name,
+            rule.map(|r| *r),
+            context.search_path,
+        ),
         Statement::DropTrigger(name, relation) => {
             triggers::drop_trigger(catalog, name, relation, context.search_path)?;
             Ok(Output::command("DROP TRIGGER"))
@@ -2066,6 +2077,7 @@ pub(super) fn execute_from(
                     parents,
                     foreign_keys: Vec::new(),
                     triggers: Vec::new(),
+                    rules: Vec::new(),
                     unique_indexes: Vec::new(),
                     ordered_indexes: Vec::new(),
                     gist_indexes: Vec::new(),
