@@ -12,6 +12,7 @@ mod constraint_catalog;
 mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
+pub(super) mod currtid;
 mod defaults;
 mod delete;
 mod distinct_on;
@@ -19,6 +20,7 @@ mod drop_tables;
 mod explain;
 mod folding;
 mod gist;
+mod heap;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -27,6 +29,7 @@ mod series;
 mod series_plan;
 pub(super) mod subscripts;
 mod table_plan;
+mod tid_plan;
 mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
@@ -49,6 +52,7 @@ mod hstore_tests;
 mod index;
 mod index_predicate;
 mod inheritance;
+mod materialized;
 mod materialized_select;
 pub(super) mod membership;
 #[cfg(test)]
@@ -130,6 +134,10 @@ pub struct Catalog {
     events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    materializations: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    range_keys: BTreeMap<String, Vec<String>>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
     routines: super::routines::Registry,
     #[serde(skip)]
@@ -182,7 +190,9 @@ impl Default for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             events: Default::default(),
+            range_keys: BTreeMap::new(),
             hash_classes: Vec::new(),
+            materializations: BTreeMap::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
@@ -222,7 +232,11 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         #[serde(deny_unknown_fields)]
         struct Stored {
             #[serde(default)]
+            range_keys: BTreeMap<String, Vec<String>>,
+            #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            materializations: BTreeMap<String, String>,
             #[serde(default)]
             events: login::Events,
             #[serde(default)]
@@ -280,7 +294,9 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             database_name: "postgres".into(),
             database_oid: 5,
             events: stored.events,
+            range_keys: stored.range_keys,
             hash_classes: stored.hash_classes,
+            materializations: stored.materializations,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
@@ -317,6 +333,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heap: Option<Box<heap::Layout>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -744,7 +762,27 @@ impl Catalog {
         Ok(size)
     }
 
+    pub(in crate::sql) fn partitioned(&self, name: &str) -> bool {
+        self.range_keys.contains_key(name)
+    }
+
     pub fn validate(&self) -> Result<()> {
+        for (name, keys) in &self.range_keys {
+            let table = self
+                .tables
+                .get(name)
+                .ok_or_else(|| limit("missing partition root"))?;
+            if !table.rows.is_empty()
+                || keys.is_empty()
+                || keys.len() > 32
+                || keys.iter().collect::<BTreeSet<_>>().len() != keys.len()
+                || keys
+                    .iter()
+                    .any(|k| !table.columns.iter().any(|c| &c.name == k))
+            {
+                return Err(limit("invalid partition root"));
+            }
+        }
         self.validate_local()?;
         for (name, table) in &self.tables {
             foreign_key::enforce(self, name, &table.rows, false)?;
@@ -763,6 +801,7 @@ impl Catalog {
         self.validate_comments()?;
         inheritance::validate(self)?;
         self.validate_views()?;
+        self.validate_materializations()?;
         if self.tables.len() + self.sequences.len() + self.views.len() > MAX_RELATIONS {
             return Err(limit("too many stored relations"));
         }
@@ -840,6 +879,9 @@ impl Catalog {
                     .any(|index| *index >= table.columns.len())
             {
                 return Err(limit("invalid stored table shape"));
+            }
+            if let Some(heap) = &table.heap {
+                heap.validate(table.rows.len())?;
             }
             if table.rows.bytes() > MAX_BYTES {
                 return Err(limit("stored catalog exceeds memory budget"));
@@ -1352,6 +1394,7 @@ pub(super) fn execute_with_notices(
             catalog.create_view(name, query, columns, replace, context.into())?;
             Ok(Output::command("CREATE VIEW"))
         }
+        Statement::Materialized(name, cmd) => catalog.materialize(name, cmd, context),
         Statement::DropView(name) => {
             catalog.drop_view(name, context.search_path)?;
             Ok(Output::command("DROP VIEW"))
@@ -1598,6 +1641,7 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut range_keys = Vec::new();
             let mut autovacuum_disabled = false;
             let mut copied_defaults = BTreeMap::new();
             let mut local_required = BTreeSet::new();
@@ -1606,6 +1650,7 @@ pub(super) fn execute_with_notices(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
+                        range_keys = options.range_keys;
                         autovacuum_disabled = options.autovacuum_disabled;
                         generation = options.generated;
                         sequences = options.sequences;
@@ -1927,6 +1972,24 @@ pub(super) fn execute_with_notices(
                     );
                 }
             }
+            if !range_keys.is_empty() {
+                if range_keys.len() > 32 {
+                    return Err(limit("too many partition keys"));
+                }
+                let mut unique = BTreeSet::new();
+                for key in &range_keys {
+                    if !unique.insert(key) {
+                        return Err(SqlError::new("42701", "duplicate partition key"));
+                    }
+                    if !columns.iter().any(|c| &c.name == key) {
+                        return Err(SqlError::new(
+                            "42703",
+                            format!("column \"{key}\" named in partition key does not exist"),
+                        ));
+                    }
+                }
+                catalog.range_keys.insert(name.clone(), range_keys);
+            }
             // Reading the source can repopulate the metadata caches.
             catalog.class_catalog.take();
             catalog.column_catalogs = Default::default();
@@ -1936,6 +1999,7 @@ pub(super) fn execute_with_notices(
                 name.clone(),
                 Table {
                     tablespace,
+                    heap: None,
                     autovacuum_disabled,
                     estimated_rows: None,
                     null_counts: None,
@@ -1976,6 +2040,9 @@ pub(super) fn execute_with_notices(
             Ok(Output::command("TRUNCATE TABLE"))
         }
         Statement::Drop(names) => {
+            for name in &names {
+                catalog.require_ordinary(&name.name)?;
+            }
             drop_tables::execute(catalog, &names, context.search_path)?;
             Ok(Output::command("DROP TABLE"))
         }
@@ -2149,6 +2216,7 @@ struct SourcePlan<'a> {
 
 enum SourceKind<'a> {
     Table(&'a Table, String),
+    Heap(&'a Table, String, Option<Box<tid_plan::Count>>),
     Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
@@ -2226,7 +2294,11 @@ fn bind_source_columns<'a>(
                 kind: SourceKind::Working,
             })
         }
-        Source::Derived(query, alias, scalar, labels) => {
+        Source::Derived(query, alias, mode, labels) => {
+            if mode == super::parser::DerivedMode::Lateral {
+                return Err(SqlError::new("0A000", "unsupported LATERAL source"));
+            }
+            let scalar = mode == super::parser::DerivedMode::Scalar;
             if let Some(name) = &alias {
                 add_qualifier(qualifiers, name)?;
             }
@@ -2707,6 +2779,7 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(table, _) => Ok(table.rows.to_vec()),
+        SourceKind::Heap(table, _, count) => Ok(heap::rows(table, count.as_deref())),
         SourceKind::Inherited(parts) => inheritance::rows(parts),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
@@ -2880,6 +2953,7 @@ fn scan_rows<'a>(
 // This plan borrows its catalog and cannot outlive the immutable catalog view.
 // Protocol-level prepared statement retention and invalidation are separate work.
 pub(super) struct PreparedSelect<'a> {
+    lookup_catalog: Option<&'a Catalog>,
     outer_parameters: Vec<(usize, Type)>,
     union: Option<Box<union::Tail<'a>>>,
     window: Option<window::Plan>,
@@ -2990,8 +3064,11 @@ fn prepare_select_arm<'a>(
     let mut originals = BTreeSet::new();
     let mut plans = Vec::new();
     let mut visible = Vec::new();
+    let mut count = tid_plan::lateral(&mut select, catalog, binding.search_path)?;
+    let need_tid = count.is_some() || select.sources.len() == 1 && heap::needed(&mut select)?;
+    let mut system = None;
     for source in std::mem::take(&mut select.sources) {
-        let (plan, indices) = bind_source_columns(
+        let (mut plan, mut indices) = bind_source_columns(
             source,
             catalog,
             &mut qualifiers,
@@ -3000,12 +3077,40 @@ fn prepare_select_arm<'a>(
             0,
             binding,
         )?;
+        if need_tid {
+            if let SourceKind::Table(table, name) = &plan.kind {
+                if catalog.tables.contains_key(name)
+                    && !table.columns.iter().any(|c| c.name == "ctid")
+                {
+                    let slot = plan.columns.len();
+                    system = Some(slot);
+                    let qualifier = plan.columns.first().and_then(|c| c.qualifier.clone());
+                    plan.columns.push(heap::system_column(qualifier));
+                    indices.push(slot);
+                    if let Some(count) = &count {
+                        add_qualifier(
+                            &mut qualifiers,
+                            count.output.qualifier.as_deref().expect("lateral alias"),
+                        )?;
+                        indices.push(plan.columns.len());
+                        plan.columns.push(count.output.clone());
+                    }
+                    plan.kind = SourceKind::Heap(table, name.clone(), count.take());
+                }
+            }
+        }
         if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("cross join column limit exceeded"));
         }
         visible.extend(indices.into_iter().map(|i| i + columns.len()));
         columns.extend(plan.columns.clone());
         plans.push(plan);
+    }
+    if count.is_some() {
+        return Err(SqlError::new(
+            "0A000",
+            "LATERAL requires a native outer table",
+        ));
     }
     correlated::resolve_exists(
         &mut select,
@@ -3214,6 +3319,9 @@ fn prepare_select_arm<'a>(
                     None => visible.clone(),
                 };
                 for index in indices {
+                    if system == Some(index) {
+                        continue;
+                    }
                     let column = &columns[index];
                     projections.push(Bound {
                         kind: Kind::Column(index),
@@ -3464,6 +3572,7 @@ fn prepare_select_arm<'a>(
         ));
     }
     let mut plan = view_projection::inline(PreparedSelect {
+        lookup_catalog: Some(catalog),
         distinct_on,
         outer_parameters: Vec::new(),
         window,
@@ -3537,6 +3646,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         SourceKind::Inherited(..)
         | SourceKind::NumaAllocations
         | SourceKind::Working
+        | SourceKind::Heap(..)
         | SourceKind::Table(..) => {}
         SourceKind::Recursive(plan) => {
             finish_nested_inference(&mut plan.seed)?;
@@ -3683,6 +3793,7 @@ impl PreparedSelect<'_> {
         let caller_context = context;
         self.validate_execution(parameters, context)?;
         let Self {
+            lookup_catalog: _,
             relations,
             union: _,
             outer_parameters: _,

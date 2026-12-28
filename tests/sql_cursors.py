@@ -25,6 +25,12 @@ def observe(port):
         check("INSERT INTO t VALUES (1),(2),(3)")
         check("DECLARE c CURSOR FOR SELECT * FROM t", "25P01")
         check("BEGIN")
+        check("DECLARE sc SCROLL CURSOR FOR SELECT * FROM t ORDER BY a")
+        for command in ("FETCH PRIOR", "FETCH FIRST", "FETCH LAST", "FETCH PRIOR",
+                        "FETCH NEXT", "FETCH NEXT", "FETCH PRIOR", "FETCH FIRST",
+                        "MOVE BACKWARD ALL", "MOVE FORWARD ALL", "FETCH BACKWARD 1"):
+            check(f"{command} sc")
+        check("CLOSE sc")
         for i in range(15):
             check(f"DECLARE c{i} CURSOR FOR SELECT * FROM t ORDER BY a")
         for operation in ["MOVE FORWARD ALL", "MOVE BACKWARD 10000", "MOVE BACKWARD ALL",

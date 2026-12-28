@@ -139,7 +139,11 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         .iter()
         .map(|&(_, name, oid)| row(name, oid, 11, b'i'));
     let public = catalog.relation_oids.iter().map(|(name, &oid)| {
-        let kind = if catalog.tables.contains_key(name) {
+        let kind = if catalog.materialized(name) {
+            b'm'
+        } else if catalog.partitioned(name) {
+            b'p'
+        } else if catalog.tables.contains_key(name) {
             b'r'
         } else if catalog.sequences.contains_key(name) {
             b'S'
@@ -160,6 +164,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     });
     Table {
         tablespace: None,
+        heap: None,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -317,6 +322,7 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_range" => Some(RANGES.get_or_init(|| {
             Table {
                 tablespace: None,
+                heap: None,
                 autovacuum_disabled: false,
                 estimated_rows: None,
                 null_counts: None,
@@ -436,6 +442,7 @@ fn collations() -> Table {
     };
     Table {
         tablespace: None,
+        heap: None,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -485,6 +492,7 @@ fn type_catalog() -> Table {
     inputs.sort_unstable_by_key(|(ty, _)| ty.oid());
     Table {
         tablespace: None,
+        heap: None,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -729,6 +737,7 @@ pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
+        heap: None,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
@@ -799,6 +808,7 @@ pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {
 pub(super) fn descriptions(registry: &super::super::enums::Registry) -> Table {
     Table {
         tablespace: None,
+        heap: None,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,

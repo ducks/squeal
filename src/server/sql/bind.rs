@@ -284,6 +284,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Random
         | Kind::RandomUuid(_)
+        | Kind::ColumnFunction(super::functions::Function::CurrTid, _)
         | Kind::UuidFunction(super::functions::Function::UuidV7, _)
         | Kind::CorrelatedScalar(..) => true,
         Kind::SqlCall(call, args) => call.volatile || args.iter().any(volatile),
@@ -1891,6 +1892,20 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if name == "substring" && args.len() == 2 {
+                let source = child(&args[0])?;
+                if matches!(
+                    source.ty.string_cast_type(),
+                    Type::Text | Type::Unknown | Type::Name
+                ) {
+                    let pattern = coerce(child(&args[1])?, Type::Text)?;
+                    return Ok(Bound {
+                        kind: Kind::Replace(vec![coerce(source, Type::Text)?, pattern]),
+                        ty: Type::Text,
+                        label: name.clone(),
+                    });
+                }
+            }
             if matches!(
                 name.as_str(),
                 "get_bit" | "set_bit" | "bit_count" | "overlay" | "substring"
@@ -2289,6 +2304,15 @@ fn bind_scalar(
                     kind: Kind::JsonBuildObject(fields),
                     ty: Type::Json,
                     label: name.clone(),
+                });
+            }
+            if named(name) == Some(Function::CurrTid) && args.len() == 2 {
+                let relation = coerce(child(&args[0])?, Type::Text)?;
+                let tid = super::tid::argument(child(&args[1])?, expr.position)?;
+                return Ok(Bound {
+                    kind: Kind::ColumnFunction(Function::CurrTid, vec![relation, tid]),
+                    ty: super::tid::TYPE,
+                    label: local.into(),
                 });
             }
             if named(name) == Some(Function::StatisticsColumns) && args.len() == 1 {
@@ -3510,6 +3534,9 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             if values.contains(&Value::Null) {
                 Value::Null
+            } else if let [Value::Text(text), Value::Text(pattern)] = values.as_slice() {
+                super::text_search_fields::substring(text, pattern)?
+                    .map_or(Value::Null, Value::Text)
             } else if let [Value::Text(text), Value::Text(from), Value::Text(to)] =
                 values.as_slice()
             {

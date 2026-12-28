@@ -53,6 +53,7 @@ pub(super) fn execute(
         }
     }
     for name in targets {
+        catalog.range_keys.remove(name);
         catalog.tables.remove(name);
         if let Some(oid) = catalog.relation_oids.remove(name) {
             catalog.namespaces.acls.remove(oid);

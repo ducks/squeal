@@ -101,7 +101,12 @@ impl PreparedSelect<'_> {
             return Ok(());
         }
         let inputs = membership::Inputs::new(&self.memberships, context.memberships);
+        let work = std::sync::atomic::AtomicUsize::new(0);
         let context = EvaluationContext {
+            resolver: context.resolver.or_else(|| {
+                self.lookup_catalog
+                    .map(|catalog| currtid::Resolver(catalog, &work))
+            }),
             memberships: Some(&inputs),
             ..context
         };
@@ -131,11 +136,12 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let physical = series_plan::Plan::build(self, context.scans.hashagg);
+        let tid = tid_plan::Scan::plan(self, context.scans);
         let mut project = |row: &[Value]| {
             if let Some(filter) = self
                 .filter
                 .as_ref()
-                .filter(|_| physical.is_none() && table.is_none())
+                .filter(|_| physical.is_none() && table.is_none() && tid.is_none())
             {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
@@ -157,6 +163,9 @@ impl PreparedSelect<'_> {
             }
             Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
         };
+        if let Some(plan) = &tid {
+            return plan.scan(context, &mut project);
+        }
         if let Some(plan) = &table {
             return plan.scan(parameters, context, &mut project);
         }

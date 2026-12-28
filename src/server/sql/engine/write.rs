@@ -268,6 +268,13 @@ fn prepare_bound(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
+    catalog.require_ordinary(&name.name)?;
+    if catalog.partitioned(&name.name) {
+        return Err(SqlError::new(
+            "23514",
+            format!("no partition of relation \"{}\" found for row", name.name),
+        ));
+    }
     let table = table_with_path(catalog, &name, binding.search_path)?;
     // A prepared write targets the resolved relation, even after a path change.
     if name.schema.is_none() {
@@ -979,11 +986,19 @@ impl PreparedInsert {
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
         }
+        if table.heap.is_some() {
+            available = available
+                .checked_sub(staged.len() * 8)
+                .ok_or_else(|| limit("tuple directory memory limit exceeded"))?;
+        }
         gin_array::append(table, &staged, available)?;
         for idx in &mut table.gist_indexes {
             idx.invalidate();
         }
         table.brin_indexes = brin;
+        if let Some(heap) = &mut table.heap {
+            heap.append(&table.columns, &staged)
+        }
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
         Ok(output)
@@ -1080,6 +1095,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     if let Statement::Create(name, ..)
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
+    | Statement::Materialized(name, ..)
     | Statement::DropView(name)
     | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
@@ -1111,6 +1127,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         Statement::Create(..)
         | Statement::CreateAs(..)
         | Statement::CreateView(..)
+        | Statement::Materialized(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)

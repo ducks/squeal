@@ -87,6 +87,7 @@ impl Catalog {
             for (name, t) in &mut self.tables {
                 if state.delete_rows.contains(&self.relation_oids[name]) {
                     t.rows = Default::default();
+                    t.heap = None;
                     t.rebuild_indexes()?;
                 }
             }

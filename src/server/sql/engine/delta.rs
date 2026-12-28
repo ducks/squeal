@@ -140,6 +140,10 @@ impl CatalogDelta {
                     continue;
                 }
             };
+            if let Some(heap) = table.heap.take() {
+                heap.validate(previous + table.rows.len())
+                    .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            }
             for index in &mut table.brin_indexes {
                 index.project_delta(previous, &table.rows)?;
             }

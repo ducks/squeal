@@ -88,6 +88,7 @@ impl Namespaces {
         );
         Table {
             tablespace: None,
+            heap: None,
             autovacuum_disabled: false,
             estimated_rows: None,
             null_counts: None,

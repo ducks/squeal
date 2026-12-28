@@ -1,0 +1,15 @@
+what = "Store range partition keys on empty partitioned relations."
+why = "Tuple lookup must distinguish a partition root from an ordinary heap."
+how = "Validate plain keys, expose the partitioned relation kind and prevent direct heap writes."
+backup = "Only support bare roots with no child partitions."
+[context]
+id = "210-partition-keys"
+status = "in_progress"
+branch = "feature/partition-keys"
+depends_on = ["175-upstream-schema-enum"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/tablecmds.c","src/test/regress/sql/tid.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/partition_keys.py"]
+evidence = ["docs/PARTITION-KEYS.md"]
