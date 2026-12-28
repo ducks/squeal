@@ -1,0 +1,16 @@
+what = "Implement bounded PGLZ compression and decompression."
+why = "Exercise real compressed data and invalid backreferences through the regression library."
+how = "Use a rolling history table and decode tags with explicit input and output bounds."
+backup = "Reject oversized requests and excessive history searches."
+
+[context]
+id = "132-pglz"
+status = "complete"
+branch = "feature/pglz"
+depends_on = ["128-regress-module"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/regress.c","src/common/pg_lzcompress.c"]
+acceptance = ["Compare compressed bytes, partial decoding, errors and unchanged compression_pglz."]
+validation = ["make lint test","cargo build && python3 tests/regress_module.py"]
+evidence = ["docs/REGRESS-MODULE.md"]
