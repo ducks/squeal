@@ -2682,6 +2682,18 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if op != "and" {
         return None;
     }
+    if let Kind::In(plan) = &b.kind {
+        if matches!(plan.left.kind, Kind::Column(_))
+            && plan.left.ty == Type::Char
+            && plan
+                .groups
+                .iter()
+                .flat_map(|g| &g.values)
+                .all(|v| matches!(v.kind, Kind::Literal(_)))
+        {
+            return equality_keys(a, width);
+        }
+    }
     // Skipping candidates must never suppress an error or change volatile evaluation.
     let safe_operand = |expr: &Bound| {
         integer_column(expr).is_some()
@@ -2720,6 +2732,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
 
 // Probe the first WHERE condition without moving any fallible or volatile expressions.
 fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
+    if plan.plans.len() >= 3 {
+        predicate::plan_chain(plan);
+        return;
+    }
     let [left, right] = plan.plans.as_slice() else {
         return;
     };
@@ -2772,6 +2788,14 @@ fn join_rows(
     null_columns: Option<usize>,
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
+    let mut left = left;
+    if null_columns.is_none() {
+        if let Some((i, n)) = on.and_then(predicate::integer_literal) {
+            if left.first().is_some_and(|row| i < row.len()) {
+                left.retain(|row| row[i] == Value::Integer(n));
+            }
+        }
+    }
     let right_count = if null_columns.is_some() {
         right.len().max(1)
     } else {
