@@ -66,6 +66,7 @@ pub enum Kind {
     Replace(Vec<Bound>),
     StringInput(Vec<Bound>),
     TimestampInput(Vec<Bound>),
+    Cash(super::functions::Function, Vec<Bound>),
     NumericInput(Vec<Bound>),
     VectorInput(super::vector_catalog::Kind, u32, u32, Vec<Bound>),
     ArrayInput(Vec<Bound>),
@@ -218,6 +219,7 @@ pub(super) fn validate_enum_references(
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
+        | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
@@ -318,6 +320,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
+        | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)
@@ -766,7 +769,11 @@ pub(super) fn comparison(
     for ty in [a.ty, b.ty] {
         if !matches!(
             ty,
-            Type::Scalar(super::discovery::Kind::Bpchar | super::discovery::Kind::OidVector)
+            Type::Scalar(
+                super::discovery::Kind::Bpchar
+                    | super::discovery::Kind::OidVector
+                    | super::discovery::Kind::Money
+            )
         ) {
             super::array_cast::require_concrete(ty)?;
         }
@@ -913,6 +920,27 @@ fn bind_depth(
 ) -> Result<Bound> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
+    }
+    // Long boolean chains should not retain a full scalar frame per term.
+    if let ExprKind::Binary(op, left, right) = &expr.kind {
+        if matches!(op.as_str(), "and" | "or") {
+            let operand = |expr: &Expr| {
+                boolean_expr(bind_depth(
+                    expr,
+                    columns,
+                    depth + 1,
+                    inaccessible,
+                    aliases,
+                    context,
+                )?)
+                .map(Box::new)
+            };
+            return Ok(Bound {
+                kind: Kind::Binary(op.clone(), operand(left)?, operand(right)?),
+                ty: Type::Bool,
+                label: "?column?".into(),
+            });
+        }
     }
     // Nested records need only their fields. Keep the full scalar binder off this path.
     if let ExprKind::Row(args) = &expr.kind {
@@ -1198,6 +1226,9 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
+                if a.ty == super::money::TYPE || b.ty == super::money::TYPE {
+                    return super::money::bind_binary(op, a, b, expr.position, context);
+                }
                 if op == "+" && matches!((a.ty, b.ty), (Type::Timetz(_), Type::Timetz(_))) {
                     return Err(SqlError::new("42883","operator does not exist: time with time zone + time with time zone").at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
                 }
@@ -1354,10 +1385,7 @@ fn bind_scalar(
                     label: "?column?".into(),
                 });
             }
-            if ["and", "or"].contains(&op.as_str()) {
-                a = boolean_expr(a)?;
-                b = boolean_expr(child(b_expr)?)?;
-            } else if op == "<<=" {
+            if op == "<<=" {
                 b = child(b_expr)?;
                 if ![a.ty, b.ty]
                     .iter()
@@ -2120,6 +2148,13 @@ fn bind_scalar(
                     label: name.clone(),
                 });
             }
+            if let Some(
+                function @ (Function::CashWords | Function::CashLarger | Function::CashSmaller),
+            ) = named(name)
+            {
+                let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return super::money::bind_function(function, name, inputs, expr.position, context);
+            }
             if matches!(named(name), Some(Function::Gcd | Function::Lcm)) {
                 let inputs = args.iter().map(child).collect::<Result<Vec<_>>>()?;
                 return super::integer::bind_gcd_lcm(name, inputs, expr.position, context);
@@ -2686,6 +2721,11 @@ fn evaluate_scalar(
             let types = (a.ty, b.ty);
             let a = evaluate(a, row, parameters, context)?;
             match op.as_str() {
+                "+" | "-" | "*" | "/"
+                    if types.0 == super::money::TYPE || types.1 == super::money::TYPE =>
+                {
+                    super::money::binary(op, a, evaluate(b, row, parameters, context)?)?
+                }
                 "&" | "|" if types.0.is_mac() => {
                     super::mac::binary(op, a, evaluate(b, row, parameters, context)?)?
                 }
@@ -3136,6 +3176,13 @@ fn evaluate_scalar(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::vector_functions::evaluate(*kind, *oid, *function, &values, context)?
+        }
+        Kind::Cash(function, args) => {
+            let values = args
+                .iter()
+                .map(|a| evaluate(a, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::money::function(*function, &values)?
         }
         Kind::NumericInput(args) => {
             let values = args

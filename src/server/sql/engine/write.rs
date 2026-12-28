@@ -368,6 +368,7 @@ fn prepare_bound(
                                         | Scalar::Line
                                         | Scalar::Lseg
                                         | Scalar::Circle
+                                        | Scalar::Money
                                         | Scalar::Macaddr
                                         | Scalar::Macaddr8
                                 )
@@ -479,6 +480,7 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
             target,
             Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Name
         )
+        && !super::super::money::has_cast(bound.ty, target)
         && !matches!((bound.ty, target), (Type::Text, Type::Char))
         && !matches!(
             (bound.ty.numeric_base(), target.numeric_base()),
