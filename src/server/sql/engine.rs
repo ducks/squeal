@@ -1389,6 +1389,9 @@ pub(super) fn execute_with_notices(
             table_with_path(catalog, &name, context.search_path)?;
             Ok(Output::command("LOCK TABLE"))
         }
+        Statement::HashMaintenance(name, fillfactor) => {
+            gin_array::maintain(catalog, name, fillfactor, context)
+        }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();

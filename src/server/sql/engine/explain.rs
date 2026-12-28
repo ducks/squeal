@@ -109,8 +109,12 @@ fn typed_expression(
                 .name;
             format!("'{}'::{}", value.label.replace('\'', "''"), quote(name))
         }
-        Kind::Literal(Value::Text(s)) if expr.ty == Type::Text => {
-            format!("'{}'::text", s.replace('\'', "''"))
+        Kind::Literal(Value::Float8(n)) => {
+            format!("'{}'::double precision", crate::sql::float8::render(*n, 1))
+        }
+        Kind::Literal(Value::Float4(n)) => format!("'{}'::real", crate::sql::float4::render(*n, 1)),
+        Kind::Literal(Value::Text(s)) if matches!(expr.ty, Type::Text | Type::Name) => {
+            format!("'{}'::{}", s.replace('\'', "''"), expr.ty.name())
         }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {
