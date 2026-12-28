@@ -790,6 +790,39 @@ pub fn output(array: &Array, context: EvaluationContext) -> String {
     result
 }
 
+pub(super) fn concat(left: Value, right: Value) -> Result<Value> {
+    let (mut a, b) = match (left, right) {
+        (Value::Null, v) | (v, Value::Null) => return Ok(v),
+        (Value::Array(a), Value::Array(b)) => (a, b),
+        _ => return Err(SqlError::new("XX000", "invalid array concatenation")),
+    };
+    if a.dimensions.is_empty() {
+        return Ok(Value::Array(b));
+    }
+    if b.dimensions.is_empty() {
+        return Ok(Value::Array(a));
+    }
+    if a.dimensions.len() != b.dimensions.len() {
+        return Err(SqlError::new(
+            "0A000",
+            "array concatenation across ranks is unsupported",
+        ));
+    }
+    if a.dimensions[1..] != b.dimensions[1..] {
+        return Err(SqlError::new(
+            "2202E",
+            "cannot concatenate incompatible arrays",
+        ));
+    }
+    a.dimensions[0].length += b.dimensions[0].length;
+    shape(&a.dimensions)?;
+    if bytes(&a).saturating_add(bytes(&b)) > MAX_BYTES {
+        return Err(capacity("array memory limit exceeded"));
+    }
+    a.values.extend(b.values);
+    Ok(Value::Array(a))
+}
+
 fn shape(dimensions: &[Dimension]) -> Result<usize> {
     if dimensions.len() > MAX_DIMENSIONS {
         return Err(dimension_limit());

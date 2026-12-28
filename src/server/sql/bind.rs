@@ -1396,6 +1396,13 @@ fn bind_scalar(
                     )
                 };
                 let integer = |ty| matches!(ty, Type::Int2 | Type::Int4 | Type::Int8);
+                if op == "||" && matches!(a.ty, Type::Array(_)) && a.ty == b.ty {
+                    return Ok(Bound {
+                        ty: a.ty,
+                        kind: Kind::Binary(op.clone(), Box::new(a), Box::new(b)),
+                        label: "?column?".into(),
+                    });
+                }
                 if op == "||"
                     && ((text(a.ty) && (text(b.ty) || integer(b.ty)))
                         || (integer(a.ty) && text(b.ty)))
@@ -2694,6 +2701,9 @@ fn evaluate_scalar(
                     }
                     _ => return Err(SqlError::new("XX000", "invalid array subscript")),
                 },
+                "||" if matches!(expr.ty, Type::Array(_)) => {
+                    super::array::concat(a, evaluate(b, row, parameters, context)?)?
+                }
                 "||" if expr.ty == Type::Text => {
                     super::identifiers::concat(a, evaluate(b, row, parameters, context)?)?
                 }
