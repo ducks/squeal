@@ -149,7 +149,7 @@ pub(in crate::sql) fn execute(
                     return Err(parser.fail("too many parameters specified for RAISE"));
                 }
                 bytes += message.len();
-                notices.push(("00000", message));
+                notices.push(crate::sql::SqlError::new("00000", message));
             }
         }
         if bytes > 8 * 1024 * 1024 {

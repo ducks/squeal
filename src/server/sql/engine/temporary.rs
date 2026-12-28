@@ -22,6 +22,14 @@ impl Catalog {
     }
 
     pub(super) fn relation_owner(&self, oid: u32) -> u32 {
+        if let Some(entry) = self
+            .namespaces
+            .scoped
+            .values()
+            .find(|entry| entry.oid == oid)
+        {
+            return entry.owner;
+        }
         self.temporary
             .as_ref()
             .and_then(|temp| temp.owners.get(&oid))

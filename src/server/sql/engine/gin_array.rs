@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Arc, OnceLock, Weak};
 mod hash;
 use crate::sql::array::Element;
 pub(super) use hash::{maintain, resolve};
@@ -50,7 +51,18 @@ pub(super) struct Definition {
     equality: Option<i64>,
     #[serde(skip)]
     buckets: std::sync::OnceLock<std::sync::Arc<[usize]>>,
-    postings: Vec<Posting>,
+    postings: Arc<Vec<Posting>>,
+    #[serde(skip)]
+    validated: OnceLock<Arc<Proof>>,
+}
+
+// Only extract's inputs affect posting contents. Column compatibility and
+// index options are checked separately on every validation.
+struct Proof {
+    rows: Arc<()>,
+    postings: Weak<Vec<Posting>>,
+    column: usize,
+    equality: Option<i64>,
 }
 
 impl Definition {
@@ -68,7 +80,8 @@ impl Definition {
             fillfactor: None,
             equality: None,
             buckets: Default::default(),
-            postings: Vec::new(),
+            postings: Arc::default(),
+            validated: OnceLock::new(),
         }
         .rebuild(table)
     }
@@ -136,10 +149,27 @@ impl Definition {
 
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         self.check_column(table)?;
+        if self.validated.get().is_some_and(|proof| {
+            proof.column == self.column
+                && proof.equality == self.equality
+                && Arc::ptr_eq(&proof.rows, table.rows.snapshot())
+                && proof.postings.ptr_eq(&Arc::downgrade(&self.postings))
+        }) {
+            return Ok(());
+        }
         let mut budget = MAX_BYTES;
-        if self.postings != extract(self.column, &table.rows, 0, &mut budget, self.equality)? {
+        if *self.postings != extract(self.column, &table.rows, 0, &mut budget, self.equality)? {
             return Err(limit("invalid stored GIN or hash postings"));
         }
+        // Arc::make_mut detaches even a unique vector from weak references.
+        self.validated.get_or_init(|| {
+            Arc::new(Proof {
+                rows: Arc::clone(table.rows.snapshot()),
+                postings: Arc::downgrade(&self.postings),
+                column: self.column,
+                equality: self.equality,
+            })
+        });
         Ok(())
     }
 
@@ -151,7 +181,7 @@ impl Definition {
             self.postings.windows(2).all(|p| p[0] < p[1]),
             "invalid GIN or hash posting order"
         );
-        for &(_, row) in &self.postings {
+        for &(_, row) in self.postings.iter() {
             anyhow::ensure!(row < seen.len(), "invalid GIN or hash row position");
             seen[row] = true;
         }
@@ -159,7 +189,8 @@ impl Definition {
             self.equality.is_some() || seen.into_iter().all(|v| v),
             "missing GIN or hash row"
         );
-        self.postings.retain_mut(|(_, row)| {
+        self.validated.take();
+        Arc::make_mut(&mut self.postings).retain_mut(|(_, row)| {
             if *row < previous {
                 return false;
             }
@@ -249,8 +280,10 @@ pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usiz
     }
     for (index, entries) in table.gin_indexes.iter_mut().zip(additions) {
         index.buckets.take();
-        index.postings.extend(entries);
-        index.postings.sort_unstable();
+        index.validated.take();
+        let postings = Arc::make_mut(&mut index.postings);
+        postings.extend(entries);
+        postings.sort_unstable();
     }
     Ok(())
 }
@@ -269,7 +302,7 @@ fn gin_postings_distinguish_placeholders_and_deduplicate_per_row() {
     run("INSERT INTO lists VALUES ('{{4,-1},{4,-1}}')", &mut catalog).unwrap();
     let table = catalog.tables.get_mut("lists").unwrap();
     assert_eq!(
-        table.gin_indexes[0].postings,
+        *table.gin_indexes[0].postings,
         [
             (Key::Integer(-1), 3),
             (Key::Integer(4), 0),
@@ -279,7 +312,7 @@ fn gin_postings_distinguish_placeholders_and_deduplicate_per_row() {
             (Key::NullItem, 2)
         ]
     );
-    table.gin_indexes[0].postings[0].0 = Key::Integer(-2);
+    Arc::make_mut(&mut table.gin_indexes[0].postings)[0].0 = Key::Integer(-2);
     assert!(catalog.validate().is_err());
 }
 
@@ -301,7 +334,7 @@ fn gin_posting_budget_is_shared_and_atomic() {
         table
             .gin_indexes
             .iter()
-            .all(|i| i.postings == [(Key::NullItem, 0)])
+            .all(|i| *i.postings == [(Key::NullItem, 0)])
     );
 }
 
@@ -320,7 +353,7 @@ fn gin_tsvector_extracts_distinct_lexemes_and_charges_utf8_bytes() {
     let table = catalog.tables.get_mut("docs").unwrap();
     let index = &table.gin_indexes[0];
     assert_eq!(
-        index.postings,
+        *index.postings,
         [
             (Key::lexeme("alpha"), 0),
             (Key::lexeme("alpha"), 3),
@@ -360,13 +393,63 @@ fn mac_hash_preserves_duplicates_and_rejects_corrupt_buckets() {
         panic!("expected MAC hash")
     };
     assert_eq!(
-        index.postings,
+        *index.postings,
         [
             (Key::Hash(bucket), 0),
             (Key::Hash(bucket), 2),
             (Key::NullItem, 1)
         ]
     );
-    index.postings[0].0 = Key::Hash(!bucket);
+    Arc::make_mut(&mut index.postings)[0].0 = Key::Hash(!bucket);
     assert!(catalog.validate().is_err());
+}
+
+#[test]
+fn posting_proof_requires_identical_rows_entries_and_extraction_options() {
+    use crate::sql::run;
+    let mut catalog = Catalog::default();
+    run("CREATE TABLE items (a int, b int)", &mut catalog).unwrap();
+    run("INSERT INTO items VALUES (1,2),(3,4)", &mut catalog).unwrap();
+    run("CREATE INDEX lookup ON items USING hash (a)", &mut catalog).unwrap();
+    let table = &catalog.tables["items"];
+    let index = &table.gin_indexes[0];
+    index.validate(table).unwrap();
+    let cloned = table.clone();
+    let cached = &cloned.gin_indexes[0];
+    assert!(Arc::ptr_eq(&cached.postings, &index.postings));
+    assert!(Arc::ptr_eq(
+        cached.validated.get().unwrap(),
+        index.validated.get().unwrap()
+    ));
+    cached.validate(&cloned).unwrap();
+
+    let mut other = table.clone();
+    other.rows = vec![
+        vec![Value::Integer(0), Value::Integer(2)],
+        table.rows[1].clone(),
+    ]
+    .into();
+    assert!(index.validate(&other).is_err());
+    let original = other.rows.snapshot().clone();
+    other.rows.extend(vec![table.rows[0].clone()]);
+    assert!(!Arc::ptr_eq(&original, other.rows.snapshot()));
+
+    let mut changed = index.clone();
+    changed.equality = Some(1);
+    assert!(changed.validate(table).is_err());
+    changed.equality = None;
+    changed.column = 1;
+    assert!(changed.validate(table).is_err());
+    changed.column = 0;
+    Arc::make_mut(&mut changed.postings).clear();
+    assert!(changed.validate(table).is_err());
+    index.validate(table).unwrap();
+
+    let bytes = serde_json::to_vec(index).unwrap();
+    let mut restored: Definition = serde_json::from_slice(&bytes).unwrap();
+    assert!(restored.validated.get().is_none());
+    restored.validate(table).unwrap();
+    assert_eq!(serde_json::to_vec(&restored).unwrap(), bytes);
+    Arc::make_mut(&mut restored.postings).clear();
+    assert!(restored.validate(table).is_err());
 }

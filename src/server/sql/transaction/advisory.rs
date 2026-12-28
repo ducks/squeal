@@ -139,7 +139,7 @@ impl Hub {
                     return Ok(Value::Bool(true));
                 }
             }
-            notices.push((
+            notices.push(crate::sql::SqlError::new(
                 "01000",
                 format!("you don't own a lock of type {}", key.mode()),
             ));

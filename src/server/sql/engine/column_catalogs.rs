@@ -9,6 +9,8 @@ pub(super) struct ColumnCatalogs {
     roles: OnceLock<Result<Box<Table>>>,
     policy: OnceLock<Result<Box<Table>>>,
     extended: OnceLock<Result<Box<Table>>>,
+    casts: OnceLock<Result<Box<Table>>>,
+    depends: OnceLock<Result<Box<Table>>>,
     authid: OnceLock<Result<Box<Table>>>,
     stats: OnceLock<Result<Box<Table>>>,
     opclass: OnceLock<Result<Box<Table>>>,
@@ -74,6 +76,12 @@ impl ColumnCatalogs {
                     vec![],
                 )))
             }),
+            "pg_cast" => self
+                .casts
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
+            "pg_depend" => self
+                .depends
+                .get_or_init(|| Ok(Box::new(casts::table(catalog, name)))),
             "pg_authid" => self
                 .authid
                 .get_or_init(|| Ok(Box::new(catalog.namespaces.acls.authid()))),
@@ -148,6 +156,8 @@ impl ColumnCatalogs {
             "pg_roles" => &mut self.roles,
             "pg_policy" => &mut self.policy,
             "pg_statistic_ext" => &mut self.extended,
+            "pg_cast" => &mut self.casts,
+            "pg_depend" => &mut self.depends,
             "pg_authid" => &mut self.authid,
             "pg_init_privs" => &mut self.initial,
             "pg_stats" => &mut self.stats,
@@ -282,13 +292,24 @@ fn attributes(catalog: &Catalog) -> Result<Table> {
                 super::super::regclass::catalog_oid(name).expect("registered system relation"),
             )
         });
-    for (name, oid) in builtin.chain(
-        catalog
-            .relation_oids
-            .iter()
-            .map(|(name, oid)| (name.as_str(), *oid)),
-    ) {
-        let table = if super::super::regclass::catalog_oid(name).is_some() {
+    for (name, oid) in builtin
+        .chain(
+            catalog
+                .relation_oids
+                .iter()
+                .map(|(name, oid)| (name.as_str(), *oid)),
+        )
+        .chain(
+            catalog
+                .namespaces
+                .scoped
+                .values()
+                .map(|entry| (entry.name.as_str(), entry.oid)),
+        )
+    {
+        let table = if let Some(entry) = catalog.namespaces.scoped.values().find(|e| e.oid == oid) {
+            Some(&entry.table)
+        } else if super::super::regclass::catalog_oid(name).is_some() {
             Some(super::table(
                 catalog,
                 &RelationName::new(None, name.into()),

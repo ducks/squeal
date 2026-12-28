@@ -283,6 +283,7 @@ impl Catalog {
                         Type::Unknown
                             | Type::PgNodeTree
                             | Type::Record
+                            | Type::Base(_)
                             | Type::Cstring
                             | Type::AnyArray
                             | Type::AnyRange

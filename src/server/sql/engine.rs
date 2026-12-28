@@ -30,6 +30,7 @@ mod table_plan;
 mod truncate;
 mod update;
 pub(super) use mutation::Mutation;
+mod casts;
 mod delta;
 mod enum_catalog;
 mod extensions;
@@ -514,6 +515,8 @@ impl Catalog {
         for relation in [
             "pg_attribute",
             "pg_init_privs",
+            "pg_cast",
+            "pg_depend",
             "pg_authid",
             "pg_policy",
             "pg_roles",
@@ -753,6 +756,7 @@ impl Catalog {
         self.namespaces.validate()?;
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
+        self.validate_casts()?;
         self.validate_routines()?;
         self.validate_events()?;
         self.validate_hash_classes()?;
@@ -875,7 +879,8 @@ impl Catalog {
             }
             let mut names = BTreeSet::new();
             for column in &table.columns {
-                if !self.enum_type_valid(column.ty)
+                if matches!(column.ty, Type::Base(_))
+                    || !self.enum_type_valid(column.ty)
                     || !column.ty.valid_numeric_modifier()
                     || column.name.is_empty()
                     || column.name.contains('\0')
@@ -883,7 +888,6 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
-                            | Type::PgNodeTree
                             | Type::Record
                             | Type::Void
                             | Type::Cstring
@@ -956,6 +960,9 @@ impl Catalog {
                     return Err(limit("stored row violates NOT NULL constraint"));
                 }
                 for (value, column) in row.iter().zip(&table.columns) {
+                    if let Type::Domain(d) = column.ty {
+                        d.check_enum(value, Some(self.enum_types()))?;
+                    }
                     let valid = stored_value_valid(value, column.ty)
                         && super::enums::valid_members(value, self.enum_types());
                     if !valid {
@@ -985,6 +992,10 @@ impl Catalog {
 
 pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
     match (value, ty) {
+        (Value::Text(expr), Type::PgNodeTree) => !expr.is_empty() && !expr.contains('\0'),
+        (Value::GeneratedExpression(pair), Type::PgNodeTree) => [&pair.0, &pair.1]
+            .iter()
+            .all(|s| !s.is_empty() && !s.contains('\0')),
         (Value::Null, _)
         | (Value::Bool(_), Type::Bool)
         | (Value::Byte(_), Type::Char)
@@ -1092,6 +1103,14 @@ fn lookup_table<'a>(
     name: &RelationName,
     path: super::SearchPath,
 ) -> Result<&'a Table> {
+    if let Some(entry) = name
+        .schema
+        .as_ref()
+        .and_then(|s| catalog.namespaces.scoped.get(s))
+        .filter(|entry| entry.name == name.name)
+    {
+        return Ok(&entry.table);
+    }
     if name.catalog_visible() {
         if let Some(result) = catalog.column_catalogs.get(&name.name, catalog) {
             return result;
@@ -1415,9 +1434,13 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
-        Statement::Administration(command, user) => {
-            catalog.administer(command, &user, context.search_path, notices)
-        }
+        Statement::Administration(command, user) => catalog.administer(
+            command,
+            &user,
+            context.role_oid,
+            context.search_path,
+            notices,
+        ),
         Statement::CreateSchema(name) => {
             let mut candidate = catalog.clone();
             candidate.namespaces.create(name)?;
@@ -1426,10 +1449,22 @@ pub(super) fn execute_with_notices(
             catalog.namespace_catalog.take();
             Ok(Output::command("CREATE SCHEMA"))
         }
+        Statement::ChangeEnum(name, change) => {
+            let tag = if matches!(change, super::parser::EnumChange::Drop) {
+                "DROP TYPE"
+            } else {
+                "ALTER TYPE"
+            };
+            let mut staged = catalog.clone();
+            staged.change_enum(name, change, context.search_path)?;
+            *catalog = staged;
+            Ok(Output::command(tag))
+        }
         Statement::AddEnumValue(change) => {
             catalog.add_enum_value(change, context.search_path, notices)?;
             Ok(Output::command("ALTER TYPE"))
         }
+        Statement::CastDdl(ddl) => catalog.cast_ddl(*ddl, context, notices),
         Statement::CreateEnum(name, labels) => {
             catalog.create_user_type(name, labels, None)?;
             Ok(Output::command("CREATE TYPE"))
@@ -1713,10 +1748,15 @@ pub(super) fn execute_with_notices(
                 .filter(|bytes| *bytes <= MAX_CATALOG_BYTES)
                 .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
             for (column, ty, required, default) in definitions {
+                if matches!(ty, Type::Base(_)) {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "base types in table columns are unsupported",
+                    ));
+                }
                 if matches!(
                     ty,
-                    Type::PgNodeTree
-                        | Type::Record
+                    Type::Record
                         | Type::Void
                         | Type::Cstring
                         | Type::AnyArray
@@ -2928,7 +2968,7 @@ fn prepare_select_bound<'a>(
 }
 
 fn prepare_select_arm<'a>(
-    select: Select,
+    mut select: Select,
     catalog: &'a Catalog,
     parameter_types: &[Type],
     inference: Option<std::sync::Arc<super::inference::Context>>,
@@ -2950,7 +2990,7 @@ fn prepare_select_arm<'a>(
     let mut originals = BTreeSet::new();
     let mut plans = Vec::new();
     let mut visible = Vec::new();
-    for source in select.sources {
+    for source in std::mem::take(&mut select.sources) {
         let (plan, indices) = bind_source_columns(
             source,
             catalog,
@@ -2967,6 +3007,13 @@ fn prepare_select_arm<'a>(
         columns.extend(plan.columns.clone());
         plans.push(plan);
     }
+    correlated::resolve_exists(
+        &mut select,
+        catalog,
+        &columns,
+        &visible,
+        binding.search_path,
+    )?;
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();

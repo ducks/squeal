@@ -393,10 +393,20 @@ impl Catalog {
             first.map(|(oid, _)| oid)
         }
         .ok_or_else(|| SqlError::new("42883", format!("function {}() does not exist", name)))?;
-        if self
-            .tables
+        let base = &self.enum_types().base;
+        if base
+            .types
             .values()
-            .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
+            .flatten()
+            .any(|d| d.input == oid || d.output == oid)
+            || base
+                .casts
+                .values()
+                .any(|c| matches!(c.method,crate::sql::base::Method::Function(f,_) if f==oid))
+            || self
+                .tables
+                .values()
+                .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
             || self.events.references(oid)
         {
             return Err(SqlError::new(

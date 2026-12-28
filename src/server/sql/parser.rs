@@ -2,7 +2,8 @@ use super::relation::RelationName;
 use super::types::*;
 mod administration;
 mod anonymous;
-pub use administration::Administration;
+mod casts;
+pub use administration::{Administration, SchemaCommand};
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
@@ -254,8 +255,17 @@ pub struct MutationScope {
     pub returning: Vec<(Expr, Option<String>)>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Reference {
+    pub name: Option<String>,
+    pub column: String,
+    pub parent: RelationName,
+    pub target: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub references: Vec<Reference>,
     pub autovacuum_disabled: bool,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
@@ -277,6 +287,13 @@ pub struct AddEnumValue {
 }
 
 #[derive(Clone, Debug)]
+pub enum EnumChange {
+    Rename(String),
+    RenameValue(String, String),
+    Drop,
+}
+
+#[derive(Clone, Debug)]
 pub enum CursorCommand {
     Declare(String, Box<Select>),
     Fetch {
@@ -292,6 +309,7 @@ pub enum CursorCommand {
 pub enum Statement {
     Cursor(Box<CursorCommand>),
     AddEnumValue(AddEnumValue),
+    ChangeEnum(RelationName, EnumChange),
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
@@ -354,6 +372,7 @@ pub enum Statement {
     DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
+    CastDdl(Box<super::base::Ddl>),
     CreateEnum(RelationName, Vec<String>),
     CreateRange(RelationName, super::ranges::Definition),
     Mutation(
@@ -823,9 +842,12 @@ impl Parser<'_> {
         let internal_name = matches!(self.tokens.get(name_position).map(|token| &token.kind),
             Some(TokenKind::Word(name) | TokenKind::Quoted(name)) if name.starts_with('_'));
         let label = match ty {
-            Type::Enum(_)
+            Type::Base(_)
+            | Type::Enum(_)
             | Type::Domain(
-                super::domains::Domain::UserText(_) | super::domains::Domain::UserIntArray(_),
+                super::domains::Domain::UserEnum(..)
+                | super::domains::Domain::UserText(_)
+                | super::domains::Domain::UserIntArray(_),
             )
             | Type::Range(super::ranges::Kind::User(..)) => {
                 match &self.tokens[self.cursor - 1].kind {
@@ -927,6 +949,9 @@ impl Parser<'_> {
             .filter(|_| self.search_path.public_visible(schema))
             .and_then(|enums| enums.resolve(schema, name))
         {
+            if self.enums.is_some_and(|r| r.base.types.contains_key(&oid)) {
+                return Ok(Type::Base(oid));
+            }
             if let Some(domain) = self.enums.and_then(|r| r.domain(oid)) {
                 return Ok(Type::Domain(domain));
             }
@@ -3597,11 +3622,19 @@ impl Parser<'_> {
             }
             if self.eat("type") {
                 let name = self.relation_name()?;
+                if self.eat("rename") {
+                    let change = if self.eat("value") {
+                        let old = self.string_literal()?;
+                        self.expect("to")?;
+                        EnumChange::RenameValue(old, self.string_literal()?)
+                    } else {
+                        self.expect("to")?;
+                        EnumChange::Rename(self.identifier()?)
+                    };
+                    return Ok(Statement::ChangeEnum(name, change));
+                }
                 if !self.eat("add") || !self.eat("value") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "only ALTER TYPE ADD VALUE is supported",
-                    ));
+                    return Err(SqlError::new("0A000", "unsupported ALTER TYPE operation"));
                 }
                 let if_not_exists = self.eat("if");
                 if if_not_exists {
@@ -3891,13 +3924,28 @@ impl Parser<'_> {
                 let name = self.relation_name()?;
                 self.eat("as");
                 let base = self.datatype()?;
-                if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
+                let mut labels = Vec::new();
+                if matches!(base, Type::Enum(_)) {
+                    self.expect("check")?;
+                    self.expect("(")?;
+                    self.expect("value")?;
+                    self.expect("in")?;
+                    self.expect("(")?;
+                    loop {
+                        labels.push(self.string_literal()?);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                    self.expect(")")?;
+                } else if !matches!(base, Type::Text | Type::Array(super::array::Element::Int4)) {
                     return Err(SqlError::new(
                         "0A000",
                         "only unconstrained text and integer array domains are supported",
                     ));
                 }
-                return Ok(Administration::CreateDomain(name, base).statement());
+                return Ok(Administration::CreateDomain(name, base, labels).statement());
             }
             if self.eat("operator") {
                 return if !self.is("class") {
@@ -4336,13 +4384,16 @@ impl Parser<'_> {
             }
 
             if self.eat("schema") {
-                if self.is("if") || self.is("authorization") {
-                    return Err(SqlError::new("0A000", "schema options are not supported"));
-                }
-                return Ok(Statement::CreateSchema(self.identifier()?));
+                return self.schema_definition();
+            }
+            if self.eat("cast") {
+                return self.cast_ddl(false);
             }
             if self.eat("type") {
                 let name = self.relation_name()?;
+                if !self.is("as") {
+                    return self.base_ddl(name);
+                }
                 self.expect("as")?;
                 if self.eat("range") {
                     return Ok(Statement::CreateRange(name, self.range_definition()?));
@@ -4564,16 +4615,39 @@ impl Parser<'_> {
                                 "constraint names must contain 1 to 63 bytes and no zero byte",
                             ));
                         }
-                        if !self.is("not") {
+                        if !self.is("not") && !self.is("references") {
                             return Err(SqlError::new(
                                 "0A000",
-                                "only named NOT NULL column constraints are supported",
+                                "only named NOT NULL and REFERENCES column constraints are supported",
                             ));
                         }
                         Some(value)
                     } else {
                         None
                     };
+                    if self.eat("references") {
+                        if temporary || name.schema.as_deref() == Some("pg_temp") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "temporary foreign keys are not supported",
+                            ));
+                        }
+                        let parent = self.relation_name()?;
+                        let target = if self.eat("(") {
+                            let field = self.identifier()?;
+                            self.expect(")")?;
+                            Some(field)
+                        } else {
+                            None
+                        };
+                        options.references.push(Reference {
+                            name: explicit,
+                            column: column.clone(),
+                            parent,
+                            target,
+                        });
+                        continue;
+                    }
                     if self.eat("generated") {
                         let mode = self.generation()?;
                         if default.is_some()
@@ -4627,6 +4701,7 @@ impl Parser<'_> {
                             && !self.is("null")
                             && !self.is("default")
                             && !self.is("primary")
+                            && !self.is("references")
                             && !self.is("constraint")
                         {
                             return Err(SqlError::new(
@@ -4911,6 +4986,17 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("schema") {
+                let name = self.identifier()?;
+                let cascade = self.eat("cascade");
+                if !cascade {
+                    self.eat("restrict");
+                }
+                return Ok(
+                    Administration::Schema(Box::new(SchemaCommand::Drop(name, cascade)))
+                        .statement(),
+                );
+            }
             if self.eat("event") {
                 return self.login_trigger("drop");
             }
@@ -4961,11 +5047,40 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if self.eat("cascade") {
+                    return Ok(Statement::CastDdl(Box::new(
+                        super::base::Ddl::DropFunction(name, types),
+                    )));
+                }
                 self.eat("restrict");
                 return Ok(Statement::DropFunction(name, types));
             }
-            if self.is("type") {
-                return Err(SqlError::new("0A000", "DROP TYPE is not supported"));
+            if self.eat("cast") {
+                return self.cast_ddl(true);
+            }
+            if self.eat("type") {
+                if self.is("if") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "DROP TYPE IF EXISTS is not supported",
+                    ));
+                }
+                let name = self.relation_name()?;
+                if !self.enums.is_some_and(|types| {
+                    types
+                        .resolve(name.schema.as_deref(), &name.name)
+                        .is_some_and(|id| types.base.types.contains_key(&id))
+                }) {
+                    self.eat("restrict");
+                    return Ok(Statement::ChangeEnum(name, EnumChange::Drop));
+                }
+                let cascade = self.eat("cascade");
+                if !cascade {
+                    self.eat("restrict");
+                }
+                return Ok(Statement::CastDdl(Box::new(super::base::Ddl::DropType(
+                    name, cascade,
+                ))));
             }
             if self.eat("sequence") {
                 if self.is("if") {
@@ -5769,7 +5884,9 @@ pub(super) fn validate_enum_references(
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateRange(..)
+        | Statement::ChangeEnum(..)
         | Statement::AddEnumValue(_)
+        | Statement::CastDdl(_)
         | Statement::CreateEnum(_, _)
         | Statement::Checkpoint
         | Statement::Truncate(_)
@@ -6201,8 +6318,8 @@ mod enum_tests {
             "CREATE TYPE mood AS ENUM ('ok') garbage",
             "ALTER TYPE mood ADD VALUE new",
             "ALTER TYPE mood ADD VALUE 'new' AFTER",
-            "ALTER TYPE mood RENAME VALUE 'old' TO 'new'",
-            "DROP TYPE mood",
+            "ALTER TYPE mood RENAME VALUE 'old' TO new",
+            "DROP TYPE mood CASCADE",
         ] {
             assert!(parse(sql).is_err(), "{sql}");
         }

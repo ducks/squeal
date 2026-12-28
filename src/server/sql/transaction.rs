@@ -196,8 +196,7 @@ impl Database {
             None
         };
         let existing_enum = match &statement {
-            Statement::AddEnumValue(change) => self
-                .catalog
+            Statement::AddEnumValue(change) => working
                 .enum_types()
                 .resolve(Some("public"), &change.name.name),
             _ => None,
@@ -205,10 +204,12 @@ impl Database {
         // Reserve all identities for a multi-object DDL statement together across rollback.
         let reserve_ids = matches!(
             statement,
-            Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+            Statement::CastDdl(_)
+                | Statement::LoginEvent(super::parser::login::Command::Create(..), _)
                 | Statement::CreateHashClass(..)
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(..)
+                        | super::parser::Administration::Schema(_)
                         | super::parser::Administration::Comparison(_, Some(_))
                         | super::parser::Administration::CreateRole { .. },
                     _
@@ -1305,7 +1306,7 @@ impl Session {
         if self.status() == b'E' && !matches!(statement, Statement::RollbackTo(_)) {
             return Err(Self::aborted());
         }
-        self.validate_role_scope(&statement)?;
+        self.validate_role_scope(&statement).await?;
         if !matches!(self.ownership, Ownership::Idle) {
             let tag = match &statement {
                 Statement::CreateTablespace(..) => Some("CREATE TABLESPACE"),
@@ -1657,7 +1658,9 @@ impl Session {
                 | Statement::CreateExtension(..)
                 | Statement::CommentExtension(..)
                 | Statement::CommentRelation(..)
+                | Statement::ChangeEnum(..)
                 | Statement::AddEnumValue(_)
+                | Statement::CastDdl(_)
                 | Statement::CreateEnum(..)
                 | Statement::CreateRange(..)
                 | Statement::AlterNotNull(..)

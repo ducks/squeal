@@ -1,0 +1,15 @@
+what = "Check the combined schema, cast, real and enum behavior against the full PostgreSQL schedule."
+why = "A passing isolated script can still diverge when earlier DDL shares a database."
+how = "Audit local prerequisites and rerun the unmodified standalone, setup and full profiles from a clean revision."
+backup = "Retain all dependency failures and exclude early exits."
+[context]
+id = "175-upstream-schema-enum"
+status = "in_progress"
+branch = "feature/upstream-schema-enum"
+depends_on = ["152-upstream-hash-types","162-create-cast","164-enum-lifecycle","169-schema-elements","171-inline-foreign-keys","172-enum-functions","173-unqualified-exists","174-enum-domains","176-posting-validation","177-node-tree-storage"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/parallel_schedule","src/test/regress/sql/enum.sql","src/test/regress/sql/create_schema.sql","src/test/regress/sql/create_cast.sql","src/test/regress/sql/float4.sql"]
+acceptance = ["Track exact matches and qualifying dependencies for all 235 scheduled scripts."]
+validation = ["make lint test test-upstream-sql test-sql","make CORE_REFERENCE=.cache/core-reference test-setup test-standalone-reference test-standalone test-core-release"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md"]

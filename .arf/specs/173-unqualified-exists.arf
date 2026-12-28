@@ -1,0 +1,16 @@
+what = "Resolve unqualified outer columns in conjunctive EXISTS equality keys."
+why = "PostgreSQL searches the inner namespace before considering enclosing query columns. The enum cleanup query depends on this scope rule."
+how = "Use relation and stored view schemas during SELECT preparation to extend the existing correlation keys. Bind probes in the outer scope using its normal visibility and ambiguity rules."
+backup = "Keep the existing 32-key cap, aggregate and pagination restrictions and leave unknown or shadowed columns in local scope."
+
+[context]
+id = "173-unqualified-exists"
+status = "complete"
+branch = "feature/unqualified-exists"
+depends_on = ["082-exists"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_relation.c","src/backend/parser/parse_expr.c","src/test/regress/sql/enum.sql"]
+acceptance = ["Compare qualified and unqualified EXISTS keys, local shadowing, ambiguous names, NULLs, stored view inputs, prepared executions and the enum catalog cleanup query."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/in_subqueries.py && python3 tests/correlated_arrays.py"]
+evidence = ["docs/UNQUALIFIED-EXISTS.md"]

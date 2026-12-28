@@ -1,0 +1,16 @@
+what = "Register scalar base types and track binary, input/output and SQL-function casts."
+why = "User-defined types need real conversion semantics, overload resolution and dependencies across sessions, rollback and recovery."
+how = "Resolve shell types and immutable internal I/O handlers by OID, validate layout compatibility, bind casts through registered signatures and expose derived pg_cast and pg_depend rows."
+backup = "Reject unsupported internal code, physical layouts, stored base columns and unsupported dependency chains."
+
+[context]
+id = "162-create-cast"
+status = "complete"
+branch = "feature/create-cast"
+depends_on = ["043-sql-functions"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/typecmds.c","src/backend/commands/functioncmds.c","src/backend/parser/parse_coerce.c","src/backend/catalog/dependency.c","src/test/regress/sql/create_cast.sql","src/test/regress/sql/float4.sql"]
+acceptance = ["Pass unchanged create_cast.sql. Compare binary reinterpretation, explicit and implicit casts, dependencies, rollback and recovery under both WAL layouts."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/create_cast.py","python3 tests/sql_functions.py","python3 tests/enum_storage.py"]
+evidence = ["docs/CREATE-CAST.md"]

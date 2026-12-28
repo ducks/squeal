@@ -21,7 +21,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         }
     }
     let row = |name: &str, oid: u32, namespace, kind| {
-        let table = catalog.tables.get(name);
+        let table = catalog
+            .tables
+            .get(name)
+            .filter(|_| namespace == 2200 || catalog.temporary.is_some());
         let indexed = table.is_some_and(|t| {
             t.primary_key.is_some()
                 || !t.unique_indexes.is_empty()
@@ -207,6 +210,13 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
         rows: builtins
             .chain(indexes)
             .chain(public)
+            .chain(
+                catalog
+                    .namespaces
+                    .scoped
+                    .values()
+                    .map(|entry| row(&entry.name, entry.oid, i64::from(entry.namespace), b'r')),
+            )
             .collect::<Vec<_>>()
             .into(),
     }
@@ -519,6 +529,7 @@ fn type_catalog() -> Table {
                     | Type::AnyRange
                     | Type::AnyElement
                     | Type::AnyEnum => b'p',
+                    Type::Base(_) => b'b',
                     Type::Enum(_) => b'e',
                     Type::Int4Range | Type::Range(_) => b'r',
                     Type::Bool
@@ -651,7 +662,12 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
         }
     }
     for (&oid, definition) in &registry.definitions {
-        if definition.text_domain || definition.int_array_domain {
+        if let Some(def) = registry.base.types.get(&oid) {
+            add(oid, &definition.name, def.map_or(2306, |d| d.input), b'b')
+        } else if definition.text_domain
+            || definition.int_array_domain
+            || definition.enum_domain.is_some()
+        {
             add(oid, &definition.name, 2597, b'd');
         } else if definition.range.is_some() {
             add(oid, &definition.name, 3834, b'r');

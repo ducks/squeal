@@ -117,7 +117,6 @@ fn supported_type(ty: Type) -> bool {
         && !matches!(
             ty,
             Type::Unknown
-                | Type::PgNodeTree
                 | Type::Record
                 | Type::Cstring
                 | Type::AnyArray
@@ -769,6 +768,10 @@ impl StoredDefault {
             return Err(invalid());
         }
         Ok(bound)
+    }
+
+    pub(super) fn rename_enum_value(&mut self, oid: u32, old: &str, new: &str) {
+        super::enum_catalog::rename_label(&mut self.value, oid, old, new);
     }
 
     pub(super) fn validate_enums(&self, registry: &super::super::enums::Registry) -> Result<()> {

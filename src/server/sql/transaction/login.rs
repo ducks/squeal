@@ -17,7 +17,8 @@ impl Session {
             match step {
                 Step::Notice(message) => {
                     if self.settings.allows_notice() {
-                        self.notices.push(("00000", message));
+                        self.notices
+                            .push(crate::sql::SqlError::new("00000", message));
                     }
                 }
                 Step::Insert(name, columns, mut values) => {

@@ -1,0 +1,16 @@
+what = "Resolve concrete enum and anyenum signatures in scalar SQL and PL/pgSQL functions."
+why = "User routines in enum.sql rely on generic dispatch followed by a more specific enum overload."
+how = "Validate enum dependencies and specialize polymorphic scalar signatures using the concrete argument identity. Reuse the ordinary scalar function evaluator."
+backup = "Reject unsupported polymorphic PL/pgSQL signatures, unresolved types and incompatible enum arguments."
+
+[context]
+id = "172-enum-functions"
+status = "complete"
+branch = "feature/enum-functions"
+depends_on = ["134-domain-functions", "164-enum-lifecycle"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/parse_func.c", "src/backend/parser/parse_coerce.c", "src/test/regress/sql/enum.sql"]
+acceptance = ["Compare strict NULLs, overload resolution, multiple enum identities, dependencies and restart with PostgreSQL."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/enum_functions.py", "python3 tests/domain_functions.py"]
+evidence = ["docs/ENUM-FUNCTIONS.md"]

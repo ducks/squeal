@@ -18,6 +18,7 @@ struct Data {
     encoded_bytes: OnceLock<usize>,
     encoded_prefix: Option<(usize, usize)>,
     validated: OnceLock<RowSchema>,
+    snapshot: OnceLock<Arc<()>>,
     integer_keys: OnceLock<IntegerKeys>,
     primary: OnceLock<(usize, Vec<(i64, usize)>)>,
     enum_positions: OnceLock<(usize, Vec<usize>)>,
@@ -44,6 +45,12 @@ impl Rows {
     // write or recovery discards the proof and resumes tuple rechecks.
     pub(super) fn frozen(&self) -> bool {
         self.0.frozen
+    }
+
+    // An identity independent of the allocation address. Proofs can keep this
+    // alive without retaining the data or interfering with compaction.
+    pub(super) fn snapshot(&self) -> &Arc<()> {
+        self.0.snapshot.get_or_init(|| Arc::new(()))
     }
 
     pub(super) fn shares_storage(&self, other: &Self) -> bool {
@@ -207,6 +214,7 @@ impl Rows {
         }
         data.frozen = false;
         data.validated.take();
+        data.snapshot.take();
         data.primary.take();
         data.integer_keys.take();
         data.enum_positions.take();
@@ -251,6 +259,7 @@ impl From<Vec<Vec<Value>>> for Rows {
             encoded_bytes: OnceLock::new(),
             encoded_prefix: None,
             validated: OnceLock::new(),
+            snapshot: OnceLock::new(),
             integer_keys: OnceLock::new(),
             primary: OnceLock::new(),
             enum_positions: OnceLock::new(),

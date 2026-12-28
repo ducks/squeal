@@ -12,7 +12,10 @@ pub(super) struct StoredQuery {
     columns: Vec<Column>,
 }
 
-fn expressions(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> Result<()>) -> Result<()> {
+pub(super) fn expressions(
+    expr: &mut Expr,
+    visit: &mut impl FnMut(&mut Expr) -> Result<()>,
+) -> Result<()> {
     match &mut expr.kind {
         ExprKind::Cast(e, ..)
         | ExprKind::ExtractEpoch(e)

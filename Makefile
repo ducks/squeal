@@ -340,6 +340,13 @@ test-core-release:
 test-upstream-sql:
 	cargo build --bin squeal
 	python3 tests/regress_module.py
+	python3 tests/create_cast.py
+	python3 tests/enum_lifecycle.py
+	python3 tests/schema_roles.py
+	python3 tests/schema_elements.py
+	python3 tests/inline_foreign_keys.py
+	python3 tests/enum_functions.py
+	python3 tests/enum_domains.py
 	python3 tests/point_regression.py
 	python3 tests/bit_regression.py
 	python3 tests/psql_policies.py

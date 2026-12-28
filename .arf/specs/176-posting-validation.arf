@@ -1,0 +1,15 @@
+what = "Reuse exact validation of unchanged GIN and hash postings"
+why = "Catalog cloning copied every posting and durable commits repeatedly extracted and sorted keys from unchanged tables."
+how = "Use copy-on-write posting vectors. Cache one successful comparison per index against the immutable row snapshot, posting allocation, column and partial equality predicate."
+backup = "Always validate column and option compatibility. Recompute on any cache miss, including all deserialized indexes. Keep the same durable posting format and full row charges."
+[context]
+id = "176-posting-validation"
+status = "complete"
+branch = "feature/posting-validation"
+depends_on = ["141-hash-index","011b91-gin-tsvector"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/hash_index.sql","src/test/regress/sql/tsearch.sql"]
+acceptance = ["Test posting and row invalidation, changed predicates, corruption and recovery. Compare durable release commits on a fixed indexed data set against the unmodified branch base."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/hash_indexes.py && python3 tests/gin_tsvector.py","cargo build --release --bin squeal && python3 tests/posting_validation.py"]
+evidence = ["docs/POSTING-VALIDATION.md"]
