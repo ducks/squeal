@@ -1,0 +1,16 @@
+what = "Support transaction-local forward SQL cursors."
+why = "portals_p2 opens thirteen independent snapshots over onek and onek2."
+how = "Retain bounded query results per transaction and track cursor creation across subtransactions."
+backup = "Reject unsupported scrolling, holdability and excess resource use."
+
+[context]
+id = "139-sql-cursors"
+status = "complete"
+branch = "feature/sql-cursors"
+depends_on = ["128-regress-module"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/portalcmds.c","src/test/regress/sql/portals_p2.sql"]
+acceptance = ["Compare snapshots, repeated fetches, rollback, close, and transaction boundaries."]
+validation = ["make lint test","cargo build && python3 tests/sql_cursors.py"]
+evidence = ["docs/SQL-CURSORS.md"]

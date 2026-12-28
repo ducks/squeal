@@ -1118,6 +1118,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::Cursor(_)
         | Statement::Load(_)
         | Statement::Notify(_)
         | Statement::Setting(_) => Ok(PreparedUtility { statement, columns }),
