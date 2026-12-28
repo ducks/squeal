@@ -242,6 +242,10 @@ impl Catalog {
                     };
                     let mut key = field.sql.clone();
                     columns.push(field);
+                    if let Some(class) = order.class {
+                        key.push(' ');
+                        key.push_str(class.name());
+                    }
                     if order.descending {
                         key.push_str(" DESC");
                     }

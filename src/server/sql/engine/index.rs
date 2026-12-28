@@ -133,6 +133,7 @@ pub(super) fn create(
             matches!(kind, IndexKind::Hash),
         )?),
         IndexKind::Unique {
+            classes,
             lower_keys,
             md5_keys,
             date_keys,
@@ -140,6 +141,22 @@ pub(super) fn create(
             nulls_not_distinct,
             predicate,
         } => {
+            for class in classes {
+                let position = class.position;
+                let ty = if lower_keys.contains(&position) || md5_keys.contains(&position) {
+                    Type::Text
+                } else if date_keys.contains(&position) {
+                    Type::Date
+                } else {
+                    target.columns[columns[position]].ty
+                };
+                if btree_class::resolve(catalog, &class, ty)?.is_some() {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "nondefault unique index classes are not supported",
+                    ));
+                }
+            }
             let definition = Definition {
                 name,
                 columns,
@@ -155,10 +172,31 @@ pub(super) fn create(
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
+            classes,
             predicate,
-            order,
+            mut order,
             expressions,
         } => {
+            for class in classes {
+                let position = class.position;
+                let ty = if order[position].lower {
+                    Type::Text
+                } else if let Some((_, sql)) = expressions.iter().find(|(key, _)| *key == position)
+                {
+                    index_predicate::key(sql, &target.columns)?.ty
+                } else {
+                    target.columns[columns[position]].ty
+                };
+                order[position].class = btree_class::resolve(catalog, &class, ty)?;
+                if order[position].class.is_some()
+                    && (order[position].lower || columns[position] >= target.columns.len())
+                {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "nondefault expression index classes are not supported",
+                    ));
+                }
+            }
             owner.ordered_indexes.push(ordered_index::Definition::build(
                 name,
                 columns,
