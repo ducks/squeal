@@ -305,6 +305,9 @@ fn supported(ty: Type) -> bool {
     matches!(
         ty.domain_base(),
         Type::Base(_)
+            | super::txid::XID
+            | super::txid::XID8
+            | super::txid::PG_SNAPSHOT
             | Type::Array(super::array::Element::Int4)
             | Type::Bool
             | Type::Int2

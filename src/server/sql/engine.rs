@@ -3857,7 +3857,11 @@ impl PreparedSelect<'_> {
                 qualifier: None,
                 name: p.label.clone(),
                 ty: if self.xip.map(usize::from) == Some(i) {
-                    Type::Int8
+                    if p.ty == super::txid::PG_SNAPSHOT {
+                        super::txid::XID8
+                    } else {
+                        Type::Int8
+                    }
                 } else {
                     p.ty
                 },

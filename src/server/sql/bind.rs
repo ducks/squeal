@@ -984,6 +984,12 @@ pub(super) fn comparison(
         return super::record::bind_comparison(op, a, b, position, context);
     }
     for ty in [a.ty, b.ty] {
+        if ty == super::txid::XID {
+            if matches!(op, "=" | "<>" | "!=") {
+                continue;
+            }
+            return Err(SqlError::new("42883",format!("operator does not exist: xid {op} xid")).at(position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+        }
         if ty == Type::Scalar(super::discovery::Kind::Path)
             && matches!(op, "=" | "<" | ">" | "<=" | ">=")
         {
@@ -3184,6 +3190,7 @@ fn evaluate_scalar(
         )
         .map_err(|e| e.at(*pos))?,
         Kind::Txid(function, args) => function.evaluate(
+            expr.ty,
             &args
                 .iter()
                 .map(|e| evaluate(e, row, parameters, context))

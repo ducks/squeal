@@ -910,6 +910,12 @@ pub fn cast_context(
             (Value::Null, _) => Ok(Value::Null),
             (Value::Text(s), Type::Scalar(k)) => k.parse(&s, -1),
             (v, _) if source == target => Ok(v),
+            (Value::Scalar(super::discovery::Kind::Xid8, s), super::txid::XID) => {
+                Ok(Value::Scalar(
+                    super::discovery::Kind::Xid,
+                    (super::txid::number(&s)? as u32).to_string(),
+                ))
+            }
             (Value::Scalar(_, text), Type::Scalar(target)) if source.is_mac() => {
                 super::mac::convert(&text, target)
             }
@@ -1286,7 +1292,7 @@ pub fn compare_values(
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
     }
-    if left_type == super::money::TYPE && right_type == super::money::TYPE {
+    if left_type == right_type && matches!(left_type, super::money::TYPE | super::txid::XID8) {
         return Ok(Some(super::order::compare(left, right)));
     }
     if let (

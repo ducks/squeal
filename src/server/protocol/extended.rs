@@ -324,6 +324,18 @@ fn decode_with_relations(
             sql::decode_text_value(text(payload)?, ty, context)
         }
         (sql::tid::TYPE, _) => sql::tid::decode(bytes),
+        (sql::txid::XID, 4) => Ok(Value::Scalar(
+            sql::discovery::Kind::Xid,
+            u32::from_be_bytes(bytes.try_into().unwrap()).to_string(),
+        )),
+        (sql::txid::XID8, 8) => Ok(Value::Scalar(
+            sql::discovery::Kind::Xid8,
+            u64::from_be_bytes(bytes.try_into().unwrap()).to_string(),
+        )),
+        (sql::txid::PG_SNAPSHOT, _) => match sql::txid::decode(bytes)? {
+            Value::Text(s) => Ok(Value::Scalar(sql::discovery::Kind::PgSnapshot, s)),
+            _ => unreachable!(),
+        },
         (Type::Domain(_) | Type::Any | Type::Scalar(_), _) => {
             Err(SqlError::new("0A000", "binary scalar input is unsupported"))
         }
@@ -477,6 +489,13 @@ pub(super) fn encode(
             bytes.extend_from_slice(path.as_bytes());
             Some(bytes)
         }
+        (Value::Scalar(_, s), sql::txid::XID) => {
+            Some((sql::txid::number(s)? as u32).to_be_bytes().to_vec())
+        }
+        (Value::Scalar(_, s), sql::txid::XID8) => {
+            Some(sql::txid::number(s)?.to_be_bytes().to_vec())
+        }
+        (Value::Scalar(_, s), sql::txid::PG_SNAPSHOT) => Some(sql::txid::encode(s)?),
         (Value::Scalar(..), _) => {
             return Err(SqlError::new(
                 "0A000",
@@ -1096,7 +1115,14 @@ impl State {
                 {
                     if *format != 1
                         || output.rows.is_empty()
-                        || matches!(column.ty, sql::tid::TYPE | sql::jsonpath::TYPE)
+                        || matches!(
+                            column.ty,
+                            sql::tid::TYPE
+                                | sql::jsonpath::TYPE
+                                | sql::txid::XID
+                                | sql::txid::XID8
+                                | sql::txid::PG_SNAPSHOT
+                        )
                     {
                         continue;
                     }

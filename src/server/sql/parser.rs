@@ -2043,7 +2043,7 @@ impl Parser<'_> {
             }
             let right = self.expr(precedence + 1)?;
             left = Expr {
-                position: if matches!(operator, "+" | "~" | "!~" | "||")
+                position: if matches!(operator, "+" | "~" | "!~" | "||" | "<" | ">" | "<=" | ">=")
                     || matches!(left.kind, ExprKind::Row(_))
                     || matches!(right.kind, ExprKind::Row(_))
                 {
