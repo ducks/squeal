@@ -35,6 +35,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_available_extensions", 12081),
     ("pg_available_extension_versions", 12085),
     ("pg_config", 12130),
+    ("pg_backend_memory_contexts", 12142),
     ("pg_file_settings", 12110),
     ("pg_hba_file_rules", 12114),
     ("pg_ident_file_mappings", 12118),

@@ -48,6 +48,7 @@ pub(super) struct ColumnCatalogs {
     events: CachedTable,
     prepared: Option<Box<Table>>,
     cursors: Option<Box<Table>>,
+    memory: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: CachedTable,
 }
@@ -161,6 +162,7 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_backend_memory_contexts" => return self.memory.as_deref().map(Ok),
             "pg_cursors" => return self.cursors.as_deref().map(Ok),
             "pg_prepared_statements" => return self.prepared.as_deref().map(Ok),
             "pg_database" => self.database.get_or_init(|| {
@@ -851,6 +853,26 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn with_memory_contexts(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.memory = Some(Box::new(relation(
+            "pg_backend_memory_contexts",
+            &[
+                ("name", Type::Text),
+                ("ident", Type::Text),
+                ("type", Type::Text),
+                ("level", Type::Int4),
+                ("path", Type::Array(crate::sql::array::Element::Int4)),
+                ("total_bytes", Type::Int8),
+                ("total_nblocks", Type::Int8),
+                ("free_bytes", Type::Int8),
+                ("free_chunks", Type::Int8),
+                ("used_bytes", Type::Int8),
+            ],
+            rows,
+        )));
+        catalog
+    }
     pub(in crate::sql) fn with_cursors(&self, rows: Vec<Vec<Value>>) -> Self {
         let mut catalog = self.clone();
         catalog.column_catalogs.cursors = Some(Box::new(relation(

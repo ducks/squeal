@@ -5,6 +5,7 @@ pub(super) const NAMES: &[&str] = &[
     "pg_available_extensions",
     "pg_available_extension_versions",
     "pg_config",
+    "pg_backend_memory_contexts",
     "pg_file_settings",
     "pg_hba_file_rules",
     "pg_ident_file_mappings",
