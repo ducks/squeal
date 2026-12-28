@@ -1309,6 +1309,16 @@ pub(super) fn execute_with_notices(
     context: EvaluationContext,
     notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
+    execute_from(statement, catalog, context, notices, None)
+}
+
+pub(super) fn execute_from(
+    statement: Statement,
+    catalog: &mut Catalog,
+    context: EvaluationContext,
+    notices: &mut Vec<crate::sql::Notice>,
+    source_catalog: Option<&Catalog>,
+) -> Result<Output> {
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
@@ -1638,7 +1648,7 @@ pub(super) fn execute_with_notices(
                     Statement::CreateAs(name, aliases, select, data) => {
                         let plan = prepare_select_with_parameters_with_context(
                             *select,
-                            catalog,
+                            source_catalog.unwrap_or(catalog),
                             &[],
                             context.into(),
                         )?;
