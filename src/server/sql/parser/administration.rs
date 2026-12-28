@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug)]
 pub enum Administration {
+    Comparison(String, Option<(String, Option<String>, Option<String>)>),
     DomainEquality(Type, Option<RelationName>),
     CreateRole {
         name: String,
@@ -22,8 +23,31 @@ impl Administration {
 }
 
 impl Parser<'_> {
+    fn operator_name(&mut self) -> Result<String> {
+        let mut name = String::new();
+        let mut next = None;
+        while let Some(Token {
+            kind: TokenKind::Symbol(s),
+            position,
+        }) = self.tokens.get(self.cursor)
+        {
+            if next.is_some_and(|n| n != *position)
+                || !s.chars().all(|c| "<>=!|#@~%^&?".contains(c))
+            {
+                break;
+            }
+            next = Some(position + s.len());
+            name.push_str(s);
+            self.cursor += 1;
+        }
+        if name.is_empty() || name.len() > 63 {
+            return Err(self.fail("invalid operator name"));
+        }
+        Ok(name)
+    }
     pub(super) fn domain_equality(&mut self, create: bool) -> Result<Statement> {
-        self.expect("=")?;
+        let symbol = self.operator_name()?;
+        let (mut commutator, mut negator) = (None, None);
         self.expect("(")?;
         let (left, right, function) = if create {
             let (mut left, mut right, mut function) = (None, None, None);
@@ -31,6 +55,10 @@ impl Parser<'_> {
                 let key = self.identifier()?;
                 self.expect("=")?;
                 match key.as_str() {
+                    "commutator" if commutator.is_none() => {
+                        commutator = Some(self.operator_name()?)
+                    }
+                    "negator" if negator.is_none() => negator = Some(self.operator_name()?),
                     "leftarg" if left.is_none() => left = Some(self.datatype()?),
                     "rightarg" if right.is_none() => right = Some(self.datatype()?),
                     "procedure" | "function" if function.is_none() => {
@@ -52,7 +80,24 @@ impl Parser<'_> {
             (left, self.datatype()?, None)
         };
         self.expect(")")?;
-        if left != right
+        if left == Type::Int8 && right == Type::Int8 {
+            if function
+                .as_ref()
+                .and_then(|n| n.schema.as_deref())
+                .is_some_and(|s| s != "pg_catalog")
+            {
+                return Err(self.fail("expected builtin comparison"));
+            }
+            return Ok(Administration::Comparison(
+                symbol,
+                function.map(|n| (n.name, commutator, negator)),
+            )
+            .statement());
+        }
+        if symbol != "="
+            || commutator.is_some()
+            || negator.is_some()
+            || left != right
             || self
                 .enums
                 .and_then(|e| e.domain(left.oid() as u32))

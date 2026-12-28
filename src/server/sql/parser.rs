@@ -3724,7 +3724,7 @@ impl Parser<'_> {
                 return Ok(Administration::CreateDomain(name, base).statement());
             }
             if self.eat("operator") {
-                return if self.is("=") {
+                return if !self.is("class") {
                     self.domain_equality(true)
                 } else {
                     self.hash_class()

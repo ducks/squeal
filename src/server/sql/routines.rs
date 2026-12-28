@@ -28,6 +28,8 @@ pub struct Definition {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) comparisons: BTreeMap<u32, Comparison>,
     version: u8,
     pub definitions: BTreeMap<u32, Definition>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -40,6 +42,7 @@ impl PartialEq for Registry {
     fn eq(&self, other: &Self) -> bool {
         self.version == other.version
             && self.definitions == other.definitions
+            && self.comparisons == other.comparisons
             && self.equalities == other.equalities
     }
 }
@@ -50,6 +53,7 @@ impl Default for Registry {
         Self {
             version: 1,
             definitions: BTreeMap::new(),
+            comparisons: BTreeMap::new(),
             equalities: BTreeMap::new(),
             programs: OnceLock::new(),
         }
@@ -79,14 +83,15 @@ impl Registry {
     }
 
     pub fn bytes(&self) -> usize {
-        1024 + self
-            .definitions
-            .values()
-            .map(|d| {
-                2048 + d.sql.as_ref().map_or(0, |s| s.args.len() * 512)
-                    + 4 * (d.schema.len() + d.name.len() + d.body.len())
-            })
-            .sum::<usize>()
+        1024 + self.comparisons.len() * 512
+            + self
+                .definitions
+                .values()
+                .map(|d| {
+                    2048 + d.sql.as_ref().map_or(0, |s| s.args.len() * 512)
+                        + 4 * (d.schema.len() + d.name.len() + d.body.len())
+                })
+                .sum::<usize>()
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -98,6 +103,33 @@ impl Registry {
         let mut programs = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
+        }
+        let mut operators = BTreeSet::new();
+        if self.comparisons.len() > 128 {
+            return Err(SqlError::new("54000", "too many comparison operators"));
+        }
+        for (&id, op) in &self.comparisons {
+            if id < 16384
+                || !operators.insert(&op.name)
+                || op.name.is_empty()
+                || op.name.len() > 63
+                || !op.name.chars().all(|c| "<>=!|#@~%^&?".contains(c))
+                || !matches!(
+                    op.function.as_str(),
+                    "int8eq" | "int8ne" | "int8lt" | "int8gt" | "int8le" | "int8ge"
+                )
+                || op.negator == id
+                || (op.negator != 0
+                    && self.comparisons.get(&op.negator).map(|peer| peer.negator) != Some(id))
+                || (op.commutator != 0
+                    && self
+                        .comparisons
+                        .get(&op.commutator)
+                        .map(|peer| peer.commutator)
+                        != Some(id))
+            {
+                return Err(SqlError::new("0A000", "invalid bigint comparison operator"));
+            }
         }
         for (domain, oid) in &self.equalities {
             let valid=self.definitions.get(oid).and_then(|d|d.sql.as_ref()).is_some_and(|sig|{
@@ -647,4 +679,13 @@ mod tests {
             assert!(bad.validate().is_err(), "{path}");
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Comparison {
+    pub name: String,
+    pub function: String,
+    pub commutator: u32,
+    pub negator: u32,
 }
