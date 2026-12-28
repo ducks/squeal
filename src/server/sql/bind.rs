@@ -903,6 +903,31 @@ fn preserves_label(expr: &Expr) -> bool {
         _ => false,
     }
 }
+fn array_eq(
+    args: &[Expr],
+    position: usize,
+    context: BindingContext,
+    child: impl Fn(&Expr) -> Result<Bound>,
+) -> Result<Bound> {
+    let a = child(&args[0])?;
+    let b = child(&args[1])?;
+    let ty = a.ty.domain_base();
+    if !matches!(ty, Type::Array(_)) || ty != b.ty.domain_base() {
+        return Err(
+            SqlError::new("42883", "array_eq requires two arrays of the same type").at(position),
+        );
+    }
+    let mut result = comparison(
+        "=",
+        coerce_with_context(a, ty, context)?,
+        coerce_with_context(b, ty, context)?,
+        position,
+        context,
+    )?;
+    result.label = "array_eq".into();
+    Ok(result)
+}
+
 fn bind_depth(
     expr: &Expr,
     columns: &[Column],
@@ -1681,6 +1706,9 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if name == "array_eq" && args.len() == 2 {
+                return array_eq(args, expr.position, context, child);
+            }
             if matches!(name.as_str(), "timezone" | "current_setting") {
                 return super::zone_call::bind(
                     name,

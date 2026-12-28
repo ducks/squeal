@@ -5,7 +5,7 @@ mod anonymous;
 pub use administration::Administration;
 mod escape;
 pub(super) mod exists;
-mod function;
+pub(super) mod function;
 mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
