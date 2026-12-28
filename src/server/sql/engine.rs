@@ -839,7 +839,7 @@ impl Catalog {
                 index.validate(table)?;
                 // Recovery populates the derived key directory after the
                 // original metadata charge. Account for its allocation too.
-                bytes = write::budget(bytes, index.bytes().saturating_sub(before))?;
+                bytes = write::catalog_budget(bytes, index.bytes().saturating_sub(before))?;
             }
             for index in &table.unique_indexes {
                 index.keys(table)?;

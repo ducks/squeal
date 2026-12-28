@@ -124,6 +124,12 @@ fn proofs_do_not_bypass_metadata_or_aggregate_budget_checks() {
     // charge. No physically shared allocation may escape the catalog budget.
     catalog.tables.get_mut("others").unwrap().rows = rows.clone();
     catalog.validate().unwrap();
+    // An ordered index visited after the first two payloads must charge
+    // its derived directory against the same aggregate limit as INSERT.
+    run("CREATE TABLE zkeys (key int)", &mut catalog).unwrap();
+    run("INSERT INTO zkeys VALUES (1),(2)", &mut catalog).unwrap();
+    run("CREATE INDEX key_idx ON zkeys (key)", &mut catalog).unwrap();
+    catalog.validate().unwrap();
     run("CREATE TABLE third (value bytea)", &mut catalog).unwrap();
     catalog.tables.get_mut("third").unwrap().rows = rows;
     assert_eq!(

@@ -1039,7 +1039,7 @@ impl UniqueKeys {
     }
 }
 
-fn catalog_budget(bytes: usize, additional: usize) -> Result<usize> {
+pub(super) fn catalog_budget(bytes: usize, additional: usize) -> Result<usize> {
     bytes
         .checked_add(additional)
         .filter(|total| *total <= MAX_CATALOG_BYTES)
