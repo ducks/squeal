@@ -421,6 +421,7 @@ pub fn name_for_oid(oid: u32) -> Option<&'static str> {
         219 => return Some("float8mi"),
         1394..=1398 | 1705 => return Some("abs"),
         3166 => return Some("pg_size_pretty"),
+        2509 => return Some("pg_get_expr"),
         3530 => return Some("enum_range"),
         5045 => return Some("gcd"),
         5047 => return Some("lcm"),

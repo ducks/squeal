@@ -288,7 +288,7 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
             if !default.has_definition() {
                 continue;
             }
-            let sql = default.expression(catalog, table.columns[i].ty)?;
+            let expression = default.node_tree(catalog, table.columns[i].ty)?;
             append(
                 &mut rows,
                 &mut bytes,
@@ -301,7 +301,7 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
                     ),
                     Value::Integer((*oid).into()),
                     Value::Integer((i + 1) as i64),
-                    Value::Text(sql),
+                    expression,
                 ],
             )?;
         }

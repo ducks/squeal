@@ -1,0 +1,16 @@
+what = "Verify enum ordering, indexed relations and correlated catalog discovery in a shared run."
+why = "psql uses correlated pg_get_expr calls to describe defaults and generated expressions. The enum and B-tree tests exercise further ordering and planner features."
+how = "Compare the combined psql projection to the pinned server and execute all unchanged PostgreSQL regression files."
+backup = "Retain dependency and whole-file qualification rules."
+
+[context]
+id = "117-upstream-enum-order"
+status = "complete"
+branch = "feature/upstream-enum-order"
+depends_on = ["112-enum-add-value","113-correlated-scalars","114-index-opclasses","115-pretty-expressions","116-drop-tables"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c","src/test/regress/sql/enum.sql","src/test/regress/sql/create_table_like.sql","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare table metadata with nested and generated expressions and quantify differences in the shared schedule."]
+validation = ["make lint test test-upstream-sql test-sql test-column-catalogs","make test-standalone-reference test-standalone test-setup test-core-release"]
+evidence = ["docs/REGRESSION-GAPS.md","evidence/milestones/117-upstream-enum-order.json"]

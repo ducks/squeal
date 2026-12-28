@@ -220,13 +220,13 @@ pub(super) fn enforce(
 pub(super) fn require_unreferenced(
     catalog: &Catalog,
     name: &str,
-    dropping_table: bool,
+    dropping: &BTreeSet<&str>,
 ) -> Result<()> {
     let Some(&oid) = catalog.relation_oids.get(name) else {
         return Ok(());
     };
     for (child, table) in &catalog.tables {
-        if dropping_table && child == name {
+        if dropping.contains(child.as_str()) {
             continue;
         }
         if table

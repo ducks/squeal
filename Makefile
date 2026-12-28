@@ -355,6 +355,7 @@ test-upstream-sql:
 	python3 tests/vacuum.py
 	python3 tests/inheritance.py
 	python3 tests/table_like.py
+	python3 tests/drop_tables.py
 	python3 tests/analyze.py
 	python3 tests/schema_grants.py
 	python3 tests/sql_functions.py
@@ -376,6 +377,9 @@ test-upstream-sql:
 	python3 tests/identity_generated.py
 	python3 tests/table_plans.py
 	python3 tests/regtype_enums.py
+	python3 tests/enum_add_value.py
+	python3 tests/correlated_scalars.py
+	python3 tests/index_opclasses.py
 	python3 tests/timetz.py
 	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py

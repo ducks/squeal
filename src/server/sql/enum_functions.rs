@@ -1,7 +1,6 @@
 use super::{
     array::{Array, Dimension, Element},
     bind::{Bound, Kind, coerce_with_context},
-    enums::EnumValue,
     functions::Function,
     types::*,
 };
@@ -81,12 +80,10 @@ pub(super) fn evaluate(
         .ok_or_else(|| {
             SqlError::new("42704", format!("enum type with OID {oid} does not exist"))
         })?;
-    let value = |i: usize| {
-        Value::Enum(EnumValue {
-            oid,
-            ordinal: i as u32,
-            label: def.labels[i].clone(),
-        })
+    let value = |i| def.value(oid, i, context.search_path).map(Value::Enum);
+    let position = |v| {
+        def.position(v)
+            .ok_or_else(|| SqlError::new("XX000", "invalid enum_range bound"))
     };
     let len = def.labels.len();
     if let Type::Array(element) = ty {
@@ -94,12 +91,12 @@ pub(super) fn evaluate(
             [_] => (0, len),
             [a, b] => (
                 if let Value::Enum(v) = a {
-                    v.ordinal as usize
+                    position(v)?
                 } else {
                     0
                 },
                 if let Value::Enum(v) = b {
-                    v.ordinal as usize + 1
+                    position(v)? + 1
                 } else {
                     len
                 },
@@ -109,7 +106,7 @@ pub(super) fn evaluate(
         if hi > len || lo > len {
             return Err(SqlError::new("XX000", "invalid enum_range bounds"));
         }
-        let values: Vec<_> = (lo..hi).map(value).collect();
+        let values: Vec<_> = (lo..hi).map(value).collect::<Result<_>>()?;
         let dimensions = if values.is_empty() {
             vec![]
         } else {
@@ -133,9 +130,9 @@ pub(super) fn evaluate(
             ),
         ));
     }
-    Ok(value(if function == Function::EnumFirst {
+    value(if function == Function::EnumFirst {
         0
     } else {
         len - 1
-    }))
+    })
 }

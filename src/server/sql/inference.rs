@@ -262,6 +262,12 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::ScalarSelect(_)
         | Kind::Literal(_)
         | Kind::Column(_) => {}
+        Kind::CorrelatedScalar(_, probes, filter) => {
+            finish(filter)?;
+            for probe in probes {
+                finish(probe)?;
+            }
+        }
         Kind::ScalarArray(plan) => {
             finish(&mut plan.left)?;
             finish(&mut plan.array)?;
@@ -305,7 +311,6 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Geometry(_, a, b)
         | Kind::Encoding(_, a, b)
         | Kind::TextSearch(_, a, b)
-        | Kind::ColumnFunction(_, a, b)
         | Kind::ArrayPosition(a, b)
         | Kind::TextLeft(a, b)
         | Kind::NullIf(a, b) => {
@@ -318,6 +323,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::JsonBuildObject(args)
         | Kind::Coalesce(args)
         | Kind::MinMax(_, args)
+        | Kind::ColumnFunction(_, args)
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)

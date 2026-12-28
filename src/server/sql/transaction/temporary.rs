@@ -107,7 +107,12 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Vacuum(Some(name), _) | Analyze(Some(name)) | Insert(name, ..) | Drop(name) => {
+            Drop(names) => {
+                for name in names {
+                    sources.table(self, name);
+                }
+            }
+            Vacuum(Some(name), _) | Analyze(Some(name)) | Insert(name, ..) => {
                 sources.table(self, name)
             }
             Explain(query) | Select(query) => sources.select(self, query),

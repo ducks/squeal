@@ -1,0 +1,16 @@
+what = "Resolve explicit PostgreSQL B-tree operator classes for supported index keys."
+why = "The first four CREATE INDEX statements in btree_index.sql specify integer, name, text and float classes. Each requires validation and durable ordering."
+how = "Bind the class to each resolved key type, canonicalize default classes, and store alternate text classes alongside the key direction. Use the same registry to expose class and family identities."
+backup = "Reject unknown classes, incompatible input types, unsupported options and alternate classes for unique or expression keys."
+
+[context]
+id = "114-index-opclasses"
+status = "complete"
+branch = "feature/index-opclasses"
+depends_on = ["011b87-btree-indexes","108-table-plans"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/commands/indexcmds.c","src/backend/utils/adt/varchar.c","src/include/catalog/pg_opclass.dat","src/include/catalog/pg_opfamily.dat","src/test/regress/sql/btree_index.sql"]
+acceptance = ["Compare recovered B-tree row positions with PostgreSQL including trailing blanks, mixed keys, NaN and nulls. Compare diagnostics, index definitions, class identities and family membership. Probe unchanged btree_index.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/index_opclasses.py","python3 tests/index_catalog.py","python3 tests/date_btree.py","python3 tests/hash_opclasses.py","python3 tests/table_plans.py"]
+evidence = ["docs/INDEX-OPCLASSES.md"]

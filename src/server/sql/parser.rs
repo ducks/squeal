@@ -2,7 +2,7 @@ use super::relation::RelationName;
 use super::types::*;
 mod anonymous;
 mod escape;
-mod exists;
+pub(super) mod exists;
 mod function;
 mod table_like;
 mod trigger_body;
@@ -122,6 +122,23 @@ pub struct IndexOrder {
     pub nulls_first: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lower: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<TextOrder>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TextOrder {
+    Bpchar,
+    Varchar,
+    TextPattern,
+    VarcharPattern,
+}
+
+#[derive(Clone, Debug)]
+pub struct IndexClass {
+    pub position: usize,
+    pub name: RelationName,
+    pub options: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -130,11 +147,13 @@ pub enum IndexKind {
     Gin,
     Hash,
     Ordinary {
+        classes: Vec<IndexClass>,
         predicate: Option<String>,
         order: Vec<IndexOrder>,
         expressions: Vec<(usize, String)>,
     },
     Unique {
+        classes: Vec<IndexClass>,
         nulls_not_distinct: bool,
         lower_keys: Vec<usize>,
         md5_keys: Vec<usize>,
@@ -217,7 +236,16 @@ pub struct CreateOptions {
 }
 
 #[derive(Clone, Debug)]
+pub struct AddEnumValue {
+    pub name: RelationName,
+    pub label: String,
+    pub if_not_exists: bool,
+    pub neighbor: Option<(String, bool)>,
+}
+
+#[derive(Clone, Debug)]
 pub enum Statement {
+    AddEnumValue(AddEnumValue),
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
@@ -296,7 +324,7 @@ pub enum Statement {
         Vec<Option<String>>,
         Option<Box<Conflict>>,
     ),
-    Drop(RelationName),
+    Drop(Vec<RelationName>),
     DropSequence(RelationName),
     CopyFrom(
         RelationName,
@@ -613,6 +641,23 @@ impl Parser<'_> {
         } else {
             Err(self.fail(&format!("expected {value}")))
         }
+    }
+    fn enum_label(&mut self) -> Result<String> {
+        let Some(Token {
+            kind: TokenKind::String(label),
+            ..
+        }) = self.tokens.get(self.cursor)
+        else {
+            return Err(self.fail("expected enum label string"));
+        };
+        self.cursor += 1;
+        Ok(label.clone())
+    }
+    fn at_identifier(&self) -> bool {
+        matches!(
+            self.tokens.get(self.cursor).map(|t| &t.kind),
+            Some(TokenKind::Word(_) | TokenKind::Quoted(_))
+        )
     }
     fn identifier(&mut self) -> Result<String> {
         match self.tokens.get(self.cursor).map(|t| &t.kind) {
@@ -2947,8 +2992,33 @@ impl Parser<'_> {
             return anonymous::statement(self);
         }
         if self.eat("alter") {
-            if self.is("type") {
-                return Err(SqlError::new("0A000", "ALTER TYPE is not supported"));
+            if self.eat("type") {
+                let name = self.relation_name()?;
+                if !self.eat("add") || !self.eat("value") {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only ALTER TYPE ADD VALUE is supported",
+                    ));
+                }
+                let if_not_exists = self.eat("if");
+                if if_not_exists {
+                    self.expect("not")?;
+                    self.expect("exists")?;
+                }
+                let label = self.enum_label()?;
+                let neighbor = if self.eat("before") {
+                    Some((self.enum_label()?, false))
+                } else if self.eat("after") {
+                    Some((self.enum_label()?, true))
+                } else {
+                    None
+                };
+                return Ok(Statement::AddEnumValue(AddEnumValue {
+                    name,
+                    label,
+                    neighbor,
+                    if_not_exists,
+                }));
             }
             if self.eat("sequence") {
                 let name = self.relation_name()?;
@@ -3236,6 +3306,7 @@ impl Parser<'_> {
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
                 let ordinary = non_btree.is_none() && !unique;
+                let mut classes = Vec::new();
                 self.expect("(")?;
                 let mut columns = Vec::new();
                 let mut order = Vec::new();
@@ -3332,6 +3403,39 @@ impl Parser<'_> {
                             columns.push(name);
                         }
                     }
+                    if non_btree.is_none()
+                        && self.at_identifier()
+                        && !self.is("asc")
+                        && !self.is("desc")
+                        && !self.is("nulls")
+                        && !self.is("collate")
+                    {
+                        let name = self.relation_name()?;
+                        let options = self.eat("(");
+                        if options {
+                            loop {
+                                if self.is(")") {
+                                    return Err(self.fail("syntax error at or near \")\""));
+                                }
+                                self.identifier()?;
+                                if self.eat("=") {
+                                    if self.is(")") {
+                                        return Err(self.fail("syntax error at or near \")\""));
+                                    }
+                                    self.setting_value(false)?;
+                                }
+                                if self.eat(")") {
+                                    break;
+                                }
+                                self.expect(",")?;
+                            }
+                        }
+                        classes.push(IndexClass {
+                            position: columns.len() - 1,
+                            name,
+                            options,
+                        });
+                    }
                     if !ordinary && (self.is("asc") || self.is("desc") || self.is("nulls")) {
                         return Err(SqlError::new(
                             "0A000",
@@ -3357,7 +3461,13 @@ impl Parser<'_> {
                             descending,
                             nulls_first,
                             lower: lower_keys.last() == Some(&order.len()),
+                            class: None,
                         });
+                    }
+                    if let Some(TokenKind::Word(word) | TokenKind::Quoted(word)) =
+                        self.tokens.get(self.cursor).map(|t| &t.kind)
+                    {
+                        return Err(self.fail(&format!("syntax error at or near \"{word}\"")));
                     }
                     if self.eat(")") {
                         break;
@@ -3389,6 +3499,12 @@ impl Parser<'_> {
                             return Err(SqlError::new(
                                 "42P17",
                                 "included columns cannot specify ordering or collation",
+                            ));
+                        }
+                        if self.at_identifier() {
+                            return Err(SqlError::new(
+                                "42P17",
+                                "including column does not support an operator class",
                             ));
                         }
                         if self.eat(")") {
@@ -3434,6 +3550,7 @@ impl Parser<'_> {
                         kind
                     } else if unique {
                         IndexKind::Unique {
+                            classes,
                             lower_keys,
                             md5_keys,
                             date_keys,
@@ -3443,6 +3560,7 @@ impl Parser<'_> {
                         }
                     } else {
                         IndexKind::Ordinary {
+                            classes,
                             predicate,
                             order,
                             expressions,
@@ -3551,15 +3669,7 @@ impl Parser<'_> {
                 let mut labels = Vec::new();
                 if !self.eat(")") {
                     loop {
-                        let Some(Token {
-                            kind: TokenKind::String(label),
-                            ..
-                        }) = self.tokens.get(self.cursor)
-                        else {
-                            return Err(self.fail("expected enum label string"));
-                        };
-                        labels.push(label.clone());
-                        self.cursor += 1;
+                        labels.push(self.enum_label()?);
                         if self.eat(")") {
                             break;
                         }
@@ -4123,7 +4233,15 @@ impl Parser<'_> {
                 return Ok(Statement::DropSequence(self.relation_name()?));
             }
             self.expect("table")?;
-            return Ok(Statement::Drop(self.relation_name()?));
+            let mut names = vec![self.relation_name()?];
+            while self.eat(",") {
+                if names.len() >= 1024 {
+                    return Err(SqlError::new("54000", "too many DROP TABLE targets"));
+                }
+                names.push(self.relation_name()?);
+            }
+            self.eat("restrict");
+            return Ok(Statement::Drop(names));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
     }
@@ -4885,6 +5003,7 @@ pub(super) fn validate_enum_references(
         | Statement::CommentRelation(..)
         | Statement::CreateSequence(_, _)
         | Statement::CreateRange(..)
+        | Statement::AddEnumValue(_)
         | Statement::CreateEnum(_, _)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
@@ -5305,7 +5424,9 @@ mod enum_tests {
             "CREATE TYPE mood AS ENUM ('ok',)",
             "CREATE TYPE mood AS ('ok')",
             "CREATE TYPE mood AS ENUM ('ok') garbage",
-            "ALTER TYPE mood ADD VALUE 'new'",
+            "ALTER TYPE mood ADD VALUE new",
+            "ALTER TYPE mood ADD VALUE 'new' AFTER",
+            "ALTER TYPE mood RENAME VALUE 'old' TO 'new'",
             "DROP TYPE mood",
         ] {
             assert!(parse(sql).is_err(), "{sql}");

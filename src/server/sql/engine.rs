@@ -7,10 +7,12 @@ mod catalog_tests;
 mod checks;
 mod column_catalogs;
 mod comments;
+mod correlated;
 #[cfg(test)]
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod drop_tables;
 mod explain;
 mod index_definition;
 mod join_using;
@@ -29,6 +31,7 @@ mod generated;
 mod gin_array;
 mod grouping;
 use super::parser::Generation;
+mod btree_class;
 mod hash_class;
 #[cfg(test)]
 mod hstore_tests;
@@ -1205,7 +1208,7 @@ pub(super) fn execute_with_notices(
     statement: Statement,
     catalog: &mut Catalog,
     context: EvaluationContext,
-    notices: &mut Vec<String>,
+    notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<Output> {
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
@@ -1335,6 +1338,10 @@ pub(super) fn execute_with_notices(
             catalog.namespaces = candidate.namespaces;
             catalog.namespace_catalog.take();
             Ok(Output::command("CREATE SCHEMA"))
+        }
+        Statement::AddEnumValue(change) => {
+            catalog.add_enum_value(change, context.search_path, notices)?;
+            Ok(Output::command("ALTER TYPE"))
         }
         Statement::CreateEnum(name, labels) => {
             catalog.create_user_type(name, labels, None)?;
@@ -1785,47 +1792,8 @@ pub(super) fn execute_with_notices(
             );
             Ok(Output::command(tag))
         }
-        Statement::Drop(name) => {
-            require_writable_with_path(&name, context.search_path, "table")?;
-            if catalog.has_children(&name.name) {
-                return Err(SqlError::new(
-                    "2BP01",
-                    format!("cannot drop table {name} because other objects depend on it"),
-                ));
-            }
-            catalog.require_no_view_dependents(&name.name)?;
-            if catalog.views.contains_key(&name.name) {
-                return Err(
-                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
-                        .hint("Use DROP VIEW to remove a view."),
-                );
-            }
-            if catalog.sequences.contains_key(&name.name) {
-                return Err(
-                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
-                        .hint("Use DROP SEQUENCE to remove a sequence."),
-                );
-            }
-            let indexes = table(catalog, &name)?
-                .index_names()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            for index in &indexes {
-                catalog.require_no_view_dependents(index)?;
-            }
-            foreign_key::require_unreferenced(catalog, &name.name, true)?;
-            catalog.remove_owned_sequences(&name.name)?;
-            catalog.tables.remove(&name.name);
-            for index in indexes {
-                if let Some(oid) = catalog.relation_oids.remove(&index) {
-                    catalog.relation_comments.remove(&oid);
-                }
-            }
-            if let Some(oid) = catalog.relation_oids.remove(&name.name) {
-                catalog.namespaces.acls.remove(oid);
-                catalog.relation_comments.remove(&oid);
-                catalog.description_catalog.take();
-            }
+        Statement::Drop(names) => {
+            drop_tables::execute(catalog, &names, context.search_path)?;
             Ok(Output::command("DROP TABLE"))
         }
         Statement::CreateSequence(name, options) => {
@@ -2715,6 +2683,7 @@ fn prepare_select_arm<'a>(
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();
+    let mut scalar_filters = BTreeMap::new();
     for (slot, mut query) in select.memberships.into_iter().enumerate() {
         let array = select
             .items
@@ -2728,6 +2697,8 @@ fn prepare_select_arm<'a>(
         } else if scalar {
             if let Some(outer) = membership::group_json(&mut query)? {
                 correlations.insert(slot, outer);
+            } else if let Some(filter) = correlated::extract(&mut query)? {
+                scalar_filters.insert(slot, filter);
             }
         }
         let exists_keys = query.exists_keys;
@@ -2831,6 +2802,23 @@ fn prepare_select_arm<'a>(
             Item::Subscripts(query, alias, _) => projections.push(subscripts::bind(
                 &query, alias, &columns, &aliases, binding,
             )?),
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::ScalarSelect(slot),
+                    ..
+                },
+                alias,
+            ) if scalar_filters.contains_key(&slot) => {
+                projections.push(correlated::bind_scalar(
+                    slot,
+                    scalar_filters.remove(&slot).unwrap(),
+                    &memberships[slot],
+                    alias,
+                    &columns,
+                    &aliases,
+                    binding,
+                )?);
+            }
             Item::Expr(
                 Expr {
                     kind: super::parser::ExprKind::ScalarSelect(slot),

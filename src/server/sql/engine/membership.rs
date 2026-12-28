@@ -178,6 +178,7 @@ pub(crate) struct Inputs<'a> {
     sets: Vec<OnceLock<Result<BTreeSet<Value>>>>,
     exists: Vec<OnceLock<Result<ExistenceKeys>>>,
     bytes: Option<Arc<AtomicUsize>>,
+    scalar_pairs: AtomicUsize,
 }
 
 impl std::fmt::Debug for Inputs<'_> {
@@ -201,6 +202,7 @@ impl<'a> Inputs<'a> {
             exists: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             sets: (0..plans.len()).map(|_| OnceLock::new()).collect(),
             bytes,
+            scalar_pairs: AtomicUsize::new(0),
         }
     }
 
@@ -295,6 +297,28 @@ impl<'a> Inputs<'a> {
             return Err(limit("ARRAY subquery output exceeds native limits"));
         }
         Ok(Value::Array(Box::new(result)))
+    }
+
+    pub(in super::super) fn correlated(
+        &self,
+        slot: usize,
+        filter: &Bound,
+        probes: &[Value],
+        parameters: &[Value],
+        context: EvaluationContext,
+    ) -> Result<Value> {
+        let plan = self
+            .plans
+            .get(slot)
+            .ok_or_else(|| SqlError::new("XX000", "invalid scalar subquery slot"))?;
+        correlated::execute(
+            plan,
+            filter,
+            probes,
+            parameters,
+            context,
+            &self.scalar_pairs,
+        )
     }
 
     pub(in super::super) fn scalar(

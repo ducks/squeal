@@ -980,6 +980,11 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
+    if let Statement::Drop(names) = &statement {
+        for name in names {
+            require_writable(name)?;
+        }
+    }
     if let Statement::Create(name, ..)
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
@@ -992,7 +997,6 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::DropIndex(name)
     | Statement::DropConstraint(name, _)
     | Statement::AlterSequenceOwner(name, _)
-    | Statement::Drop(name)
     | Statement::CreateSequence(name, _)
     | Statement::DropSequence(name) = &statement
     {
@@ -1025,6 +1029,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateExtension(..)
         | Statement::CommentExtension(..)
         | Statement::CommentRelation(..)
+        | Statement::AddEnumValue(_)
         | Statement::CreateEnum(..)
         | Statement::CreateRange(..)
         | Statement::AlterDefault(..)

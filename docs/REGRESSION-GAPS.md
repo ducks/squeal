@@ -87,3 +87,24 @@ the next difference. In create_table_like, psql can now find the relation
 and read table details. Its column query still needs outer references in
 scalar subqueries and the three-argument pg_get_expr. The btree_index
 script still diverges at explicit operator classes after 42 matching lines.
+
+## Enum order, B-tree classes and correlated catalog queries
+
+The [f98a5bc run](../evidence/milestones/117-upstream-enum-order.json)
+kept all 30 qualified passes and 35 raw matches. Relative to 4e0ff8b,
+29 scripts had fewer added ERROR lines and one had more. The total fell
+from 40,209 to 40,015. The extra error in with came from an INSERT after
+temporary inheritance failed. The final grouped DROP in triggers now
+removes the leftover public child2 table that previously took that row.
+
+| Script | Matching prefix before | Matching prefix after | First remaining difference |
+| --- | ---: | ---: | --- |
+| enum | 70 | 335 | SET enable_seqscan |
+| btree_index | 42 | 155 | Row comparison on proname and pronamespace |
+| create_table_like | 70 | 70 | Missing pg_constraint in psql table description |
+
+Prefix lengths count consecutive identical lines starting at the beginning
+of each shared-schedule result. The psql column discovery query now
+succeeds, but the subsequent constraint lookup still prevents psql from
+printing the table. Individual query checks cover both pg_get_expr
+signatures and identity and generation flags.

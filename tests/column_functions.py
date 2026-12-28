@@ -40,6 +40,19 @@ def observe(port):
         check("SELECT pg_get_expr('fake', 0)", '0A000')
         check("SELECT pg_get_expr('fake'::text, 0)", '42883')
         check('SELECT col_description(NULL, 1), col_description(0, NULL)')
+        check("SELECT 'pg_get_expr'::regproc", '42725')
+        check("SELECT 2509::regproc,1716::regproc")
+        check("SELECT pg_get_expr(NULL, 0, true),pg_get_expr(NULL,0,NULL)")
+        check("SELECT pg_get_expr(NULL, 0, 1)", '42883')
+        expressions = ['a*2', 'a+b*2', 'a*(b+1)', 'a+b+1', 'a+(b+1)', 'a*(b*1)',
+                       'a-b-1', 'a-(b-1)', '-a', 'a+-1', 'a/2%3', '"X"', 'a+(-b)', '+a', '42', '-1']
+        fields = [f'd{i} int GENERATED ALWAYS AS ({expr}) STORED' for i, expr in enumerate(expressions)]
+        check('CREATE TABLE formulas (a int, b int, "X" int, ' + ', '.join(fields)
+              + ", v text DEFAULT '(x)', g int GENERATED ALWAYS AS (a+1) VIRTUAL)")
+        check("SELECT adnum, pg_get_expr(adbin,adrelid), pg_catalog.pg_get_expr(adbin,adrelid,true), "
+              "pg_get_expr(adbin,adrelid,false), pg_get_expr(adbin,adrelid,NULL), "
+              "pg_get_expr(adbin,adrelid,adnum>9) FROM pg_attrdef "
+              "WHERE adrelid='formulas'::regclass ORDER BY 1")
         check('CREATE TABLE notes (a int, b text)')
         check("COMMENT ON TABLE notes IS 'table'")
         check("COMMENT ON COLUMN notes.b IS 'column 雪'")

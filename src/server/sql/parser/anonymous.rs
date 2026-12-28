@@ -24,7 +24,7 @@ pub(super) fn statement(parser: &mut Parser<'_>) -> Result<Statement> {
 pub(in crate::sql) fn execute(
     body: &str,
     context: EvaluationContext,
-    notices: &mut Vec<String>,
+    notices: &mut Vec<crate::sql::Notice>,
 ) -> Result<()> {
     if body.len() > MAX_BODY_BYTES {
         return Err(SqlError::new("54000", "anonymous block exceeds byte limit"));
@@ -143,7 +143,7 @@ pub(in crate::sql) fn execute(
                     return Err(parser.fail("too many parameters specified for RAISE"));
                 }
                 bytes += message.len();
-                notices.push(message);
+                notices.push(("00000", message));
             }
         }
         if bytes > 8 * 1024 * 1024 {

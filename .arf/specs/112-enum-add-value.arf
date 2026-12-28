@@ -1,0 +1,16 @@
+what = "Add enum labels in declaration order with ALTER TYPE ADD VALUE"
+why = "Applications extend enums with BEFORE and AFTER while existing rows and label identities remain valid."
+how = "Persist label OIDs, stable value keys and PostgreSQL float4 catalog order. Track uncommitted additions on existing types."
+backup = "Reject alteration of legacy definitions lacking reserved label identities and other ALTER TYPE operations."
+
+[context]
+id = "112-enum-add-value"
+status = "complete"
+branch = "feature/enum-add-value"
+depends_on = ["107-regtype-enums"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/enum.sql", "src/backend/catalog/pg_enum.c", "src/backend/utils/adt/enum.c"]
+acceptance = ["Compare insertions, renumbering, duplicate notices and diagnostics, transaction visibility, row ordering, and retained identities across restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/enum_add_value.py"]
+evidence = ["docs/ENUM-ADD-VALUE.md"]
