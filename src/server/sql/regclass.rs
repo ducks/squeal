@@ -22,6 +22,8 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
     ("pg_class", 1259),
     ("pg_index", 2610),
     ("pg_constraint", 2606),
+    ("pg_database", 1262),
+    ("pg_event_trigger", 3466),
     ("pg_inherits", 2611),
     ("pg_description", 2609),
     ("pg_namespace", 2615),
@@ -36,6 +38,7 @@ pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
     ("pg_type", "pg_type_oid_index", 2703),
     ("pg_enum", "pg_enum_oid_index", 3502),
     ("pg_constraint", "pg_constraint_oid_index", 2667),
+    ("pg_event_trigger", "pg_event_trigger_oid_index", 3468),
     ("pg_proc", "pg_proc_oid_index", 2690),
     ("pg_class", "pg_class_oid_index", 2662),
     ("pg_authid", "pg_authid_oid_index", 2677),
@@ -81,6 +84,7 @@ pub(super) fn catalog_name(oid: u32) -> Option<&'static str> {
 #[derive(Clone, Debug, Default)]
 pub struct RelationNames {
     pub(crate) sizes: std::sync::Arc<BTreeMap<u32, usize>>,
+    pub(crate) temporary: BTreeMap<String, u32>,
     pub(crate) schema_grants: BTreeMap<String, u8>,
     pub(crate) indexes: std::sync::Arc<IndexDefinitions>,
     pub(crate) comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -189,6 +193,11 @@ pub fn input_with_path(
             "relation names require an explicit catalog-bound regclass cast",
         ));
     };
+    if matches!(name.schema.as_deref(), None | Some("pg_temp")) {
+        if let Some(&oid) = relations.temporary.get(&name.name) {
+            return Ok(oid);
+        }
+    }
     if path.public_visible(name.schema.as_deref()) {
         if let Some(oid) = relations.names.get(&name.name) {
             return Ok(*oid);
@@ -239,6 +248,10 @@ pub fn output_with_path(
     }
     if let Some(name) = catalog_name(oid) {
         return name.into();
+    }
+    if let Some((name, _)) = relations.and_then(|r| r.temporary.iter().find(|(_, id)| **id == oid))
+    {
+        return quote(name);
     }
     relations
         .and_then(|relations| relations.names.iter().find(|(_, id)| **id == oid))
@@ -505,7 +518,12 @@ pub(crate) fn resolve_rows(
 
 pub(crate) fn validate_targets(targets: &[u32], relations: &RelationNames) -> Result<()> {
     if targets.iter().any(|oid| {
-        catalog_name(*oid).is_none() && !relations.names.values().any(|value| value == oid)
+        catalog_name(*oid).is_none()
+            && !relations
+                .names
+                .values()
+                .chain(relations.temporary.values())
+                .any(|value| value == oid)
     }) {
         return Err(SqlError::new(
             "0A000",

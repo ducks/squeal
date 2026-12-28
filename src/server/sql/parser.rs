@@ -6,6 +6,7 @@ pub use administration::Administration;
 mod escape;
 pub(super) mod exists;
 pub(super) mod function;
+pub(super) mod login;
 mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
@@ -243,6 +244,7 @@ pub struct CreateOptions {
     pub generated: std::collections::BTreeMap<String, Generation>,
     pub primary: Option<String>,
     pub deferred_primary: bool,
+    pub delete_on_commit: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -272,7 +274,8 @@ pub enum Statement {
     CreateTablespace(String, String),
     DropTablespace(String),
     SchemaGrant(String, u8, bool),
-    GrantSelect(RelationName, Vec<String>, bool, String),
+    GrantSelect(RelationName, Vec<String>, bool, bool, String),
+    LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
     LockTable(RelationName),
     Vacuum(Option<RelationName>, bool, Option<u16>),
@@ -3129,16 +3132,18 @@ impl Parser<'_> {
                 self.eat("table");
                 let name = self.relation_name()?;
                 self.expect(if grant { "to" } else { "from" })?;
-                if !self.eat("current_user") {
+                let public = self.eat("public");
+                if !public && !self.eat("current_user") {
                     return Err(SqlError::new(
                         "0A000",
-                        "only CURRENT_USER is supported for SELECT grants",
+                        "only CURRENT_USER and PUBLIC are supported for SELECT grants",
                     ));
                 }
                 return Ok(Statement::GrantSelect(
                     name,
                     columns,
                     grant,
+                    public,
                     "postgres".into(),
                 ));
             }
@@ -3250,6 +3255,9 @@ impl Parser<'_> {
             return self.security_label();
         }
         if self.eat("alter") {
+            if self.eat("event") {
+                return self.login_trigger("alter");
+            }
             if self.eat("type") {
                 let name = self.relation_name()?;
                 if !self.eat("add") || !self.eat("value") {
@@ -3365,6 +3373,24 @@ impl Parser<'_> {
             } else {
                 self.identifier()?
             };
+            if !time_zone && name == "role" {
+                if local {
+                    return Err(SqlError::new("0A000", "SET LOCAL ROLE is not supported"));
+                }
+                if !self.eat("to") {
+                    self.eat("=");
+                }
+                let value = if self.eat("none") || self.eat("default") {
+                    None
+                } else {
+                    Some(self.setting_value(false)?)
+                };
+                return Ok(Statement::Setting(super::settings::SettingsCommand::Set {
+                    local,
+                    name,
+                    value,
+                }));
+            }
             if !time_zone && !self.eat("to") {
                 self.expect("=")?;
             }
@@ -3516,6 +3542,9 @@ impl Parser<'_> {
             });
         }
         if self.eat("create") {
+            if self.eat("event") {
+                return self.login_trigger("create");
+            }
             if self.is("role") || self.is("user") {
                 return self.create_role();
             }
@@ -4282,12 +4311,6 @@ impl Parser<'_> {
                 self.expect(",")?;
             }
             if self.eat("inherits") {
-                if name.schema.as_deref() == Some("pg_temp") {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "temporary inheritance is not supported",
-                    ));
-                }
                 self.expect("(")?;
                 loop {
                     options.parents.push(self.relation_name()?);
@@ -4314,6 +4337,22 @@ impl Parser<'_> {
                 }
                 self.expect(")")?;
                 options.autovacuum_disabled = true;
+            }
+            if self.eat("on") {
+                self.expect("commit")?;
+                if name.schema.as_deref() != Some("pg_temp") {
+                    return Err(SqlError::new(
+                        "42P16",
+                        "ON COMMIT can only be used on temporary tables",
+                    ));
+                }
+                options.delete_on_commit = if self.eat("delete") {
+                    true
+                } else {
+                    self.expect("preserve")?;
+                    false
+                };
+                self.expect("rows")?;
             }
             options.space = if self.eat("tablespace") {
                 Some(self.identifier()?)
@@ -4494,6 +4533,9 @@ impl Parser<'_> {
             ));
         }
         if self.eat("drop") {
+            if self.eat("event") {
+                return self.login_trigger("drop");
+            }
             if self.eat("role") || self.eat("user") {
                 let missing_ok = self.eat("if");
                 if missing_ok {
@@ -5337,6 +5379,7 @@ pub(super) fn validate_enum_references(
         | Statement::CreateTablespace(..)
         | Statement::DropTablespace(_)
         | Statement::GrantSelect(..)
+        | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)

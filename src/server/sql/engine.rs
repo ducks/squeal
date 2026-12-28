@@ -32,6 +32,7 @@ mod foreign_key;
 mod generated;
 mod gin_array;
 mod grouping;
+mod login;
 mod window;
 use super::parser::Generation;
 mod btree_class;
@@ -80,6 +81,7 @@ mod sequence_ownership;
 pub(super) mod serial;
 mod system_catalogs;
 mod tablespaces;
+mod temporary;
 #[cfg(test)]
 mod timestamptz_tests;
 mod triggers;
@@ -113,6 +115,10 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    #[serde(skip)]
+    pub(in crate::sql) database_name: String,
+    #[serde(skip_serializing_if = "login::Events::empty")]
+    events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -121,6 +127,8 @@ pub struct Catalog {
     column_catalogs: column_catalogs::ColumnCatalogs,
     #[serde(skip)]
     class_catalog: std::sync::OnceLock<Box<Table>>,
+    #[serde(skip)]
+    temporary: Option<Box<temporary::Temporary>>,
     #[serde(skip)]
     routine_catalog: std::sync::OnceLock<Box<Table>>,
     #[serde(default, skip_serializing_if = "tablespaces::Spaces::empty")]
@@ -162,11 +170,14 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            database_name: "postgres".into(),
+            events: Default::default(),
             hash_classes: Vec::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
+            temporary: None,
             routine_catalog: Default::default(),
             spaces: Default::default(),
             namespaces: Default::default(),
@@ -202,6 +213,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         struct Stored {
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            events: login::Events,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -254,11 +267,14 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            database_name: "postgres".into(),
+            events: stored.events,
             hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
             column_catalogs: Default::default(),
             class_catalog: Default::default(),
+            temporary: None,
             routine_catalog: Default::default(),
             spaces: stored.spaces,
             namespaces: stored.namespaces,
@@ -490,6 +506,8 @@ impl Catalog {
             "pg_attrdef",
             "pg_index",
             "pg_constraint",
+            "pg_event_trigger",
+            "pg_database",
             "pg_inherits",
             "pg_stats",
             "pg_opclass",
@@ -720,6 +738,7 @@ impl Catalog {
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
         self.validate_routines()?;
+        self.validate_events()?;
         self.validate_hash_classes()?;
         self.validate_comments()?;
         inheritance::validate(self)?;
@@ -778,7 +797,7 @@ impl Catalog {
                 || system_catalogs::is_reserved(name)
                 || name.contains('\0')
                 || table.tablespace.is_some_and(|id| !self.spaces.contains(id))
-                || table.columns.is_empty()
+                || (table.columns.is_empty() && self.temporary.is_none())
                 || table.columns.len() > MAX_COLUMNS
                 || table.rows.len() > MAX_TABLE_ROWS
                 || table
@@ -1360,8 +1379,11 @@ pub(super) fn execute_with_notices(
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))
         }
-        Statement::GrantSelect(name, columns, grant, user) => {
-            catalog.grant_select(name, columns, grant, &user)?;
+        Statement::LoginEvent(command, user) => {
+            catalog.login_event(command, &user, context.search_path)
+        }
+        Statement::GrantSelect(name, columns, grant, public, user) => {
+            catalog.grant_select(name, columns, grant, public, &user)?;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
         Statement::SchemaGrant(name, privileges, grant) => {
@@ -1442,7 +1464,20 @@ pub(super) fn execute_with_notices(
                 require_writable_with_path(name, context.search_path, "relation")?;
                 table_with_path(catalog, name, context.search_path)?;
             }
+            catalog.refresh_subclasses(target.as_ref(), context.role_oid);
             for (name, table) in &mut catalog.tables {
+                let oid = catalog.relation_oids[name];
+                if context.role_oid.is_some_and(|role| {
+                    catalog
+                        .temporary
+                        .as_ref()
+                        .and_then(|t| t.owners.get(&oid))
+                        .copied()
+                        .unwrap_or_else(|| catalog.namespaces.acls.owner_id(oid))
+                        != role
+                }) {
+                    continue;
+                }
                 if target.as_ref().is_some_and(|t| &t.name != name) {
                     continue;
                 }
@@ -1604,7 +1639,7 @@ pub(super) fn execute_with_notices(
                     format!("relation \"{name}\" already exists"),
                 ));
             }
-            if definitions.is_empty() {
+            if definitions.is_empty() && catalog.temporary.is_none() {
                 return Err(SqlError::new(
                     "0A000",
                     "zero-column tables are not supported",

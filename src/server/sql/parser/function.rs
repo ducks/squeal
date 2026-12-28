@@ -47,7 +47,8 @@ impl Parser<'_> {
         let name = self.relation_name()?;
         let args = self.function_arguments(true)?;
         self.expect("returns")?;
-        let result = if self.eat("trigger") {
+        let event = self.eat("event_trigger");
+        let result = if event || self.eat("trigger") {
             None
         } else {
             Some(self.datatype()?)
@@ -178,6 +179,7 @@ impl Parser<'_> {
         Ok(Statement::CreateFunction(
             name,
             Body {
+                event,
                 source: body.ok_or_else(|| self.fail("no function body specified"))?,
                 sql,
             },

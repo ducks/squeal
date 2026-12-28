@@ -59,6 +59,22 @@ impl Privileges {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn resolve_role(&self, session: &str, name: &str) -> Result<u32> {
+        let acl = &self.namespaces.acls;
+        if session != acl.owner() {
+            return Err(SqlError::new(
+                "42501",
+                format!("permission denied to set role \"{name}\""),
+            ));
+        }
+        if name == session {
+            return Ok(10);
+        }
+        acl.roles
+            .get(name)
+            .map(|r| r.oid)
+            .ok_or_else(|| SqlError::new("22023", format!("role \"{name}\" does not exist")))
+    }
     pub(in crate::sql::engine) fn administer(
         &mut self,
         cmd: Administration,

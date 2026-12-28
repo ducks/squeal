@@ -18,6 +18,10 @@ impl Session {
     pub async fn copy_export(&mut self, sql: &str) -> Option<Result<Export, SqlError>> {
         let path = self.evaluation_context().search_path;
         let parsed = parser::copy_export(sql, None, path)?;
+        if self.switched_role().is_some() {
+            self.fail();
+            return Some(Err(super::temporary::outside_role_scope()));
+        }
         self.arm_statement();
         Some(self.export_query(sql, parsed).await)
     }
