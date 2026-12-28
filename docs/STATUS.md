@@ -2,11 +2,15 @@
 
 Updated 2026-12-28 UTC.
 
-[Full PostgreSQL 18.7 schedule](../evidence/milestones/117-upstream-enum-order.json)
-at f98a5bc qualified **30/235**. The same files matched on both engines
+[Full PostgreSQL 18.7 schedule](../evidence/milestones/123-upstream-scan-settings.json)
+at 479484d qualified **30/235**. The same files matched on both engines
 in fresh standalone batches. Setup still fails. The ICU test took its skip
 path and receives no credit. [Reproduction](COMPATIBILITY-REPORTING.md).
 
+
+Slices 118 through 123 add [scan preferences](PLANNER-SETTINGS.md),
+[row comparisons](ROW-COMPARISONS.md), the [constraint catalog](CONSTRAINT-CATALOG.md),
+[partition lookups](PARTITION-LOOKUP.md) and [built-in signatures](BUILTIN-SIGNATURES.md).
 
 Slices 112 through 117 add [ordered enum additions](ENUM-ADD-VALUE.md),
 [correlated scalar projections](CORRELATED-SCALARS.md),

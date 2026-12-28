@@ -5,9 +5,9 @@ backup = "Report unmatched plans, metadata and setup differences separately from
 
 [context]
 id = "123-upstream-scan-settings"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-scan-settings"
-depends_on = ["118-planner-settings","119-row-comparisons","120-constraint-catalog","121-partition-lookup","122-builtin-signatures"]
+depends_on = ["118-planner-settings","119-row-comparisons","120-constraint-catalog","121-partition-lookup","122-builtin-signatures","124-comma-equijoin"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/bin/psql/describe.c","src/test/regress/sql/enum.sql","src/test/regress/sql/btree_index.sql","src/test/regress/sql/create_table_like.sql"]

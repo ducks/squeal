@@ -22,6 +22,7 @@ Slice 099 raises the verified total to 28/235.
 Slice 105 raises the verified total to 30/235.
 Slice 111 retains 30/235 with improved table, enum and planner coverage.
 Slice 117 retains 30/235 with enum ordering, correlated lookups and explicit B-tree operator classes.
+Slice 123 retains 30/235 after scan preferences, row comparisons and constraint discovery.
 See [current evidence](../docs/STATUS.md).
 
 ## Active Discourse work

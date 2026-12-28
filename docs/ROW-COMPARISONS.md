@@ -38,7 +38,7 @@ positions. Existing row value, field and catalog vector tests matched
 
 The unchanged btree_index probe matches through expected line 155. Its
 first difference is EXPLAIN for the pg_proc index-only scan. The first two
-ordered row queries execute but lack the built-in abs overloads in pg_proc.
+ordered row queries match PostgreSQL with the built-in abs overloads in pg_proc.
 The next five row queries return the expected empty results. The isolated
 probe also lacks the tenk1 setup table. No regression pass is claimed.
 
