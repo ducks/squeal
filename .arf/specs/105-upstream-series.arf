@@ -5,7 +5,7 @@ backup = "Keep every difference in create_table_like visible even where individu
 
 [context]
 id = "105-upstream-series"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-series"
 depends_on = ["100-function-diagnostics","101-table-like","102-timetz","103-explain-series","104-time-zones"]
 spec = ".arf/SPEC.md"
@@ -13,4 +13,4 @@ upstream = "PostgreSQL 18.7"
 sources = ["src/test/regress/sql/create_table_like.sql","src/test/regress/sql/pg_lsn.sql","src/test/regress/sql/timetz.sql"]
 acceptance = ["Compare unchanged pg_lsn and timetz transcripts in fresh databases and the full schedule."]
 validation = ["make lint test test-upstream-sql test-sql","make test-standalone-reference test-standalone test-setup test-core-release"]
-evidence = ["docs/COMPATIBILITY-REPORTING.md"]
+evidence = ["docs/COMPATIBILITY-REPORTING.md","evidence/milestones/105-upstream-series.json"]
