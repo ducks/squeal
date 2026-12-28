@@ -34,7 +34,7 @@ python3 tests/column_catalogs.py
 The scalar test matched 53 observations including field metadata, rows,
 cardinality errors, repeated binds, binary results and inferred parameters
 inside and outside the subquery. The catalog example uses both predicates
-from psql column discovery and the two-argument pg_get_expr overload.
+from psql column discovery and both pg_get_expr overloads, including generated columns.
 The remaining suites matched 58 IN and EXISTS observations, 39 ARRAY
 observations, 48 signed-in tag observations and 34 column observations
 per storage layout. No unchanged regression credit is claimed.

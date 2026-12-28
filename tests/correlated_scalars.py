@@ -59,7 +59,8 @@ def observe(port, native=False):
         check("SELECT p.id,(SELECT d.importance+w.bonus FROM detail d, weights w "
               "WHERE d.id=p.id AND w.k=p.part AND w.bonus<>d.importance AND d.part=1) "
               "AS weighted FROM probe p ORDER BY p.id,p.part")
-        check("CREATE TABLE attrs (id int DEFAULT 2, title text, flag bool DEFAULT false)")
+        check("CREATE TABLE attrs (id int DEFAULT 2, title text, flag bool DEFAULT false, "
+              "k int GENERATED ALWAYS AS IDENTITY, g int GENERATED ALWAYS AS (id*3+1) STORED)")
         discover = """
             SELECT a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
               (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid)
@@ -67,13 +68,14 @@ def observe(port, native=False):
                WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum AND a.atthasdef),
               a.attnotnull,
               (SELECT c.collname FROM pg_catalog.pg_collation c, pg_catalog.pg_type t
-               WHERE c.oid = a.attcollation AND t.oid = a.atttypid AND a.attcollation <> t.typcollation) AS attcollation
+               WHERE c.oid = a.attcollation AND t.oid = a.atttypid AND a.attcollation <> t.typcollation) AS attcollation,
+              a.attidentity, a.attgenerated
             FROM pg_catalog.pg_attribute a
             WHERE a.attrelid='attrs'::regclass AND a.attnum>0 AND NOT a.attisdropped
             ORDER BY a.attnum"""
         check(discover)
         check("ALTER TABLE attrs ALTER COLUMN title SET DEFAULT 'hello'")
-        check(discover)
+        check(discover.replace("d.adbin, d.adrelid)", "d.adbin, d.adrelid, true)"))
         sql = f"SELECT {scalar} AS choice FROM probe p WHERE p.id=$1 AND p.part=1"
         for formats in [(), (1,)]:
             record(sql, client.parse(sql))
