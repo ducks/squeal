@@ -142,7 +142,8 @@ pub(super) fn validate_enum_references(
             ));
         }
     }
-    if matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
+    if !registry.valid_domain(expr.ty)
+        || matches!(expr.ty,Type::Hstore(oid) if registry.hstore_oid()!=Some(oid))
         || matches!(&expr.kind, Kind::Literal(Value::Hstore(oid,_)) if registry.hstore_oid()!=Some(*oid))
         || matches!(expr.ty,Type::Range(k) if !k.registered(registry))
         || matches!(expr.ty,Type::Enum(oid) if registry.definition(oid).is_none())

@@ -1020,6 +1020,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::CreateView(..)
         | Statement::DropView(..)
         | Statement::CommentView(..)
+        | Statement::Administration(..)
         | Statement::CreateSchema(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)

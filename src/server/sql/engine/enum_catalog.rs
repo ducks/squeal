@@ -1,6 +1,73 @@
 use super::*;
 
 impl Catalog {
+    pub(super) fn create_text_domain(
+        &mut self,
+        name: RelationName,
+        path: crate::sql::SearchPath,
+    ) -> Result<()> {
+        if !path.public_visible(name.schema.as_deref()) {
+            return Err(SqlError::new(
+                "3F000",
+                "no schema has been selected to create in",
+            ));
+        }
+        let key = name.name.clone();
+        self.create_user_type(name, vec![], None)?;
+        let oid = self
+            .enum_types()
+            .resolve(Some("public"), &key)
+            .expect("new type");
+        self.enums
+            .as_mut()
+            .unwrap()
+            .definitions
+            .get_mut(&oid)
+            .unwrap()
+            .text_domain = true;
+        Ok(())
+    }
+
+    pub(super) fn drop_text_domain(
+        &mut self,
+        name: RelationName,
+        path: crate::sql::SearchPath,
+    ) -> Result<()> {
+        name.require_public_write()?;
+        let oid = self
+            .enum_types()
+            .resolve(name.schema.as_deref(), &name.name)
+            .filter(|_| path.public_visible(name.schema.as_deref()))
+            .ok_or_else(|| SqlError::new("42704", format!("type \"{name}\" does not exist")))?;
+        if self.enum_types().domain(oid).is_none() {
+            return Err(SqlError::new(
+                "42809",
+                format!("\"{name}\" is not a domain"),
+            ));
+        }
+        let message = || {
+            SqlError::new(
+                "2BP01",
+                format!("cannot drop type {name} because other objects depend on it"),
+            )
+            .hint("Use DROP ... CASCADE to drop the dependent objects too.")
+        };
+        self.enums.as_mut().unwrap().definitions.remove(&oid);
+        self.enum_type_catalog.take();
+        for (relation, table) in &self.tables {
+            for col in &table.columns {
+                if !self.enum_types().valid_domain(col.ty) {
+                    return Err(message().detail(format!(
+                        "column {} of table {relation} depends on type {name}",
+                        col.name
+                    )));
+                }
+            }
+        }
+        self.validate().map_err(|_| message())?;
+        Ok(())
+    }
+
     pub(super) fn add_enum_value(
         &mut self,
         change: super::super::parser::AddEnumValue,
@@ -17,7 +84,7 @@ impl Catalog {
         let def = registry
             .definitions
             .get_mut(&oid)
-            .filter(|d| d.range.is_none())
+            .filter(|d| d.range.is_none() && !d.text_domain)
             .ok_or_else(|| SqlError::new("42809", format!("\"{name}\" is not an enum")))?;
         self.check_relation_oid_capacity()?;
         let id = self.next_relation_oid.expect("checked allocator") as u32;
@@ -64,6 +131,9 @@ impl Catalog {
             .unwrap_or_else(|| super::super::enums::empty_registry())
     }
     pub(in super::super) fn enum_type_valid(&self, ty: Type) -> bool {
+        if !self.enum_types().valid_domain(ty) {
+            return false;
+        }
         match ty {
             Type::Range(kind) => kind.registered(self.enum_types()),
             Type::Array(super::super::array::Element::Range(super::super::ranges::Kind::User(

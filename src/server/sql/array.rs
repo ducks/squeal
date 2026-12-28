@@ -221,7 +221,7 @@ impl Element {
             Self::TsQuery => 3645,
             Self::Int4Range => 3905,
             Self::Range(kind) => kind.oid() + 1,
-            Self::Domain(d) => d as i32 - 1,
+            Self::Domain(d) => d.array_oid(),
             Self::Scalar(kind) => kind.array_oid(),
             Self::Bit(_) => 1561,
             Self::Varbit(_) => 1563,
