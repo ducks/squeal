@@ -375,6 +375,7 @@ test-upstream-sql:
 	python3 tests/relation_details.py
 	python3 tests/identity_generated.py
 	python3 tests/table_plans.py
+	python3 tests/regtype_enums.py
 	python3 tests/timetz.py
 	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py

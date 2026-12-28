@@ -575,16 +575,6 @@ pub(super) fn with_enums(registry: &super::super::enums::Registry) -> Table {
 }
 
 pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
-    let mut table = type_catalog();
-    table.columns = columns(
-        "pg_enum",
-        &[
-            ("oid", Type::Oid),
-            ("enumtypid", Type::Oid),
-            ("enumsortorder", Type::Float4),
-            ("enumlabel", Type::Name),
-        ],
-    );
     let mut rows = Vec::new();
     for (&oid, def) in &registry.definitions {
         for (i, (label, id)) in def.labels.iter().zip(&def.label_oids).enumerate() {
@@ -596,8 +586,16 @@ pub(super) fn enum_labels(registry: &super::super::enums::Registry) -> Table {
             ]);
         }
     }
-    table.rows = rows.into();
-    table
+    super::column_catalogs::relation(
+        "pg_enum",
+        &[
+            ("oid", Type::Oid),
+            ("enumtypid", Type::Oid),
+            ("enumsortorder", Type::Float4),
+            ("enumlabel", Type::Name),
+        ],
+        rows,
+    )
 }
 
 pub(super) fn extensions(registry: &super::super::enums::Registry) -> Table {

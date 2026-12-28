@@ -19,13 +19,13 @@ def observe(port):
                       for e in events if e['tag'] == 'T' for c in e['columns']]
             results.append((sql, fields, rows(events)))
 
-
         check("SELECT oid, amname, amtype FROM pg_catalog.pg_am ORDER BY oid")
         check("CREATE TABLE probe_one (i integer, mac macaddr, ts timestamp, CONSTRAINT positive CHECK (i>0))")
         details = """SELECT c.relchecks, c.relkind, c.relhasindex, c.relhasrules,
                  c.relhastriggers, c.relrowsecurity, c.relforcerowsecurity,
                  false AS relhasoids, c.relispartition, '', c.reltablespace,
-                 c.reloftype, c.relpersistence, c.relreplident, am.amname
+                 CASE WHEN c.reloftype = 0 THEN '' ELSE c.reloftype::pg_catalog.regtype::pg_catalog.text END,
+                 c.relpersistence, c.relreplident, am.amname
                  FROM pg_catalog.pg_class c
                  LEFT JOIN pg_catalog.pg_class tc ON (c.reltoastrelid = tc.oid)
                  LEFT JOIN pg_catalog.pg_am am ON (c.relam = am.oid)
