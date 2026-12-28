@@ -197,6 +197,7 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
             "standalone: creates storage option fixtures and repairs its own catalog entries"
         }
         "hash_func" => "standalone: uses built-in hashes on literals and catalog values",
+        "functional_deps" => "standalone: uses local tables, views and a prepared statement",
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
@@ -307,6 +308,12 @@ fn dependencies(name: &str, prior: &[String]) -> (&'static str, Vec<String>) {
     if matches!(name, "create_operator" | "create_role") {
         return (
             "requires test_setup: public schema CREATE privilege for delegated roles",
+            vec!["test_setup".into()],
+        );
+    }
+    if name == "select_into" {
+        return (
+            "requires test_setup: onek, onek2 and int8_tbl",
             vec!["test_setup".into()],
         );
     }

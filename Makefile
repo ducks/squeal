@@ -490,6 +490,13 @@ test-upstream-sql:
 	python3 tests/row_trigger_events.py
 	python3 tests/write_rules.py
 	python3 tests/whole_row.py
+	python3 tests/group_plans.py
+	python3 tests/group_views.py
+	python3 tests/recursive_view_locks.py
+	python3 tests/named_relations.py
+	python3 tests/ctas_diagnostics.py
+	python3 tests/scoped_ctas.py
+	python3 tests/ctas_functions.py
 	python3 tests/hash_functions.py
 	python3 tests/relation_locks.py
 	python3 tests/view_subqueries.py
