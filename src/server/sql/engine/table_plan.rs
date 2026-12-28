@@ -173,6 +173,11 @@ fn simple(expr: &Bound) -> bool {
     match &expr.kind {
         Kind::Literal(_) | Kind::Column(_) => true,
         Kind::Is(arg, None, _) => simple(arg),
+        Kind::Cast(arg, _)
+            if expr.ty == Type::Text && arg.ty.domain_base().string_cast_type() == Type::Text =>
+        {
+            simple(arg)
+        }
         Kind::Binary(op, a, b)
             if matches!(
                 op.as_str(),
@@ -305,7 +310,7 @@ impl<'a> Plan<'a> {
                     if !scans.indexscan && !probe.partitioned() {
                         return Some(plan);
                     }
-                    plan.bitmap = !scans.indexscan;
+                    plan.bitmap = !scans.indexscan || scans.bitmapscan && probe.is_text();
                     plan.spatial = Some(probe);
                     plan.disabled = false;
                     plan.conditions = std::mem::take(&mut plan.filters);

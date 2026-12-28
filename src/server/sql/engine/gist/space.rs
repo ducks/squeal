@@ -89,7 +89,7 @@ impl Partition {
     }
 }
 impl Definition {
-    fn leaf_capacity(&self) -> usize {
+    pub(super) fn leaf_capacity(&self) -> usize {
         (LEAF * usize::from(self.fillfactor.unwrap_or(80)) / 100).max(1)
     }
     pub(super) fn partition(&self, table: &Table) -> Result<&Partition> {

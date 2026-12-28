@@ -1,0 +1,15 @@
+what = "Search text SP-GiST indexes with compact byte-prefix partitions"
+why = "The text opclass must find equal text and varchar domain values after writes and restart."
+how = "Keep slots in byte order and skip common prefixes while subdividing each range by its next byte."
+backup = "Exclude NULL keys, recheck the predicate, charge index storage against the table budget and invalidate on writes."
+[context]
+id = "188-text-spgist"
+status = "complete"
+branch = "feature/text-spgist"
+depends_on = ["187-point-spgist","185-varchar-domains"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/spgist.sql"]
+acceptance = ["Compare bitmap and ordinary scans, prefix boundaries, duplicates, NULLs, UTF-8 and restart with PostgreSQL. Run unchanged spgist.sql."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/text_spgist.py"]
+evidence = ["docs/TEXT-SPGIST.md"]
