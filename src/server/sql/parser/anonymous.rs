@@ -41,11 +41,6 @@ pub(in crate::sql) fn execute(
         subquery_depth: 0,
         memberships: None,
     };
-    if parser.is("begin")
-        && matches!(parser.tokens.get(1).map(|token| &token.kind),Some(TokenKind::Word(name)) if name=="for")
-    {
-        return loops::compile(&mut parser).map(Some);
-    }
     let mut locals: Vec<Column> = Vec::new();
     if parser.eat("declare") {
         while !parser.is("begin") {
@@ -59,11 +54,11 @@ pub(in crate::sql) fn execute(
             let ty = parser.datatype()?;
             if !matches!(
                 ty,
-                Type::Text | Type::Array(super::super::array::Element::Text)
+                Type::Int4 | Type::Text | Type::Array(super::super::array::Element::Text)
             ) {
                 return Err(SqlError::new(
                     "0A000",
-                    "expected text or text[] block variable",
+                    "expected int, text or text[] block variable",
                 ));
             }
             parser.expect(";")?;
@@ -73,6 +68,11 @@ pub(in crate::sql) fn execute(
                 ty,
             });
         }
+    }
+    if parser.is("begin")
+        && matches!(parser.tokens.get(parser.cursor+1).map(|token| &token.kind),Some(TokenKind::Word(name)) if name=="for")
+    {
+        return loops::compile(&mut parser).map(Some);
     }
     parser.expect("begin")?;
     let mut actions = Vec::new();
