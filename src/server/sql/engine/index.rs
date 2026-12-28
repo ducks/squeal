@@ -262,6 +262,10 @@ pub(super) fn create(
                 predicate,
                 expressions.into_iter().map(|(_, sql)| sql).collect(),
                 target,
+                EvaluationContext {
+                    routines: Some(&catalog.routines),
+                    ..context.maintenance()
+                },
             )?);
         }
     }

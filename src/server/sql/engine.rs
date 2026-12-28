@@ -1670,10 +1670,46 @@ pub(super) fn execute_from(
         Statement::HashMaintenance(name, fillfactor) => {
             gin_array::maintain(catalog, name, fillfactor, context)
         }
+        Statement::Rewrite(name, index) => {
+            require_writable_with_path(&name, context.search_path, "relation")?;
+            catalog.require_ordinary(&name.name)?;
+            let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
+            let context = context.maintenance();
+            let tag = if let Some(index) = index {
+                let mut order = table
+                    .ordered_indexes
+                    .iter()
+                    .find(|i| i.name.as_ref() == index)
+                    .ok_or_else(|| SqlError::new("42704", "missing ordinary clustering index"))?
+                    .clone();
+                if order.predicate.is_some() {
+                    return Err(SqlError::new("0A000", "cannot cluster on partial index"));
+                }
+                order.rebuild_with_context(&table, context)?;
+                table.rows = rows::Rows::from(
+                    order
+                        .positions
+                        .iter()
+                        .map(|i| table.rows[*i].clone())
+                        .collect::<Vec<_>>(),
+                );
+                "CLUSTER"
+            } else {
+                table.rows = rows::Rows::from(table.rows.to_vec());
+                "VACUUM"
+            };
+            table.heap = None;
+            table.rebuild_with_context(context)?;
+            table.estimated_rows = Some(table.rows.len());
+            catalog.tables.insert(name.name, table);
+            catalog.class_catalog.take();
+            catalog.validate()?;
+            Ok(Output::command(tag))
+        }
         Statement::ReindexTable(name, concurrent) => {
             require_writable_with_path(&name, context.search_path, "relation")?;
             let mut table = table_with_path(catalog, &name, context.search_path)?.clone();
-            table.rebuild_indexes()?;
+            table.rebuild_with_context(context.maintenance())?;
             if concurrent {
                 // The replacement indexes have new identities but retain their comments.
                 for index in table.index_names() {
@@ -1729,6 +1765,10 @@ pub(super) fn execute_from(
                         }
                     }
                     table.null_counts = Some((table.rows.len(), counts));
+                    for mut index in std::mem::take(&mut table.ordered_indexes) {
+                        index.analyze(table, context.maintenance())?;
+                        table.ordered_indexes.push(index);
+                    }
                 }
             }
             catalog.class_catalog.take();

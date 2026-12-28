@@ -623,9 +623,12 @@ impl Mutation {
 
 impl Table {
     pub(super) fn rebuild_indexes(&mut self) -> Result<()> {
+        self.rebuild_with_context(EvaluationContext::default())
+    }
+    pub(super) fn rebuild_with_context(&mut self, context: EvaluationContext) -> Result<()> {
         let mut retained = self.rows.bytes();
         for mut index in std::mem::take(&mut self.ordered_indexes) {
-            index.rebuild(self)?;
+            index.rebuild_with_context(self, context)?;
             retained = write::budget(retained, index.bytes())?;
             self.ordered_indexes.push(index);
         }

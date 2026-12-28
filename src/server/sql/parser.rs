@@ -396,6 +396,7 @@ pub enum Statement {
     GrantSelect(RelationName, Vec<String>, bool, bool, String),
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
+    Rewrite(RelationName, Option<String>),
     HashMaintenance(RelationName, Option<u8>),
     IndexStatistics(RelationName, i64, i64),
     LockTable(RelationName, &'static str, bool),
@@ -4129,6 +4130,11 @@ impl Parser<'_> {
             self.eat("nowait");
             return Ok(Statement::LockTable(target, mode, only));
         }
+        if self.eat("cluster") {
+            let name = self.relation_name()?;
+            self.expect("using")?;
+            return Ok(Statement::Rewrite(name, Some(self.identifier()?)));
+        }
         if self.eat("reindex") {
             if self.eat("index") {
                 return Ok(Statement::HashMaintenance(self.relation_name()?, None));
@@ -4140,6 +4146,9 @@ impl Parser<'_> {
         if self.is("vacuum") || self.is("analyze") || self.is("analyse") {
             let vacuum = self.eat("vacuum");
             let mut parallel = None;
+            if vacuum && self.eat("full") {
+                return Ok(Statement::Rewrite(self.relation_name()?, None));
+            }
             if vacuum && self.eat("(") {
                 let mut freeze = false;
                 let mut cleanup = false;
@@ -4918,7 +4927,7 @@ impl Parser<'_> {
                             numeric_keys.push((columns.len(), NumericKey::Abs));
                             columns.push(self.identifier()?);
                             self.expect(")")?;
-                        } else if ordinary && name == "left" && self.is("(") {
+                        } else if ordinary && name != "lower" && self.is("(") {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
                             self.arguments()?;
@@ -7084,6 +7093,7 @@ pub(super) fn validate_enum_references(
         | Statement::SchemaGrant(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
+        | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)
         | Statement::Vacuum(..)

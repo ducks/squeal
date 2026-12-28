@@ -20,12 +20,90 @@ pub(super) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) expressions: Option<Box<[String]>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) routine: Option<Box<Routine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) statistics: Option<std::collections::BTreeMap<usize, i16>>,
     pub(super) positions: Vec<usize>,
     // One key and starting position per distinct integer. Reconstruct from
     // validated positions on recovery rather than duplicating keys in WAL.
     #[serde(skip)]
     directory: OnceLock<Directory>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Routine {
+    id: u32,
+    definition: crate::sql::routines::Definition,
+    null_counts: Option<(usize, usize)>,
+}
+
+impl Routine {
+    fn capture(
+        sql: &str,
+        columns: &[Column],
+        context: EvaluationContext,
+    ) -> Result<Option<Box<Self>>> {
+        let expr = crate::sql::parser::stored_expression(sql)?;
+        let crate::sql::parser::ExprKind::RoutineCall(_, args) = &expr.kind else {
+            return Ok(None);
+        };
+        if !matches!(
+            args.as_slice(),
+            [crate::sql::parser::Expr {
+                kind: crate::sql::parser::ExprKind::Column(None, _),
+                ..
+            }]
+        ) {
+            return Err(SqlError::new(
+                "0A000",
+                "one column required for routine index",
+            ));
+        }
+        let bound = bind::bind_with_context(&expr, columns, context.into())?;
+        let Kind::SqlCall(call, _) = bound.kind else {
+            return Err(limit("invalid index function"));
+        };
+        let d = context
+            .routines
+            .and_then(|r| r.definitions.get(&call.oid))
+            .ok_or_else(|| limit("missing index routine"))?;
+        if !d.sql.as_ref().is_some_and(|sig| {
+            sig.plpgsql
+                && sig.volatility == b'i'
+                && sig.result == Type::Int4
+                && sig.types() == [Type::Int4]
+        }) {
+            return Err(SqlError::new(
+                "42P17",
+                "functions in index expression must be marked IMMUTABLE",
+            ));
+        }
+        Ok(Some(Box::new(Self {
+            id: call.oid,
+            definition: d.clone(),
+            null_counts: None,
+        })))
+    }
+    fn registry(&self) -> Result<crate::sql::routines::Registry> {
+        let mut registry = crate::sql::routines::Registry::default();
+        registry
+            .definitions
+            .insert(self.id, self.definition.clone());
+        registry.validate(&Default::default())?;
+        Ok(registry)
+    }
+    pub(super) fn references(&self, oid: u32) -> bool {
+        self.id == oid
+    }
+    pub(super) fn validate(&self, registry: &crate::sql::routines::Registry) -> Result<()> {
+        if registry.definitions.get(&self.id) != Some(&self.definition)
+            || self.null_counts.is_some_and(|(rows, nulls)| nulls > rows)
+        {
+            return Err(limit("index function dependency changed"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -149,7 +227,17 @@ impl Definition {
         predicate: Option<String>,
         expressions: Vec<String>,
         table: &Table,
+        context: EvaluationContext,
     ) -> Result<Self> {
+        let mut routine = None;
+        for sql in &expressions {
+            if let Some(key) = Routine::capture(sql, &table.columns, context)? {
+                if expressions.len() != 1 {
+                    return Err(SqlError::new("0A000", "only one routine key is supported"));
+                }
+                routine = Some(key);
+            }
+        }
         let include = (columns.len() > order.len()).then(|| {
             Box::new(Included {
                 columns: columns.split_off(order.len()).into(),
@@ -166,22 +254,39 @@ impl Definition {
                 .then(|| order.into_boxed_slice()),
             predicate: predicate.map(String::into_boxed_str),
             expressions: (!expressions.is_empty()).then(|| expressions.into_boxed_slice()),
+            routine,
             statistics: None,
             positions: Vec::new(),
             directory: OnceLock::new(),
         };
-        index.rebuild(table)?;
+        index.rebuild_with_context(table, context)?;
         Ok(index)
     }
 
-    pub(super) fn rebuild(&mut self, table: &Table) -> Result<()> {
+    pub(super) fn analyze(&mut self, table: &Table, context: EvaluationContext) -> Result<()> {
+        if self.routine.is_some() {
+            let rows = self.keys(table, &[], &self.positions, context)?;
+            let nulls = self
+                .positions
+                .iter()
+                .filter(|p| rows.projected[**p].first() == Some(&Value::Null))
+                .count();
+            self.routine.as_mut().unwrap().null_counts = Some((self.positions.len(), nulls));
+        }
+        Ok(())
+    }
+    pub(super) fn rebuild_with_context(
+        &mut self,
+        table: &Table,
+        context: EvaluationContext,
+    ) -> Result<()> {
         self.check_columns(table)?;
         let mut positions = self.matching_rows(&table.columns, &table.rows, 0)?;
         if let Some(include) = &self.include {
             let mut available = MAX_BYTES;
             include.charge(&table.rows, &positions, 0, &mut available)?;
         }
-        self.sort(table, &[], &mut positions)?;
+        self.sort(table, &[], &mut positions, context)?;
         self.positions = positions;
         let reserved = self.directory.take().map_or(0, |g| g.capacity());
         self.directory = OnceLock::from(self.index_keys(&table.rows, reserved));
@@ -191,7 +296,15 @@ impl Definition {
 
     pub(super) fn bytes(&self) -> usize {
         // Keep the original catalog charge for stores without expression metadata.
-        let base = std::mem::size_of::<Self>() - std::mem::size_of_val(&self.statistics)
+        let base = std::mem::size_of::<Self>() - std::mem::size_of_val(&self.routine)
+            + self.routine.as_ref().map_or(0, |r| {
+                std::mem::size_of::<Routine>()
+                    + 4 * (r.definition.body.len()
+                        + r.definition.schema.len()
+                        + r.definition.name.len())
+                    + 256
+            })
+            - std::mem::size_of_val(&self.statistics)
             + self.statistics.as_ref().map_or(0, |s| 64 + s.len() * 32)
             - std::mem::size_of_val(&self.expressions)
             - std::mem::size_of_val(&self.directory);
@@ -332,6 +445,7 @@ impl Definition {
         table: &'a Table,
         staged: &'a [Vec<Value>],
         positions: &[usize],
+        context: EvaluationContext,
     ) -> Result<KeyRows<'a>> {
         let mut rows = KeyRows {
             existing: &table.rows,
@@ -341,9 +455,28 @@ impl Definition {
         let Some(expressions) = &self.expressions else {
             return Ok(rows);
         };
+        let registry = self.routine.as_deref().map(Routine::registry).transpose()?;
+        let context = EvaluationContext {
+            routines: registry.as_ref(),
+            ..context.maintenance()
+        };
         let keys = expressions
             .iter()
-            .map(|sql| index_predicate::key(sql, &table.columns))
+            .map(|sql| {
+                if self.routine.is_some() {
+                    let recovered = Routine::capture(sql, &table.columns, context)?;
+                    if recovered.as_ref().map(|r| r.id) != self.routine.as_ref().map(|r| r.id) {
+                        return Err(limit("invalid stored index routine"));
+                    }
+                    bind::bind_with_context(
+                        &crate::sql::parser::stored_expression(sql)?,
+                        &table.columns,
+                        context.into(),
+                    )
+                } else {
+                    index_predicate::key(sql, &table.columns)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         let count = table.rows.len() + staged.len();
         let mut available = MAX_BYTES
@@ -352,8 +485,7 @@ impl Definition {
         rows.projected.resize_with(count, Vec::new);
         for &position in positions {
             for key in &keys {
-                let value =
-                    bind::evaluate(key, rows.row(position), &[], EvaluationContext::default())?;
+                let value = bind::evaluate(key, rows.row(position), &[], context)?;
                 available = available
                     .checked_sub(value.bytes())
                     .ok_or_else(|| limit("btree projection budget exceeded"))?;
@@ -363,8 +495,14 @@ impl Definition {
         Ok(rows)
     }
 
-    fn sort(&self, table: &Table, staged: &[Vec<Value>], positions: &mut [usize]) -> Result<()> {
-        let rows = self.keys(table, staged, positions)?;
+    fn sort(
+        &self,
+        table: &Table,
+        staged: &[Vec<Value>],
+        positions: &mut [usize],
+        context: EvaluationContext,
+    ) -> Result<()> {
+        let rows = self.keys(table, staged, positions, context)?;
         positions.sort_unstable_by(|&a, &b| {
             compare(
                 &self.columns,
@@ -450,7 +588,7 @@ impl Definition {
         {
             return Err(limit("invalid btree index positions"));
         }
-        let keys = self.keys(table, &[], &self.positions)?;
+        let keys = self.keys(table, &[], &self.positions, EvaluationContext::default())?;
         if self.positions.windows(2).any(|pair| {
             !compare(
                 &self.columns,
@@ -528,7 +666,7 @@ pub(super) fn stage(
             }
             let mut combined = index.positions.clone();
             combined.extend(positions);
-            index.sort(table, rows, &mut combined)?;
+            index.sort(table, rows, &mut combined, EvaluationContext::default())?;
             Ok(combined)
         })
         .collect()

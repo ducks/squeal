@@ -1540,6 +1540,7 @@ impl Session {
         if matches!(
             statement,
             Statement::Vacuum(..)
+                | Statement::Rewrite(_, None)
                 | Statement::ReindexTable(_, true)
                 | Statement::CreateIndex(_, _, _, _, true)
         ) {
@@ -1895,6 +1896,7 @@ impl Session {
                 | Statement::SchemaGrant(..)
                 | Statement::IndexStatistics(..)
                 | Statement::HashMaintenance(..)
+                | Statement::Rewrite(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)
                 | Statement::Create(..)

@@ -45,7 +45,9 @@ impl Catalog {
                     self.check_relation_owner(actor, &name.name, "relation")?
                 }
             }
-            CreateIndex(_, table, ..) => self.check_relation_owner(actor, &table.name, "table")?,
+            CreateIndex(_, table, ..) | Rewrite(table, _) => {
+                self.check_relation_owner(actor, &table.name, "table")?
+            }
             DropIndex(index) => {
                 if let Some((table, _)) = self
                     .tables

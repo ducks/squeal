@@ -293,6 +293,7 @@ impl Session {
             | WriteRule(_, name, _)
             | DropTrigger(_, name)
             | AlterSequenceOwner(_, Some((name, _)))
+            | Rewrite(name, _)
             | ReindexTable(name, _)
             | LockTable(name, ..)
             | CopyFrom(name, ..)

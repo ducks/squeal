@@ -207,7 +207,29 @@ impl Scope<'_> {
             | Statement::DropIndex(n) => {
                 self.relation(n, false)?;
             }
-            Statement::CreateIndex(name, n, ..) => {
+            Statement::Rewrite(n, index) => {
+                if self.relation(n, false)? {
+                    if let (Some(index), Some((oid, _))) = (index, unpack(&n.name)) {
+                        *index = format!("{PREFIX}{oid:x}:{index}");
+                    }
+                }
+            }
+            Statement::CreateIndex(name, n, _, kind, _) => {
+                if let crate::sql::parser::IndexKind::Ordinary { expressions, .. } = kind {
+                    for (_, sql) in expressions {
+                        if let crate::sql::parser::ExprKind::Call(name, _) =
+                            crate::sql::parser::stored_expression(sql)?.kind
+                        {
+                            if let Some(schema) = self
+                                .path
+                                .iter()
+                                .find(|s| self.catalog.routines.named(s, &name).next().is_some())
+                            {
+                                *sql = format!("{}.{sql}", crate::sql::regclass::quote(schema));
+                            }
+                        }
+                    }
+                }
                 if self.relation(n, false)? {
                     if let (Some(name), Some((oid, _))) = (name, unpack(&n.name)) {
                         *name = format!("{PREFIX}{oid:x}:{name}")

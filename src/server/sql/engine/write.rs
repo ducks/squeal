@@ -1259,6 +1259,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::LockTable(..)
         | Statement::IndexStatistics(..)
         | Statement::HashMaintenance(..)
+        | Statement::Rewrite(..)
         | Statement::ReindexTable(..)
         | Statement::Vacuum(..)
         | Statement::Savepoint(_)
