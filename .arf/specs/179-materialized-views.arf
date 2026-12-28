@@ -4,7 +4,7 @@ how = "Use the view dependency binder and stage refreshed rows before publishing
 backup = "Reject concurrent refresh and direct writes."
 [context]
 id = "179-materialized-views"
-status = "in_progress"
+status = "complete"
 branch = "feature/materialized-views"
 depends_on = ["175-upstream-schema-enum"]
 spec = ".arf/SPEC.md"
