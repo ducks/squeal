@@ -171,9 +171,11 @@ impl Catalog {
 }
 
 pub(super) struct Part<'a> {
-    rows: &'a rows::Rows,
+    pub(super) table: &'a Table,
+    pub(super) name: String,
+    pub(super) restriction: Option<(usize, bool)>,
     generation: generated::Plan,
-    indexes: Vec<usize>,
+    pub(super) indexes: Vec<usize>,
 }
 
 pub(super) fn source<'a>(
@@ -192,7 +194,9 @@ pub(super) fn source<'a>(
         return Ok(SourceKind::Table(root, name.into()));
     }
     let mut parts = vec![Part {
-        rows: &root.rows,
+        table: root,
+        name: name.into(),
+        restriction: None,
         generation,
         indexes: (0..root.columns.len()).collect(),
     }];
@@ -210,7 +214,9 @@ pub(super) fn source<'a>(
             })
             .collect::<Result<Vec<_>>>()?;
         parts.push(Part {
-            rows: &table.rows,
+            table,
+            name: child.into(),
+            restriction: None,
             generation: generated::Plan::default(),
             indexes,
         });
@@ -222,7 +228,7 @@ pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     for part in parts {
-        for row in part.rows {
+        for row in part.table.rows.iter() {
             if rows.len() == MAX_ROWS {
                 return Err(limit("inheritance scan row limit exceeded"));
             }
@@ -236,7 +242,12 @@ pub(super) fn rows(parts: &[Part<'_>]) -> Result<Vec<Vec<Value>>> {
                 projected.push(value.clone());
             }
             part.generation.project(&mut projected, true)?;
-            rows.push(projected);
+            if part
+                .restriction
+                .is_none_or(|(i, negate)| (projected[i] == Value::Null) != negate)
+            {
+                rows.push(projected);
+            }
         }
     }
     Ok(rows)
