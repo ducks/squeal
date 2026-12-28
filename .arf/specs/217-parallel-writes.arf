@@ -4,9 +4,9 @@ how = "Group disjoint row slices with bounded workers and finalize keys before w
 backup = "Keep other aggregates serial and reject unsupported concurrent refresh targets."
 [context]
 id = "217-parallel-writes"
-status = "in_progress"
+status = "complete"
 branch = "feature/parallel-writes"
-depends_on = ["179-materialized-views"]
+depends_on = ["179-materialized-views","203-sql-prepare"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/optimizer/plan/planner.c","src/backend/commands/matview.c","src/test/regress/sql/write_parallel.sql"]

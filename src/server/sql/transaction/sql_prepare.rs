@@ -201,6 +201,18 @@ impl Session {
                 }
                 (Output::command("DEALLOCATE"), None)
             }
+            SqlPrepared::Explain(name) => {
+                let query = self.prepared_select(&name)?;
+                let plan = self.prepared[&name].plan.clone();
+                if !plan.parameter_types().is_empty() {
+                    return Err(SqlError::new(
+                        "42601",
+                        "wrong number of parameters for prepared statement",
+                    ));
+                }
+                self.revalidate_statement(&plan).await?;
+                self.execute_statement(Statement::Explain(query)).await?
+            }
             SqlPrepared::Execute(name, args, into) => {
                 let plan = self
                     .prepared

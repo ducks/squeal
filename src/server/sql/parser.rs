@@ -313,6 +313,7 @@ pub enum Materialize {
 }
 #[derive(Clone, Debug)]
 pub enum SqlPrepared {
+    Explain(String),
     Prepare(String, Vec<Type>, Box<Statement>),
     Execute(String, Vec<Expr>, Option<(RelationName, Vec<String>, bool)>),
     Deallocate(Option<String>),
@@ -3953,6 +3954,15 @@ impl Parser<'_> {
                     Statement::CreateAs(_, _, q, ..)
                     | Statement::Materialized(_, Materialize::Create(q)) => {
                         return Ok(Statement::Explain(*q));
+                    }
+                    Statement::Prepared(cmd) => {
+                        if let SqlPrepared::Execute(name, args, Some(_)) = *cmd {
+                            if args.is_empty() {
+                                return Ok(Statement::Prepared(Box::new(SqlPrepared::Explain(
+                                    name,
+                                ))));
+                            }
+                        }
                     }
                     _ => {}
                 }
