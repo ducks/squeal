@@ -354,6 +354,7 @@ test-upstream-sql:
 	python3 tests/temp_tables.py
 	python3 tests/vacuum.py
 	python3 tests/inheritance.py
+	python3 tests/table_like.py
 	python3 tests/analyze.py
 	python3 tests/schema_grants.py
 	python3 tests/sql_functions.py
@@ -365,9 +366,12 @@ test-upstream-sql:
 	python3 tests/integer_arithmetic.py
 	python3 tests/integer_format.py
 	python3 tests/integer_series.py
+	python3 tests/explain_series.py
 	python3 tests/pg_lsn.py
 	python3 tests/time_extract.py
 	python3 tests/time_input.py
+	python3 tests/time_zones.py
+	python3 tests/timetz.py
 	python3 tests/integer_gcd_lcm.py
 	python3 tests/group_by.py
 	python3 tests/derived_tables.py
