@@ -139,7 +139,12 @@ pub(super) fn attach_select(select: &mut Select, context: &Arc<Context>) -> Resu
     for (_, arm) in &mut select.unions {
         attach_select(arm, context)?;
     }
-    for (e, _) in &mut select.order {
+    for e in select
+        .order
+        .iter_mut()
+        .map(|(e, _)| e)
+        .chain(select.distinct_on.iter_mut())
+    {
         annotate(e, context, 0)?;
     }
     if let Some(e) = &mut select.limit {
@@ -300,6 +305,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
+        | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)

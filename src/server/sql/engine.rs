@@ -13,6 +13,7 @@ mod correlated;
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod distinct_on;
 mod drop_tables;
 mod explain;
 mod index_definition;
@@ -2686,6 +2687,7 @@ fn scan_rows<'a>(
 pub(super) struct PreparedSelect<'a> {
     union: Option<Box<union::Tail<'a>>>,
     window: Option<window::Plan>,
+    distinct_on: Option<distinct_on::Keys>,
     memberships: Vec<PreparedSelect<'a>>,
     relations: super::regclass::RelationNames,
     parameter_types: Vec<Type>,
@@ -3077,12 +3079,13 @@ fn prepare_select_arm<'a>(
             Ok((key, *desc))
         })
         .collect::<Result<_>>()?;
+    let plain_distinct = select.distinct && select.distinct_on.is_empty();
     let mut order = order
         .into_iter()
         .zip(&select.order)
         .map(|((key, desc), (expr, _))| {
             Ok((
-                if select.distinct {
+                if plain_distinct {
                     key.require_output(expr.position)?
                 } else {
                     key
@@ -3096,7 +3099,7 @@ fn prepare_select_arm<'a>(
     if (!union_arm && inference.is_none()) || select.distinct {
         resolve_unknown_projections(&mut projections)?;
     }
-    if select.distinct {
+    if plain_distinct {
         for expr in &projections {
             // Catalog vectors use canonical space-separated integers for equality.
             if super::discovery::vector_element(expr.ty).is_some() {
@@ -3106,7 +3109,7 @@ fn prepare_select_arm<'a>(
         }
     }
     if let Some(expr) = projections.iter().find(|expr| {
-        select.distinct && matches!(expr.ty, Type::PgNodeTree | Type::Cstring | Type::Json)
+        plain_distinct && matches!(expr.ty, Type::PgNodeTree | Type::Cstring | Type::Json)
     }) {
         return Err(SqlError::new(
             "42883",
@@ -3116,6 +3119,14 @@ fn prepare_select_arm<'a>(
             ),
         ));
     }
+    let distinct_on = distinct_on::bind(
+        &select.distinct_on,
+        &mut order,
+        &projections,
+        &columns,
+        &aliases,
+        binding,
+    )?;
     let mut group_by = grouping::bind(&select.group_by, &projections, &columns, &aliases, binding)?;
     let mut offset = select
         .offset
@@ -3185,7 +3196,20 @@ fn prepare_select_arm<'a>(
     let window = window
         .map(|order| window::Plan::bind(*order, &projections, &columns, &aliases, binding))
         .transpose()?;
+    if distinct_on.is_some()
+        && (!aggregates.is_empty()
+            || !group_by.is_empty()
+            || having.is_some()
+            || window.is_some()
+            || union_arm)
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "DISTINCT ON with grouping, windows or UNION is unsupported",
+        ));
+    }
     let mut plan = view_projection::inline(PreparedSelect {
+        distinct_on,
         window,
         union: None,
         memberships,
@@ -3409,6 +3433,7 @@ impl PreparedSelect<'_> {
             relations,
             union: _,
             window,
+            distinct_on,
             memberships: _,
             parameter_types: _,
             plans,
@@ -3448,13 +3473,14 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
-        let table = if window.is_none() {
+        let unique = distinct_on.map(|keys| distinct_on::Plan::build(self, keys, context.scans));
+        let table = if window.is_none() && unique.is_none() {
             table_plan::Plan::build(self, context.scans)
         } else {
             None
         };
-        let physical = if window.is_none() {
-            series_plan::Plan::build(self)
+        let physical = if window.is_none() && unique.is_none() {
+            series_plan::Plan::build(self, context.scans.hashagg)
         } else {
             None
         };
@@ -3514,6 +3540,9 @@ impl PreparedSelect<'_> {
                 None
             };
             results.push((projected, keys, source));
+            if unique.as_ref().is_some_and(|p| p.stop_after_first()) {
+                return Ok(false);
+            }
             if !distinct
                 && window.is_none()
                 && order.is_empty()
@@ -3527,6 +3556,8 @@ impl PreparedSelect<'_> {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
                 visit(&[])?;
+            } else if let Some(plan) = &unique {
+                plan.scan(parameters, context, &mut visit)?;
             } else if let Some(plan) = &physical {
                 plan.scan(parameters, context, &mut visit)?;
             } else if let Some(plan) = &table {
@@ -3540,13 +3571,15 @@ impl PreparedSelect<'_> {
         if let Some(window) = window {
             window.number(&mut results, order);
         }
-        if *distinct && physical.is_none() {
+        if let Some(plan) = &unique {
+            plan.finish(&mut results);
+        } else if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
             results.dedup_by(|(a, _, _), (b, _, _)| a == b);
         }
-        if !table.as_ref().is_some_and(|plan| plan.ordered()) {
+        if unique.is_none() && !table.as_ref().is_some_and(|plan| plan.ordered()) {
             results.sort_by(|(_, a, _), (_, b, _)| {
                 for ((a, b), (_, descending)) in a.iter().zip(b).zip(order) {
                     let ordering = super::order::compare(a, b);

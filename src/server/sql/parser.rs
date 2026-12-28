@@ -107,6 +107,8 @@ pub enum Source {
 #[serde(deny_unknown_fields)]
 pub struct Select {
     pub distinct: bool,
+    #[serde(default)]
+    pub distinct_on: Box<[Expr]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unions: Vec<(bool, Select)>,
     #[serde(skip)]
@@ -2051,6 +2053,7 @@ impl Parser<'_> {
                 items.push(Item::Expr(arg, Some(format!("column{}", i + 1))));
             }
             rows.push(Select {
+                distinct_on: Default::default(),
                 distinct: false,
                 unions: vec![],
                 exists_keys: None,
@@ -2190,6 +2193,7 @@ impl Parser<'_> {
                 let alias = self.optional_relation_alias()?.unwrap_or(name.name);
                 return Ok(Source::Derived(
                     Box::new(Select {
+                        distinct_on: Default::default(),
                         distinct: false,
                         unions: Vec::new(),
                         exists_keys: None,
@@ -2363,6 +2367,7 @@ impl Parser<'_> {
             ));
         }
         Ok(Select {
+            distinct_on: Default::default(),
             distinct: false,
             unions: vec![],
             exists_keys: None,
@@ -2527,13 +2532,19 @@ impl Parser<'_> {
     fn select_arm(&mut self) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
-        if distinct {
-            if self.eat("on") {
-                return Err(SqlError::new("0A000", "DISTINCT ON is not supported"));
+        let distinct_on = if distinct && self.eat("on") {
+            self.expect("(")?;
+            let keys = self.arguments()?;
+            if keys.is_empty() {
+                return Err(self.fail("expected DISTINCT ON expression"));
             }
+            keys.into_boxed_slice()
         } else {
-            self.eat("all");
-        }
+            if !distinct {
+                self.eat("all");
+            }
+            Box::default()
+        };
         let mut items = Vec::new();
         loop {
             if items.is_empty()
@@ -2664,6 +2675,7 @@ impl Parser<'_> {
         let having = self.eat("having").then(|| self.expr(0)).transpose()?;
         Ok(Select {
             distinct,
+            distinct_on,
             unions: Vec::new(),
             exists_keys: None,
             memberships: std::mem::replace(&mut self.memberships, outer).unwrap(),
@@ -2705,6 +2717,7 @@ impl Parser<'_> {
 
     fn all_columns(source: Source) -> Select {
         Select {
+            distinct_on: Default::default(),
             distinct: false,
             unions: Vec::new(),
             exists_keys: None,
@@ -2752,10 +2765,19 @@ impl Parser<'_> {
             self.expect("by")?;
             loop {
                 let expr = self.expr(0)?;
-                let desc = self.eat("desc");
-                if !desc {
+                let desc = if self.eat("using") {
+                    if self.eat(">") {
+                        true
+                    } else {
+                        self.expect("<")?;
+                        false
+                    }
+                } else if self.eat("desc") {
+                    true
+                } else {
                     self.eat("asc");
-                }
+                    false
+                };
                 order.push((expr, desc));
                 if !self.eat(",") {
                     break;

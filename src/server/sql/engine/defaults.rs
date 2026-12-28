@@ -535,6 +535,7 @@ impl StoredDefault {
                 == Some(super::super::sequence::call::Operation::Next)
             {
                 let select = Select {
+                    distinct_on: Default::default(),
                     distinct: false,
                     unions: Vec::new(),
                     exists_keys: None,

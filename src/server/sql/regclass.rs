@@ -474,7 +474,12 @@ pub(crate) fn resolve_select(
     for (_, arm) in &mut select.unions {
         targets.extend(resolve_select(arm, relations, path)?);
     }
-    for (expr, _) in &mut select.order {
+    for expr in select
+        .order
+        .iter_mut()
+        .map(|(e, _)| e)
+        .chain(select.distinct_on.iter_mut())
+    {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
     Ok(targets)

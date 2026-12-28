@@ -5,10 +5,13 @@ pub(super) fn plan(
     query: &PreparedSelect<'_>,
     scans: crate::sql::settings::ScanSettings,
 ) -> Result<Output> {
+    if let Some(keys) = query.distinct_on {
+        return distinct_on::Plan::build(query, keys, scans).explain();
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
-        series_plan::explain(query)
+        series_plan::explain(query, scans.hashagg)
     }
 }
 

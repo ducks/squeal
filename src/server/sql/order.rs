@@ -17,6 +17,7 @@ pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+#[derive(PartialEq)]
 pub enum Key {
     Output(usize),
     Expression(Bound),

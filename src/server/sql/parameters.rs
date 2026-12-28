@@ -53,7 +53,12 @@ fn resolve_select(select: &mut Select, types: &[Type]) -> Result<()> {
     for (_, arm) in &mut select.unions {
         resolve_select(arm, types)?;
     }
-    for (expr, _) in &mut select.order {
+    for expr in select
+        .order
+        .iter_mut()
+        .map(|(e, _)| e)
+        .chain(select.distinct_on.iter_mut())
+    {
         resolve_expr(expr, types, 0)?;
     }
     if let Some(expr) = &mut select.offset {
