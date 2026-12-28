@@ -77,7 +77,7 @@ pub fn bind(
     })
 }
 
-fn require_ordering(ty: Type, position: usize) -> Result<()> {
+pub(super) fn require_ordering(ty: Type, position: usize) -> Result<()> {
     if ty == Type::Scalar(super::discovery::Kind::OidVector) {
         return Ok(());
     }

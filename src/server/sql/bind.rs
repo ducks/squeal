@@ -1692,7 +1692,7 @@ fn bind_scalar(
                 let time = child(&args[1])?;
                 if matches!(
                     time.ty.string_cast_type(),
-                    Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                    Type::Date | Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
                 ) && matches!(
                     unit.ty,
                     Type::Text | Type::Unknown | Type::Varchar(_) | Type::Name

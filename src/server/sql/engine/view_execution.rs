@@ -101,6 +101,7 @@ impl PreparedSelect<'_> {
         };
         let table = table_plan::Plan::build(self, context.scans);
         if self.distinct
+            || self.window.is_some()
             || self.having.is_some()
             || !self.group_by.is_empty()
             || !self.aggregates.is_empty()

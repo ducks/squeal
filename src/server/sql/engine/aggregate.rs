@@ -6,6 +6,8 @@ enum Operation {
     Count,
     BoolOr,
     JsonAgg,
+    StringAgg(String),
+    Average,
     Sum(Type),
     Min(Type),
     Max(Type),
@@ -100,11 +102,72 @@ pub(super) fn bind_aggregate(
             label: "coalesce".into(),
         }));
     }
+    if let ExprKind::Cast(arg, ty, ..) = &expr.kind {
+        let Some(input) = bind_aggregate(arg, columns, aliases, context, plans)? else {
+            return Ok(None);
+        };
+        return bind::coerce_mode_with_context(input, *ty, true, context).map(Some);
+    }
     let ExprKind::Call(name, args) = &expr.kind else {
         return Ok(None);
     };
     let bind_arg = |arg| bind::bind_with_aliases(arg, columns, aliases, context);
     let (operation, argument) = match (name.as_str(), args.as_slice()) {
+        ("format", args) => {
+            let mut totals = Vec::new();
+            for arg in args {
+                totals.push(bind_aggregate(arg, columns, aliases, context, plans)?);
+            }
+            if totals.iter().all(Option::is_none) {
+                return Ok(None);
+            }
+            let inputs = totals
+                .into_iter()
+                .zip(args)
+                .map(|(total, arg)| total.map_or_else(|| bind_arg(arg), Ok))
+                .collect::<Result<_>>()?;
+            return crate::sql::identifiers::bind(
+                crate::sql::functions::Function::Format,
+                name,
+                inputs,
+                expr.position,
+            )
+            .map(Some);
+        }
+        ("string_agg", [arg, separator]) => {
+            let value = bind_arg(arg)?;
+            if !matches!(
+                value.ty,
+                Type::Text | Type::Varchar(_) | Type::Name | Type::Unknown
+            ) {
+                return Err(SqlError::new("0A000", "only text string_agg is supported"));
+            }
+            let delimiter = bind::coerce_with_context(bind_arg(separator)?, Type::Text, context)?;
+            let delimiter = match delimiter.kind {
+                Kind::Literal(Value::Text(s)) => s,
+                Kind::Literal(Value::Null) => String::new(),
+                _ => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "string_agg requires a constant delimiter",
+                    ));
+                }
+            };
+            (
+                Operation::StringAgg(delimiter),
+                Some(bind::coerce_with_context(value, Type::Text, context)?),
+            )
+        }
+        ("avg", [arg]) => {
+            let input = bind_arg(arg)?;
+            if !matches!(input.ty, Type::Int2 | Type::Int4 | Type::Int8) {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only integer AVG inputs are supported",
+                ));
+            }
+            (Operation::Average, Some(input))
+        }
         ("count", []) => (Operation::Count, None),
         ("count", [arg]) => (Operation::Count, Some(bind_arg(arg)?)),
         ("json_agg", [arg]) => {
@@ -188,6 +251,8 @@ pub(super) fn bind_aggregate(
         Operation::Count => Type::Int8,
         Operation::BoolOr => Type::Bool,
         Operation::JsonAgg => Type::Json,
+        Operation::StringAgg(_) => Type::Text,
+        Operation::Average => Type::Numeric,
         Operation::Sum(ty) | Operation::Min(ty) | Operation::Max(ty) => ty,
     };
     let index = if let Some(index) = plans.iter().position(|p| {
@@ -217,14 +282,20 @@ pub(super) fn bind_aggregate(
 pub(super) struct State {
     totals: Vec<Option<i128>>,
     extrema: BTreeMap<usize, Value>,
-    json: BTreeMap<usize, String>,
+    strings: BTreeMap<usize, String>,
+    counts: BTreeMap<usize, i64>,
 }
 
 impl State {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of_val(self.totals.as_slice())
             + self.extrema.len() * (std::mem::size_of::<Value>() + 64)
-            + self.json.values().map(|s| s.capacity() + 64).sum::<usize>()
+            + self.counts.len() * 80
+            + self
+                .strings
+                .values()
+                .map(|s| s.capacity() + 64)
+                .sum::<usize>()
     }
 
     pub(super) fn accumulate(
@@ -243,11 +314,25 @@ impl State {
                 .transpose()?;
             match (&plan.operation, value) {
                 (Operation::JsonAgg, Some(value)) => {
-                    let output = self.json.entry(index).or_default();
+                    let output = self.strings.entry(index).or_default();
                     output.push_str(if output.is_empty() { "[" } else { ", " });
                     super::super::json::append(output, value)?;
                 }
                 (_, Some(Value::Null)) => {}
+                (Operation::StringAgg(separator), Some(Value::Text(text))) => {
+                    let seen = self.strings.contains_key(&index);
+                    let output = self.strings.entry(index).or_default();
+                    let sep = if seen { separator.as_str() } else { "" };
+                    if output.len() + sep.len() + text.len() > MAX_BYTES {
+                        return Err(limit("string_agg output limit exceeded"));
+                    }
+                    output.push_str(sep);
+                    output.push_str(&text);
+                }
+                (Operation::Average, Some(Value::Integer(n))) => {
+                    *total = Some(total.unwrap_or(0) + i128::from(n));
+                    *self.counts.entry(index).or_default() += 1;
+                }
                 (
                     op @ (Operation::Min(_) | Operation::Max(_)),
                     Some(
@@ -300,7 +385,7 @@ impl State {
         for (i, plan) in plans.iter().enumerate() {
             let value = match self.totals.get(i).copied().flatten() {
                 None if plan.operation == Operation::JsonAgg => {
-                    if let Some(mut output) = self.json.remove(&i) {
+                    if let Some(mut output) = self.strings.remove(&i) {
                         output.push(']');
                         super::super::json::validate(&output)?;
                         Value::Json(output)
@@ -308,7 +393,13 @@ impl State {
                         Value::Null
                     }
                 }
+                None if matches!(plan.operation, Operation::StringAgg(_)) => {
+                    self.strings.remove(&i).map_or(Value::Null, Value::Text)
+                }
                 None if plan.operation == Operation::Count => Value::Integer(0),
+                Some(n) if plan.operation == Operation::Average => Value::Numeric(
+                    crate::sql::numeric::input(&n.to_string())?.divide_integer(self.counts[&i])?,
+                ),
                 None => self.extrema.remove(&i).unwrap_or(Value::Null),
                 Some(n) if plan.operation == Operation::Sum(Type::Numeric) => {
                     Value::Numeric(crate::sql::numeric::input(&n.to_string())?)
