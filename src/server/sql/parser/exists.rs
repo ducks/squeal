@@ -19,12 +19,14 @@ pub(in super::super) fn local(source: &Source, name: &str) -> bool {
 }
 
 // Move only conjunctive equality probes out of the inner WHERE clause.
-// Outer columns are qualified so local names keep their normal scope.
+// The parser knows qualified names. Planning can also resolve bare names
+// after the inner and outer relation columns are available.
 fn extract(
     expr: Expr,
     query: &mut Select,
     outer: &mut Vec<Expr>,
     depth: usize,
+    bare_outer: &impl Fn(&str) -> bool,
 ) -> Result<Option<Expr>> {
     if depth > 64 {
         return Err(SqlError::new("54000", "expression nesting limit exceeded"));
@@ -34,8 +36,8 @@ fn extract(
         return Ok(Some(expr));
     };
     if op == "and" {
-        let left = extract(*left, query, outer, depth + 1)?;
-        let right = extract(*right, query, outer, depth + 1)?;
+        let left = extract(*left, query, outer, depth + 1, bare_outer)?;
+        let right = extract(*right, query, outer, depth + 1, bare_outer)?;
         return Ok(match (left, right) {
             (Some(a), Some(b)) => Some(Expr {
                 position,
@@ -44,7 +46,11 @@ fn extract(
             (a, b) => a.or(b),
         });
     }
-    let foreign = |e: &Expr| matches!(&e.kind,ExprKind::Column(Some(name),_) if !query.sources.iter().any(|s|local(s,name)));
+    let foreign = |e: &Expr| match &e.kind {
+        ExprKind::Column(Some(name), _) => !query.sources.iter().any(|s| local(s, name)),
+        ExprKind::Column(None, name) => bare_outer(name),
+        _ => false,
+    };
     if op == "=" && foreign(&left) != foreign(&right) {
         if outer.len() >= 32 {
             return Err(SqlError::new(
@@ -75,8 +81,17 @@ pub(super) fn keys(query: &mut Select) -> Result<Vec<Expr>> {
         ));
     }
     let mut outer = Vec::new();
+    extend_keys(query, &mut outer, |_| false)?;
+    Ok(outer)
+}
+
+pub(in super::super) fn extend_keys(
+    query: &mut Select,
+    outer: &mut Vec<Expr>,
+    bare_outer: impl Fn(&str) -> bool,
+) -> Result<()> {
     if let Some(filter) = query.filter.take() {
-        query.filter = extract(filter, query, &mut outer, 0)?;
+        query.filter = extract(filter, query, outer, 0, &bare_outer)?;
     }
     if !outer.is_empty()
         && (query.offset.is_some()
@@ -90,5 +105,5 @@ pub(super) fn keys(query: &mut Select) -> Result<Vec<Expr>> {
         ));
     }
     query.exists_keys = Some(outer.len());
-    Ok(outer)
+    Ok(())
 }

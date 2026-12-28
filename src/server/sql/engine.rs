@@ -2928,7 +2928,7 @@ fn prepare_select_bound<'a>(
 }
 
 fn prepare_select_arm<'a>(
-    select: Select,
+    mut select: Select,
     catalog: &'a Catalog,
     parameter_types: &[Type],
     inference: Option<std::sync::Arc<super::inference::Context>>,
@@ -2950,7 +2950,7 @@ fn prepare_select_arm<'a>(
     let mut originals = BTreeSet::new();
     let mut plans = Vec::new();
     let mut visible = Vec::new();
-    for source in select.sources {
+    for source in std::mem::take(&mut select.sources) {
         let (plan, indices) = bind_source_columns(
             source,
             catalog,
@@ -2967,6 +2967,13 @@ fn prepare_select_arm<'a>(
         columns.extend(plan.columns.clone());
         plans.push(plan);
     }
+    correlated::resolve_exists(
+        &mut select,
+        catalog,
+        &columns,
+        &visible,
+        binding.search_path,
+    )?;
     let mut memberships = Vec::new();
     let mut types = Vec::new();
     let mut correlations = BTreeMap::new();
