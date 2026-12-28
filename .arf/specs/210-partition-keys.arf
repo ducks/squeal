@@ -4,7 +4,7 @@ how = "Validate plain keys, expose the partitioned relation kind and prevent dir
 backup = "Only support bare roots with no child partitions."
 [context]
 id = "210-partition-keys"
-status = "in_progress"
+status = "complete"
 branch = "feature/partition-keys"
 depends_on = ["175-upstream-schema-enum"]
 spec = ".arf/SPEC.md"
