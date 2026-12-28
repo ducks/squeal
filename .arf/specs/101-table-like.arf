@@ -1,0 +1,16 @@
+what = "Expand CREATE TABLE LIKE against ordinary tables with independent storage and selected metadata."
+why = "The opening create_table_like.sql cases combine inherited and copied columns, defaults and constraints in a single table definition."
+how = "Resolve sources in the executing catalog. Merge copied columns in declaration order before inheritance, retain resolved default dependencies, compile named CHECKs and stage primary keys and comments against the new table."
+backup = "Reject mixed temporary and permanent catalogs, unsupported options and unsupported index definitions before publishing the target."
+
+[context]
+id = "101-table-like"
+status = "complete"
+branch = "feature/table-like"
+depends_on = ["042-setup-inheritance", "011b17-column-defaults", "011b30-named-checks", "011b85-primary-keys"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/parser/gram.y", "src/backend/parser/parse_utilcmd.c", "src/backend/commands/tablecmds.c", "src/test/regress/sql/create_table_like.sql", "src/test/regress/expected/create_table_like.out"]
+acceptance = ["Compare copied metadata, inheritance order, duplicate columns, independent data, defaults, constraint enforcement, column comments, sequence sharing, rollback and recovery. Probe the unchanged upstream regression and record its first difference."]
+validation = ["make lint test", "cargo build --bin squeal", "python3 tests/table_like.py", "python3 tests/inheritance.py", "python3 tests/check_storage.py"]
+evidence = ["docs/TABLE-LIKE.md"]

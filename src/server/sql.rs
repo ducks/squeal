@@ -86,6 +86,7 @@ mod text_search_fields;
 pub(crate) mod tid;
 pub(crate) mod timestamp;
 pub(crate) mod timestamptz;
+pub(crate) mod timetz;
 pub(crate) mod timezone;
 mod transaction;
 mod trigram;
@@ -99,6 +100,7 @@ pub(crate) mod uuid;
 mod varchar;
 #[cfg(test)]
 mod write_prepare_tests;
+mod zone_call;
 
 pub use bind::Column;
 pub(crate) use engine::CatalogDelta;

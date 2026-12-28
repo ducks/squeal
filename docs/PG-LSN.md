@@ -15,3 +15,7 @@ Run `python3 tests/pg_lsn.py` against the pinned PostgreSQL reference.
 It covers the wire protocol, catalogs, input validation, arithmetic,
 aggregates, integer concatenation and restart in both storage layouts.
 The upstream regression also tests EXPLAIN output, outside this slice.
+
+The [integer series planner](EXPLAIN-SERIES.md) subsequently added the
+plan required by pg_lsn. The [full schedule](../evidence/milestones/105-upstream-series.json)
+and isolated batches now match the unchanged file.

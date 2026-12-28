@@ -4,8 +4,10 @@ mod anonymous;
 mod escape;
 mod exists;
 mod function;
+mod table_like;
 mod trigger_body;
 pub(super) use anonymous::execute as execute_anonymous;
+pub(super) use table_like::LikeClause;
 
 pub(super) use trigger_body::parse as parse_trigger_body;
 
@@ -27,6 +29,7 @@ pub enum ExprKind {
     Attribute(String, usize, Type),
     Cast(Box<Expr>, Type, Option<usize>, Option<String>),
     ExtractEpoch(Box<Expr>),
+    AtZone(Vec<Expr>),
     UnaryPlus(Box<Expr>),
     BitNot(Box<Expr>),
     UnaryMinus(Box<Expr>),
@@ -203,6 +206,7 @@ pub struct MutationScope {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
     pub serial: Vec<usize>,
@@ -243,6 +247,7 @@ pub enum Statement {
     Rollback,
     Empty,
     Select(Select),
+    Explain(Select),
     Create(
         RelationName,
         Vec<ColumnDefinition>,
@@ -251,6 +256,7 @@ pub enum Statement {
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
     AlterDefault(RelationName, String, Option<Expr>),
+    AddCheck(RelationName, String, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
     AddForeignKey(
         RelationName,
@@ -882,7 +888,10 @@ impl Parser<'_> {
         }
         if matches!(
             ty,
-            Type::Timestamp(_) | Type::Timestamptz(_) | Type::Scalar(super::discovery::Kind::Time)
+            Type::Timestamp(_)
+                | Type::Timestamptz(_)
+                | Type::Timetz(_)
+                | Type::Scalar(super::discovery::Kind::Time)
         ) {
             let precision = if self.eat("(") {
                 let token = self
@@ -900,7 +909,10 @@ impl Parser<'_> {
                     .ok()
                     .filter(|&p| p <= 6)
                     .ok_or_else(|| {
-                        let kind = if ty == Type::Scalar(super::discovery::Kind::Time) {
+                        let kind = if matches!(
+                            ty,
+                            Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                        ) {
                             "time"
                         } else {
                             "timestamp"
@@ -914,24 +926,26 @@ impl Parser<'_> {
             } else {
                 None
             };
-            let mut with_timezone = matches!(ty, Type::Timestamptz(_));
+            let mut with_timezone = matches!(ty, Type::Timestamptz(_) | Type::Timetz(_));
             if self.eat("without") {
                 self.expect("time")?;
                 self.expect("zone")?;
                 if with_timezone {
-                    return Err(self.fail("timestamptz cannot specify WITHOUT TIME ZONE"));
+                    return Err(
+                        self.fail(&format!("{} cannot specify WITHOUT TIME ZONE", ty.name()))
+                    );
                 }
             } else if self.eat("with") {
                 self.expect("time")?;
                 self.expect("zone")?;
                 with_timezone = true;
             }
-            if ty == Type::Scalar(super::discovery::Kind::Time) {
+            if matches!(
+                ty,
+                Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+            ) {
                 if with_timezone {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "time with time zone is not supported",
-                    ));
+                    return Ok(Type::Timetz(precision));
                 }
                 return Ok(precision.map_or(ty, Type::TimeModified));
             }
@@ -1279,7 +1293,7 @@ impl Parser<'_> {
                                 self.tokens.get(self.cursor).map(|t| &t.kind),
                                 Some(TokenKind::String(_))
                             )))
-                    || (matches!(s.as_str(), "time" | "timestamp" | "timestamptz")
+                    || (matches!(s.as_str(), "time" | "timetz" | "timestamp" | "timestamptz")
                         && (self.is("(") || self.is("without") || self.is("with"))) =>
             {
                 self.cursor -= 1;
@@ -1415,6 +1429,24 @@ impl Parser<'_> {
                 left = Expr {
                     position,
                     kind: ExprKind::Binary("[]".into(), Box::new(left), Box::new(index)),
+                };
+                continue;
+            }
+            if minimum <= 10
+                && self.is("at")
+                && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Word(w)) if matches!(w.as_str(),"local"|"time"))
+            {
+                let at = self.tokens[self.cursor].position;
+                self.cursor += 1;
+                let mut args = vec![left];
+                if !self.eat("local") {
+                    self.expect("time")?;
+                    self.expect("zone")?;
+                    args.push(self.expr(11)?);
+                }
+                left = Expr {
+                    position: at,
+                    kind: ExprKind::AtZone(args),
                 };
                 continue;
             }
@@ -2893,6 +2925,16 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if self.eat("check") {
+                    let constraint = constraint.ok_or_else(|| {
+                        SqlError::new("0A000", "unnamed CHECK constraints are not supported")
+                    })?;
+                    return Ok(Statement::AddCheck(
+                        name,
+                        constraint,
+                        self.check_definition()?,
+                    ));
+                }
                 if self.eat("foreign") {
                     return self.foreign_key(name, constraint);
                 }
@@ -3005,8 +3047,28 @@ impl Parser<'_> {
             let query = self.parenthesized_arm()?;
             return self.select_tail(query).map(Statement::Select);
         }
+        if self.eat("explain") {
+            if !(self.eat("(")
+                && self.eat("costs")
+                && (self.eat("off") || self.eat("false"))
+                && self.eat(")")
+                && self.eat("select"))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "only EXPLAIN (COSTS OFF) SELECT is supported",
+                ));
+            }
+            return self.select().map(Statement::Explain);
+        }
         if self.eat("with") {
             return self.recursive_select().map(Statement::Select);
+        }
+        if self.eat("table") {
+            let source = Source::Table(self.relation_name()?, None);
+            return self
+                .select_tail(Self::all_columns(source))
+                .map(Statement::Select);
         }
         if self.eat("select") {
             return Ok(Statement::Select(self.select()?));
@@ -3528,8 +3590,23 @@ impl Parser<'_> {
             let mut columns = Vec::new();
             let mut checks = Vec::new();
             loop {
-                if columns.is_empty() && checks.is_empty() && self.eat(")") {
+                if columns.is_empty()
+                    && checks.is_empty()
+                    && options.like.is_empty()
+                    && self.eat(")")
+                {
                     break;
+                }
+                if self.eat("like") {
+                    if options.like.len() >= 128 {
+                        return Err(SqlError::new("54000", "LIKE clause limit exceeded"));
+                    }
+                    options.like.push(self.like_clause(columns.len())?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
                 }
                 if self.eat("constraint") {
                     let check_name = self.identifier()?;
@@ -3539,22 +3616,7 @@ impl Parser<'_> {
                             "only named table CHECK constraints are supported",
                         ));
                     }
-                    self.expect("(")?;
-                    let start = self
-                        .tokens
-                        .get(self.cursor)
-                        .ok_or_else(|| self.fail("expected check expression"))?
-                        .position
-                        - 1;
-                    self.expr(0)?;
-                    let end = self
-                        .tokens
-                        .get(self.cursor)
-                        .ok_or_else(|| self.fail("expected closing check parenthesis"))?
-                        .position
-                        - 1;
-                    self.expect(")")?;
-                    checks.push((check_name, self.source[start..end].iter().collect()));
+                    checks.push((check_name, self.check_definition()?));
                     if checks.len() > 32 {
                         return Err(SqlError::new(
                             "54000",
@@ -4671,9 +4733,9 @@ pub(super) fn validate_enum_references(
         Statement::CreateAs(_, _, select, _) | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
-        Statement::Select(select) | Statement::CreateView(_, select, _, _) => {
-            validate_select_enum_references(select, enums)
-        }
+        Statement::Select(select)
+        | Statement::Explain(select)
+        | Statement::CreateView(_, select, _, _) => validate_select_enum_references(select, enums),
         Statement::Create(_, columns, ..) => {
             for (_, ty, _, default) in columns {
                 validate_enum_type(*ty, enums)?;
@@ -4717,6 +4779,7 @@ pub(super) fn validate_enum_references(
         | Statement::Rollback
         | Statement::Empty
         | Statement::AlterDefault(_, _, None)
+        | Statement::AddCheck(..)
         | Statement::AddPrimaryKey(..)
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
@@ -4872,6 +4935,7 @@ fn validate_enum_expression(expression: &Expr, enums: &super::enums::Registry) -
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {

@@ -122,8 +122,9 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        scan(&self.plans, parameters, context, &mut |row| {
-            if let Some(filter) = &self.filter {
+        let physical = series_plan::Plan::build(self);
+        let mut project = |row: &[Value]| {
+            if let Some(filter) = self.filter.as_ref().filter(|_| physical.is_none()) {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -143,6 +144,10 @@ impl PreparedSelect<'_> {
                 return Ok(false);
             }
             Ok(count.is_none_or(|count| seen < offset.saturating_add(count)))
-        })
+        };
+        match &physical {
+            Some(plan) => plan.scan(parameters, context, &mut project),
+            None => scan(&self.plans, parameters, context, &mut project),
+        }
     }
 }

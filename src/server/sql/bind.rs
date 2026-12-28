@@ -57,6 +57,7 @@ pub enum Kind {
     Subscripts(Box<Bound>, Box<Bound>, bool),
     Identifier(super::functions::Function, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
+    Zone(super::zone_call::Operation, Vec<Bound>),
     TimePart(Vec<Bound>, bool),
     Rank(Vec<Bound>),
     Unicode(super::functions::Function, Vec<Bound>),
@@ -195,6 +196,7 @@ pub(super) fn validate_enum_references(
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -291,6 +293,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -358,6 +361,7 @@ pub fn coerce_mode_with_context(
         ));
     }
     super::column_functions::validate_cast(expr.ty, target)?;
+    super::timetz::validate_cast(expr.ty, target)?;
     if expr.ty != target
         && (matches!(expr.ty, Type::Domain(_)) || matches!(target, Type::Domain(_)))
     {
@@ -557,6 +561,7 @@ pub fn common_type(
                 Type::Float8
             }
             (Type::Timestamp(_), Type::Timestamp(_)) => target,
+            (Type::Timetz(_), Type::Timetz(_)) => Type::Timetz(None),
             (Type::Timestamptz(_), Type::Timestamptz(_)) => target,
             (Type::Timestamp(_) | Type::Date, Type::Timestamptz(_))
             | (Type::Timestamptz(_), Type::Timestamp(_) | Type::Date) => Type::Timestamptz(None),
@@ -695,6 +700,7 @@ pub(super) fn variable_position(expr: &Expr) -> Option<usize> {
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => args.iter().find_map(variable_position),
@@ -855,6 +861,7 @@ fn preserves_label(expr: &Expr) -> bool {
         | ExprKind::Field(..)
         | ExprKind::Exists(..)
         | ExprKind::Row(..)
+        | ExprKind::AtZone(..)
         | ExprKind::Coalesce(..)
         | ExprKind::NullIf(..)
         | ExprKind::MinMax(..) => true,
@@ -932,7 +939,10 @@ fn bind_scalar(
         ),
         ExprKind::ExtractEpoch(inner) => {
             let input = child(inner)?;
-            if input.ty.string_cast_type() == Type::Scalar(super::discovery::Kind::Time) {
+            if matches!(
+                input.ty.string_cast_type(),
+                Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+            ) {
                 let unit = Bound {
                     kind: Kind::Literal(Value::Text("epoch".into())),
                     ty: Type::Text,
@@ -1155,6 +1165,9 @@ fn bind_scalar(
             }
             if matches!(op.as_str(), "+" | "-" | "/" | "%" | "*" | "^") {
                 b = child(b_expr)?;
+                if op == "+" && matches!((a.ty, b.ty), (Type::Timetz(_), Type::Timetz(_))) {
+                    return Err(SqlError::new("42883","operator does not exist: time with time zone + time with time zone").at(expr.position).hint("No operator matches the given name and argument types. You might need to add explicit type casts."));
+                }
                 if op == "+"
                     && [a.ty, b.ty]
                         .iter()
@@ -1523,6 +1536,11 @@ fn bind_scalar(
             return super::record::bind_field(child(inner)?, name, expr.position);
         }
         ExprKind::Row(_) => unreachable!("rows are bound before scalar dispatch"),
+        ExprKind::AtZone(args) => {
+            let mut values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+            values.reverse();
+            return super::zone_call::bind("timezone", values, expr.position);
+        }
         ExprKind::Coalesce(args) => {
             let args_bound = args.iter().map(child).collect::<Result<Vec<_>>>()?;
             let positions: Vec<_> = args.iter().map(|arg| arg.position).collect();
@@ -1630,15 +1648,23 @@ fn bind_scalar(
                 }
             }
             let local = name.split_once('.').map_or(name.as_str(), |(_, n)| n);
+            if matches!(name.as_str(), "timezone" | "current_setting") {
+                return super::zone_call::bind(
+                    name,
+                    args.iter().map(child).collect::<Result<_>>()?,
+                    expr.position,
+                );
+            }
             if matches!(name.as_str(), "date_part" | "extract") && args.len() == 2 {
                 let unit = child(&args[0])?;
                 let time = child(&args[1])?;
-                if time.ty.string_cast_type() == Type::Scalar(super::discovery::Kind::Time)
-                    && matches!(
-                        unit.ty,
-                        Type::Text | Type::Unknown | Type::Varchar(_) | Type::Name
-                    )
-                {
+                if matches!(
+                    time.ty.string_cast_type(),
+                    Type::Scalar(super::discovery::Kind::Time) | Type::Timetz(_)
+                ) && matches!(
+                    unit.ty,
+                    Type::Text | Type::Unknown | Type::Varchar(_) | Type::Name
+                ) {
                     let float = name == "date_part";
                     return Ok(Bound {
                         kind: Kind::TimePart(vec![coerce(unit, Type::Text)?, time], float),
@@ -2134,6 +2160,7 @@ fn bind_scalar(
                     Function::NumericIn
                         | Function::DomainIn
                         | Function::TimeIn
+                        | Function::TimetzIn
                         | Function::IntervalIn
                         | Function::BpcharIn
                         | Function::BitIn
@@ -2181,7 +2208,7 @@ fn bind_scalar(
                         Kind::NumericInput(values)
                     } else if array {
                         Kind::ArrayInput(values)
-                    } else if timestamp {
+                    } else if timestamp || named(name) == Some(Function::TimetzIn) {
                         Kind::TimestampInput(values)
                     } else {
                         Kind::StringInput(values)
@@ -2202,6 +2229,8 @@ fn bind_scalar(
                         Type::Numeric
                     } else if array {
                         Type::AnyArray
+                    } else if named(name) == Some(Function::TimetzIn) {
+                        Type::Timetz(None)
                     } else if timestamptz {
                         Type::Timestamptz(None)
                     } else if timestamp {
@@ -2856,6 +2885,7 @@ fn evaluate_scalar(
                 .collect::<Result<Vec<_>>>()?;
             super::identifiers::evaluate(*function, &values, context)?
         }
+        Kind::Zone(op, args) => super::zone_call::evaluate(*op, args, row, parameters, context)?,
         Kind::TimePart(args, float) => super::clock_types::time_part(
             evaluate(&args[0], row, parameters, context)?,
             evaluate(&args[1], row, parameters, context)?,
@@ -3013,6 +3043,19 @@ fn evaluate_scalar(
             } else if let [Value::Text(text), Value::Integer(_), Value::Integer(typmod)] =
                 values.as_slice()
             {
+                if matches!(expr.ty, Type::Timetz(_)) {
+                    if !(-1..=6).contains(typmod) {
+                        return Err(SqlError::new(
+                            "22023",
+                            "time precision must be between 0 and 6",
+                        ));
+                    }
+                    return Ok(Value::Timetz(super::timetz::input(
+                        text,
+                        (*typmod >= 0).then_some(*typmod as u8),
+                        context,
+                    )?));
+                }
                 let timestamptz = matches!(expr.ty, Type::Timestamptz(_));
                 let value = if timestamptz {
                     super::timestamptz::input(text, context.timezone)?

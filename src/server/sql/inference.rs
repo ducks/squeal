@@ -215,6 +215,7 @@ fn annotate(expr: &mut Expr, context: &Arc<Context>, depth: usize) -> Result<()>
         | ExprKind::RoutineCall(_, args)
         | ExprKind::Exists(_, args)
         | ExprKind::Row(args)
+        | ExprKind::AtZone(args)
         | ExprKind::Coalesce(args)
         | ExprKind::NullIf(args)
         | ExprKind::MinMax(_, args) => {
@@ -319,6 +320,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::IndexDefinition(args)
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
+        | Kind::Zone(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)

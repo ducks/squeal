@@ -6,7 +6,7 @@ from extended_protocol_reference import Client
 OIDS = '16, 18, 19, 20, 23, 24, 25, 26, 2275'
 SCALAR_AND_ARRAY_OIDS = (
     '22, 30, 1006, 1013, 142, 143, 600, 601, 602, 603, 604, 628, 629, 650, 651, 718, 719, 774, 775, 790, '
-    '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187'
+    '791, 829, 1014, 1017, 1018, 1019, 1020, 1027, 1040, 1042, 1083, 1183, 1186, 1187, 1266'
 )
 NAMES = "'bool', 'char', 'name', 'int8', 'int4', 'regproc', 'text', 'oid', 'cstring'"
 FIELDS = 't.oid, t.typname, t.typelem, t.typdelim, t.typinput, t.typtype, t.typbasetype'
@@ -114,7 +114,7 @@ def check_protocol(reference_port, squeal_port):
             ['1028', '_oid'], ['1040', '_macaddr'], ['1041', '_inet'], ['1042', 'bpchar'],
             ['1043', 'varchar'], ['1082', 'date'], ['1083', 'time'], ['1114', 'timestamp'],
             ['1115', '_timestamp'], ['1182', '_date'], ['1183', '_time'], ['1184', 'timestamptz'],
-            ['1185', '_timestamptz'], ['1186', 'interval'], ['1187', '_interval'], ['1231', '_numeric'],
+            ['1185', '_timestamptz'], ['1186', 'interval'], ['1187', '_interval'], ['1231', '_numeric'], ['1266', 'timetz'],
             ['1560', 'bit'], ['1561', '_bit'], ['1562', 'varbit'], ['1563', '_varbit'],
             ['1700', 'numeric'], ['2205', 'regclass'], ['2275', 'cstring'], ['2276', 'any'], ['2277', 'anyarray'], ['2283', 'anyelement'],
             ['2950', 'uuid'], ['2951', '_uuid'], ['3220', 'pg_lsn'], ['3221', '_pg_lsn'], ['3500', 'anyenum'], ['3614', 'tsvector'],

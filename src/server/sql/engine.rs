@@ -15,6 +15,7 @@ mod index_definition;
 mod join_using;
 mod mutation;
 mod series;
+mod series_plan;
 pub(super) mod subscripts;
 mod update;
 pub(super) use mutation::Mutation;
@@ -36,6 +37,7 @@ pub(super) mod membership;
 mod namespace_tests;
 mod ordered_index;
 mod primary_key;
+mod table_like;
 #[cfg(test)]
 mod trigram_tests;
 #[cfg(test)]
@@ -43,6 +45,7 @@ mod unaccent_tests;
 #[cfg(test)]
 mod vector_tests;
 mod view_cursor;
+mod view_definition;
 mod view_execution;
 mod view_projection;
 mod view_query;
@@ -894,6 +897,7 @@ pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
         }
         (Value::Range(v), Type::Range(kind)) => v.kind == kind,
         (Value::Tid(..), super::tid::TYPE) => true,
+        (Value::Timetz(v), Type::Timetz(p)) => v.valid(p),
         (Value::Scalar(super::discovery::Kind::Time, s), Type::TimeModified(p)) => {
             super::discovery::Kind::Time.parse(s, i32::from(p)).as_ref() == Ok(value)
         }
@@ -1162,7 +1166,7 @@ pub(super) fn execute_with_notices(
     notices: &mut Vec<String>,
 ) -> Result<Output> {
     if serial::needs_expansion(&statement) {
-        return serial::expand(statement, catalog, |step, staged| {
+        return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
         });
     }
@@ -1191,7 +1195,7 @@ pub(super) fn execute_with_notices(
             "no schema has been selected to create in",
         ));
     }
-    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
+    if matches!(&statement, Statement::AlterDefault(name, ..) | Statement::AddCheck(name,..) | Statement::AddPrimaryKey(name, ..) | Statement::DropConstraint(name, ..) if catalog.has_children(&name.name))
     {
         return Err(SqlError::new(
             "0A000",
@@ -1382,6 +1386,9 @@ pub(super) fn execute_with_notices(
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
+        Statement::AddCheck(name, constraint, sql) => {
+            checks::add(catalog, name, constraint, sql, context.search_path)
+        }
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
@@ -1396,9 +1403,18 @@ pub(super) fn execute_with_notices(
             catalog.alter_sequence_owner(name, owner, context.search_path)
         }
         statement @ (Statement::Create(..) | Statement::CreateAs(..)) => {
+            let mut copied_defaults = BTreeMap::new();
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
-                    Statement::Create(name, definitions, checks, options) => {
+                    Statement::Create(name, definitions, mut checks, options) => {
+                        let definitions = table_like::columns(
+                            catalog,
+                            definitions,
+                            options.like,
+                            &mut checks,
+                            &mut copied_defaults,
+                            context.search_path,
+                        )?;
                         let tablespace = catalog.spaces.resolve(options.space.as_deref())?;
                         let (definitions, parents) = inheritance::columns(
                             catalog,
@@ -1570,13 +1586,17 @@ pub(super) fn execute_with_notices(
                     .checked_add(not_null::column_bytes(&column))
                     .filter(|n| *n <= MAX_BYTES)
                     .ok_or_else(|| limit("volatile catalog memory limit exceeded"))?;
-                if let Some(expr) = default {
-                    let value = defaults::StoredDefault::new_with_catalog(
+                let value = if let Some(expr) = default {
+                    Some(defaults::StoredDefault::new_with_catalog(
                         &expr,
                         &column,
                         catalog,
                         context.into(),
-                    )?;
+                    )?)
+                } else {
+                    copied_defaults.remove(&column.name)
+                };
+                if let Some(value) = value {
                     bytes = bytes
                         .checked_add(value.bytes())
                         .filter(|n| *n <= MAX_BYTES)
@@ -1860,6 +1880,11 @@ pub(super) fn execute_with_notices(
                 .with_returning(&returning)?
                 .with_conflict(conflict)
                 .execute_with_context(catalog, &[], context)
+        }
+        Statement::Explain(select) => {
+            let query =
+                prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
+            series_plan::explain(&query)
         }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
@@ -2791,6 +2816,19 @@ fn prepare_select_arm<'a>(
                     return Err(SqlError::new("42P01", "wildcard has no matching source"));
                 }
             }
+            Item::Expr(
+                Expr {
+                    kind: super::parser::ExprKind::Call(name, args),
+                    ..
+                },
+                alias,
+            ) if name == "pg_get_viewdef" => {
+                let mut bound = view_definition::bind(&args, catalog, binding)?;
+                if let Some(alias) = alias {
+                    bound.label = alias;
+                }
+                projections.push(bound);
+            }
             Item::Expr(expr, alias) => {
                 let mut bound = match aggregate::bind_aggregate(
                     &expr,
@@ -3229,8 +3267,17 @@ impl PreparedSelect<'_> {
             return Err(limit("query relation-name memory limit exceeded"));
         }
         let grouped = having.is_some() || !group_by.is_empty() || !aggregates.is_empty();
+        let physical = series_plan::Plan::build(self);
+        let mut groups = physical
+            .as_ref()
+            .filter(|plan| plan.hash_distinct())
+            .map(|_| std::collections::HashSet::new());
         let mut visit = |row: &[Value]| -> Result<bool> {
-            if let Some(filter) = if grouped { having } else { filter } {
+            if let Some(filter) = if grouped {
+                having.as_ref()
+            } else {
+                filter.as_ref().filter(|_| physical.is_none())
+            } {
                 if bind::evaluate(filter, row, parameters, context)? != Value::Bool(true) {
                     return Ok(true);
                 }
@@ -3252,6 +3299,11 @@ impl PreparedSelect<'_> {
                     bind::evaluate(expression, row, parameters, projection_context)?
                 };
                 retain(&mut projected, value)?;
+            }
+            if let Some(seen) = &mut groups {
+                if !seen.insert(series_plan::hash_key(&projected)) {
+                    return Ok(true);
+                }
             }
             let mut keys = Vec::with_capacity(order.len());
             for (key, _) in order {
@@ -3282,13 +3334,15 @@ impl PreparedSelect<'_> {
             if having.is_some() && group_by.is_empty() && aggregates.is_empty() {
                 // A single implicit group without aggregates needs no input rows.
                 visit(&[])?;
+            } else if let Some(plan) = &physical {
+                plan.scan(parameters, context, &mut visit)?;
             } else if !grouped {
                 view_execution::scan(plans, parameters, context, &mut visit)?;
             } else {
                 grouping::scan(self, parameters, context, &mut visit)?;
             }
         }
-        if *distinct {
+        if *distinct && physical.is_none() {
             // All values in a column have one bound type. NULLs compare equal here,
             // unlike SQL predicate equality. Sort in place to avoid a second row set.
             results.sort_unstable_by(|(a, _, _), (b, _, _)| a.cmp(b));
@@ -3313,6 +3367,10 @@ impl PreparedSelect<'_> {
             }
             std::cmp::Ordering::Equal
         });
+        if *distinct && physical.is_some() && groups.is_none() {
+            // The plan requires the sort keys to cover all distinct columns.
+            results.dedup_by(|(a, _, _), (b, _, _)| a == b);
+        }
         // Clamp before converting to usize or adding: SQL int8 counts can exceed row counts.
         let start = offset.min(results.len() as u64) as usize;
         let length = count

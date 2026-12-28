@@ -51,3 +51,15 @@ coverage and a whole-file pass. All 100 DISTINCT rows matched, but the
 one EXPLAIN query produced an error instead of a query plan. That single
 difference disqualifies the file. The same scoring rule applies to error
 positions, field labels and row order.
+
+The [27e5c04 run](../evidence/milestones/105-upstream-series.json) qualified
+30 of 235 files. All 28 previous passes held. The shared series planner
+resolved the pg_lsn plan difference and timetz matched through the final
+view and session-zone queries. Of the remaining 205 files, 200 differed
+and five matched without qualifying.
+
+The first 69 lines of create_table_like matched, up from 11. The first
+difference was an error on GENERATED ALWAYS AS IDENTITY. The following
+psql table description also needs schema-qualified operators in catalog
+queries. The DDL probe separately checks 62 observations across both
+storage layouts, including restart.

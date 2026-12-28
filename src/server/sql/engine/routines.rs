@@ -56,6 +56,7 @@ fn input_rows(catalog: &Catalog) -> Vec<Vec<Value>> {
             | Function::RegclassIn
             | Function::DateIn => (ty, 1, b's'),
             Function::TimeIn
+            | Function::TimetzIn
             | Function::IntervalIn
             | Function::TimestampIn
             | Function::TimestamptzIn => (ty, 3, b's'),

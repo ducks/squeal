@@ -2,7 +2,7 @@ use super::*;
 use crate::sql::{parser::ExprKind, sequence::Options};
 
 pub(in super::super) fn needs_expansion(statement: &Statement) -> bool {
-    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || options.primary.is_some())
+    matches!(statement, Statement::Create(_, _, _, options) if !options.serial.is_empty() || options.primary.is_some() || options.like.iter().any(|c|c.indexes || c.comments))
 }
 
 fn sequence_name(catalog: &Catalog, table: &str, column: &str) -> Result<RelationName> {
@@ -25,12 +25,14 @@ fn sequence_name(catalog: &Catalog, table: &str, column: &str) -> Result<Relatio
 pub(in super::super) fn expand(
     statement: Statement,
     catalog: &mut Catalog,
+    path: crate::sql::SearchPath,
     mut execute: impl FnMut(Statement, &mut Catalog) -> Result<Output>,
 ) -> Result<Output> {
     let Statement::Create(name, mut columns, checks, mut options) = statement else {
         unreachable!("expected CREATE TABLE")
     };
     require_writable(&name)?;
+    let extras = table_like::extras(catalog, &name, &mut options.like, path)?;
     let mut staged = catalog.clone();
     let mut owners = Vec::new();
     for index in std::mem::take(&mut options.serial) {
@@ -82,6 +84,9 @@ pub(in super::super) fn expand(
                 .ok_or_else(|| limit("missing newly created primary key"))?;
             definition.deferred = true;
         }
+    }
+    for step in extras {
+        execute(step, &mut staged)?;
     }
     *catalog = staged;
     Ok(output)

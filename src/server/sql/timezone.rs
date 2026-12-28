@@ -13,7 +13,7 @@ pub enum TimeZone {
 
 const UNIX_EPOCH_MICROS: i64 = 946_684_800_000_000;
 
-fn los_angeles() -> &'static jiff::tz::TimeZone {
+pub(super) fn los_angeles() -> &'static jiff::tz::TimeZone {
     static ZONE: OnceLock<jiff::tz::TimeZone> = OnceLock::new();
     ZONE.get_or_init(|| {
         jiff::tz::TimeZone::tzif(
@@ -24,7 +24,7 @@ fn los_angeles() -> &'static jiff::tz::TimeZone {
     })
 }
 
-fn instant(value: i64) -> Result<Timestamp> {
+pub(super) fn instant(value: i64) -> Result<Timestamp> {
     value
         .checked_add(UNIX_EPOCH_MICROS)
         .and_then(|value| Timestamp::from_microsecond(value).ok())
