@@ -283,6 +283,7 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub exclusion: Option<Vec<String>>,
     pub hash_ops: Vec<Option<String>>,
     pub hash_bound: Option<(i64, i64)>,
     pub if_not_exists: bool,
@@ -4954,6 +4955,43 @@ impl Parser<'_> {
                         return Err(SqlError::new("54000", "LIKE clause limit exceeded"));
                     }
                     options.like.push(self.like_clause(columns.len())?);
+                    if self.eat(")") {
+                        break;
+                    }
+                    self.expect(",")?;
+                    continue;
+                }
+                if self.eat("exclude") {
+                    if options.exclusion.is_some() || options.if_not_exists {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "unsupported exclusion constraint options",
+                        ));
+                    }
+                    self.expect("using")?;
+                    self.expect("gist")?;
+                    self.expect("(")?;
+                    let mut keys = vec![self.identifier()?];
+                    self.expect("with")?;
+                    self.expect("&&")?;
+                    self.expect(")")?;
+                    if self.eat("include") {
+                        self.expect("(")?;
+                        loop {
+                            keys.push(self.identifier()?);
+                            if keys.len() > 32 {
+                                return Err(SqlError::new(
+                                    "54011",
+                                    "cannot use more than 32 columns in an index",
+                                ));
+                            }
+                            if self.eat(")") {
+                                break;
+                            }
+                            self.expect(",")?;
+                        }
+                    }
+                    options.exclusion = Some(keys);
                     if self.eat(")") {
                         break;
                     }

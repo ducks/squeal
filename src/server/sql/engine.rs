@@ -1391,6 +1391,17 @@ pub(super) fn execute_from(
             execute_with_notices(step, staged, context, notices)
         });
     }
+    let mut statement = statement;
+    if let Statement::Create(table, _, _, options) = &mut statement {
+        if let Some(columns) = options.exclusion.take() {
+            let table = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            gist::exclude(&mut candidate, table, columns, context)?;
+            *catalog = candidate;
+            return Ok(output);
+        }
+    }
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,

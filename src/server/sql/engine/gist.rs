@@ -5,7 +5,9 @@ use crate::sql::discovery::Kind::{Box as BoxType, Point};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
+mod exclusion;
 mod radix;
+pub(super) use exclusion::exclude;
 mod space;
 const FANOUT: usize = 16;
 type Rect = [[f64; 2]; 2];
@@ -17,6 +19,8 @@ pub(super) struct Definition {
     pub(super) column: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) include: Vec<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) exclusion: bool,
     #[serde(skip)]
     tree: OnceLock<Arc<Tree>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -160,6 +164,7 @@ impl Definition {
             name,
             column,
             include: include.to_vec(),
+            exclusion: false,
             tree: OnceLock::new(),
             partitioned,
             fillfactor,
@@ -179,6 +184,15 @@ impl Definition {
             .is_some_and(|n| !self.partitioned || !(10..=100).contains(&n))
         {
             return Err(limit("invalid SP-GiST fillfactor"));
+        }
+        if self.exclusion
+            && (self.partitioned
+                || table.columns.get(self.column).map(|c| c.ty) != Some(Type::Scalar(BoxType)))
+        {
+            return Err(SqlError::new(
+                "0A000",
+                "overlap exclusion requires a GiST box key",
+            ));
         }
         if !self.include.is_empty()
             && (self.partitioned
@@ -266,6 +280,9 @@ impl Definition {
             return Ok(tree);
         }
         let tree = Arc::new(Tree::build(table, self.column, &self.include)?);
+        if self.exclusion {
+            self.check_exclusion(table, &tree)?;
+        }
         Ok(self.tree.get_or_init(|| tree))
     }
 }

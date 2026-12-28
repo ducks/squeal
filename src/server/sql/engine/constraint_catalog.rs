@@ -16,6 +16,7 @@ pub(super) struct Identity {
 
 enum Constraint<'a> {
     Required(usize),
+    Exclusion(&'a gist::Definition),
     Check(&'a str),
     Primary(&'a primary_key::Definition),
     Foreign(&'a foreign_key::Definition),
@@ -36,6 +37,12 @@ impl Table {
                 self.primary_key
                     .iter()
                     .map(|pk| (pk.name.as_str(), Constraint::Primary(pk))),
+            )
+            .chain(
+                self.gist_indexes
+                    .iter()
+                    .filter(|i| i.exclusion)
+                    .map(|i| (i.name.as_str(), Constraint::Exclusion(i))),
             )
             .chain(
                 self.foreign_keys
@@ -240,6 +247,10 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     check_columns(&stored_expression(sql)?, t, &mut columns)?;
                     (b'c', keys(&columns))
                 }
+                Constraint::Exclusion(idx) => {
+                    index = catalog.relation_oids[label];
+                    (b'x', keys(&[idx.column]))
+                }
                 Constraint::Primary(pk) => {
                     index = catalog.relation_oids[label];
                     deferred = pk.deferred;
@@ -277,7 +288,7 @@ pub(super) fn table(catalog: &Catalog) -> Result<Table> {
                     C(if foreign { b's' } else { b' ' }),
                     B(local),
                     I(inherited),
-                    B(no_inherit || matches!(code, b'p' | b'f')),
+                    B(no_inherit || matches!(code, b'p' | b'f' | b'x')),
                     B(false),
                     key,
                     target,
@@ -320,6 +331,20 @@ fn definition(catalog: &Catalog, t: &Table, kind: Constraint) -> Result<IndexKey
     let column = |i: usize| quote(&t.columns[i].name);
     Ok(match kind {
         Constraint::Required(i) => format!("NOT NULL {}", column(i)).into(),
+        Constraint::Exclusion(idx) => {
+            let mut sql = format!("EXCLUDE USING gist ({} WITH &&)", column(idx.column));
+            if !idx.include.is_empty() {
+                let names = idx
+                    .include
+                    .iter()
+                    .copied()
+                    .map(column)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                sql.push_str(&format!(" INCLUDE ({names})"));
+            }
+            sql.into()
+        }
         Constraint::Primary(pk) => {
             let names = pk
                 .columns

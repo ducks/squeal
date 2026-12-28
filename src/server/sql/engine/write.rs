@@ -1025,6 +1025,11 @@ impl PreparedInsert {
             available = available
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
+            if idx.exclusion {
+                let mut candidate = table.clone();
+                candidate.rows.extend(staged.clone());
+                idx.check_append(&candidate)?;
+            }
         }
         if table.heap.is_some() {
             available = available

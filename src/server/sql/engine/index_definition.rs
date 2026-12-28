@@ -152,10 +152,16 @@ impl Catalog {
                 let Some(&oid) = self.relation_oids.get(index) else {
                     return;
                 };
-                let sql = format!(
-                    "CREATE {}INDEX {} ON public.{} USING {method} ({}){suffix}",
+                let prefix = format!(
+                    "CREATE {}INDEX {} ON ",
                     if unique { "UNIQUE " } else { "" },
-                    quote(index),
+                    quote(index)
+                );
+                let public_offset = (!suffix.contains(" WHERE ")
+                    && columns.iter().all(|k| k.pretty.is_none()))
+                .then_some(prefix.len());
+                let sql = format!(
+                    "{prefix}public.{} USING {method} ({}){suffix}",
                     quote(name),
                     keys.join(", ")
                 );
@@ -169,7 +175,14 @@ impl Catalog {
                                 + std::mem::size_of::<IndexKey>()
                         })
                         .sum::<usize>();
-                result.entries.insert(oid, IndexDefinition { sql, columns });
+                result.entries.insert(
+                    oid,
+                    IndexDefinition {
+                        sql,
+                        columns,
+                        public_offset,
+                    },
+                );
             };
             if let Some(pk) = &table.primary_key {
                 let keys: Vec<_> = pk.columns.iter().copied().map(column).collect();

@@ -586,6 +586,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 B(true),
                 B(true),
                 B(true),
+                B(false),
                 Value::Scalar(Int2Vector, cols),
                 B(false),
                 B(false),
@@ -627,6 +628,12 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(true),
                     Value::Bool(true),
                     Value::Bool(true),
+                    Value::Bool(
+                        table
+                            .gist_indexes
+                            .iter()
+                            .any(|i| i.name == index && i.exclusion),
+                    ),
                     Value::Scalar(Int2Vector, vector),
                     B(false),
                     B(false),
@@ -677,6 +684,7 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indisvalid", Type::Bool),
             ("indisready", Type::Bool),
             ("indislive", Type::Bool),
+            ("indisexclusion", Type::Bool),
             ("indkey", Type::Scalar(Int2Vector)),
             ("indisclustered", Type::Bool),
             ("indisreplident", Type::Bool),

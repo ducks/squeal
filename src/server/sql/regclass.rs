@@ -160,6 +160,7 @@ pub(crate) struct IndexDefinitions {
 }
 #[derive(Debug)]
 pub(crate) struct IndexDefinition {
+    pub public_offset: Option<usize>,
     pub sql: String,
     pub columns: Vec<IndexKey>,
 }
@@ -201,6 +202,7 @@ impl IndexDefinitions {
                             (
                                 p.index,
                                 IndexDefinition {
+                                    public_offset: None,
                                     sql,
                                     columns: cols
                                         .into_iter()
