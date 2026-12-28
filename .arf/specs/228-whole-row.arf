@@ -1,0 +1,15 @@
+what = "Bind visible relation names as composite records and project scalar mutation results."
+why = "Whole-row values require field typing and RETURNING needs the new row during UPDATE."
+how = "Prefer matching columns, construct record expressions and evaluate projections before publication."
+backup = "Retain record and projection bounds and atomic failure."
+[context]
+id = "228-whole-row"
+status = "complete"
+branch = "feature/whole-row"
+depends_on = ["227-write-rules"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/indirect_toast.sql","src/test/regress/sql/typed_table.sql"]
+acceptance = ["Compare behavior and failure paths on both servers."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/whole_row.py"]
+evidence = ["docs/WHOLE-ROW.md"]

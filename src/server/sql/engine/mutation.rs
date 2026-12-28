@@ -8,7 +8,7 @@ pub(crate) struct Mutation {
     schema: Vec<Column>,
     assignments: Option<Vec<(usize, Bound)>>,
     filter: Option<Bound>,
-    returning: Vec<(usize, Option<String>)>,
+    returning: Vec<Bound>,
     target_len: usize,
     tid: bool,
     current: Option<super::super::parser::CurrentOf>,
@@ -74,7 +74,7 @@ impl Mutation {
         let mut binding = binding.with_enums(catalog.enum_types());
         binding.routines = Some(catalog.routine_registry());
 
-        // SET and WHERE must share a single parameter inference context.
+        // SET, WHERE and RETURNING share a single parameter inference context.
         let deleting = assignments.is_none();
         let (names, expressions): (Vec<_>, Vec<_>) =
             assignments.unwrap_or_default().into_iter().unzip();
@@ -85,7 +85,8 @@ impl Mutation {
                 }
             }
         }
-        let mut inputs = [expressions, filter.into_iter().collect()];
+        let (returning_exprs, labels): (Vec<_>, Vec<_>) = scope.returning.into_iter().unzip();
+        let mut inputs = [expressions, filter.into_iter().collect(), returning_exprs];
         let mut regclass_targets =
             regclass::resolve_rows(&mut inputs, &catalog.relation_names(), binding.search_path)?;
         let target_len = table.columns.len();
@@ -155,7 +156,7 @@ impl Mutation {
             membership_types: &types,
             ..binding
         };
-        let [values, predicates] = inputs;
+        let [values, predicates, returning_exprs] = inputs;
         let mut assignments = if deleting {
             None
         } else {
@@ -187,17 +188,6 @@ impl Mutation {
         if tid {
             schema.pop();
         }
-        let parameter_types = if let Some(context) = inference {
-            for (_, bound) in assignments.iter_mut().flatten() {
-                inference::finish(bound)?;
-            }
-            if let Some(expr) = &mut filter {
-                inference::finish(expr)?;
-            }
-            context.resolved_types()?
-        } else {
-            Vec::new()
-        };
         // EXCLUDED is visible only while computing SET and WHERE.
         if conflict {
             schema.truncate(target_len);
@@ -217,23 +207,40 @@ impl Mutation {
                 ));
             }
         }
-        let mut returning = scope
-            .returning
+        let mut returning = returning_exprs
             .into_iter()
+            .zip(labels)
             .map(|(expr, alias)| {
-                let bound = bind::bind_with_aliases(&expr, &schema, &aliases, binding)?;
-                let Kind::Column(i) = bound.kind else {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "RETURNING requires column references",
-                    ));
-                };
-                Ok((i, alias))
+                let mut bound = bind::bind_with_aliases(&expr, &schema, &aliases, binding)?;
+                if let Some(name) = alias {
+                    bound.label = name;
+                }
+                Ok(bound)
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
         if scope.current.as_ref().is_some_and(|c| c.returning_all) {
-            returning = (0..target_len).map(|i| (i, None)).collect();
+            returning = (0..target_len)
+                .map(|i| Bound {
+                    kind: Kind::Column(i),
+                    ty: schema[i].ty,
+                    label: schema[i].name.clone(),
+                })
+                .collect();
         }
+        let parameter_types = if let Some(context) = inference {
+            for (_, bound) in assignments.iter_mut().flatten() {
+                inference::finish(bound)?;
+            }
+            if let Some(expr) = &mut filter {
+                inference::finish(expr)?;
+            }
+            for expr in &mut returning {
+                inference::finish(expr)?;
+            }
+            context.resolved_types()?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             current: scope.current,
             oid: catalog.relation_oids.get(&target.name).copied(),
@@ -255,10 +262,10 @@ impl Mutation {
     pub(in super::super) fn describe(&self) -> Vec<Column> {
         self.returning
             .iter()
-            .map(|(i, alias)| Column {
+            .map(|expr| Column {
                 qualifier: None,
-                name: alias.as_ref().unwrap_or(&self.schema[*i].name).clone(),
-                ty: self.schema[*i].ty,
+                name: expr.label.clone(),
+                ty: expr.ty,
             })
             .collect()
     }
@@ -517,15 +524,17 @@ impl Mutation {
                 }
                 if !self.returning.is_empty() {
                     let mut result = Vec::with_capacity(self.returning.len());
-                    for &(i, _) in &self.returning {
-                        let value = if i < self.target_len {
-                            &row[i]
-                        } else {
-                            &input[i]
-                        };
+                    let mut projection = Cow::Borrowed(row);
+                    if input.len() > self.target_len {
+                        projection
+                            .to_mut()
+                            .extend_from_slice(&input[self.target_len..]);
+                    }
+                    for expr in &self.returning {
+                        let value = bind::evaluate(expr, &projection, values, context)?;
                         projected =
                             write::budget(projected, value.bytes() + std::mem::size_of::<Value>())?;
-                        result.push(value.clone());
+                        result.push(value);
                     }
                     output.rows.push(result);
                 }

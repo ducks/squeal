@@ -3370,14 +3370,8 @@ impl Parser<'_> {
 
     fn mutation_returning(&mut self) -> Result<Vec<(Expr, Option<String>)>> {
         self.returning_columns(|parser| {
-            let name = parser.identifier()?;
-            let position = parser.tokens[parser.cursor - 1].position;
-            let kind = if parser.eat(".") {
-                ExprKind::Column(Some(name), parser.identifier()?)
-            } else {
-                ExprKind::Column(None, name)
-            };
-            Ok((Expr { kind, position }, parser.optional_relation_alias()?))
+            let expr = parser.expr(0)?;
+            Ok((expr, parser.optional_relation_alias()?))
         })
     }
 

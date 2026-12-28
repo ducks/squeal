@@ -1402,6 +1402,33 @@ fn bind_scalar(
                 .at(expr.position));
             }
             let Some((index, column)) = matches.first() else {
+                // An unqualified name resolves to a column before a range variable.
+                if qualifier.is_none() {
+                    let fields: Vec<_> = columns
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| {
+                            c.qualifier.as_ref() == Some(name)
+                                && !matches!(
+                                    c.name.as_str(),
+                                    "ctid" | "tableoid" | "xmin" | "xmax" | "cmin" | "cmax"
+                                )
+                        })
+                        .map(|(index, c)| Bound {
+                            ty: c.ty,
+                            label: c.name.clone(),
+                            kind: Kind::Column(index),
+                        })
+                        .collect();
+                    if !fields.is_empty() {
+                        super::record::check_width(fields.len())?;
+                        return Ok(Bound {
+                            ty: Type::Record,
+                            label: name.clone(),
+                            kind: Kind::Row(fields),
+                        });
+                    }
+                }
                 return Err(
                     SqlError::new("42703", format!("column \"{name}\" does not exist"))
                         .at(expr.position),
