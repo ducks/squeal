@@ -846,7 +846,7 @@ pub(super) fn arithmetic(
     {
         return Err(SqlError::new("42725","operator is not unique: time without time zone + time without time zone").at(position).hint("Could not choose a best candidate operator. You might need to add explicit type casts."));
     }
-    if matches!(op, "-" | "*") {
+    if matches!(op, "+" | "-" | "*") {
         match (a.ty, b.ty) {
             (Type::Unknown, ty @ (Type::Int2 | Type::Int4 | Type::Int8)) => {
                 a = coerce_with_context(a, ty, context)?

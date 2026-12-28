@@ -1103,6 +1103,7 @@ impl State {
                         &statement.plan,
                         &portal.values,
                         portal.snapshot.as_ref(),
+                        Some(name),
                     )
                     .await?;
                 if !output.rows.is_empty()

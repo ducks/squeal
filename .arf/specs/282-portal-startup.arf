@@ -1,0 +1,16 @@
+what = "Protect in-flight cursors during procedural OPEN and extended query execution."
+why = "A function can inspect pg_cursors and request CLOSE while its own portal is being initialized. Dropping the active portal would invalidate the executor."
+how = "Track pending and active cursor names per statement, execute bounded OPEN and FETCH blocks, run conditional dynamic CLOSE commands and publish surviving cursors at successful completion."
+backup = "Limit active nesting, cursor count and retained bytes. Restrict procedural expressions, dynamic commands and result shapes."
+
+[context]
+id = "282-portal-startup"
+status = "complete"
+branch = "feature/portal-startup"
+depends_on = ["139-sql-cursors","281-range-routing"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/utils/mmgr/portalmem.c","src/backend/executor/spi.c","src/test/regress/sql/portals_inflight.sql"]
+acceptance = ["Pass unchanged portals_inflight.sql and compare dynamic CLOSE, read-only locking errors, named cursor visibility and rollback with PostgreSQL."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/portal_startup.py","python3 tests/sql_cursors.py"]
+evidence = ["docs/PORTAL-STARTUP.md"]

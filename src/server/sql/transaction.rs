@@ -1,6 +1,6 @@
 mod advisory;
 mod copy_export;
-mod cursors;
+pub(super) mod cursors;
 #[cfg(test)]
 mod lock_timeout_tests;
 mod login;
@@ -712,7 +712,7 @@ impl Session {
         snapshot: Option<&super::SelectSnapshot>,
     ) -> Result<(Output, Option<SqlError>), SqlError> {
         let (output, notice, failure) = self
-            .execute_bound_partial(statement, values, snapshot)
+            .execute_bound_partial(statement, values, snapshot, None)
             .await?;
         match failure {
             Some(error) => Err(error),
@@ -725,6 +725,7 @@ impl Session {
         statement: &super::PreparedStatement,
         values: &[super::Value],
         snapshot: Option<&super::SelectSnapshot>,
+        active_portal: Option<&str>,
     ) -> Result<(Output, Option<SqlError>, Option<SqlError>), SqlError> {
         let mut failure = None;
         let result = async {
@@ -780,8 +781,11 @@ impl Session {
                             if tx.dirty {
                                 tx.identity.assign();
                             }
+                            let frame =
+                                cursors::Frame::new(&tx.working, &tx.cursors, active_portal);
                             let context = super::EvaluationContext {
                                 txid: Some(&tx.identity),
+                                portals: Some(&frame),
                                 ..context
                             };
                             let result = statement
@@ -795,6 +799,9 @@ impl Session {
                                     failure = error;
                                     (output, None)
                                 });
+                            if result.is_ok() && failure.is_none() {
+                                frame.finish(&mut tx.cursors)?;
+                            }
                             let messages = tx.identity.take_notices();
                             if self.settings.allows_notice() {
                                 self.notices.extend(messages);
@@ -1183,6 +1190,33 @@ impl Session {
             _ => {
                 let _guard = self.lock().await?;
             }
+        }
+        let context = self.command_context();
+        if let Some(block) = parser::portal::anonymous(body, context)? {
+            let idle = matches!(self.ownership, Ownership::Idle);
+            self.start_extended_command().await?;
+            let (Ownership::Explicit(tx) | Ownership::Implicit(tx)) = &mut self.ownership else {
+                unreachable!()
+            };
+            let frame = cursors::Frame::new(&tx.working, &tx.cursors, None);
+            frame.open(
+                &block,
+                super::EvaluationContext {
+                    txid: Some(&tx.identity),
+                    portals: Some(&frame),
+                    ..context
+                },
+            )?;
+            frame.finish(&mut tx.cursors)?;
+            tx.executed = true;
+            let notices = tx.identity.take_notices();
+            if self.settings.allows_notice() {
+                self.notices.extend(notices)
+            }
+            if idle {
+                self.sync().await?;
+            }
+            return Ok(Output::command("DO"));
         }
         let result = parser::execute_anonymous(body, self.command_context(), &mut self.notices);
         if !self.settings.allows_notice() {
@@ -1782,18 +1816,23 @@ impl Session {
         };
         let notice;
         let mut notices = Vec::new();
-        let select_rows = |select,
+        let select_rows = |select: parser::Select,
                            catalog: &Catalog,
                            local: Option<&Catalog>,
                            failure: &mut Option<SqlError>,
                            reads: Option<&mut ReadLocks>,
-                           identity: &super::txid::Transaction| {
+                           identity: &super::txid::Transaction,
+                           cursors: &mut cursors::Cursors| {
+            let frame = cursors::Frame::new(catalog, cursors, None);
             let context = super::EvaluationContext {
                 txid: Some(identity),
+                portals: Some(&frame),
                 ..context
             };
             let combined = local.map(|temporary| catalog.with_temporary_classes(temporary));
             let catalog = combined.as_ref().unwrap_or(catalog);
+            let cursor_catalog = matches!(select.sources.as_slice(),[parser::Source::Table(n,_)] if n.name=="pg_cursors" && n.catalog_visible()).then(||catalog.with_cursors(frame.rows()));
+            let catalog = cursor_catalog.as_ref().unwrap_or(catalog);
             let session_catalog = sql_prepare::view(&select, catalog, &self.prepared, context)?;
             let catalog = session_catalog.as_ref().unwrap_or(catalog);
             let mut plan = engine::prepare_select_with_parameters_with_context(
@@ -1808,6 +1847,9 @@ impl Session {
             }
             let (output, error) = plan.execute_partial(&[], context);
             *failure = error;
+            if failure.is_none() {
+                frame.finish(cursors)?;
+            }
             Ok::<_, SqlError>(output)
         };
         let output = match &mut self.ownership {
@@ -1825,6 +1867,7 @@ impl Session {
                         failure,
                         tx.reads.as_mut(),
                         &tx.identity,
+                        &mut tx.cursors,
                     )?;
                     let messages = tx.identity.take_notices();
                     if self.settings.allows_notice() {
@@ -1869,6 +1912,7 @@ impl Session {
                         failure,
                         None,
                         &identity,
+                        &mut Default::default(),
                     )?;
                     identity.complete(failure.is_none());
                     drop(catalog);

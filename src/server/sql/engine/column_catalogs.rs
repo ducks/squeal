@@ -45,6 +45,7 @@ pub(super) struct ColumnCatalogs {
     database: CachedTable,
     events: CachedTable,
     prepared: Option<Box<Table>>,
+    cursors: Option<Box<Table>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: CachedTable,
 }
@@ -153,6 +154,7 @@ impl ColumnCatalogs {
                     .get()
                     .map(|entry| entry.as_deref().map_err(|e| (**e).clone()));
             }
+            "pg_cursors" => return self.cursors.as_deref().map(Ok),
             "pg_prepared_statements" => return self.prepared.as_deref().map(Ok),
             "pg_database" => self.database.get_or_init(|| {
                 let mut rows = vec![vec![
@@ -739,6 +741,20 @@ fn extra_catalog(catalog: &Catalog, name: &str) -> Table {
 }
 
 impl Catalog {
+    pub(in crate::sql) fn with_cursors(&self, rows: Vec<Vec<Value>>) -> Self {
+        let mut catalog = self.clone();
+        catalog.column_catalogs.cursors = Some(Box::new(relation(
+            "pg_cursors",
+            &[
+                ("name", Type::Text),
+                ("is_holdable", Type::Bool),
+                ("is_binary", Type::Bool),
+                ("is_scrollable", Type::Bool),
+            ],
+            rows,
+        )));
+        catalog
+    }
     pub(in crate::sql) fn with_sql_prepared(&self, rows: Vec<Vec<Value>>) -> Self {
         let mut catalog = self.clone();
         catalog.column_catalogs.prepared = Some(Box::new(relation(

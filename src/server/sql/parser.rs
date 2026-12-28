@@ -4,6 +4,7 @@ mod administration;
 mod anonymous;
 mod casts;
 mod number;
+pub(super) mod portal;
 pub use administration::{Administration, RoleOptions, SchemaCommand};
 mod escape;
 pub(super) mod exists;

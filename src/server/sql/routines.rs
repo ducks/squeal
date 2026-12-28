@@ -36,6 +36,8 @@ pub struct Registry {
     pub(super) equalities: BTreeMap<u32, u32>,
     #[serde(skip)]
     programs: OnceLock<Arc<BTreeMap<u32, Bound>>>,
+    #[serde(skip)]
+    portals: OnceLock<Arc<BTreeMap<u32, parser::portal::Program>>>,
 }
 
 impl PartialEq for Registry {
@@ -56,6 +58,7 @@ impl Default for Registry {
             comparisons: BTreeMap::new(),
             equalities: BTreeMap::new(),
             programs: OnceLock::new(),
+            portals: OnceLock::new(),
         }
     }
 }
@@ -96,11 +99,13 @@ impl Registry {
 
     pub(super) fn invalidate(&mut self) {
         self.programs.take();
+        self.portals.take();
     }
 
     pub fn validate(&self, enums: &super::enums::Registry) -> Result<()> {
         let mut names = BTreeSet::new();
         let mut programs = BTreeMap::new();
+        let mut portals = BTreeMap::new();
         if self.version != 1 || self.definitions.len() > MAX_ROUTINES {
             return Err(SqlError::new("54000", "invalid stored function registry"));
         }
@@ -203,10 +208,15 @@ impl Registry {
                     if matches!(sql.result, Type::AnyElement | Type::AnyEnum) {
                         return Err(SqlError::new("42P13", "cannot determine result data type"));
                     }
-                    programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
+                    if let Some(program) = parser::portal::compile(&definition.body, sql)? {
+                        portals.insert(*oid, program);
+                    } else {
+                        programs.insert(*oid, sql.compile(&definition.body, self, Some(enums))?);
+                    }
                 }
             }
         }
+        self.portals.get_or_init(|| Arc::new(portals));
         self.programs.get_or_init(|| Arc::new(programs));
         Ok(())
     }
@@ -718,6 +728,9 @@ impl Call {
             return super::regress_module::invoke(&definition.body, values, context);
         }
         let registry = context.routines.ok_or_else(missing)?;
+        if let Some(program) = registry.portals.get().and_then(|p| p.get(&self.oid)) {
+            return program.invoke(values, context);
+        }
         let specialized;
         let program = if sql.polymorphic() {
             specialized = sql.specialize(&self.arg_types)?.compile(
