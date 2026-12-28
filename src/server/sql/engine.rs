@@ -883,7 +883,6 @@ impl Catalog {
                     || matches!(
                         column.ty,
                         Type::Unknown
-                            | Type::PgNodeTree
                             | Type::Record
                             | Type::Void
                             | Type::Cstring
@@ -985,6 +984,10 @@ impl Catalog {
 
 pub(super) fn stored_value_valid(value: &Value, ty: Type) -> bool {
     match (value, ty) {
+        (Value::Text(expr), Type::PgNodeTree) => !expr.is_empty() && !expr.contains('\0'),
+        (Value::GeneratedExpression(pair), Type::PgNodeTree) => [&pair.0, &pair.1]
+            .iter()
+            .all(|s| !s.is_empty() && !s.contains('\0')),
         (Value::Null, _)
         | (Value::Bool(_), Type::Bool)
         | (Value::Byte(_), Type::Char)
@@ -1715,8 +1718,7 @@ pub(super) fn execute_with_notices(
             for (column, ty, required, default) in definitions {
                 if matches!(
                     ty,
-                    Type::PgNodeTree
-                        | Type::Record
+                    Type::Record
                         | Type::Void
                         | Type::Cstring
                         | Type::AnyArray
