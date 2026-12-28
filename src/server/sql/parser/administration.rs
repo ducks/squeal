@@ -5,17 +5,24 @@ pub enum Administration {
     Schema(Box<SchemaCommand>),
     Comparison(String, Option<(String, Option<String>, Option<String>)>),
     DomainEquality(Type, Option<RelationName>),
-    CreateRole {
-        name: String,
-        login: bool,
-        create_role: bool,
-        superuser: bool,
-    },
+    CreateRole { name: String, options: RoleOptions },
+    AlterRole(String, RoleOptions),
     DropRole(String, bool),
     Owner(RelationName, String),
     CreateDomain(RelationName, Type, Vec<String>),
     DropDomain(RelationName),
     SecurityLabel(Option<String>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RoleOptions {
+    pub login: Option<bool>,
+    pub create_role: Option<bool>,
+    pub superuser: Option<bool>,
+    pub inherit: Option<bool>,
+    pub create_db: Option<bool>,
+    pub replication: Option<bool>,
+    pub bypass_rls: Option<bool>,
 }
 
 impl Administration {
@@ -113,44 +120,44 @@ impl Parser<'_> {
         Ok(Administration::DomainEquality(left, function).statement())
     }
 
-    pub(super) fn create_role(&mut self) -> Result<Statement> {
+    pub(super) fn role_statement(&mut self, alter: bool) -> Result<Statement> {
         let user = self.eat("user");
         if !user {
-            self.expect("role")?;
+            self.expect("role")?
         }
         let name = self.identifier()?;
         let with = self.eat("with");
-        let mut login = None;
-        let mut create_role = None;
-        let mut superuser = None;
-        loop {
-            let (slot, value) = if self.eat("login") {
-                (&mut login, true)
-            } else if self.eat("nologin") {
-                (&mut login, false)
-            } else if self.eat("superuser") {
-                (&mut superuser, true)
-            } else if self.eat("nosuperuser") {
-                (&mut superuser, false)
-            } else if self.eat("createrole") {
-                (&mut create_role, true)
-            } else if self.eat("nocreaterole") {
-                (&mut create_role, false)
-            } else {
-                break;
+        let mut options = RoleOptions::default();
+        while let Some(Token {
+            kind: TokenKind::Word(word),
+            ..
+        }) = self.tokens.get(self.cursor)
+        {
+            let positive = !word.starts_with("no");
+            let slot = match word.strip_prefix("no").unwrap_or(word) {
+                "login" => &mut options.login,
+                "createrole" => &mut options.create_role,
+                "superuser" => &mut options.superuser,
+                "inherit" => &mut options.inherit,
+                "createdb" => &mut options.create_db,
+                "replication" => &mut options.replication,
+                "bypassrls" => &mut options.bypass_rls,
+                _ => break,
             };
-            if slot.replace(value).is_some() {
+
+            if slot.replace(positive).is_some() {
                 return Err(self.fail("conflicting or redundant options"));
             }
+            self.cursor += 1;
         }
-        if with && login.is_none() && create_role.is_none() && superuser.is_none() {
+        if (alter || with) && options == RoleOptions::default() {
             return Err(self.fail("expected role option"));
         }
-        Ok(Administration::CreateRole {
-            name,
-            login: login.unwrap_or(user),
-            create_role: create_role.unwrap_or(false),
-            superuser: superuser.unwrap_or(false),
+        Ok(if alter {
+            Administration::AlterRole(name, options)
+        } else {
+            options.login.get_or_insert(user);
+            Administration::CreateRole { name, options }
         }
         .statement())
     }

@@ -2,7 +2,7 @@ use super::*;
 use crate::sql::{SearchPath, parser::Administration};
 
 const MAX_ROLES: usize = 128;
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Role {
     oid: u32,
@@ -10,6 +10,56 @@ pub(super) struct Role {
     create_role: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     superuser: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_inherit: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    create_db: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replication: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bypass_rls: bool,
+}
+
+impl Role {
+    fn apply(&mut self, options: crate::sql::parser::RoleOptions) {
+        if let Some(v) = options.login {
+            self.login = v;
+        }
+        if let Some(v) = options.create_role {
+            self.create_role = v;
+        }
+        if let Some(v) = options.superuser {
+            self.superuser = v;
+        }
+        if let Some(v) = options.inherit {
+            self.no_inherit = !v;
+        }
+        if let Some(v) = options.create_db {
+            self.create_db = v;
+        }
+        if let Some(v) = options.replication {
+            self.replication = v;
+        }
+        if let Some(v) = options.bypass_rls {
+            self.bypass_rls = v;
+        }
+    }
+    fn auth_row(&self, name: &str) -> Vec<Value> {
+        vec![
+            Value::Integer(self.oid.into()),
+            Value::Text(name.to_owned()),
+            Value::Bool(self.superuser),
+            Value::Bool(!self.no_inherit),
+            Value::Bool(self.create_role),
+            Value::Bool(self.create_db),
+            Value::Bool(self.login),
+            Value::Bool(self.replication),
+            Value::Bool(self.bypass_rls),
+            Value::Integer(-1),
+            Value::Null,
+            Value::Null,
+        ]
+    }
 }
 
 impl Privileges {
@@ -17,21 +67,18 @@ impl Privileges {
         self.owners.get(&oid).copied().unwrap_or(10)
     }
     pub(super) fn auth_rows(&self) -> Vec<Vec<Value>> {
-        let row = |name: &str, oid: u32, superuser, create, login| {
-            vec![
-                Value::Integer(oid.into()),
-                Value::Text(name.to_owned()),
-                Value::Bool(superuser),
-                Value::Bool(create),
-                Value::Bool(login),
-            ]
+        let bootstrap = Role {
+            oid: 10,
+            superuser: true,
+            create_role: true,
+            create_db: true,
+            login: true,
+            replication: true,
+            bypass_rls: true,
+            no_inherit: false,
         };
-        std::iter::once(row(self.owner(), 10, true, true, true))
-            .chain(
-                self.roles
-                    .iter()
-                    .map(|(n, r)| row(n, r.oid, r.superuser, r.create_role, r.login)),
-            )
+        std::iter::once(bootstrap.auth_row(self.owner()))
+            .chain(self.roles.iter().map(|(n, r)| r.auth_row(n)))
             .collect()
     }
     pub(super) fn validate_roles(&self, catalog: &Catalog) -> Result<()> {
@@ -169,12 +216,19 @@ impl Catalog {
                     "DROP OPERATOR"
                 }
             }
-            CreateRole {
-                name,
-                login,
-                create_role,
-                superuser,
-            } => {
+            AlterRole(name, options) => {
+                let target = candidate
+                    .namespaces
+                    .acls
+                    .roles
+                    .get_mut(&name)
+                    .ok_or_else(|| {
+                        SqlError::new("42704", format!("role \"{name}\" does not exist"))
+                    })?;
+                target.apply(options);
+                "ALTER ROLE"
+            }
+            CreateRole { name, options } => {
                 let acl = &candidate.namespaces.acls;
                 if name == user || acl.roles.contains_key(&name) {
                     return Err(SqlError::new(
@@ -192,15 +246,12 @@ impl Catalog {
                     return Err(limit("role count limit exceeded"));
                 }
                 let oid = candidate.reserve_relation_oid()?;
-                candidate.namespaces.acls.roles.insert(
-                    name,
-                    Role {
-                        oid,
-                        login,
-                        create_role,
-                        superuser,
-                    },
-                );
+                let mut role = Role {
+                    oid,
+                    ..Role::default()
+                };
+                role.apply(options);
+                candidate.namespaces.acls.roles.insert(name, role);
                 "CREATE ROLE"
             }
             DropRole(name, missing_ok) => {
