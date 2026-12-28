@@ -5,12 +5,12 @@ backup = "Reject unsupported operator signatures, schema options and declaration
 
 [context]
 id = "137-domain-equality"
-status = "in_progress"
+status = "complete"
 branch = "feature/domain-equality"
-depends_on = ["126-security-label"]
+depends_on = ["134-domain-functions","135-int-array-domains","131-case-queries"]
 spec = ".arf/SPEC.md"
 upstream = "PostgreSQL 18.7"
 sources = ["src/backend/commands/operatorcmds.c","src/test/regress/sql/case.sql"]
 acceptance = ["Compare a nonstandard equality predicate, NULLIF, CASE, dependencies and rollback."]
 validation = ["make lint test","cargo build && python3 tests/domain_equality.py"]
-evidence = ["tests/domain_equality.py"]
+evidence = ["docs/DOMAIN-EQUALITY.md"]
