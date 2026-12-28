@@ -218,7 +218,7 @@ pub(in crate::sql::engine) fn maintain(
         if let Some(index) = table
             .gist_indexes
             .iter_mut()
-            .find(|i| i.name == name.name && i.partitioned)
+            .find(|i| i.name == name.name && (i.partitioned || fillfactor.is_none()))
         {
             if fillfactor.is_some() {
                 index.fillfactor = fillfactor;

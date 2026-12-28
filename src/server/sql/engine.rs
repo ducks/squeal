@@ -1658,7 +1658,7 @@ pub(super) fn execute_from(
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind) => {
+        Statement::CreateIndex(name, table, columns, kind, _) => {
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),

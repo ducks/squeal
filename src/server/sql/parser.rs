@@ -415,7 +415,7 @@ pub enum Statement {
         String,
         DeleteAction,
     ),
-    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind),
+    CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
@@ -4341,6 +4341,7 @@ impl Parser<'_> {
                     return Err(self.fail("CREATE OR REPLACE INDEX is not supported"));
                 }
                 self.expect("index")?;
+                let concurrent = self.eat("concurrently");
                 let name = if self.is("on") {
                     None
                 } else {
@@ -4672,6 +4673,7 @@ impl Parser<'_> {
                             expressions,
                         }
                     },
+                    concurrent,
                 ));
             }
             if !replace && self.eat("materialized") {

@@ -40,6 +40,7 @@ pub(super) struct ColumnCatalogs {
     attributes: CachedTable,
     inherits: CachedTable,
     indexes: CachedTable,
+    index_view: CachedTable,
     constraints: CachedTable,
     locks: CachedTable,
     database: CachedTable,
@@ -189,6 +190,9 @@ impl ColumnCatalogs {
             "pg_constraint" => self
                 .constraints
                 .get_or_init(|| constraint_catalog::table(catalog).map(Box::new)),
+            "pg_indexes" => self
+                .index_view
+                .get_or_init(|| index_view(catalog).map(Box::new)),
             "pg_index" => self.indexes.get_or_init(|| indexes(catalog).map(Box::new)),
             "pg_attrdef" => self
                 .defaults
@@ -221,6 +225,7 @@ impl ColumnCatalogs {
             "pg_attribute" => &mut self.attributes,
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
+            "pg_indexes" => &mut self.index_view,
             "pg_constraint" => &mut self.constraints,
             "pg_locks" => &mut self.locks,
             "pg_database" => &mut self.database,
@@ -507,6 +512,51 @@ fn defaults(catalog: &Catalog) -> Result<Table> {
     ))
 }
 
+fn index_view(catalog: &Catalog) -> Result<Table> {
+    let definitions = catalog.index_definitions();
+    let mut rows = Vec::new();
+    let mut bytes = 0;
+    let mut add = |schema: &str, table: &str, name: &str, oid: u32| {
+        let def = definitions
+            .get(oid)
+            .ok_or_else(|| limit("missing index definition"))?;
+        append(
+            &mut rows,
+            &mut bytes,
+            vec![
+                Value::Text(schema.into()),
+                Value::Text(table.into()),
+                Value::Text(name.into()),
+                Value::Null,
+                Value::Text(def.sql.clone()),
+            ],
+        )
+    };
+    for p in crate::sql::regclass::bootstrap::PRIMARY {
+        add("pg_catalog", p.table, p.name, p.index)?;
+    }
+    for (name, table) in &catalog.tables {
+        for index in table.index_names() {
+            let oid = catalog
+                .relation_oids
+                .get(index)
+                .ok_or_else(|| limit("missing index identity"))?;
+            add("public", name, index, *oid)?;
+        }
+    }
+    Ok(relation(
+        "pg_indexes",
+        &[
+            ("schemaname", Type::Name),
+            ("tablename", Type::Name),
+            ("indexname", Type::Name),
+            ("tablespace", Type::Name),
+            ("indexdef", Type::Text),
+        ],
+        rows,
+    ))
+}
+
 fn indexes(catalog: &Catalog) -> Result<Table> {
     use super::super::discovery::Kind::Int2Vector;
     let mut rows = Vec::new();
@@ -537,6 +587,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                 B(true),
                 B(true),
                 Value::Scalar(Int2Vector, cols),
+                B(false),
+                B(false),
             ],
         )?;
     }
@@ -576,6 +628,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
                     Value::Bool(true),
                     Value::Bool(true),
                     Value::Scalar(Int2Vector, vector),
+                    B(false),
+                    B(false),
                 ],
             )
         };
@@ -624,6 +678,8 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             ("indisready", Type::Bool),
             ("indislive", Type::Bool),
             ("indkey", Type::Scalar(Int2Vector)),
+            ("indisclustered", Type::Bool),
+            ("indisreplident", Type::Bool),
         ],
         rows,
     ))

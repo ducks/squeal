@@ -138,7 +138,8 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             name,
             oid,
             11,
-            if name == super::super::regclass::NUMA_VIEW || matches!(name, "pg_stats" | "pg_roles")
+            if name == super::super::regclass::NUMA_VIEW
+                || matches!(name, "pg_stats" | "pg_roles" | "pg_indexes")
             {
                 b'v'
             } else {
