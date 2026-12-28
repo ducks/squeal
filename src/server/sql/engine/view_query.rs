@@ -129,6 +129,12 @@ impl StoredQuery {
         catalog: &Catalog,
         context: BindingContext,
     ) -> Result<Self> {
+        if !query.distinct_on.is_empty() {
+            return Err(SqlError::new(
+                "0A000",
+                "DISTINCT ON in stored views is unsupported",
+            ));
+        }
         if !query.memberships.is_empty() {
             return Err(SqlError::new(
                 "0A000",
@@ -209,7 +215,7 @@ impl StoredQuery {
                         }
                     }
                 }
-                Item::RowNumber(..) => {
+                Item::RowNumber(..) | Item::Lag(..) => {
                     return Err(SqlError::new(
                         "0A000",
                         "window functions in views are not supported",

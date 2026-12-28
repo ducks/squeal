@@ -353,6 +353,7 @@ fn prepare_bound(
                         && matches!(
                             target,
                             Type::Oid
+                                | Type::Uuid
                                 | Type::PgLsn
                                 | Type::Regtype
                                 | Type::Int2
@@ -368,6 +369,7 @@ fn prepare_bound(
                                         | Scalar::Line
                                         | Scalar::Lseg
                                         | Scalar::Circle
+                                        | Scalar::Money
                                         | Scalar::Macaddr
                                         | Scalar::Macaddr8
                                 )
@@ -479,6 +481,7 @@ pub(super) fn validate_assignment(bound: &Bound, column: &Column, position: usiz
             target,
             Type::Text | Type::Character(_) | Type::Varchar(_) | Type::Name
         )
+        && !super::super::money::has_cast(bound.ty, target)
         && !matches!((bound.ty, target), (Type::Text, Type::Char))
         && !matches!(
             (bound.ty.numeric_base(), target.numeric_base()),
@@ -1060,7 +1063,7 @@ pub(crate) struct PreparedUtility {
 }
 
 pub(in super::super) fn prepare_utility(statement: Statement) -> Result<PreparedUtility> {
-    if let Statement::Drop(names) = &statement {
+    if let Statement::Drop(names) | Statement::Truncate(names) = &statement {
         for name in names {
             require_writable(name)?;
         }
@@ -1069,6 +1072,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
     | Statement::CreateAs(name, ..)
     | Statement::CreateView(name, ..)
     | Statement::DropView(name)
+    | Statement::AlterNotNull(name, ..)
     | Statement::AlterDefault(name, _, _)
     | Statement::AddForeignKey(name, ..)
     | Statement::AddCheck(name, ..)
@@ -1114,6 +1118,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::AddEnumValue(_)
         | Statement::CreateEnum(..)
         | Statement::CreateRange(..)
+        | Statement::AlterNotNull(..)
         | Statement::AlterDefault(..)
         | Statement::AddForeignKey(..)
         | Statement::AddCheck(..)
@@ -1122,10 +1127,13 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropIndex(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(..)
+        | Statement::Truncate(..)
+        | Statement::Checkpoint
         | Statement::Drop(..)
         | Statement::CreateSequence(..)
         | Statement::DropSequence(..)
         | Statement::LockTable(_)
+        | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::Vacuum(..)
         | Statement::Savepoint(_)

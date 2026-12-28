@@ -8,6 +8,10 @@ pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
         (Value::Null, Value::Null) => Ordering::Equal,
+        (
+            Value::Scalar(super::discovery::Kind::Money, a),
+            Value::Scalar(super::discovery::Kind::Money, b),
+        ) => super::money::compare(a, b),
         (Value::Null, _) => Ordering::Greater,
         (_, Value::Null) => Ordering::Less,
         (Value::Scalar(OidVector, a), Value::Scalar(OidVector, b)) => {
@@ -17,6 +21,7 @@ pub(super) fn compare(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+#[derive(PartialEq)]
 pub enum Key {
     Output(usize),
     Expression(Bound),
@@ -78,7 +83,7 @@ pub fn bind(
 }
 
 pub(super) fn require_ordering(ty: Type, position: usize) -> Result<()> {
-    if ty == Type::Scalar(super::discovery::Kind::OidVector) {
+    if ty == super::money::TYPE || ty == Type::Scalar(super::discovery::Kind::OidVector) {
         return Ok(());
     }
     super::array_cast::require_concrete(ty)?;

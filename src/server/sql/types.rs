@@ -119,6 +119,7 @@ impl<'a> EvaluationContext<'a> {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BindingContext<'a> {
+    pub database: Option<&'a str>,
     pub verbose_interval: bool,
     pub(super) visible_columns: Option<&'a [usize]>,
     pub(super) working_columns: &'a [super::bind::Column],
@@ -136,6 +137,7 @@ impl<'a> BindingContext<'a> {
     {
         BindingContext {
             visible_columns: self.visible_columns,
+            database: self.database,
             working_columns: self.working_columns,
             membership_types: self.membership_types,
             enums: Some(enums),
@@ -152,6 +154,7 @@ impl<'a> BindingContext<'a> {
             verbose_interval: self.verbose_interval,
             routines: None,
             visible_columns: None,
+            database: None,
             working_columns: &[],
             membership_types: &[],
             enums: None,
@@ -173,6 +176,7 @@ impl<'a> From<EvaluationContext<'a>> for BindingContext<'a> {
     fn from(context: EvaluationContext<'a>) -> Self {
         Self {
             visible_columns: None,
+            database: None,
             working_columns: &[],
             membership_types: &[],
             search_path: context.search_path,
@@ -852,6 +856,9 @@ pub fn cast_context(
         };
         return super::varchar::character(text, width, explicit);
     }
+    if super::money::has_cast(source, target) {
+        return super::money::cast(value, target);
+    }
     if matches!(source, Type::Scalar(_)) || matches!(target, Type::Scalar(_)) {
         super::discovery::validate_cast(source, target)?;
         return match (value, target) {
@@ -1189,6 +1196,9 @@ pub fn compare_values(
 ) -> Result<Option<std::cmp::Ordering>> {
     if left == &Value::Null || right == &Value::Null {
         return Ok(None);
+    }
+    if left_type == super::money::TYPE && right_type == super::money::TYPE {
+        return Ok(Some(super::order::compare(left, right)));
     }
     if let (
         Value::Scalar(super::discovery::Kind::OidVector, a),

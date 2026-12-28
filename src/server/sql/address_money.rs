@@ -23,7 +23,7 @@ pub(super) fn parse(kind: Kind, text: &str) -> Result<String> {
     match kind {
         Kind::Cidr => cidr(text),
         Kind::Macaddr => macaddr(text),
-        Kind::Money => money(text),
+        Kind::Money => cents(text).map(render),
         _ => unreachable!(),
     }
 }
@@ -154,7 +154,7 @@ fn macaddr(text: &str) -> Result<String> {
     Ok(format!("{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}"))
 }
 
-fn money(text: &str) -> Result<String> {
+pub(super) fn cents(text: &str) -> Result<i64> {
     let overflow = || {
         SqlError::new(
             "22003",
@@ -206,6 +206,16 @@ fn money(text: &str) -> Result<String> {
     if cents > i64::MAX as u64 + u64::from(negative) {
         return Err(overflow());
     }
+    Ok(if negative {
+        (cents as i64).wrapping_neg()
+    } else {
+        cents as i64
+    })
+}
+
+pub(super) fn render(amount: i64) -> String {
+    let negative = amount < 0;
+    let cents = amount.unsigned_abs();
     let digits = (cents / 100).to_string();
     let mut result = String::from(if negative && cents != 0 { "-$" } else { "$" });
     for (i, digit) in digits.chars().enumerate() {
@@ -215,5 +225,5 @@ fn money(text: &str) -> Result<String> {
         result.push(digit);
     }
     result.push_str(&format!(".{:02}", cents % 100));
-    Ok(result)
+    result
 }

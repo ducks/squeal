@@ -478,6 +478,9 @@ impl Numeric {
 }
 
 pub fn validate_cast(source: Type, target: Type) -> Result<()> {
+    if super::money::has_cast(source, target) {
+        return Ok(());
+    }
     let source = source.string_cast_type();
     let target = target.string_cast_type();
     if source != Type::Numeric && target != Type::Numeric {

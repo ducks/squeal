@@ -127,7 +127,7 @@ impl PreparedSelect<'_> {
         if bytes > MAX_BYTES {
             return Err(limit("query relation-name memory limit exceeded"));
         }
-        let physical = series_plan::Plan::build(self);
+        let physical = series_plan::Plan::build(self, context.scans.hashagg);
         let mut project = |row: &[Value]| {
             if let Some(filter) = self
                 .filter

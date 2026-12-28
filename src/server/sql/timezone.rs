@@ -36,6 +36,17 @@ pub(super) fn instant(value: i64) -> Result<Timestamp> {
         })
 }
 
+// The pinned Los Angeles TZif tail repeats Gregorian rules every 400
+// years. Fold far-future dates into jiff's civil range for offset lookups.
+fn cycle(value: i64) -> i64 {
+    const STEP: i64 = 146_097 * 86_400_000_000;
+    if value >= 252_424_080_000_000_000 {
+        3 * STEP
+    } else {
+        0
+    }
+}
+
 impl TimeZone {
     pub fn from_name(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("UTC") {
@@ -51,7 +62,8 @@ impl TimeZone {
         if self == Self::Utc {
             return Ok(value);
         }
-        let local: DateTime = jiff::tz::TimeZone::UTC.to_datetime(instant(value)?);
+        let delta = cycle(value);
+        let local: DateTime = jiff::tz::TimeZone::UTC.to_datetime(instant(value - delta)?);
         // PostgreSQL chooses the pre-transition offset in a gap and the
         // post-transition offset in an overlap. Both yield the later instant.
         let utc = los_angeles()
@@ -63,14 +75,14 @@ impl TimeZone {
                     "timestamp exceeds supported timezone conversion range",
                 )
             })?;
-        Ok(utc.as_microsecond() - UNIX_EPOCH_MICROS)
+        Ok(utc.as_microsecond() - UNIX_EPOCH_MICROS + delta)
     }
 
     pub fn offset(self, value: i64) -> Result<(i32, String)> {
         if self == Self::Utc {
             return Ok((0, "UTC".into()));
         }
-        let info = los_angeles().to_offset_info(instant(value)?);
+        let info = los_angeles().to_offset_info(instant(value - cycle(value))?);
         Ok((info.offset().seconds(), info.abbreviation().into()))
     }
 }

@@ -22,6 +22,7 @@ pub(crate) struct ScanSettings {
     pub maintenance_workers: u16,
     pub min_index_blocks: u32,
     pub work_mem_kb: u32,
+    pub hashagg: bool,
     pub seqscan: bool,
     pub indexscan: bool,
     pub indexonlyscan: bool,
@@ -57,6 +58,7 @@ impl Default for ScanSettings {
             maintenance_workers: 2,
             min_index_blocks: 64,
             work_mem_kb: 4096,
+            hashagg: true,
             seqscan: true,
             indexscan: true,
             indexonlyscan: true,
@@ -202,6 +204,7 @@ impl Settings {
             "max_parallel_maintenance_workers" => Ok("max_parallel_maintenance_workers"),
             "min_parallel_index_scan_size" => Ok("min_parallel_index_scan_size"),
             "work_mem" => Ok("work_mem"),
+            "enable_hashagg" => Ok("enable_hashagg"),
             "enable_seqscan" => Ok("enable_seqscan"),
             "enable_indexscan" => Ok("enable_indexscan"),
             "enable_indexonlyscan" => Ok("enable_indexonlyscan"),
@@ -249,6 +252,13 @@ impl Settings {
                     canonical,
                     self.scans.value(canonical).expect("planner parameter"),
                 ));
+            }
+            "enable_hashagg" => {
+                if self.scans.hashagg {
+                    "on"
+                } else {
+                    "off"
+                }
             }
             "enable_seqscan" => {
                 if self.scans.seqscan {
@@ -428,6 +438,7 @@ impl Settings {
             "allow_in_place_tablespaces"
             | "check_function_bodies"
             | "row_security"
+            | "enable_hashagg"
             | "enable_seqscan"
             | "enable_indexscan"
             | "enable_indexonlyscan"
@@ -448,6 +459,7 @@ impl Settings {
                     "allow_in_place_tablespaces" => self.allow_in_place_tablespaces = parsed,
                     "check_function_bodies" => self.check_function_bodies = parsed,
                     "row_security" => self.row_security = parsed,
+                    "enable_hashagg" => self.scans.hashagg = parsed,
                     "enable_seqscan" => self.scans.seqscan = parsed,
                     "enable_indexscan" => self.scans.indexscan = parsed,
                     "enable_indexonlyscan" => self.scans.indexonlyscan = parsed,

@@ -54,7 +54,7 @@ pub(super) fn bind(
                     .at(expr.position),
             );
         }
-        if matches!(key.kind, Kind::RowNumber) {
+        if matches!(key.kind, Kind::RowNumber | Kind::Lag(_)) {
             return Err(
                 SqlError::new("42P20", "window functions are not allowed in GROUP BY")
                     .at(expr.position),

@@ -139,7 +139,12 @@ pub(super) fn attach_select(select: &mut Select, context: &Arc<Context>) -> Resu
     for (_, arm) in &mut select.unions {
         attach_select(arm, context)?;
     }
-    for (e, _) in &mut select.order {
+    for e in select
+        .order
+        .iter_mut()
+        .map(|(e, _)| e)
+        .chain(select.distinct_on.iter_mut())
+    {
         annotate(e, context, 0)?;
     }
     if let Some(e) = &mut select.limit {
@@ -291,6 +296,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::CharLength(e, _)
         | Kind::Field(e, _)
         | Kind::TidOutput(_, e)
+        | Kind::IntegerNot(e)
         | Kind::MacFunction(_, e)
         | Kind::CircleFunction(_, e)
         | Kind::PathFunction(_, e)
@@ -300,6 +306,8 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
+        | Kind::Lag(e)
+        | Kind::Floor(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
@@ -329,6 +337,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::BinaryString(_, args)
         | Kind::Identifier(_, args)
         | Kind::Zone(_, args)
+        | Kind::UuidFunction(_, args)
         | Kind::TimePart(args, _)
         | Kind::Rank(args)
         | Kind::Unicode(_, args)
@@ -336,6 +345,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Replace(args)
         | Kind::StringInput(args)
         | Kind::VectorInput(_, _, _, args)
+        | Kind::Cash(_, args)
         | Kind::NumericInput(args)
         | Kind::TimestampInput(args)
         | Kind::ArrayInput(args)

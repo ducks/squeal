@@ -1,10 +1,10 @@
 use super::{timestamp, timezone::TimeZone, types::*};
 
 // A deliberately narrower finite domain than PostgreSQL's timestamp range.
-// Every accepted instant can be rendered in both supported zones without
-// exceeding the pinned timezone implementation's civil calendar bounds.
+// The upper bound includes every representable UUIDv7 timestamp and uses
+// equivalent Gregorian cycles for future timezone offsets.
 pub const MIN: i64 = -63_082_281_600_000_000; // 0001-01-01 UTC
-pub const END: i64 = 252_424_080_000_000_000; // 9999-01-01 UTC, exclusive
+pub const END: i64 = 290_292_422_400_000_000; // 11199-01-01 UTC, exclusive
 
 pub fn valid(value: i64) -> bool {
     value == i64::MIN || value == i64::MAX || (MIN..END).contains(&value)
@@ -17,7 +17,7 @@ pub fn validate_input(value: i64) -> Result<()> {
     if !valid(value) {
         return Err(SqlError::new(
             "0A000",
-            "finite timestamptz values currently support UTC years 0001 through 9998",
+            "finite timestamptz values currently support UTC years 0001 through 11198",
         ));
     }
     Ok(())
@@ -89,6 +89,75 @@ pub(super) fn numeric_offset(text: &str) -> Result<i64> {
     Ok(sign * (hour * 3600 + minute * 60 + second) * 1_000_000)
 }
 
+fn long_date(text: &str) -> Result<i64> {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let (weekday, rest) = text.split_once(',').ok_or_else(unsupported)?;
+    if ![
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    ]
+    .iter()
+    .any(|d| weekday.eq_ignore_ascii_case(d))
+    {
+        return Err(unsupported());
+    }
+    let mut fields = rest.split_ascii_whitespace();
+    let mut field = || fields.next().ok_or_else(unsupported);
+    let name = field()?;
+    let month = MONTHS
+        .iter()
+        .position(|m| name.eq_ignore_ascii_case(m))
+        .ok_or_else(unsupported)?
+        + 1;
+    let day = field()?.strip_suffix(',').ok_or_else(unsupported)?;
+    let year = field()?;
+    let (h, clock) = field()?.split_once(':').ok_or_else(unsupported)?;
+    let hour = h
+        .parse::<u8>()
+        .ok()
+        .filter(|v| (1..=12).contains(v))
+        .ok_or_else(unsupported)?
+        % 12;
+    let hour = match field()?.to_ascii_lowercase().as_str() {
+        "am" => hour,
+        "pm" => hour + 12,
+        _ => return Err(unsupported()),
+    };
+    let zone = field()?.to_ascii_uppercase();
+    if fields.next().is_some() {
+        return Err(unsupported());
+    }
+    // A GMT-prefixed offset has the opposite sign from an ISO offset.
+    let offset = match zone.as_str() {
+        "UTC" | "GMT" => 0,
+        _ => numeric_offset(zone.strip_prefix("GMT").ok_or_else(unsupported)?)?,
+    };
+    let local = timestamp::input(&format!("{year}-{month:02}-{day} {hour:02}:{clock}"))?;
+    let value = local
+        .checked_add(offset)
+        .ok_or_else(|| SqlError::new("22008", "timestamp out of range"))?;
+    validate_input(value)?;
+    Ok(value)
+}
+
 pub fn input(original: &str, session_zone: TimeZone) -> Result<i64> {
     let mut text = original.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
     match text.to_ascii_lowercase().as_str() {
@@ -96,6 +165,9 @@ pub fn input(original: &str, session_zone: TimeZone) -> Result<i64> {
         "-infinity" => return Ok(i64::MIN),
         "epoch" => return Ok(-946_684_800_000_000),
         _ => {}
+    }
+    if text.contains(',') {
+        return long_date(text);
     }
     let mut zone = session_zone;
     let mut offset = None;
@@ -181,7 +253,7 @@ mod tests {
     #[test]
     fn supported_bounds_are_calendar_bounds() {
         assert_eq!(timestamp::input("0001-01-01").unwrap(), MIN);
-        assert_eq!(timestamp::input("9999-01-01").unwrap(), END);
+        assert_eq!(timestamp::input("11199-01-01").unwrap(), END);
         for zone in [TimeZone::Utc, TimeZone::LosAngeles] {
             for value in [MIN, END - 1, i64::MIN, i64::MAX] {
                 assert!(!output(value, zone, false).is_empty());

@@ -1,4 +1,5 @@
 use super::*;
+use crate::sql::parser::NumericKey;
 
 // PostgreSQL's default INDEX_MAX_KEYS bounds primary-key attributes too.
 const MAX_KEY_COLUMNS: usize = 32;
@@ -281,6 +282,7 @@ pub(super) enum Expression {
     Lower,
     Md5,
     Date,
+    Numeric(NumericKey),
     Coalesce(i32),
 }
 
@@ -301,14 +303,18 @@ enum Nulls {
 impl Keys {
     pub(super) fn primary(definition: &Definition, table: &Table) -> Result<Self> {
         let mut keys = Self::new(definition.columns.clone(), table.columns.len())?;
-        let columns = definition
+        keys.describe(&definition.name, table);
+        Ok(keys)
+    }
+
+    pub(super) fn describe(&mut self, name: &str, table: &Table) {
+        let columns = self
             .columns
             .iter()
-            .map(|i| table.columns[*i].name.as_str())
+            .map(|(i, _)| table.columns[*i].name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        keys.constraint = Some((definition.name.clone(), columns));
-        Ok(keys)
+        self.constraint = Some((name.to_owned(), columns));
     }
 
     pub(super) fn new(columns: Vec<usize>, width: usize) -> Result<Self> {
@@ -374,6 +380,14 @@ impl Keys {
                 return Err(limit("overlapping index expressions"));
             }
             match (expression, schema[*index].ty) {
+                (Expression::Numeric(NumericKey::Abs), Type::Float8)
+                | (Expression::Numeric(NumericKey::Add(_)), Type::Int4) => (),
+                (Expression::Numeric(_), _) => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "numeric expression requires abs(float8) or int4 plus a constant",
+                    ));
+                }
                 (Expression::Coalesce(_), Type::Int4) => (),
                 (Expression::Coalesce(_), _) => {
                     return Err(SqlError::new(
@@ -438,7 +452,18 @@ impl Keys {
                 has_null = true;
             }
             let charge = match (expression, value) {
-                (Expression::Column, _)
+                (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
+                    if i32::try_from(*n)
+                        .ok()
+                        .and_then(|v| v.checked_add(*delta))
+                        .is_none()
+                    {
+                        return Err(SqlError::new("22003", "integer out of range"));
+                    }
+                    value.bytes()
+                }
+                (Expression::Numeric(NumericKey::Abs), Value::Float8(_))
+                | (Expression::Column, _)
                 | (Expression::Coalesce(_), Value::Integer(_))
                 | (Expression::Date, Value::Timestamp(_))
                 | (_, Value::Null)
@@ -458,6 +483,12 @@ impl Keys {
             .columns
             .iter()
             .map(|(index, expression)| match (expression, &row[*index]) {
+                (Expression::Numeric(NumericKey::Add(delta)), Value::Integer(n)) => {
+                    Value::Integer(n + i64::from(*delta))
+                }
+                (Expression::Numeric(NumericKey::Abs), Value::Float8(n)) => {
+                    Value::Float8(crate::sql::float8::Float8::new(n.get().abs()))
+                }
                 (Expression::Coalesce(fallback), Value::Null) => {
                     Value::Integer(i64::from(*fallback))
                 }

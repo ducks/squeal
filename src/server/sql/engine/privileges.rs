@@ -211,7 +211,7 @@ pub(super) fn attribute_number(name: &str, column: &str, index: usize) -> Result
             1, 2, 3, 18, 9, 11, 32, 8, 5, 7, 14, 15, 17, 20, 21, 22, 24, 25, 27, 28, 33, 6, 23,
         ],
         "pg_authid" => &[1, 2, 3, 5, 7],
-        "pg_database" => &[2, 8],
+        "pg_database" => &[1, 2, 8],
         "pg_am" => &[1, 2, 4],
         "pg_type" => &[1, 2, 14, 11, 16, 7, 26, 29],
         "pg_extension" => &[1, 2, 4, 6],

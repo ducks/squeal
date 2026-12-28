@@ -153,7 +153,7 @@ impl Session {
                 name.schema = None;
                 return Ok(true);
             }
-            Drop(names) => {
+            Drop(names) | Truncate(names) => {
                 for name in names {
                     sources.table(self, name);
                 }
@@ -192,6 +192,7 @@ impl Session {
             | AddPrimaryKey(name, ..)
             | DropConstraint(name, ..)
             | CommentRelation(name, ..)
+            | AlterNotNull(name, ..)
             | AlterDefault(name, ..)
             | CreateTrigger(_, name, ..)
             | DropTrigger(_, name)

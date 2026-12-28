@@ -1,5 +1,7 @@
 use super::*;
+mod hash;
 use crate::sql::array::Element;
+pub(super) use hash::{maintain, resolve};
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 struct Word(String);
@@ -42,44 +44,33 @@ pub(super) struct Definition {
     // Keep legacy GIN postings byte compatible when the method is absent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) hash: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fillfactor: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    equality: Option<i64>,
+    #[serde(skip)]
+    buckets: std::sync::OnceLock<std::sync::Arc<[usize]>>,
     postings: Vec<Posting>,
 }
 
 impl Definition {
-    pub(super) fn enum_matches(
-        &self,
-        value: &crate::sql::enums::EnumValue,
-    ) -> impl Iterator<Item = usize> + '_ {
-        let key = enum_hash(value);
-        let first = self.postings.partition_point(|(k, _)| *k < key);
-        self.postings[first..]
-            .iter()
-            .take_while(move |(k, _)| *k == key)
-            .map(|(_, pos)| *pos)
-    }
-
-    pub(super) fn build(
-        name: String,
-        columns: &[usize],
-        table: &Table,
-        hash: bool,
-    ) -> Result<Self> {
+    pub(super) fn build(name: String, columns: &[usize], table: &Table) -> Result<Self> {
         let &[column] = columns else {
             return Err(SqlError::new(
                 "0A000",
                 "posting index requires one supported column",
             ));
         };
-        let mut index = Self {
+        Self {
             name,
-            hash,
+            hash: false,
             column,
+            fillfactor: None,
+            equality: None,
+            buckets: Default::default(),
             postings: Vec::new(),
-        };
-        index.check_column(table)?;
-        let mut budget = MAX_BYTES;
-        index.postings = extract(column, &table.rows, 0, &mut budget)?;
-        Ok(index)
+        }
+        .rebuild(table)
     }
 
     fn check_column(&self, table: &Table) -> Result<()> {
@@ -88,13 +79,35 @@ impl Definition {
         }
         let ty = table.columns.get(self.column).map(|c| c.ty);
         if self.hash {
-            if ty.is_some_and(Type::is_mac) || matches!(ty, Some(Type::Enum(_))) {
+            if self.fillfactor.is_some_and(|f| !(10..=100).contains(&f))
+                || (self.equality.is_some()
+                    && !matches!(ty, Some(Type::Int2 | Type::Int4 | Type::Int8)))
+            {
+                return Err(limit("invalid hash options"));
+            }
+            if ty.is_some_and(Type::is_mac)
+                || matches!(
+                    ty,
+                    Some(
+                        Type::Enum(_)
+                            | Type::Uuid
+                            | Type::Int2
+                            | Type::Int4
+                            | Type::Int8
+                            | Type::Float4
+                            | Type::Float8
+                            | Type::Text
+                            | Type::Name
+                            | Type::Varchar(_)
+                    )
+                )
+            {
                 return Ok(());
             }
-            return Err(SqlError::new(
-                "0A000",
-                "hash indexes require a MAC address or enum column",
-            ));
+            return Err(SqlError::new("0A000", "unsupported hash index key type"));
+        }
+        if self.equality.is_some() || self.fillfactor.is_some() {
+            return Err(limit("hash options on a GIN index"));
         }
         match ty {
             Some(Type::TsVector | Type::Array(Element::Int4 | Element::Int8)) => Ok(()),
@@ -113,6 +126,7 @@ impl Definition {
     pub(super) fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.name.len()
+            + self.directory_bytes(self.postings.len())
             + self
                 .postings
                 .iter()
@@ -123,14 +137,15 @@ impl Definition {
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         self.check_column(table)?;
         let mut budget = MAX_BYTES;
-        if self.postings != extract(self.column, &table.rows, 0, &mut budget)? {
+        if self.postings != extract(self.column, &table.rows, 0, &mut budget, self.equality)? {
             return Err(limit("invalid stored GIN or hash postings"));
         }
         Ok(())
     }
 
     pub(super) fn project_delta(&mut self, previous: usize, appended: usize) -> anyhow::Result<()> {
-        // Every row has at least one posting, including empty and NULL items.
+        self.buckets.take();
+        // Partial hash indexes omit rows outside their key predicate.
         let mut seen = vec![false; previous + appended];
         anyhow::ensure!(
             self.postings.windows(2).all(|p| p[0] < p[1]),
@@ -140,7 +155,10 @@ impl Definition {
             anyhow::ensure!(row < seen.len(), "invalid GIN or hash row position");
             seen[row] = true;
         }
-        anyhow::ensure!(seen.into_iter().all(|v| v), "missing GIN or hash row");
+        anyhow::ensure!(
+            self.equality.is_some() || seen.into_iter().all(|v| v),
+            "missing GIN or hash row"
+        );
         self.postings.retain_mut(|(_, row)| {
             if *row < previous {
                 return false;
@@ -163,9 +181,13 @@ fn extract(
     rows: &[Vec<Value>],
     offset: usize,
     available: &mut usize,
+    equality: Option<i64>,
 ) -> Result<Vec<Posting>> {
     let mut postings = Vec::new();
     for (position, row) in rows.iter().enumerate() {
+        if equality.is_some_and(|n| row.get(column) != Some(&Value::Integer(n))) {
+            continue;
+        }
         let mut push = |key: Key| -> Result<()> {
             *available = available
                 .checked_sub(key.bytes())
@@ -175,15 +197,6 @@ fn extract(
         };
         match row.get(column) {
             Some(Value::Null) => push(Key::NullItem)?,
-            Some(Value::Enum(value)) => push(enum_hash(value))?,
-            Some(Value::Scalar(kind, text)) if Type::Scalar(*kind).is_mac() => {
-                // Fixed FNV-1a buckets are stable across processes and WAL replay.
-                // Retain every row position, including duplicates and collisions.
-                let hash = text.bytes().fold(2166136261u32, |h, b| {
-                    (h ^ u32::from(b)).wrapping_mul(16777619)
-                });
-                push(Key::Hash(hash))?;
-            }
             Some(Value::TsVector(vector)) => {
                 // Canonical vectors already contain one entry per distinct lexeme.
                 let words = vector.lexemes();
@@ -208,7 +221,8 @@ fn extract(
                     push(key)?;
                 }
             }
-            _ => return Err(limit("invalid posting row")),
+            Some(value) => push(hash::key(value).ok_or_else(|| limit("invalid posting row"))?)?,
+            None => return Err(limit("missing posting column")),
         }
     }
     postings.sort_unstable();
@@ -219,10 +233,22 @@ fn extract(
 pub(super) fn append(table: &mut Table, rows: &[Vec<Value>], mut available: usize) -> Result<()> {
     let mut additions = Vec::with_capacity(table.gin_indexes.len());
     for index in &table.gin_indexes {
-        let entries = extract(index.column, rows, table.rows.len(), &mut available)?;
+        let entries = extract(
+            index.column,
+            rows,
+            table.rows.len(),
+            &mut available,
+            index.equality,
+        )?;
+        let size = index.postings.len();
+        let growth = index.directory_bytes(size + entries.len()) - index.directory_bytes(size);
+        available = available
+            .checked_sub(growth)
+            .ok_or_else(|| limit("index posting memory limit exceeded"))?;
         additions.push(entries);
     }
     for (index, entries) in table.gin_indexes.iter_mut().zip(additions) {
+        index.buckets.take();
         index.postings.extend(entries);
         index.postings.sort_unstable();
     }

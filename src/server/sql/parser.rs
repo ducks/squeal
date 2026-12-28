@@ -67,6 +67,8 @@ pub enum Item {
     #[serde(skip)]
     RowNumber(Option<String>, usize, Option<Box<WindowOrder>>),
     #[serde(skip)]
+    Lag(Box<Expr>, Option<String>, usize, Box<WindowOrder>),
+    #[serde(skip)]
     ArraySelect(usize, Option<String>, usize),
     #[serde(skip)]
     Subscripts(Box<Select>, Option<String>, usize),
@@ -84,6 +86,7 @@ pub struct WindowOrder {
 pub enum JoinType {
     Inner,
     Left,
+    Full,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Source {
@@ -108,6 +111,8 @@ pub enum Source {
 #[serde(deny_unknown_fields)]
 pub struct Select {
     pub distinct: bool,
+    #[serde(default)]
+    pub distinct_on: Box<[Expr]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unions: Vec<(bool, Select)>,
     #[serde(skip)]
@@ -151,11 +156,21 @@ pub struct IndexClass {
     pub options: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum NumericKey {
+    Abs,
+    Add(i32),
+}
+
 #[derive(Clone, Debug)]
 pub enum IndexKind {
     Brin,
     Gin,
-    Hash,
+    Hash {
+        class: Option<IndexClass>,
+        predicate: Option<String>,
+        fillfactor: Option<u8>,
+    },
     Ordinary {
         classes: Vec<IndexClass>,
         predicate: Option<String>,
@@ -167,6 +182,7 @@ pub enum IndexKind {
         nulls_not_distinct: bool,
         lower_keys: Vec<usize>,
         md5_keys: Vec<usize>,
+        numeric_keys: Vec<(usize, NumericKey)>,
         date_keys: Vec<usize>,
         coalesce_keys: Vec<(usize, i32)>,
         predicate: Option<String>,
@@ -277,7 +293,10 @@ pub enum Statement {
     GrantSelect(RelationName, Vec<String>, bool, bool, String),
     LoginEvent(login::Command, String),
     ReindexTable(RelationName, bool),
+    HashMaintenance(RelationName, Option<u8>),
     LockTable(RelationName),
+    Truncate(Vec<RelationName>),
+    Checkpoint,
     Vacuum(Option<RelationName>, bool, Option<u16>),
     Analyze(Option<RelationName>),
     Do(String),
@@ -313,6 +332,7 @@ pub enum Statement {
         Box<CreateOptions>,
     ),
     CreateAs(RelationName, Vec<String>, Box<Select>, bool),
+    AlterNotNull(RelationName, String, bool, bool),
     AlterDefault(RelationName, String, Option<Expr>),
     AddCheck(RelationName, String, String),
     AddPrimaryKey(RelationName, Option<String>, Vec<String>),
@@ -738,6 +758,48 @@ impl Parser<'_> {
         }
         Ok(Type::Array(element))
     }
+    fn cast_expression(&mut self, position: usize) -> Result<ExprKind> {
+        let value = self.expr(0)?;
+        self.expect("as")?;
+        let (ty, label) = self.cast_datatype()?;
+        self.expect(")")?;
+        Ok(ExprKind::Cast(
+            Box::new(value),
+            ty,
+            Some(position),
+            Some(label),
+        ))
+    }
+
+    fn case_expression(&mut self, position: usize) -> Result<ExprKind> {
+        let test = if self.is("when") {
+            None
+        } else {
+            Some(Box::new(self.expr(0)?))
+        };
+        let mut branches = Vec::new();
+        loop {
+            self.expect("when")?;
+            let condition = self.expr(0)?;
+            self.expect("then")?;
+            let result = self.expr(0)?;
+            branches.push((condition, result));
+            if !self.is("when") {
+                break;
+            }
+        }
+        let fallback = if self.eat("else") {
+            self.expr(0)?
+        } else {
+            Expr {
+                kind: ExprKind::Literal(Value::Null, Type::Unknown),
+                position,
+            }
+        };
+        self.expect("end")?;
+        Ok(ExprKind::Case(branches, Box::new(fallback), test))
+    }
+
     fn cast_datatype(&mut self) -> Result<(Type, String)> {
         let start = self.cursor;
         let ty = self.datatype()?;
@@ -1350,34 +1412,8 @@ impl Parser<'_> {
             TokenKind::Word(s) if s == "current_timestamp" => {
                 self.timestamp_expression(position)?
             }
-            TokenKind::Word(s) if s == "case" => {
-                let test = if self.is("when") {
-                    None
-                } else {
-                    Some(Box::new(self.expr(0)?))
-                };
-                let mut branches = Vec::new();
-                loop {
-                    self.expect("when")?;
-                    let condition = self.expr(0)?;
-                    self.expect("then")?;
-                    let result = self.expr(0)?;
-                    branches.push((condition, result));
-                    if !self.is("when") {
-                        break;
-                    }
-                }
-                let fallback = if self.eat("else") {
-                    self.expr(0)?
-                } else {
-                    Expr {
-                        kind: ExprKind::Literal(Value::Null, Type::Unknown),
-                        position,
-                    }
-                };
-                self.expect("end")?;
-                ExprKind::Case(branches, Box::new(fallback), test)
-            }
+            TokenKind::Word(s) if s == "cast" && self.eat("(") => self.cast_expression(position)?,
+            TokenKind::Word(s) if s == "case" => self.case_expression(position)?,
             TokenKind::Word(s) if s == "coalesce" && self.is("(") => {
                 self.expect("(")?;
                 if self.is(")") {
@@ -1759,8 +1795,8 @@ impl Parser<'_> {
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
-                "<@", "<->", "&", "|", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-", "/",
-                "%", "*", "^",
+                "<@", "<->", "&", "|", "#", "||", "~~", "~", "!~", "<<=", "<<", ">>", "+", "-",
+                "/", "%", "*", "^",
             ]
             .iter()
             .find(|op| self.is(op))
@@ -1780,7 +1816,7 @@ impl Parser<'_> {
                 "or" => 1,
                 "and" => 2,
                 "<->" | "->" | "->>" | "?" | "@@" | "&" | "|" | "@>" | "<@" | "||" | "~~" | "~"
-                | "!~" | "<<=" | "<<" | ">>" => 6,
+                | "!~" | "<<=" | "<<" | ">>" | "#" => 6,
                 _ => 4,
             };
             if precedence < minimum {
@@ -1962,7 +1998,44 @@ impl Parser<'_> {
     }
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
+        // These internal names contain NUL and cannot be SQL identifiers.
+        if name == "array_agg" {
+            let value = self.expr(0)?;
+            if self.eat("order") {
+                self.expect("by")?;
+                let key = self.expr(0)?;
+                let desc = self.eat("desc");
+                if !desc {
+                    self.eat("asc");
+                }
+                let first = if self.eat("nulls") {
+                    if self.eat("first") {
+                        true
+                    } else {
+                        self.expect("last")?;
+                        false
+                    }
+                } else {
+                    desc
+                };
+                self.expect(")")?;
+                let mode = match (desc, first) {
+                    (false, false) => "\0array_asc_last",
+                    (false, true) => "\0array_asc_first",
+                    (true, false) => "\0array_desc_last",
+                    (true, true) => "\0array_desc_first",
+                };
+                return Ok(ExprKind::Call(mode.into(), vec![value, key]));
+            }
+            self.expect(")")?;
+            return Ok(ExprKind::Call(name, vec![value]));
+        }
         if name == "count" {
+            if self.eat("distinct") {
+                let value = self.expr(0)?;
+                self.expect(")")?;
+                return Ok(ExprKind::Call("\0distinct_count".into(), vec![value]));
+            }
             // Reserve the zero-argument aggregate for COUNT(*).
             if self.eat("*") {
                 self.expect(")")?;
@@ -2069,6 +2142,7 @@ impl Parser<'_> {
                 items.push(Item::Expr(arg, Some(format!("column{}", i + 1))));
             }
             rows.push(Select {
+                distinct_on: Default::default(),
                 distinct: false,
                 unions: vec![],
                 exists_keys: None,
@@ -2120,22 +2194,8 @@ impl Parser<'_> {
 
     fn source_atom(&mut self, nesting: usize) -> Result<Source> {
         if self.eat("(") {
-            if self.eat("values") {
-                let query = self.values_query()?;
-                self.expect(")")?;
-                let alias = self.optional_relation_alias()?;
-                return self.derived_source(query, alias);
-            }
-            if self.is("select") || self.is("table") {
-                let query = if self.eat("table") {
-                    Self::all_columns(Source::Table(self.relation_name()?, None))
-                } else {
-                    self.expect("select")?;
-                    self.nested_select()?
-                };
-                self.expect(")")?;
-                let alias = self.optional_relation_alias()?;
-                return self.derived_source(query, alias);
+            if self.is("values") || self.is("table") || self.is("select") {
+                return self.subquery_source();
             }
             let source = self.joined_source(nesting + 1)?;
             self.expect(")")?;
@@ -2150,6 +2210,24 @@ impl Parser<'_> {
             }
             return Ok(source);
         }
+        self.named_source()
+    }
+
+    fn subquery_source(&mut self) -> Result<Source> {
+        let query = if self.eat("values") {
+            self.values_query()?
+        } else if self.eat("table") {
+            Self::all_columns(Source::Table(self.relation_name()?, None))
+        } else {
+            self.expect("select")?;
+            self.nested_select()?
+        };
+        self.expect(")")?;
+        let alias = self.optional_relation_alias()?;
+        self.derived_source(query, alias)
+    }
+
+    fn named_source(&mut self) -> Result<Source> {
         if self.eat("only") {
             let wrapped = self.eat("(");
             let name = self.relation_name()?;
@@ -2208,6 +2286,7 @@ impl Parser<'_> {
                 let alias = self.optional_relation_alias()?.unwrap_or(name.name);
                 return Ok(Source::Derived(
                     Box::new(Select {
+                        distinct_on: Default::default(),
                         distinct: false,
                         unions: Vec::new(),
                         exists_keys: None,
@@ -2257,8 +2336,11 @@ impl Parser<'_> {
         }
         let mut source = self.source_atom(nesting)?;
         let mut depth = join_depth(&source);
-        while self.is("join") || self.is("inner") || self.is("left") {
-            let join_type = if self.eat("left") {
+        while self.is("join") || self.is("inner") || self.is("left") || self.is("full") {
+            let join_type = if self.eat("full") {
+                self.eat("outer");
+                JoinType::Full
+            } else if self.eat("left") {
                 self.eat("outer");
                 JoinType::Left
             } else {
@@ -2272,6 +2354,9 @@ impl Parser<'_> {
                 return Err(SqlError::new("54000", "join nesting limit exceeded"));
             }
             source = if self.eat("using") {
+                if matches!(join_type, JoinType::Full) {
+                    return Err(SqlError::new("0A000", "FULL JOIN USING is unsupported"));
+                }
                 self.expect("(")?;
                 let mut keys = vec![self.identifier()?];
                 while self.eat(",") {
@@ -2381,6 +2466,7 @@ impl Parser<'_> {
             ));
         }
         Ok(Select {
+            distinct_on: Default::default(),
             distinct: false,
             unions: vec![],
             exists_keys: None,
@@ -2497,11 +2583,11 @@ impl Parser<'_> {
         query
     }
 
-    fn row_number_window(&mut self) -> Result<Option<Box<WindowOrder>>> {
+    fn window_order(&mut self) -> Result<Option<Box<WindowOrder>>> {
         let unsupported = || {
             SqlError::new(
                 "0A000",
-                "row_number requires an empty window or a single ORDER BY column",
+                "expected an empty window or a single ORDER BY column",
             )
         };
         if !self.eat("(") {
@@ -2545,13 +2631,19 @@ impl Parser<'_> {
     fn select_arm(&mut self) -> Result<Select> {
         let outer = self.memberships.replace(Vec::new());
         let distinct = self.eat("distinct");
-        if distinct {
-            if self.eat("on") {
-                return Err(SqlError::new("0A000", "DISTINCT ON is not supported"));
+        let distinct_on = if distinct && self.eat("on") {
+            self.expect("(")?;
+            let keys = self.arguments()?;
+            if keys.is_empty() {
+                return Err(self.fail("expected DISTINCT ON expression"));
             }
+            keys.into_boxed_slice()
         } else {
-            self.eat("all");
-        }
+            if !distinct {
+                self.eat("all");
+            }
+            Box::default()
+        };
         let mut items = Vec::new();
         loop {
             if items.is_empty()
@@ -2603,11 +2695,37 @@ impl Parser<'_> {
                         )
                         .at(expr.position));
                     }
-                    let window = self.row_number_window()?;
+                    let window = self.window_order()?;
                     items.push(Item::RowNumber(
                         self.optional_relation_alias()?,
                         expr.position,
                         window,
+                    ));
+                } else if matches!(&expr.kind,ExprKind::Call(name,_) if name=="lag") {
+                    if !self.eat("over") {
+                        return Err(SqlError::new(
+                            "42809",
+                            "window function lag requires an OVER clause",
+                        )
+                        .at(expr.position));
+                    }
+                    let ExprKind::Call(_, mut args) = expr.kind else {
+                        unreachable!()
+                    };
+                    let Some(arg) = args
+                        .pop()
+                        .filter(|arg| args.is_empty() && matches!(arg.kind, ExprKind::Column(..)))
+                    else {
+                        return Err(SqlError::new("0A000", "lag requires one input column"));
+                    };
+                    let order = self
+                        .window_order()?
+                        .ok_or_else(|| SqlError::new("0A000", "lag requires an ORDER BY column"))?;
+                    items.push(Item::Lag(
+                        Box::new(arg),
+                        self.optional_relation_alias()?,
+                        expr.position,
+                        order,
                     ));
                 } else {
                     let alias = self.optional_relation_alias()?;
@@ -2682,6 +2800,7 @@ impl Parser<'_> {
         let having = self.eat("having").then(|| self.expr(0)).transpose()?;
         Ok(Select {
             distinct,
+            distinct_on,
             unions: Vec::new(),
             exists_keys: None,
             memberships: std::mem::replace(&mut self.memberships, outer).unwrap(),
@@ -2723,6 +2842,7 @@ impl Parser<'_> {
 
     fn all_columns(source: Source) -> Select {
         Select {
+            distinct_on: Default::default(),
             distinct: false,
             unions: Vec::new(),
             exists_keys: None,
@@ -2770,10 +2890,19 @@ impl Parser<'_> {
             self.expect("by")?;
             loop {
                 let expr = self.expr(0)?;
-                let desc = self.eat("desc");
-                if !desc {
+                let desc = if self.eat("using") {
+                    if self.eat(">") {
+                        true
+                    } else {
+                        self.expect("<")?;
+                        false
+                    }
+                } else if self.eat("desc") {
+                    true
+                } else {
                     self.eat("asc");
-                }
+                    false
+                };
                 order.push((expr, desc));
                 if !self.eat(",") {
                     break;
@@ -3180,6 +3309,27 @@ impl Parser<'_> {
             }
             return Ok(Statement::SchemaGrant(name, privileges, grant));
         }
+        if self.eat("checkpoint") {
+            return Ok(Statement::Checkpoint);
+        }
+        if self.eat("truncate") {
+            self.eat("table");
+            let mut names = vec![self.relation_name()?];
+            while self.eat(",") {
+                names.push(self.relation_name()?);
+            }
+            if self.eat("continue") {
+                self.expect("identity")?;
+            }
+            if self.is("restart") || self.is("cascade") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "TRUNCATE RESTART IDENTITY and CASCADE are not supported",
+                ));
+            }
+            self.eat("restrict");
+            return Ok(Statement::Truncate(names));
+        }
         if self.eat("lock") {
             self.eat("table");
             let target = self.relation_name()?;
@@ -3191,6 +3341,9 @@ impl Parser<'_> {
             return Ok(Statement::LockTable(target));
         }
         if self.eat("reindex") {
+            if self.eat("index") {
+                return Ok(Statement::HashMaintenance(self.relation_name()?, None));
+            }
             self.expect("table")?;
             let concurrent = self.eat("concurrently");
             return Ok(Statement::ReindexTable(self.relation_name()?, concurrent));
@@ -3258,6 +3411,14 @@ impl Parser<'_> {
             if self.eat("event") {
                 return self.login_trigger("alter");
             }
+            if self.eat("index") {
+                let name = self.relation_name()?;
+                self.expect("set")?;
+                return Ok(Statement::HashMaintenance(
+                    name,
+                    Some(self.hash_fillfactor()?),
+                ));
+            }
             if self.eat("type") {
                 let name = self.relation_name()?;
                 if !self.eat("add") || !self.eat("value") {
@@ -3305,7 +3466,7 @@ impl Parser<'_> {
                 return Ok(Statement::AlterSequenceOwner(name, owner));
             }
             self.expect("table")?;
-            self.eat("only");
+            let only = self.eat("only");
             let name = self.relation_name()?;
             if self.eat("owner") {
                 self.expect("to")?;
@@ -3349,14 +3510,16 @@ impl Parser<'_> {
             self.expect("alter")?;
             self.eat("column");
             let column = self.identifier()?;
-            let default = if self.eat("set") {
-                self.expect("default")?;
-                Some(self.expr(0)?)
-            } else {
+            let set = self.eat("set");
+            if !set {
                 self.expect("drop")?;
-                self.expect("default")?;
-                None
-            };
+            }
+            if self.eat("not") {
+                self.expect("null")?;
+                return Ok(Statement::AlterNotNull(name, column, set, only));
+            }
+            self.expect("default")?;
+            let default = if set { Some(self.expr(0)?) } else { None };
             return Ok(Statement::AlterDefault(name, column, default));
         }
         if self.eat("set") {
@@ -3602,11 +3765,9 @@ impl Parser<'_> {
                 } else {
                     "btree".into()
                 };
-                let non_btree = match method.as_str() {
-                    "btree" => None,
-                    "hash" if !unique => Some(IndexKind::Hash),
-                    "gin" if !unique => Some(IndexKind::Gin),
-                    "brin" if !unique => Some(IndexKind::Brin),
+                match method.as_str() {
+                    "btree" => (),
+                    "hash" | "brin" | "gin" if !unique => (),
                     "hash" | "brin" | "gin" => {
                         return Err(SqlError::new(
                             "0A000",
@@ -3615,7 +3776,7 @@ impl Parser<'_> {
                     }
                     _ => return Err(SqlError::new("0A000", "unsupported index access method")),
                 };
-                let ordinary = non_btree.is_none() && !unique;
+                let ordinary = method == "btree" && !unique;
                 let mut classes = Vec::new();
                 self.expect("(")?;
                 let mut columns = Vec::new();
@@ -3623,6 +3784,7 @@ impl Parser<'_> {
                 let mut expressions = Vec::new();
                 let mut lower_keys = Vec::new();
                 let mut md5_keys = Vec::new();
+                let mut numeric_keys = Vec::new();
                 let mut date_keys = Vec::new();
                 let mut coalesce_keys = Vec::new();
                 loop {
@@ -3655,19 +3817,32 @@ impl Parser<'_> {
                     } else if unique && self.eat("(") {
                         let key = self.expr(0)?;
                         self.expect(")")?;
-                        let ExprKind::Cast(inner, Type::Date, ..) = key.kind else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "unsupported unique index expression",
-                            ));
+                        let inner = match key.kind {
+                            ExprKind::Cast(inner, Type::Date, ..) => {
+                                date_keys.push(columns.len());
+                                inner
+                            }
+                            ExprKind::Binary(op, inner, offset) if op == "+" => {
+                                let ExprKind::Literal(Value::Integer(n), Type::Int4) = offset.kind
+                                else {
+                                    return Err(SqlError::new(
+                                        "0A000",
+                                        "expected an integer constant offset",
+                                    ));
+                                };
+                                numeric_keys.push((columns.len(), NumericKey::Add(n as i32)));
+                                inner
+                            }
+                            _ => {
+                                return Err(SqlError::new(
+                                    "0A000",
+                                    "unsupported unique index expression",
+                                ));
+                            }
                         };
                         let ExprKind::Column(None, column) = inner.kind else {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "date index keys require a timestamp column",
-                            ));
+                            return Err(SqlError::new("0A000", "expected a unique index column"));
                         };
-                        date_keys.push(columns.len());
                         columns.push(column);
                     } else {
                         let name = self.identifier()?;
@@ -3679,6 +3854,10 @@ impl Parser<'_> {
                             let (column, fallback) = self.coalesce_index_key()?;
                             coalesce_keys.push((columns.len(), fallback));
                             columns.push(column);
+                        } else if unique && name == "abs" && self.eat("(") {
+                            numeric_keys.push((columns.len(), NumericKey::Abs));
+                            columns.push(self.identifier()?);
+                            self.expect(")")?;
                         } else if ordinary && name == "left" && self.is("(") {
                             let start = self.tokens[self.cursor - 1].position - 1;
                             self.expect("(")?;
@@ -3687,7 +3866,7 @@ impl Parser<'_> {
                             expressions
                                 .push((columns.len(), self.source[start..end].iter().collect()));
                             columns.push(name);
-                        } else if ((non_btree.is_none() && name == "lower")
+                        } else if ((method == "btree" && name == "lower")
                             || (unique && name == "md5"))
                             && self.eat("(")
                         {
@@ -3713,7 +3892,7 @@ impl Parser<'_> {
                             columns.push(name);
                         }
                     }
-                    if non_btree.is_none()
+                    if matches!(method.as_str(), "btree" | "hash")
                         && self.at_identifier()
                         && !self.is("asc")
                         && !self.is("desc")
@@ -3836,7 +4015,13 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let predicate = if non_btree.is_none() && self.eat("where") {
+                let fillfactor = if method == "hash" && self.eat("with") {
+                    Some(self.hash_fillfactor()?)
+                } else {
+                    None
+                };
+                let predicate = if matches!(method.as_str(), "btree" | "hash") && self.eat("where")
+                {
                     let start = self
                         .tokens
                         .get(self.cursor)
@@ -3852,17 +4037,32 @@ impl Parser<'_> {
                 } else {
                     None
                 };
+                if method == "hash" && columns.len() != 1 {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "access method \"hash\" does not support multicolumn indexes",
+                    ));
+                }
                 return Ok(Statement::CreateIndex(
                     name,
                     table,
                     columns,
-                    if let Some(kind) = non_btree {
-                        kind
+                    if method == "hash" {
+                        IndexKind::Hash {
+                            class: classes.pop(),
+                            predicate,
+                            fillfactor,
+                        }
+                    } else if method == "gin" {
+                        IndexKind::Gin
+                    } else if method == "brin" {
+                        IndexKind::Brin
                     } else if unique {
                         IndexKind::Unique {
                             classes,
                             lower_keys,
                             md5_keys,
+                            numeric_keys,
                             date_keys,
                             coalesce_keys,
                             nulls_not_distinct,
@@ -4606,10 +4806,28 @@ impl Parser<'_> {
                 }
                 names.push(self.relation_name()?);
             }
-            self.eat("restrict");
+            if !self.eat("cascade") {
+                self.eat("restrict");
+            }
             return Ok(Statement::Drop(names));
         }
         Err(SqlError::new("0A000", "statement is not supported"))
+    }
+
+    fn hash_fillfactor(&mut self) -> Result<u8> {
+        self.expect("(")?;
+        self.expect("fillfactor")?;
+        self.expect("=")?;
+        let n = self.sequence_integer()?;
+        self.expect(")")?;
+        if !(10..=100).contains(&n) {
+            return Err(SqlError::new(
+                "22023",
+                format!("value {n} out of bounds for option \"fillfactor\""),
+            )
+            .detail("Valid values are between \"10\" and \"100\"."));
+        }
+        Ok(n as u8)
     }
 
     fn sequence_integer(&mut self) -> Result<i64> {
@@ -5350,6 +5568,7 @@ pub(super) fn validate_enum_references(
         | Statement::Commit
         | Statement::Rollback
         | Statement::Empty
+        | Statement::AlterNotNull(..)
         | Statement::AlterDefault(_, _, None)
         | Statement::AddCheck(..)
         | Statement::AddPrimaryKey(..)
@@ -5374,6 +5593,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateRange(..)
         | Statement::AddEnumValue(_)
         | Statement::CreateEnum(_, _)
+        | Statement::Checkpoint
+        | Statement::Truncate(_)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
         | Statement::CreateTablespace(..)
@@ -5381,6 +5602,7 @@ pub(super) fn validate_enum_references(
         | Statement::GrantSelect(..)
         | Statement::LoginEvent(..)
         | Statement::SchemaGrant(..)
+        | Statement::HashMaintenance(..)
         | Statement::ReindexTable(..)
         | Statement::LockTable(..)
         | Statement::Vacuum(..)

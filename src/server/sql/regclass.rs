@@ -34,6 +34,7 @@ pub(super) const CATALOGS: &[(&str, u32)] = &[
 
 // Catalog, primary index name and index OID from the pinned PostgreSQL 18 catalogs.
 pub(super) const OID_INDEXES: &[(&str, &str, u32)] = &[
+    ("pg_database", "pg_database_oid_index", 2672),
     ("pg_tablespace", "pg_tablespace_oid_index", 2697),
     ("pg_type", "pg_type_oid_index", 2703),
     ("pg_enum", "pg_enum_oid_index", 3502),
@@ -496,7 +497,12 @@ pub(crate) fn resolve_select(
     for (_, arm) in &mut select.unions {
         targets.extend(resolve_select(arm, relations, path)?);
     }
-    for (expr, _) in &mut select.order {
+    for expr in select
+        .order
+        .iter_mut()
+        .map(|(e, _)| e)
+        .chain(select.distinct_on.iter_mut())
+    {
         resolve_expr_collect(expr, relations, &mut targets, path)?;
     }
     Ok(targets)

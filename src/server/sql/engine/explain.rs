@@ -11,10 +11,16 @@ pub(super) fn plan(
         detail(&mut lines, 0, "One-Time Filter", "false");
         return Ok(output(lines));
     }
+    if let Some(plan) = predicate::explain(query)? {
+        return Ok(plan);
+    }
+    if let Some(keys) = query.distinct_on {
+        return distinct_on::Plan::build(query, keys, scans).explain();
+    }
     if let Some(scan) = table_plan::Plan::build(query, scans) {
         scan.explain(query)
     } else {
-        series_plan::explain(query)
+        series_plan::explain(query, scans.hashagg)
     }
 }
 
@@ -98,7 +104,7 @@ fn typed_expression(
                 .nth(*i)
                 .ok_or_else(unsupported)?;
             let name = quote(&col.name);
-            if qualify && sources.len() > 1 {
+            if qualify && (sources.len() > 1 || matches!(sources[0].kind, SourceKind::Join(..))) {
                 format!(
                     "{}.{name}",
                     quote(col.qualifier.as_deref().ok_or_else(unsupported)?)
@@ -107,6 +113,7 @@ fn typed_expression(
                 name
             }
         }
+        Kind::Literal(Value::Uuid(v)) => format!("'{}'::uuid", v.output()),
         Kind::Literal(Value::Integer(n)) => n.to_string(),
         Kind::Literal(Value::Enum(value)) => {
             let name = &enums
@@ -115,13 +122,33 @@ fn typed_expression(
                 .name;
             format!("'{}'::{}", value.label.replace('\'', "''"), quote(name))
         }
-        Kind::Literal(Value::Text(s)) if expr.ty == Type::Text => {
-            format!("'{}'::text", s.replace('\'', "''"))
+        Kind::Literal(Value::Float8(n)) => {
+            format!("'{}'::double precision", crate::sql::float8::render(*n, 1))
+        }
+        Kind::Literal(Value::Float4(n)) => format!("'{}'::real", crate::sql::float4::render(*n, 1)),
+        Kind::Literal(Value::Text(s)) if matches!(expr.ty, Type::Text | Type::Name) => {
+            format!("'{}'::{}", s.replace('\'', "''"), expr.ty.name())
+        }
+        Kind::Binary(op, _, _) if matches!(op.as_str(), "or" | "and") => {
+            let mut terms = Vec::new();
+            let mut pending = vec![expr];
+            while let Some(term) = pending.pop() {
+                if let Kind::Binary(next, a, b) = &term.kind {
+                    if next == op {
+                        pending.push(b);
+                        pending.push(a);
+                        continue;
+                    }
+                }
+                terms.push(render(term)?);
+            }
+            format!(
+                "({})",
+                terms.join(if op == "or" { " OR " } else { " AND " })
+            )
         }
         Kind::Binary(op, a, b) => {
             let op = match op.as_str() {
-                "and" => "AND",
-                "or" => "OR",
                 "!=" => "<>",
                 other => other,
             };

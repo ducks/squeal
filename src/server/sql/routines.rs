@@ -184,13 +184,15 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
         || super::keywords::QUOTED.contains(&name)
         || matches!(
             name,
-            "array_eq"
+            "float8"
+                | "array_eq"
                 | "count"
                 | "sum"
                 | "min"
                 | "max"
                 | "bool_or"
                 | "json_agg"
+                | "lag"
                 | "row_number"
                 | "json_build_object"
                 | "unaccent"
@@ -262,6 +264,7 @@ fn scalar(expr: &Bound) -> bool {
             Kind::Column(_) | Kind::Parameter(_) | Kind::Literal(_) => true,
             Kind::Cast(a, _)
             | Kind::Size(_, a)
+            | Kind::Floor(a)
             | Kind::Abs(a)
             | Kind::UnaryPlus(a)
             | Kind::UnaryMinus(a)
