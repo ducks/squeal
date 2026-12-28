@@ -62,6 +62,7 @@ pub enum Kind {
     Input(Type, Box<Bound>),
     IndexDefinition(Vec<Bound>),
     Subscripts(Box<Bound>, Box<Bound>, bool),
+    HashPartition(Vec<Bound>, bool),
     Identifier(super::functions::Function, Vec<Bound>, bool),
     BitString(super::bits::Op, Vec<Bound>),
     BinaryString(super::functions::Function, Vec<Bound>),
@@ -225,6 +226,7 @@ pub(super) fn validate_enum_references(
         | Kind::IndexDefinition(args)
         | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
+        | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -337,6 +339,7 @@ pub(super) fn volatile(expr: &Bound) -> bool {
         | Kind::IndexDefinition(args)
         | Kind::BitString(_, args)
         | Kind::BinaryString(_, args)
+        | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)
@@ -1866,6 +1869,21 @@ fn bind_scalar(
             .at(expr.position));
         }
         ExprKind::Call(name, args) => {
+            if matches!(
+                name.as_str(),
+                "satisfies_hash_partition" | "\0variadic.satisfies_hash_partition"
+            ) {
+                let variadic = name.starts_with('\0');
+                if args.len() < 4 || (variadic && args.len() != 4) {
+                    return Err(SqlError::new("42883", "invalid hash partition arguments"));
+                }
+                let values = args.iter().map(child).collect::<Result<Vec<_>>>()?;
+                return Ok(Bound {
+                    kind: Kind::HashPartition(values, variadic),
+                    ty: Type::Bool,
+                    label: "satisfies_hash_partition".into(),
+                });
+            }
             if name == "current_database" && args.is_empty() {
                 let db = context.database.ok_or_else(|| {
                     SqlError::new("0A000", "current_database needs a database context")
@@ -3424,6 +3442,13 @@ fn evaluate_scalar(
                 .map(|arg| evaluate(arg, row, parameters, context))
                 .collect::<Result<Vec<_>>>()?;
             super::binary_string::evaluate(*function, &values)?
+        }
+        Kind::HashPartition(args, variadic) => {
+            let values = args
+                .iter()
+                .map(|a| evaluate(a, row, parameters, context))
+                .collect::<Result<Vec<_>>>()?;
+            super::engine::hash_partition::satisfies(args, &values, *variadic, context)?
         }
         Kind::Identifier(function, args, variadic) => {
             let values = args

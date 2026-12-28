@@ -1,0 +1,256 @@
+use super::*;
+
+type Key = (Type, Option<u32>);
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Partitions {
+    pub(super) roots: BTreeMap<String, Vec<Key>>,
+    pub(super) children: BTreeMap<String, (String, i64, i64)>,
+}
+
+impl Partitions {
+    pub(super) fn empty(&self) -> bool {
+        self.roots.is_empty() && self.children.is_empty()
+    }
+}
+fn invalid(message: impl Into<String>) -> SqlError {
+    SqlError::new("22023", message.into())
+}
+
+fn bounds(m: i64, r: i64) -> Result<()> {
+    if m <= 0 || m > i32::MAX as i64 {
+        return Err(invalid(
+            "modulus for hash partition must be an integer value greater than zero",
+        ));
+    }
+    if r < 0 {
+        return Err(invalid(
+            "remainder for hash partition must be an integer value greater than or equal to zero",
+        ));
+    }
+    if r >= m {
+        return Err(invalid(
+            "remainder for hash partition must be less than modulus",
+        ));
+    }
+    Ok(())
+}
+
+impl Catalog {
+    pub(super) fn hash_keys(&self) -> BTreeMap<u32, Vec<Key>> {
+        self.partitions
+            .roots
+            .iter()
+            .filter_map(|(n, k)| Some((*self.relation_oids.get(n)?, k.clone())))
+            .collect()
+    }
+    pub(super) fn add_hash_keys(
+        &mut self,
+        name: &str,
+        columns: &[Column],
+        names: &[String],
+        ops: Vec<Option<String>>,
+    ) -> Result<()> {
+        let mut keys = Vec::new();
+        for (n, op) in names.iter().zip(ops) {
+            let ty = columns
+                .iter()
+                .find(|c| &c.name == n)
+                .ok_or_else(|| invalid("unknown partition key"))?
+                .ty;
+            let function = match op {
+                Some(op) => Some(self.hash_support(&op, ty).ok_or_else(|| {
+                    SqlError::new("42704", "missing extended hash support procedure")
+                })?),
+                None if matches!(ty, Type::Text | Type::Int4) => None,
+                None => {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "unsupported default hash operator class",
+                    ));
+                }
+            };
+            keys.push((ty, function));
+        }
+        self.partitions.roots.insert(name.into(), keys);
+        Ok(())
+    }
+    pub(super) fn add_hash_child(
+        &mut self,
+        name: &str,
+        parents: &[String],
+        (m, r): (i64, i64),
+    ) -> Result<()> {
+        bounds(m, r)?;
+        let [parent] = parents else {
+            return Err(invalid("missing partition parent"));
+        };
+        if !self.partitions.roots.contains_key(parent) {
+            return Err(SqlError::new("42P17", "parent is not partitioned by hash"));
+        }
+        for (p, modulus, remainder) in self.partitions.children.values() {
+            if p == parent && (*modulus != m || *remainder == r) {
+                return Err(SqlError::new(
+                    "42P17",
+                    "overlapping or unsupported partition bounds",
+                ));
+            }
+        }
+        self.partitions
+            .children
+            .insert(name.into(), (parent.clone(), m, r));
+        Ok(())
+    }
+    pub(super) fn validate_hash_partitions(&self) -> Result<()> {
+        for (n, keys) in &self.partitions.roots {
+            let names = self
+                .range_keys
+                .get(n)
+                .ok_or_else(|| invalid("missing hash keys"))?;
+            let t = self
+                .tables
+                .get(n)
+                .ok_or_else(|| invalid("missing hash root"))?;
+            if names.len() != keys.len()
+                || names.iter().zip(keys).any(|(name, (ty, f))| {
+                    !t.columns.iter().any(|c| c.name == *name && c.ty == *ty)
+                        || match f {
+                            Some(oid) => !self.has_hash_support(*oid, *ty),
+                            None => !matches!(ty, Type::Int4 | Type::Text),
+                        }
+                })
+            {
+                return Err(invalid("invalid partition hash support"));
+            }
+        }
+        let mut distinct = BTreeSet::new();
+        for (n, (parent, m, r)) in &self.partitions.children {
+            bounds(*m, *r)?;
+            if !self.partitions.roots.contains_key(parent)
+                || !distinct.insert((parent, m, r))
+                || !self.tables.get(n).is_some_and(|t| {
+                    t.parents.as_slice() == std::slice::from_ref(parent) && t.rows.is_empty()
+                })
+            {
+                return Err(invalid("invalid hash partition"));
+            }
+        }
+        Ok(())
+    }
+}
+
+const SEED: u64 = 0x7a5b22367996dcfd;
+
+// PostgreSQL common/hashfn.c, seeded lookup3 on little-endian machines.
+fn extended(bytes: &[u8]) -> u64 {
+    fn mix(v: &mut [u32; 3]) {
+        for (i, shift) in [4, 6, 8, 16, 19, 4].into_iter().enumerate() {
+            let (a, b, c) = (i % 3, (i + 1) % 3, (i + 2) % 3);
+            v[a] = v[a].wrapping_sub(v[c]) ^ v[c].rotate_left(shift);
+            v[c] = v[c].wrapping_add(v[b]);
+        }
+    }
+    let mut v = [0x9e3779b9u32
+        .wrapping_add(bytes.len() as u32)
+        .wrapping_add(3923095); 3];
+    v[0] = v[0].wrapping_add((SEED >> 32) as u32);
+    v[1] = v[1].wrapping_add(SEED as u32);
+    mix(&mut v);
+    let mut chunks = bytes.chunks_exact(12);
+    for chunk in &mut chunks {
+        for (slot, word) in v.iter_mut().zip(chunk.chunks_exact(4)) {
+            *slot = slot.wrapping_add(u32::from_le_bytes(word.try_into().expect("four bytes")));
+        }
+        mix(&mut v);
+    }
+    for (i, &byte) in chunks.remainder().iter().enumerate() {
+        let shift = (i % 4 + usize::from(i >= 8)) * 8;
+        v[i / 4] = v[i / 4].wrapping_add((byte as u32) << shift);
+    }
+    for (i, shift) in [14, 11, 25, 16, 4, 14, 24].into_iter().enumerate() {
+        let (a, b) = ((i + 2) % 3, (i + 1) % 3);
+        v[a] = (v[a] ^ v[b]).wrapping_sub(v[b].rotate_left(shift));
+    }
+    (v[1] as u64) << 32 | v[2] as u64
+}
+
+pub(in crate::sql) fn satisfies(
+    args: &[Bound],
+    values: &[Value],
+    variadic: bool,
+    ctx: EvaluationContext,
+) -> Result<Value> {
+    if values[..3].contains(&Value::Null) {
+        return Ok(Value::Bool(false));
+    }
+    let (Value::Integer(m), Value::Integer(r)) = (&values[1], &values[2]) else {
+        return Err(invalid("invalid bounds"));
+    };
+    bounds(*m, *r)?;
+    let id = match values[0] {
+        Value::Integer(n) => n as u32,
+        Value::Relation(oid) => oid,
+        _ => return Err(invalid("invalid partition relation")),
+    };
+    let rels = ctx
+        .relations
+        .ok_or_else(|| invalid("missing relation context"))?;
+    let keys = rels.hash_keys.get(&id).ok_or_else(|| {
+        match rels.names.iter().find(|(_, oid)| **oid == id) {
+            Some((name, _)) => invalid(format!("\"{name}\" is not a hash partitioned table")),
+            None => SqlError::new("XX000", format!("could not open relation with OID {id}")),
+        }
+    })?;
+    let (items, array_type) = if variadic {
+        match &values[3] {
+            Value::Null => return Ok(Value::Bool(false)),
+            Value::Array(a) => (a.values.as_slice(), Some(a.element.ty())),
+            _ => return Err(invalid("expected variadic array")),
+        }
+    } else {
+        (&values[3..], None)
+    };
+    if keys.len() != items.len() {
+        return Err(invalid(format!(
+            "number of partitioning columns ({}) does not match number of partition keys provided ({})",
+            keys.len(),
+            items.len()
+        )));
+    }
+    let mut hash = 0u64;
+    for (i, (&(ty, function), value)) in keys.iter().zip(items).enumerate() {
+        let actual = array_type.unwrap_or_else(|| args[i + 3].ty);
+        if actual != ty {
+            let q = if variadic { "\"" } else { "" };
+            return Err(invalid(format!(
+                "column {} of the partition key has type {q}{}{q}, but supplied value is of type {q}{}{q}",
+                i + 1,
+                ty.display_name(),
+                actual.display_name()
+            )));
+        }
+        if value == &Value::Null {
+            continue;
+        }
+        let h = if let Some(oid) = function {
+            let call = crate::sql::routines::Call::hash(oid, ty);
+            let Value::Integer(h) =
+                call.invoke(&[value.clone(), Value::Integer(SEED as i64)], ctx)?
+            else {
+                return Err(invalid("hash support returned null"));
+            };
+            h as u64
+        } else {
+            match value {
+                Value::Text(text) => extended(text.as_bytes()),
+                Value::Integer(n) => extended(&(*n as i32).to_le_bytes()),
+                _ => return Err(invalid("unsupported partition key type")),
+            }
+        };
+        hash ^= h
+            .wrapping_add(0x49a0f4dd15e5a8e3)
+            .wrapping_add(hash << 54)
+            .wrapping_add(hash >> 7);
+    }
+    Ok(Value::Bool(hash % (*m as u64) == *r as u64))
+}

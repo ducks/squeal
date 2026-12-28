@@ -97,7 +97,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 b'n'
             }),
-            Value::Bool(false), // No declarative partitions.
+            Value::Bool(catalog.partitions.children.contains_key(name)),
             if table.is_some_and(|t| t.autovacuum_disabled) {
                 use crate::sql::array::{Array, Dimension, Element};
                 Value::Array(Box::new(Array {

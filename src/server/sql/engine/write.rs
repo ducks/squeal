@@ -268,6 +268,9 @@ fn prepare_bound(
     let mut binding = binding.with_enums(catalog.enum_types());
     binding.routines = Some(catalog.routine_registry());
     require_writable_with_path(&name, binding.search_path, "relation")?;
+    if catalog.partitions.children.contains_key(&name.name) {
+        return Err(SqlError::new("0A000", "partition writes are not supported"));
+    }
     if catalog.partitioned(&name.name) {
         return Err(SqlError::new(
             "23514",

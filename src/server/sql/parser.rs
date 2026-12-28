@@ -265,6 +265,8 @@ pub struct Reference {
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
+    pub hash_ops: Vec<Option<String>>,
+    pub hash_bound: Option<(i64, i64)>,
     pub range_keys: Vec<String>,
     pub references: Vec<Reference>,
     pub autovacuum_disabled: bool,
@@ -2126,7 +2128,11 @@ impl Parser<'_> {
 
     fn function_call(&mut self, name: String) -> Result<ExprKind> {
         // These internal names contain NUL and cannot be SQL identifiers.
-        if matches!(name.as_str(), "format" | "concat" | "concat_ws") && !self.is(")") {
+        if matches!(
+            name.as_str(),
+            "format" | "concat" | "concat_ws" | "satisfies_hash_partition"
+        ) && !self.is(")")
+        {
             let mut args = Vec::new();
             loop {
                 let variadic = self.eat("variadic");
@@ -4450,6 +4456,28 @@ impl Parser<'_> {
                 }
                 name.schema = Some("pg_temp".into());
             }
+            if !temporary && self.eat("partition") {
+                self.expect("of")?;
+                let parent = self.relation_name()?;
+                for token in ["for", "values", "with", "(", "modulus"] {
+                    self.expect(token)?
+                }
+                let modulus = self.sequence_integer()?;
+                self.expect(",")?;
+                self.expect("remainder")?;
+                let remainder = self.sequence_integer()?;
+                self.expect(")")?;
+                return Ok(Statement::Create(
+                    name,
+                    Vec::new(),
+                    Vec::new(),
+                    Box::new(CreateOptions {
+                        parents: vec![parent],
+                        hash_bound: Some((modulus, remainder)),
+                        ..Default::default()
+                    }),
+                ));
+            }
             // A CTAS column list gives names without data types.
             let mut aliases = Vec::new();
             if self.is("(")
@@ -4810,10 +4838,20 @@ impl Parser<'_> {
             }
             if self.eat("partition") {
                 self.expect("by")?;
-                self.expect("range")?;
+                let hash = self.eat("hash");
+                if !hash {
+                    self.expect("range")?;
+                }
                 self.expect("(")?;
                 loop {
                     options.range_keys.push(self.identifier()?);
+                    if hash {
+                        options.hash_ops.push(if self.is(",") || self.is(")") {
+                            None
+                        } else {
+                            Some(self.identifier()?)
+                        });
+                    }
                     if !self.eat(",") {
                         break;
                     }
