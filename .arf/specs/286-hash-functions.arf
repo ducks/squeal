@@ -1,0 +1,16 @@
+what = "Expose PostgreSQL noncryptographic hash support functions for native scalar and container types."
+why = "Partition routing and SQL hash support routines need consistent seeded and unseeded results across type representations."
+how = "Share the existing lookup3 implementation with partition routing. Fold signed 64-bit values, normalize numeric representations, walk JSON containers and combine typed array, composite and range constituents. Resolve ACL role names before combining access masks."
+backup = "Enforce supported input types, range input length, canonical merging, existing record limits and explicit diagnostics for unsupported element hash functions."
+
+[context]
+id = "286-hash-functions"
+status = "complete"
+branch = "feature/hash-functions"
+depends_on = ["283-typed-tables","284-inet-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/common/hashfn.c","src/backend/access/hash/hashfunc.c","src/backend/utils/adt/jsonb_op.c","src/backend/utils/adt/arrayfuncs.c","src/test/regress/sql/hash_func.sql"]
+acceptance = ["Compare seeded and ordinary function values against PostgreSQL and run unchanged hash_func.sql."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/hash_functions.py","python3 tests/hash_partitions.py"]
+evidence = ["docs/HASH-FUNCTIONS.md"]

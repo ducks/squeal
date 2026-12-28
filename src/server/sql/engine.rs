@@ -1729,14 +1729,13 @@ pub(super) fn execute_from(
             let (name, definitions, check_definitions, source, parents, tablespace) =
                 match statement {
                     Statement::Create(name, definitions, mut checks, options) => {
-                        if definitions
-                            .iter()
-                            .any(|d| matches!(d.1, Type::Composite(_)))
-                        {
-                            return Err(SqlError::new(
-                                "0A000",
-                                "composite table columns are not supported",
-                            ));
+                        if definitions.iter().any(|d| {
+                            matches!(
+                                d.1,
+                                Type::Composite(_) | Type::Int4MultiRange | Type::AclItem
+                            )
+                        }) {
+                            return Err(SqlError::new("0A000", "unsupported complex table column"));
                         }
                         hash_ops = options.hash_ops;
                         range_bound = options.range_bound;

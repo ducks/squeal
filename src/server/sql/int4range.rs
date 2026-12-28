@@ -344,6 +344,97 @@ pub fn cast(
     }
 }
 
+pub(super) fn construct(a: Value, b: Value) -> Result<Value> {
+    let bound = |v| match v {
+        Value::Null => Ok(None),
+        Value::Integer(i) => Ok(Some(i as i32)),
+        _ => Err(SqlError::new("XX000", "invalid range bound")),
+    };
+    Ok(Value::Int4Range(canonical(
+        bound(a)?,
+        bound(b)?,
+        true,
+        false,
+    )?))
+}
+impl Int4Range {
+    pub(super) fn hash(self, seed: u64) -> u64 {
+        use super::hash_functions::{int, rotate};
+        let flags = self.binary()[0];
+        let (lo, hi) = self.0.unwrap_or_default();
+        let hash = |i: i32| int(i.into(), seed);
+        rotate(int(flags.into(), seed) ^ lo.map_or(0, hash)) ^ hi.map_or(0, hash)
+    }
+}
+
+fn multi(input_text: &str) -> Result<Vec<Int4Range>> {
+    let invalid = || {
+        SqlError::new(
+            "22P02",
+            format!("malformed multirange literal: \"{input_text}\""),
+        )
+    };
+    if input_text.len() > MAX_INPUT {
+        return Err(SqlError::new("54000", "multirange input too long"));
+    }
+    let mut rest = input_text
+        .trim()
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .ok_or_else(invalid)?
+        .trim();
+    let mut parts = Vec::new();
+    while !rest.is_empty() {
+        let len = if rest.starts_with(['[', '(']) {
+            rest.find([']', ')']).ok_or_else(invalid)? + 1
+        } else {
+            rest.find(',').unwrap_or(rest.len())
+        };
+        let range = input(&rest[..len])?;
+        if range.0.is_some() {
+            parts.push(range)
+        }
+        rest = rest[len..].trim_start();
+        if !rest.is_empty() {
+            rest = rest.strip_prefix(',').ok_or_else(invalid)?.trim_start();
+            if rest.is_empty() {
+                return Err(invalid());
+            }
+        }
+    }
+    parts.sort_unstable();
+    let mut merged = Vec::<Int4Range>::new();
+    for part in parts {
+        let (lo, hi) = part.0.unwrap();
+        if let Some(Int4Range(Some((_, end)))) = merged.last_mut() {
+            if end.is_none() || lo <= *end {
+                *end = match (*end, hi) {
+                    (Some(x), Some(y)) => Some(x.max(y)),
+                    _ => None,
+                };
+                continue;
+            }
+        }
+        merged.push(part);
+    }
+    Ok(merged)
+}
+pub(super) fn multi_hash(text: &str, seed: u64) -> Result<u64> {
+    Ok(multi(text)?
+        .iter()
+        .fold(1u64, |h, r| h.wrapping_mul(31).wrapping_add(r.hash(seed))))
+}
+pub(super) fn multi_output(text: &str) -> Result<String> {
+    Ok(format!(
+        "{{{}}}",
+        multi(text)?
+            .iter()
+            .map(Int4Range::output)
+            .collect::<Vec<_>>()
+            .join(",")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

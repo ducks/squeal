@@ -347,6 +347,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::BinaryString(_, args)
         | Kind::HashPartition(args, _)
         | Kind::Identifier(_, args, _)
+        | Kind::HashValue(_, args)
         | Kind::Network(_, args)
         | Kind::Zone(_, args)
         | Kind::UuidFunction(_, args)

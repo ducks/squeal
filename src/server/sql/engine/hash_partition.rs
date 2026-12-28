@@ -147,6 +147,9 @@ const SEED: u64 = 0x7a5b22367996dcfd;
 
 // PostgreSQL common/hashfn.c, seeded lookup3 on little-endian machines.
 fn extended(bytes: &[u8]) -> u64 {
+    lookup(bytes, SEED)
+}
+pub(in crate::sql) fn lookup(bytes: &[u8], seed: u64) -> u64 {
     fn mix(v: &mut [u32; 3]) {
         for (i, shift) in [4, 6, 8, 16, 19, 4].into_iter().enumerate() {
             let (a, b, c) = (i % 3, (i + 1) % 3, (i + 2) % 3);
@@ -157,9 +160,11 @@ fn extended(bytes: &[u8]) -> u64 {
     let mut v = [0x9e3779b9u32
         .wrapping_add(bytes.len() as u32)
         .wrapping_add(3923095); 3];
-    v[0] = v[0].wrapping_add((SEED >> 32) as u32);
-    v[1] = v[1].wrapping_add(SEED as u32);
-    mix(&mut v);
+    if seed != 0 {
+        v[0] = v[0].wrapping_add((seed >> 32) as u32);
+        v[1] = v[1].wrapping_add(seed as u32);
+        mix(&mut v);
+    }
     let mut chunks = bytes.chunks_exact(12);
     for chunk in &mut chunks {
         for (slot, word) in v.iter_mut().zip(chunk.chunks_exact(4)) {
