@@ -181,6 +181,12 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "indirect_toast" => {
             "standalone: registers a pinned regression export and creates its own heap and trigger"
         }
+        "xid" => "standalone: builds its own xid8 and snapshot tables",
+        "portals_inflight" => "standalone: creates its range partitions and opens its own cursors",
+        "index_including_gist" => "standalone: builds and probes GiST indexes on its own box table",
+        "alter_operator" => {
+            "standalone: creates its own operator and support functions and checks their dependencies"
+        }
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
