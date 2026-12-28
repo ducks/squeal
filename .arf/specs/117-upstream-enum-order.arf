@@ -5,7 +5,7 @@ backup = "Retain dependency and whole-file qualification rules."
 
 [context]
 id = "117-upstream-enum-order"
-status = "in_progress"
+status = "complete"
 branch = "feature/upstream-enum-order"
 depends_on = ["112-enum-add-value","113-correlated-scalars","114-index-opclasses","115-pretty-expressions","116-drop-tables"]
 spec = ".arf/SPEC.md"
