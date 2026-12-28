@@ -4551,12 +4551,15 @@ impl Parser<'_> {
                     }
                     self.expect(",")?;
                 }
+                if method == "gist" && columns.len() != 1 {
+                    return Err(SqlError::new("0A000", "GiST requires one key column"));
+                }
                 // Generated names use the complete list. Only key columns have order entries.
                 if self.eat("include") {
-                    if !ordinary {
+                    if !ordinary && method != "gist" {
                         return Err(SqlError::new(
                             "0A000",
-                            "INCLUDE requires an ordinary btree index",
+                            "INCLUDE requires an ordinary btree or GiST index",
                         ));
                     }
                     self.expect("(")?;

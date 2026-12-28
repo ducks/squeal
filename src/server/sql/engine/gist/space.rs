@@ -122,6 +122,11 @@ impl Probe<'_> {
         self.index.partitioned
     }
     pub(in crate::sql::engine) fn covers(&self, table: &Table) -> bool {
+        if !self.index.partitioned {
+            return !self.index.include.is_empty()
+                && (0..table.columns.len())
+                    .all(|i| self.index.column == i || self.index.include.contains(&i));
+        }
         self.index.partitioned
             && table.columns.len() == 1
             && table.columns[0].ty == Type::Scalar(BoxType)

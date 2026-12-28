@@ -598,7 +598,9 @@ fn indexes(catalog: &Catalog) -> Result<Table> {
             add(&index.name, &columns, keys, false, false, false)?;
         }
         for index in &table.gist_indexes {
-            add(&index.name, &[index.column + 1], 1, false, false, false)?;
+            let mut attrs = vec![index.column + 1];
+            attrs.extend(index.include.iter().map(|i| i + 1));
+            add(&index.name, &attrs, 1, false, false, false)?;
         }
         for index in &table.brin_indexes {
             add(&index.name, &[index.column + 1], 1, false, false, false)?;

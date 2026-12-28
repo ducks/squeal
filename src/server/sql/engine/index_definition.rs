@@ -292,14 +292,23 @@ impl Catalog {
                 add(&idx.name, "btree", false, keys, columns, suffix);
             }
             for idx in &table.gist_indexes {
+                let mut columns = vec![column(idx.column).into()];
+                let mut suffix = String::new();
+                if !idx.include.is_empty() {
+                    let extra: Vec<_> = idx.include.iter().copied().map(column).collect();
+                    suffix = format!(" INCLUDE ({})", extra.join(", "));
+                    columns.extend(extra.into_iter().map(IndexKey::from));
+                }
+                if let Some(n) = idx.fillfactor {
+                    suffix.push_str(&format!(" WITH (fillfactor='{n}')"));
+                }
                 add(
                     &idx.name,
                     if idx.partitioned { "spgist" } else { "gist" },
                     false,
                     vec![column(idx.column)],
-                    vec![column(idx.column).into()],
-                    idx.fillfactor
-                        .map_or_else(String::new, |n| format!(" WITH (fillfactor='{n}')")),
+                    columns,
+                    suffix,
                 );
             }
             for idx in &table.brin_indexes {
