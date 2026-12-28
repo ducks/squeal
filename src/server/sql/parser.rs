@@ -262,6 +262,8 @@ pub enum Statement {
     GrantSelect(RelationName, Vec<String>, bool, String),
     ReindexTable(RelationName, bool),
     LockTable(RelationName),
+    Truncate(Vec<RelationName>),
+    Checkpoint,
     Vacuum(Option<RelationName>, bool),
     Analyze(Option<RelationName>),
     Do(String),
@@ -3111,6 +3113,27 @@ impl Parser<'_> {
             }
             return Ok(Statement::SchemaGrant(name, privileges, grant));
         }
+        if self.eat("checkpoint") {
+            return Ok(Statement::Checkpoint);
+        }
+        if self.eat("truncate") {
+            self.eat("table");
+            let mut names = vec![self.relation_name()?];
+            while self.eat(",") {
+                names.push(self.relation_name()?);
+            }
+            if self.eat("continue") {
+                self.expect("identity")?;
+            }
+            if self.is("restart") || self.is("cascade") {
+                return Err(SqlError::new(
+                    "0A000",
+                    "TRUNCATE RESTART IDENTITY and CASCADE are not supported",
+                ));
+            }
+            self.eat("restrict");
+            return Ok(Statement::Truncate(names));
+        }
         if self.eat("lock") {
             self.eat("table");
             let target = self.relation_name()?;
@@ -5231,6 +5254,8 @@ pub(super) fn validate_enum_references(
         | Statement::CreateRange(..)
         | Statement::AddEnumValue(_)
         | Statement::CreateEnum(_, _)
+        | Statement::Checkpoint
+        | Statement::Truncate(_)
         | Statement::Drop(_)
         | Statement::DropSequence(_)
         | Statement::CreateTablespace(..)
