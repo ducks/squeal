@@ -249,6 +249,14 @@ impl Catalog {
 
     pub(super) fn validate_routines(&self) -> Result<()> {
         self.routines.validate(self.enum_types())?;
+        for oid in self.routines.operators.keys() {
+            if !self.available_user_oid(oid)
+                || self.routines.definitions.contains_key(oid)
+                || self.routines.comparisons.contains_key(oid)
+            {
+                return Err(limit("invalid operator identity"));
+            }
+        }
         for (oid, definition) in &self.routines.definitions {
             if !self.available_user_oid(oid)
                 || definition.schema == "pg_catalog"

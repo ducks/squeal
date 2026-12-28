@@ -211,6 +211,7 @@ impl Database {
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(..)
                         | super::parser::Administration::Schema(_)
+                        | super::parser::Administration::Operator(_)
                         | super::parser::Administration::Comparison(_, Some(_))
                         | super::parser::Administration::CreateRole { .. },
                     _

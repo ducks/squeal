@@ -84,6 +84,7 @@ impl Session {
                     .is_some_and(|c| c.owns_temporary(role, &n.name))
         };
         let allowed = match statement {
+            Administration(crate::sql::parser::Administration::Operator(_), _) => true,
             Setting(_) | Serializable | Begin | Savepoint(_) | Release(_) | RollbackTo(_)
             | Analyze(_) => true,
             CreateSchema(_) | Administration(crate::sql::parser::Administration::Schema(_), _) => {
@@ -392,9 +393,17 @@ impl Session {
         command: &crate::sql::settings::SettingsCommand,
     ) -> Result<bool, SqlError> {
         use crate::sql::settings::SettingsCommand::*;
-        let value = match command {
-            Set { name, value, .. } if name == "role" => value.as_deref(),
-            Reset { name: Some(name) } if name == "role" => None,
+        let (key, value) = match command {
+            Set { name, value, .. }
+                if matches!(name.as_str(), "role" | "session_authorization") =>
+            {
+                (name, value.as_deref())
+            }
+            Reset { name: Some(name) }
+                if matches!(name.as_str(), "role" | "session_authorization") =>
+            {
+                (name, None)
+            }
             _ => return Ok(false),
         };
         let role = if let Some(name) = value {
@@ -405,11 +414,26 @@ impl Session {
                 Ownership::Idle => self.lock().await?.catalog.resolve_role(&self.user, name)?,
                 Ownership::FailedExplicit => return Err(Self::aborted()),
             };
+            if key == "role"
+                && self
+                    .settings
+                    .authorized()
+                    .is_some_and(|a| a != 10 && a != id)
+            {
+                return Err(SqlError::new(
+                    "42501",
+                    format!("permission denied to set role \"{name}\""),
+                ));
+            }
             Some((name.to_owned(), id))
         } else {
             None
         };
-        self.settings.set_role(role);
+        if key == "role" {
+            self.settings.set_role(role)
+        } else {
+            self.settings.authorize(role)
+        }
         Ok(true)
     }
 }

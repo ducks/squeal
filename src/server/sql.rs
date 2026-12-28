@@ -59,6 +59,7 @@ mod notify;
 mod nullif;
 pub(crate) mod numeric;
 mod oid;
+mod operator;
 mod order;
 #[cfg(test)]
 mod parameter_tests;

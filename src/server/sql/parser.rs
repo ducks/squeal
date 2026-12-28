@@ -1990,13 +1990,53 @@ impl Parser<'_> {
             if qualified {
                 self.cursor += 1;
                 self.expect("(")?;
+                if self.eat("public") {
+                    self.expect(".")?;
+                    if self.is("+") || self.is("-") || self.is("/") || self.is("*") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "public arithmetic operators are unsupported",
+                        )
+                        .at(operator_position));
+                    }
+                    let op = self.operator_name()?;
+                    self.expect(")")?;
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Binary(
+                            format!("public.{op}"),
+                            Box::new(left),
+                            Box::new(self.expr(7)?),
+                        ),
+                    };
+                    continue;
+                }
                 if self.identifier()? != "pg_catalog" {
-                    return Err(
-                        SqlError::new("0A000", "only pg_catalog operators are supported")
-                            .at(operator_position),
-                    );
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only pg_catalog and public operators are supported",
+                    )
+                    .at(operator_position));
                 }
                 self.expect(".")?;
+            }
+            if !qualified
+                && matches!(&self.tokens[self.cursor].kind,TokenKind::Symbol(sym) if sym.chars().all(|c|"<>=!|#@~%^&?".contains(c)))
+            {
+                let start = self.cursor;
+                let op = self.operator_name()?;
+                if self.cursor > start + 1 || op == "!" || op == "@" {
+                    if minimum > 6 {
+                        self.cursor = start;
+                        break;
+                    }
+                    left = Expr {
+                        position,
+                        kind: ExprKind::Binary(op, Box::new(left), Box::new(self.expr(7)?)),
+                    };
+                    continue;
+                }
+                self.cursor = start;
             }
             let operator = [
                 "or", "and", "=", "<>", "!=", "<", ">", "<=", ">=", "->", "->>", "?", "@@", "@>",
@@ -3893,6 +3933,9 @@ impl Parser<'_> {
             return self.security_label();
         }
         if self.eat("alter") {
+            if self.eat("operator") {
+                return self.alter_operator();
+            }
             if self.is("role") || self.is("user") {
                 return self.role_statement(true);
             }
@@ -4034,7 +4077,18 @@ impl Parser<'_> {
             let local = if self.eat("local") {
                 true
             } else {
-                self.eat("session");
+                if self.eat("session") && self.eat("authorization") {
+                    let value = if self.eat("default") {
+                        None
+                    } else {
+                        Some(self.setting_value(false)?)
+                    };
+                    return Ok(Statement::Setting(super::settings::SettingsCommand::Set {
+                        local: false,
+                        name: "session_authorization".into(),
+                        value,
+                    }));
+                }
                 false
             };
             let time_zone = self.eat("time");
@@ -4088,7 +4142,10 @@ impl Parser<'_> {
             }));
         }
         if self.eat("reset") {
-            let name = if self.eat("all") {
+            let name = if self.eat("session") {
+                self.expect("authorization")?;
+                Some("session_authorization".into())
+            } else if self.eat("all") {
                 None
             } else {
                 Some(self.identifier()?)

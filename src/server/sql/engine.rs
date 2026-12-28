@@ -63,6 +63,7 @@ mod materialized_select;
 pub(super) mod membership;
 #[cfg(test)]
 mod namespace_tests;
+mod operator;
 mod ordered_index;
 mod partition_lookup;
 mod primary_key;
