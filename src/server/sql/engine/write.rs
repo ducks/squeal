@@ -373,6 +373,8 @@ fn prepare_bound(
                                         | Scalar::Tid
                                         | Scalar::OidVector
                                         | Scalar::Point
+                                        | Scalar::Box
+                                        | Scalar::Polygon
                                         | Scalar::Line
                                         | Scalar::Lseg
                                         | Scalar::Circle

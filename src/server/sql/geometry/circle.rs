@@ -32,8 +32,8 @@ pub(in crate::sql) fn bind_unary(
         );
     }
     Ok(Bound {
-        kind: bind::Kind::CircleFunction(
-            function,
+        kind: bind::Kind::GeometryProperty(
+            super::Property::Circle(function),
             Box::new(bind::coerce(input, circle).map_err(|error| error.at(position))?),
         ),
         ty: if function == Function::Center {

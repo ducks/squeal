@@ -11,7 +11,10 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
     for table in catalog.tables.values() {
         referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
         for index in &table.gist_indexes {
-            methods.insert(index.name.as_str(), 783);
+            methods.insert(
+                index.name.as_str(),
+                if index.partitioned { 4000 } else { 783 },
+            );
         }
         for index in &table.brin_indexes {
             methods.insert(index.name.as_str(), 3580);
