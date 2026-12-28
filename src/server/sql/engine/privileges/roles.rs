@@ -6,6 +6,8 @@ const MAX_ROLES: usize = 128;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Role {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    revoke_insert: bool,
     oid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) connections: Option<i32>,
@@ -166,6 +168,13 @@ impl Privileges {
 }
 
 impl Catalog {
+    pub(in crate::sql::engine) fn default_no_insert(&self, id: u32) -> bool {
+        self.namespaces
+            .acls
+            .roles
+            .values()
+            .any(|r| r.oid == id && r.revoke_insert)
+    }
     pub(in crate::sql) fn switch_role(
         &self,
         user: &str,
@@ -252,6 +261,14 @@ impl Catalog {
         let mut candidate = self.clone();
         candidate.bootstrap_user(user);
         let tag = match cmd {
+            DefaultInsert(name, grant) => {
+                let roles = &mut candidate.namespaces.acls.roles;
+                let role = roles.get_mut(&name).ok_or_else(|| {
+                    SqlError::new("42704", format!("role \"{name}\" does not exist"))
+                })?;
+                role.revoke_insert = !grant;
+                "ALTER DEFAULT PRIVILEGES"
+            }
             RoleCommand(cmd) => {
                 use crate::sql::parser::RoleCommand as Command;
                 match *cmd {
@@ -536,7 +553,17 @@ impl Catalog {
                             .scoped
                             .iter()
                             .filter(|(_, t)| t.owner == role.oid)
-                            .map(|(n, _)| format!("owner of schema {}", regclass::quote(n))),
+                            .map(|(n, t)| {
+                                if let Some((schema, _)) = n.split_once('\0') {
+                                    format!(
+                                        "owner of table {}.{}",
+                                        regclass::quote(schema),
+                                        regclass::quote(&t.name)
+                                    )
+                                } else {
+                                    format!("owner of schema {}", regclass::quote(n))
+                                }
+                            }),
                     )
                     .collect::<Vec<_>>();
                 if !dependent.is_empty() {

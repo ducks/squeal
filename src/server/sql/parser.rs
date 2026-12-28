@@ -4107,6 +4107,27 @@ impl Parser<'_> {
             return Ok(RoleCommand::Reassign(old, self.identifier()?).statement());
         }
         if self.eat("alter") {
+            if self.eat("default") {
+                self.expect("privileges")?;
+                self.expect("for")?;
+                self.expect("role")?;
+                let role = self.identifier()?;
+                let grant = self.eat("grant");
+                if !grant {
+                    self.expect("revoke")?;
+                }
+                self.expect("insert")?;
+                self.expect("on")?;
+                self.expect("tables")?;
+                self.expect(if grant { "to" } else { "from" })?;
+                if role != self.identifier()? {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "only owner INSERT defaults are supported",
+                    ));
+                }
+                return Ok(Administration::DefaultInsert(role, grant).statement());
+            }
             if self.eat("view") {
                 let view = self.relation_name()?;
                 self.expect("owner")?;
@@ -7467,5 +7488,30 @@ mod enum_tests {
                 "{sql}"
             );
         }
+    }
+}
+
+impl Select {
+    pub(in crate::sql) fn simple_series(&self) -> bool {
+        matches!(self.sources.as_slice(),[Source::Series(_,args)] if args.iter().all(|e|matches!(e.kind,ExprKind::Literal(Value::Integer(_),_))))
+            && matches!(
+                self.items.as_slice(),
+                [Item::Expr(
+                    Expr {
+                        kind: ExprKind::Column(None, _),
+                        ..
+                    },
+                    _
+                )]
+            )
+            && self.unions.is_empty()
+            && self.memberships.is_empty()
+            && !self.distinct
+            && self.filter.is_none()
+            && self.group_by.is_empty()
+            && self.having.is_none()
+            && self.order.is_empty()
+            && self.limit.is_none()
+            && self.offset.is_none()
     }
 }

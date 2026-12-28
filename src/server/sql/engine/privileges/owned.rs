@@ -143,7 +143,12 @@ impl Privileges {
         self.schema_owners.remove(&id);
         self.schema_rights.remove(&id);
     }
-    fn schema_create(&self, actor: u32, schema: &str, n: &namespaces::Namespaces) -> bool {
+    pub(in crate::sql::engine) fn schema_create(
+        &self,
+        actor: u32,
+        schema: &str,
+        n: &namespaces::Namespaces,
+    ) -> bool {
         let direct = n.oid(schema).and_then(|id| self.schema_rights.get(&id));
         actor == 10
             || n.grants().get(schema).is_some_and(|v| v & 2 != 0)

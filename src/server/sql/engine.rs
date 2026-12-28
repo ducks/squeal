@@ -1183,7 +1183,7 @@ fn lookup_table<'a>(
     if let Some(entry) = name
         .schema
         .as_ref()
-        .and_then(|s| catalog.namespaces.scoped.get(s))
+        .and_then(|s| catalog.namespaces.scoped.get(&format!("{s}\0{}",name.name)).or_else(||catalog.namespaces.scoped.get(s)))
         .filter(|entry| entry.name == name.name)
     {
         return Ok(&entry.table);
@@ -1412,6 +1412,9 @@ pub(super) fn execute_from(
     notices: &mut Vec<crate::sql::Notice>,
     source_catalog: Option<&Catalog>,
 ) -> Result<Output> {
+    if matches!(&statement,Statement::CreateAs(name,..) if name.schema.as_deref().is_some_and(|s| !matches!(s,"public"|"pg_catalog"|"pg_temp"))){
+        return catalog.create_scoped_as(statement,context,notices);
+    }
     if serial::needs_expansion(&statement) {
         return serial::expand(statement, catalog, context.search_path, |step, staged| {
             execute_with_notices(step, staged, context, notices)
