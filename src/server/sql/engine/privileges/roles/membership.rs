@@ -186,6 +186,15 @@ impl Privileges {
             .ok_or_else(|| SqlError::new("42704", "unknown current role"))?;
         match cmd {
             CreateRole { options, .. } => self.role_change(r, options, true),
+            AlterRole(name, opts)
+                if opts.search_path.is_some()
+                    && self
+                        .roles
+                        .get(name)
+                        .is_some_and(|target| target.oid == actor) =>
+            {
+                Ok(())
+            }
             AlterRole(name, opts) => {
                 self.require_admin(r, name, "alter")?;
                 self.role_change(r, opts, false)

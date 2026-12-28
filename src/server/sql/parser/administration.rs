@@ -24,6 +24,7 @@ pub enum Administration {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoleOptions {
+    pub search_path: Option<Option<String>>,
     pub connections: Option<i32>,
     pub sysid: bool,
     pub memberships: Vec<(String, String)>,
@@ -351,6 +352,44 @@ impl Parser<'_> {
         if alter && self.eat("rename") {
             self.expect("to")?;
             return Ok(Administration::RenameRole(name, self.identifier()?).statement());
+        }
+        if alter && (self.is("set") || self.is("reset")) {
+            let reset = self.eat("reset");
+            if !reset {
+                self.expect("set")?;
+            }
+            self.expect("search_path")?;
+            let value = if reset {
+                None
+            } else {
+                if !self.eat("=") {
+                    self.expect("to")?;
+                }
+                if self.eat("default") {
+                    None
+                } else {
+                    let schema = self.identifier()?;
+                    if !schema
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                        || self.is(",")
+                    {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "role search_path requires one simple schema name",
+                        ));
+                    }
+                    Some(schema)
+                }
+            };
+            return Ok(Administration::AlterRole(
+                name,
+                Box::new(RoleOptions {
+                    search_path: Some(value),
+                    ..RoleOptions::default()
+                }),
+            )
+            .statement());
         }
         let with = self.eat("with");
         let mut options = Box::<RoleOptions>::default();

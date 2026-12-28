@@ -106,7 +106,8 @@ impl Privileges {
                 .roles
                 .values()
                 .map(|r| {
-                    256 + r.comment.as_ref().map_or(0, String::len)
+                    256 + r.search_path.as_ref().map_or(0, String::len)
+                        + r.comment.as_ref().map_or(0, String::len)
                         + r.memberships.len() * 96
                         + r.verifier.as_ref().map_or(0, String::len)
                 })
@@ -156,6 +157,23 @@ impl Privileges {
                     _,
                     until,
                 ]: [Value; 12] = row.try_into().expect("auth row");
+                let config = match &name {
+                    Value::Text(n) => self
+                        .roles
+                        .get(n)
+                        .and_then(|r| r.search_path.as_ref())
+                        .map_or(Value::Null, |schema| {
+                            Value::Array(Box::new(Array {
+                                element: Element::Text,
+                                dimensions: vec![Dimension {
+                                    lower: 1,
+                                    length: 1,
+                                }],
+                                values: vec![Value::Text(format!("search_path={schema}"))],
+                            }))
+                        }),
+                    _ => Value::Null,
+                };
                 vec![
                     name,
                     admin,
@@ -168,7 +186,7 @@ impl Privileges {
                     Value::Text("********".into()),
                     until,
                     bypass,
-                    Value::Null,
+                    config,
                     oid,
                 ]
             })

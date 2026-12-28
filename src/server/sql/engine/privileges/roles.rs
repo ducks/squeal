@@ -10,6 +10,8 @@ pub(super) struct Role {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) connections: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) search_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) comment: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     database: Option<(u32, bool)>,
@@ -39,6 +41,9 @@ impl Role {
         context: EvaluationContext,
         notices: &mut Vec<SqlError>,
     ) -> Result<()> {
+        if let Some(path) = options.search_path {
+            self.search_path = path;
+        }
         if let Some(n) = options.connections {
             self.connections = Some(n)
         }
@@ -138,6 +143,13 @@ impl Privileges {
                     || name.contains('\0')
                     || !(relation_identity::FIRST_USER_OID..catalog.next_relation_oid.unwrap_or(0))
                         .contains(&u64::from(r.oid))
+                    || r.search_path.as_ref().is_some_and(|s| {
+                        s.is_empty()
+                            || s.len() > 63
+                            || !s
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    })
                     || r.verifier.as_deref().is_some_and(|s| !password::valid(s))
                     || !ids.insert(r.oid)
             })
