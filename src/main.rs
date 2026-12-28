@@ -193,6 +193,9 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "typed_table" => "standalone: creates its own type, typed tables and functions",
         "index_including" => "standalone: creates its own covering index tables and constraints",
         "inet" => "standalone: defines its own network address and index fixtures",
+        "reloptions" => {
+            "standalone: creates storage option fixtures and repairs its own catalog entries"
+        }
         "copydml" => {
             "standalone: creates its own serial table, rules, trigger function and row triggers"
         }
