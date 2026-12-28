@@ -102,6 +102,9 @@ async fn startup(
             error(stream, true, "28000", "user is required").await?;
             return Ok(None);
         }
+        let skip_events = params
+            .get("options")
+            .is_some_and(|value| value.split_whitespace().eq(["-c", "event_triggers=off"]));
         for (key, value) in &params {
             let accepted = match key.as_str() {
                 "user" | "application_name" => true,
@@ -109,8 +112,9 @@ async fn startup(
                 "datestyle" => ["ISO, MDY", "Postgres, MDY"].contains(&value.as_str()),
                 "timezone" => ["UTC", "America/Los_Angeles"].contains(&value.as_str()),
                 "options" => {
-                    value.split_whitespace().collect::<Vec<_>>().as_slice()
-                        == ["-c", "intervalstyle=postgres_verbose"]
+                    skip_events
+                        || value.split_whitespace().collect::<Vec<_>>().as_slice()
+                            == ["-c", "intervalstyle=postgres_verbose"]
                 }
                 "client_encoding" => sql::Settings::supports_client_encoding(value),
                 _ => key.starts_with("_pq_."),
@@ -132,7 +136,7 @@ async fn startup(
                 "client_encoding" => Some(("client_encoding", value.as_str())),
                 "datestyle" => Some(("DateStyle", value.as_str())),
                 "timezone" => Some(("TimeZone", value.as_str())),
-                "options" => Some(("IntervalStyle", "postgres_verbose")),
+                "options" if !skip_events => Some(("IntervalStyle", "postgres_verbose")),
                 _ => None,
             };
             if let Some((name, value)) = setting {
@@ -160,7 +164,7 @@ async fn startup(
             ),
             (
                 "IntervalStyle",
-                if params.contains_key("options") {
+                if !skip_events && params.contains_key("options") {
                     "postgres_verbose"
                 } else {
                     "postgres"
@@ -179,24 +183,29 @@ async fn startup(
             send(stream, b'S', format!("{key}\0{value}\0").as_bytes()).await?;
         }
         send(stream, b'S', b"search_path\0\"$user\", public\0").await?;
-        let mut session = sql::Session::with_settings(
-            databases
-                .get(
-                    params
-                        .get("database")
-                        .map(String::as_str)
-                        .unwrap_or("postgres"),
-                )
-                .context("database missing")?
-                .clone(),
-            settings,
-        );
+        let instance = databases
+            .get(
+                params
+                    .get("database")
+                    .map(String::as_str)
+                    .unwrap_or("postgres"),
+            )
+            .context("database missing")?;
+        let mut session = sql::Session::with_settings(instance.db.clone(), settings);
         let user = &params["user"];
         let mut end = user.len().min(63);
         while !user.is_char_boundary(end) {
             end -= 1;
         }
         session.user = user[..end].to_owned();
+        // Normal connections must not wait behind an unrelated open transaction.
+        if skip_events || instance.login.load(std::sync::atomic::Ordering::Acquire) {
+            if let Err(e) = session.login(skip_events).await {
+                error(stream, true, e.code, &e.message).await?;
+                return Ok(None);
+            }
+            send_notices(stream, session.take_notices(), session.client_encoding()).await?;
+        }
         let mut identity = session.endpoint.id.to_be_bytes().to_vec();
         let mut secret = [0; 4];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut secret)?;

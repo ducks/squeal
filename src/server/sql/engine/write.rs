@@ -1021,6 +1021,7 @@ pub(in super::super) fn prepare_utility(statement: Statement) -> Result<Prepared
         | Statement::DropView(..)
         | Statement::CommentView(..)
         | Statement::Administration(..)
+        | Statement::LoginEvent(..)
         | Statement::CreateSchema(..)
         | Statement::CreateHashClass(..)
         | Statement::CreateFunction(..)

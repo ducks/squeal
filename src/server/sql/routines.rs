@@ -19,6 +19,8 @@ pub struct Definition {
     pub namespace: u32,
     pub name: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub event: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sql: Option<Signature>,
 }
@@ -112,6 +114,9 @@ impl Registry {
             {
                 return Err(SqlError::new("54000", "invalid stored function definition"));
             }
+            if definition.event && definition.sql.is_some() {
+                return Err(SqlError::new("54000", "invalid event trigger definition"));
+            }
             if let Some(sql) = &definition.sql {
                 if sql.polymorphic() {
                     sql.shape(&definition.body)?;
@@ -137,7 +142,7 @@ impl Registry {
         let definition = self
             .definitions
             .get(&oid)
-            .filter(|d| d.sql.is_none())
+            .filter(|d| d.sql.is_none() && !d.event)
             .ok_or_else(|| SqlError::new("42704", "trigger function identity no longer exists"))?;
         super::plpgsql::Program::compile(&definition.body)?.invoke(columns, row, context)
     }
@@ -172,6 +177,7 @@ pub(super) const MAX_ARGS: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct Body {
+    pub event: bool,
     pub source: String,
     pub sql: Option<Signature>,
 }

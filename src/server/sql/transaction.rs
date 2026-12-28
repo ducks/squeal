@@ -1,6 +1,7 @@
 mod copy_export;
 #[cfg(test)]
 mod lock_timeout_tests;
+mod login;
 mod maintenance;
 mod temporary;
 use super::notify;
@@ -19,6 +20,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub struct Database {
+    login_flag: Arc<std::sync::atomic::AtomicBool>,
     generation: u64,
     notifications: notify::Hub,
     catalog: Catalog,
@@ -27,11 +29,20 @@ pub struct Database {
 }
 
 impl Database {
+    pub(crate) fn configure(&mut self, name: &str) -> Arc<std::sync::atomic::AtomicBool> {
+        self.catalog.database_name = name.to_owned();
+        self.login_flag.store(
+            self.catalog.login_flag(),
+            std::sync::atomic::Ordering::Release,
+        );
+        self.login_flag.clone()
+    }
     pub fn memory() -> Self {
         Self {
             catalog: Catalog::default(),
             store: None,
             failed: None,
+            login_flag: Default::default(),
             generation: 0,
             notifications: Default::default(),
         }
@@ -47,6 +58,7 @@ impl Database {
             catalog: recovered,
             store: Some(store),
             failed: None,
+            login_flag: Default::default(),
             generation: 0,
             notifications: Default::default(),
         };
@@ -94,6 +106,8 @@ impl Database {
         }
         trace.mark("store_return");
         self.generation = self.generation.wrapping_add(1);
+        self.login_flag
+            .store(working.login_flag(), std::sync::atomic::Ordering::Release);
         self.catalog = working;
         trace.mark("publish_and_drop_previous");
         crate::fault::point("after_publish");
@@ -167,7 +181,8 @@ impl Database {
         // Reserve all identities for a multi-object DDL statement together across rollback.
         let reserve_ids = matches!(
             statement,
-            Statement::CreateHashClass(..)
+            Statement::LoginEvent(super::parser::login::Command::Create(..), _)
+                | Statement::CreateHashClass(..)
                 | Statement::Administration(
                     super::parser::Administration::CreateDomain(_)
                         | super::parser::Administration::CreateRole { .. },
@@ -1494,8 +1509,9 @@ impl Session {
                 }
             }
         }
-        if let Statement::GrantSelect(_, _, _, user) | Statement::Administration(_, user) =
-            &mut statement
+        if let Statement::GrantSelect(_, _, _, _, user)
+        | Statement::Administration(_, user)
+        | Statement::LoginEvent(_, user) = &mut statement
         {
             user.clone_from(&self.user);
         }
@@ -1504,6 +1520,7 @@ impl Session {
             Statement::CreateTablespace(..)
                 | Statement::DropTablespace(_)
                 | Statement::GrantSelect(..)
+                | Statement::LoginEvent(..)
                 | Statement::SchemaGrant(..)
                 | Statement::ReindexTable(..)
                 | Statement::Analyze(_)

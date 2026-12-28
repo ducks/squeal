@@ -13,7 +13,22 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
 
-type Databases = BTreeMap<String, Arc<Mutex<sql::Database>>>;
+struct Instance {
+    db: Arc<Mutex<sql::Database>>,
+    login: Arc<std::sync::atomic::AtomicBool>,
+}
+type Databases = BTreeMap<String, Instance>;
+
+fn instance(name: String, mut db: sql::Database) -> (String, Instance) {
+    let login = db.configure(&name);
+    (
+        name,
+        Instance {
+            db: Arc::new(Mutex::new(db)),
+            login,
+        },
+    )
+}
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
@@ -95,12 +110,10 @@ async fn main() -> Result<()> {
                 .databases
                 .into_iter()
                 .map(|db| {
-                    Ok((
+                    Ok(instance(
                         db.name,
-                        Arc::new(Mutex::new(
-                            sql::Database::durable(db.catalog, db.store)
-                                .map_err(|error| anyhow::anyhow!(error.message))?,
-                        )),
+                        sql::Database::durable(db.catalog, db.store)
+                            .map_err(|error| anyhow::anyhow!(error.message))?,
                     ))
                 })
                 .collect::<Result<Databases>>()?,
@@ -110,7 +123,7 @@ async fn main() -> Result<()> {
             None,
             names
                 .into_iter()
-                .map(|name| (name, Arc::new(Mutex::new(sql::Database::memory()))))
+                .map(|name| instance(name, sql::Database::memory()))
                 .collect(),
         )
     };

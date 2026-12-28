@@ -31,6 +31,7 @@ mod foreign_key;
 mod generated;
 mod gin_array;
 mod grouping;
+mod login;
 use super::parser::Generation;
 mod btree_class;
 mod hash_class;
@@ -109,6 +110,10 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Clone, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
+    #[serde(skip)]
+    pub(in crate::sql) database_name: String,
+    #[serde(skip_serializing_if = "login::Events::empty")]
+    events: login::Events,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hash_classes: Vec<hash_class::Definition>,
     relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
@@ -160,6 +165,8 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            database_name: "postgres".into(),
+            events: Default::default(),
             hash_classes: Vec::new(),
             relation_comments: Default::default(),
             routines: Default::default(),
@@ -201,6 +208,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
         struct Stored {
             #[serde(default)]
             hash_classes: Vec<hash_class::Definition>,
+            #[serde(default)]
+            events: login::Events,
             #[serde(default)]
             relation_comments: BTreeMap<u32, BTreeMap<u32, String>>,
             #[serde(default)]
@@ -253,6 +262,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
             return Err(serde::de::Error::custom("invalid stored sequence format"));
         }
         Ok(Self {
+            database_name: "postgres".into(),
+            events: stored.events,
             hash_classes: stored.hash_classes,
             relation_comments: stored.relation_comments,
             routines: stored.routines,
@@ -488,6 +499,8 @@ impl Catalog {
             "pg_attrdef",
             "pg_index",
             "pg_constraint",
+            "pg_event_trigger",
+            "pg_database",
             "pg_inherits",
             "pg_stats",
             "pg_opclass",
@@ -703,6 +716,7 @@ impl Catalog {
         self.namespaces.acls.validate(self)?;
         self.spaces.validate()?;
         self.validate_routines()?;
+        self.validate_events()?;
         self.validate_hash_classes()?;
         self.validate_comments()?;
         inheritance::validate(self)?;
@@ -1334,8 +1348,11 @@ pub(super) fn execute_with_notices(
             catalog.column_catalogs = Default::default();
             Ok(Output::command("DROP TABLESPACE"))
         }
-        Statement::GrantSelect(name, columns, grant, user) => {
-            catalog.grant_select(name, columns, grant, &user)?;
+        Statement::LoginEvent(command, user) => {
+            catalog.login_event(command, &user, context.search_path)
+        }
+        Statement::GrantSelect(name, columns, grant, public, user) => {
+            catalog.grant_select(name, columns, grant, public, &user)?;
             Ok(Output::command(if grant { "GRANT" } else { "REVOKE" }))
         }
         Statement::SchemaGrant(name, privileges, grant) => {

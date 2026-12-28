@@ -1,0 +1,16 @@
+what = "Persist and fire login event triggers on new protocol sessions"
+why = "The PostgreSQL event_trigger_login regression reconnects to the database and expects a real serial-backed log row and startup notice on each login."
+how = "Store event functions and enabled states by OID, execute bounded PL/pgSQL actions in one startup transaction, and track the database login hint across commits."
+backup = "Only login events and a narrow trigger language are supported. The bootstrap user can disable events at startup to recover from a broken login function."
+
+[context]
+id = "138-login-events"
+status = "complete"
+branch = "feature/login-events"
+depends_on = ["011b75-durable-trigger-functions","126-security-label"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/event_trigger_login.sql", "src/backend/commands/event_trigger.c", "src/include/catalog/pg_event_trigger.h"]
+acceptance = ["Pass unchanged event_trigger_login, compare multiple ordered triggers and notices, serial rows, startup failure rollback, catalog flags, and recovery after process restart."]
+validation = ["make lint test", "cargo build --bin squeal && python3 tests/login_events.py", "pg_regress --use-existing event_trigger_login"]
+evidence = ["docs/LOGIN-EVENTS.md"]

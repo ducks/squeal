@@ -266,10 +266,16 @@ impl Catalog {
         let old = self
             .routines
             .resolve_signature(&schema, &name.name, &body.types());
-        let super::super::routines::Body { source: body, sql } = body;
+        let super::super::routines::Body {
+            source: body,
+            sql,
+            event,
+        } = body;
         if let Some(oid) = old {
             let previous = &self.routines.definitions[&oid];
-            if replace && previous.sql.as_ref().map(|s| s.result) != sql.as_ref().map(|s| s.result)
+            if replace
+                && (previous.event != event
+                    || previous.sql.as_ref().map(|s| s.result) != sql.as_ref().map(|s| s.result))
             {
                 return Err(SqlError::new(
                     "42P13",
@@ -302,7 +308,9 @@ impl Catalog {
         if body.len() > super::super::plpgsql::MAX_BODY_BYTES || body.contains('\0') {
             return Err(limit("invalid or oversized function body"));
         }
-        if sql.is_none() && context.check_function_bodies {
+        if event {
+            crate::sql::parser::login::compile(&body)?;
+        } else if sql.is_none() && context.check_function_bodies {
             super::super::plpgsql::Program::compile(&body)?;
         }
         let mut candidate = self.clone();
@@ -318,6 +326,7 @@ impl Catalog {
                 schema,
                 name: name.name,
                 body,
+                event,
                 sql,
             },
         );
@@ -376,6 +385,7 @@ impl Catalog {
             .tables
             .values()
             .any(|t| t.triggers.iter().any(|trigger| trigger.function == oid))
+            || self.events.references(oid)
         {
             return Err(SqlError::new(
                 "2BP01",
@@ -446,7 +456,13 @@ impl Catalog {
                         Value::Integer(i64::from(*oid)),
                         Value::Text(d.name.clone()),
                         Value::Integer(i64::from(d.namespace)),
-                        Value::Integer(d.sql.as_ref().map_or(2279, |s| i64::from(s.result.oid()))),
+                        Value::Integer(
+                            d.sql
+                                .as_ref()
+                                .map_or(if d.event { 3838 } else { 2279 }, |s| {
+                                    i64::from(s.result.oid())
+                                }),
+                        ),
                         Value::Integer(d.sql.as_ref().map_or(0, |s| s.args.len() as i64)),
                         Value::Text(if d.sql.as_ref().is_some_and(|s| s.return_body) {
                             String::new()

@@ -15,6 +15,8 @@ pub(super) struct ColumnCatalogs {
     inherits: OnceLock<Result<Box<Table>>>,
     indexes: OnceLock<Result<Box<Table>>>,
     constraints: OnceLock<Result<Box<Table>>>,
+    database: OnceLock<Result<Box<Table>>>,
+    events: OnceLock<Result<Box<Table>>>,
     pub(super) definitions: OnceLock<std::sync::Arc<super::super::regclass::IndexDefinitions>>,
     defaults: OnceLock<Result<Box<Table>>>,
 }
@@ -54,6 +56,19 @@ impl ColumnCatalogs {
             "pg_inherits" => self
                 .inherits
                 .get_or_init(|| inherits(catalog).map(Box::new)),
+            "pg_database" => self.database.get_or_init(|| {
+                Ok(Box::new(relation(
+                    "pg_database",
+                    &[("datname", Type::Name), ("dathasloginevt", Type::Bool)],
+                    vec![vec![
+                        Value::Text(catalog.database_name.clone()),
+                        Value::Bool(catalog.login_flag()),
+                    ]],
+                )))
+            }),
+            "pg_event_trigger" => self
+                .events
+                .get_or_init(|| Ok(Box::new(catalog.events.table()))),
             "pg_constraint" => self
                 .constraints
                 .get_or_init(|| constraint_catalog::table(catalog).map(Box::new)),
@@ -80,6 +95,8 @@ impl ColumnCatalogs {
             "pg_attrdef" => &mut self.defaults,
             "pg_index" => &mut self.indexes,
             "pg_constraint" => &mut self.constraints,
+            "pg_database" => &mut self.database,
+            "pg_event_trigger" => &mut self.events,
             "pg_inherits" => &mut self.inherits,
             _ => unreachable!(),
         };
