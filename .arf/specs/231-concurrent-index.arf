@@ -1,0 +1,15 @@
+what = "Build indexes concurrently and expose stored index definitions through pg_indexes"
+why = "Indexed tables can change while a native build is running. Catalog readers need the actual descriptor published with the table."
+how = "Use the maintenance snapshot worker and revalidate relation identity before a generation retry. Publish atomically and derive the index view from registered definitions."
+backup = "Disallow concurrent creation in explicit transactions and discard failed builds."
+[context]
+id = "231-concurrent-index"
+status = "complete"
+branch = "feature/concurrent-index"
+depends_on = ["230-gist-include"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including_gist.sql"]
+acceptance = ["Check concurrent btree and GiST creation, index maintenance, pg_indexes and index state flags against PostgreSQL."]
+validation = ["cargo fmt --check","cargo build --bin squeal && python3 tests/index_maintenance.py"]
+evidence = ["docs/CONCURRENT-INDEX.md"]

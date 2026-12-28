@@ -5,6 +5,7 @@ mod brin;
 mod capacity_tests;
 #[cfg(test)]
 mod catalog_tests;
+mod change_column;
 mod checks;
 mod column_catalogs;
 mod command_ids;
@@ -29,6 +30,7 @@ mod predicate;
 mod series;
 mod series_plan;
 pub(super) mod subscripts;
+mod table_key;
 mod table_plan;
 mod tid_join;
 mod tid_plan;
@@ -1395,6 +1397,28 @@ pub(super) fn execute_from(
             execute_with_notices(step, staged, context, notices)
         });
     }
+    let mut statement = statement;
+    if let Statement::Create(table, _, _, options) = &mut statement {
+        if !options.keys.is_empty() {
+            let specs = std::mem::take(&mut options.keys);
+            let name = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            for spec in specs {
+                table_key::add(&mut candidate, name.clone(), spec, context)?;
+            }
+            *catalog = candidate;
+            return Ok(output);
+        }
+        if let Some(columns) = options.exclusion.take() {
+            let table = table.clone();
+            let mut candidate = catalog.clone();
+            let output = execute_from(statement, &mut candidate, context, notices, source_catalog)?;
+            gist::exclude(&mut candidate, table, columns, context)?;
+            *catalog = candidate;
+            return Ok(output);
+        }
+    }
     super::parser::validate_enum_references(&statement, catalog.enum_types())?;
     if matches!(
         &statement,
@@ -1405,7 +1429,9 @@ pub(super) fn execute_from(
             | Statement::DropIndex(..)
             | Statement::CreateView(..)
             | Statement::DropView(..)
+            | Statement::AddKey(..)
             | Statement::AddPrimaryKey(..)
+            | Statement::ChangeColumn(..)
             | Statement::DropConstraint(..)
             | Statement::AlterNotNull(..)
             | Statement::AlterDefault(..)
@@ -1661,16 +1687,20 @@ pub(super) fn execute_from(
             action,
             context.search_path,
         ),
+        Statement::ChangeColumn(name, column, ty) => {
+            change_column::execute(catalog, name, column, ty, context.search_path)
+        }
         Statement::DropConstraint(name, constraint) => {
             primary_key::drop(catalog, name, constraint, context)
         }
         Statement::AddCheck(name, constraint, sql) => {
             checks::add(catalog, name, constraint, sql, context.search_path)
         }
+        Statement::AddKey(name, spec) => table_key::add(catalog, name, *spec, context),
         Statement::AddPrimaryKey(name, constraint, columns) => {
             primary_key::add(catalog, name, constraint, columns, context)
         }
-        Statement::CreateIndex(name, table, columns, kind) => {
+        Statement::CreateIndex(name, table, columns, kind, _) => {
             index::create(catalog, name, table, columns, kind, context)
         }
         Statement::DropIndex(name) => index::drop(catalog, name, context),
@@ -2695,6 +2725,18 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
     if op != "and" {
         return None;
     }
+    if let Kind::In(plan) = &b.kind {
+        if matches!(plan.left.kind, Kind::Column(_))
+            && plan.left.ty == Type::Char
+            && plan
+                .groups
+                .iter()
+                .flat_map(|g| &g.values)
+                .all(|v| matches!(v.kind, Kind::Literal(_)))
+        {
+            return equality_keys(a, width);
+        }
+    }
     // Skipping candidates must never suppress an error or change volatile evaluation.
     let safe_operand = |expr: &Bound| {
         integer_column(expr).is_some()
@@ -2733,6 +2775,10 @@ fn equality_keys(on: &Bound, width: usize) -> Option<(JoinProbe, JoinKey)> {
 
 // Probe the first WHERE condition without moving any fallible or volatile expressions.
 fn plan_comma_join(plan: &mut PreparedSelect<'_>) {
+    if plan.plans.len() >= 3 {
+        predicate::plan_chain(plan);
+        return;
+    }
     let [left, right] = plan.plans.as_slice() else {
         return;
     };
@@ -2785,6 +2831,14 @@ fn join_rows(
     null_columns: Option<usize>,
     context: EvaluationContext,
 ) -> Result<Vec<Vec<Value>>> {
+    let mut left = left;
+    if null_columns.is_none() {
+        if let Some((i, n)) = on.and_then(predicate::integer_literal) {
+            if left.first().is_some_and(|row| i < row.len()) {
+                left.retain(|row| row[i] == Value::Integer(n));
+            }
+        }
+    }
     let right_count = if null_columns.is_some() {
         right.len().max(1)
     } else {

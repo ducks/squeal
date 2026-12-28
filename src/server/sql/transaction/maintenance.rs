@@ -9,6 +9,7 @@ impl Session {
         let command = match statement {
             Statement::Vacuum(..) => "VACUUM",
             Statement::ReindexTable(_, true) => "REINDEX CONCURRENTLY",
+            Statement::CreateIndex(_, _, _, _, true) => "CREATE INDEX CONCURRENTLY",
             _ => unreachable!(),
         };
         if in_block {
@@ -38,10 +39,13 @@ impl Session {
             output
         } else {
             // Rebuild off-lock. Never replace a newer catalog with our snapshot.
-            let Statement::ReindexTable(name, _) = &statement else {
-                unreachable!()
+            let name = match &statement {
+                Statement::ReindexTable(name, _) | Statement::CreateIndex(_, name, ..) => {
+                    name.clone()
+                }
+                _ => unreachable!(),
             };
-            let name = name.clone();
+            let retry = statement.clone();
             let identity = working.relation_identity(&name)?;
             let generation = db.generation;
             drop(db);
@@ -66,11 +70,7 @@ impl Session {
                 }
                 drop(rebuilt);
                 let mut latest = db.catalog.clone();
-                let output = engine::execute_with_context(
-                    Statement::ReindexTable(name, true),
-                    &mut latest,
-                    context,
-                )?;
+                let output = engine::execute_with_context(retry, &mut latest, context)?;
                 context.check_timeout()?;
                 db.publish_transaction(latest)?;
                 output

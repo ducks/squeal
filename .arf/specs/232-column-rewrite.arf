@@ -1,0 +1,15 @@
+what = "Support widening integer columns and dropping columns in plain heaps"
+why = "Changing covered columns must rebuild or remove dependent GiST indexes before publication."
+how = "Rewrite rows and descriptors together on a staged snapshot. Remove indexes referencing dropped columns and shift surviving offsets."
+backup = "Reject complex dependencies, the last column and non-widening conversions."
+[context]
+id = "232-column-rewrite"
+status = "complete"
+branch = "feature/column-rewrite"
+depends_on = ["231-concurrent-index"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/index_including_gist.sql"]
+acceptance = ["Compare column widening and removal, row types, retained payloads and removed index identities after restart."]
+validation = ["cargo build --bin squeal && python3 tests/column_rewrite.py && python3 tests/gist_include.py"]
+evidence = ["docs/COLUMN-REWRITE.md"]

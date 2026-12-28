@@ -1,0 +1,15 @@
+what = "Plan bounded integer joins across multiple comma inputs"
+why = "Catalog readers often constrain the first relation by OID, then match two identities against an outer join."
+how = "Push simple equality predicates into source-order joins. Filter constant integer probes before pair enumeration and recheck all original predicates."
+backup = "Keep the generic candidate bound for unsupported or fallible expressions."
+[context]
+id = "233-comma-join-probes"
+status = "complete"
+branch = "feature/comma-join-probes"
+depends_on = ["231-concurrent-index"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c"]
+acceptance = ["Compare three-way joins with duplicates, NULLs, misses and left-side preservation."]
+validation = ["cargo build --bin squeal && python3 tests/comma_joins.py"]
+evidence = ["docs/COMMA-JOIN-PROBES.md"]

@@ -379,3 +379,91 @@ pub(super) fn full_join(
     }
     Ok(rows)
 }
+
+pub(super) fn integer_literal(expr: &Bound) -> Option<(usize, i64)> {
+    let Kind::Binary(op, a, b) = &expr.kind else {
+        return None;
+    };
+    if op != "="
+        || a.ty != b.ty
+        || !matches!(a.ty, Type::Int2 | Type::Int4 | Type::Int8 | Type::Oid)
+    {
+        return None;
+    }
+    for (x, y) in [(a, b), (b, a)] {
+        if let (Kind::Column(i), Kind::Literal(Value::Integer(n))) = (&x.kind, &y.kind) {
+            return Some((*i, *n));
+        }
+    }
+    None
+}
+
+// Attach simple integer predicates as soon as their operands are available.
+// Preserve source order, original slots and the final WHERE recheck.
+pub(super) fn plan_chain(plan: &mut PreparedSelect<'_>) {
+    fn collect<'a>(e: &'a Bound, terms: &mut Vec<&'a Bound>) {
+        if let Kind::Binary(op, a, b) = &e.kind {
+            if op == "and" {
+                collect(a, terms);
+                collect(b, terms);
+                return;
+            }
+        }
+        terms.push(e);
+    }
+    let Some(filter) = &plan.filter else { return };
+    let mut terms = Vec::new();
+    collect(filter, &mut terms);
+    if terms.iter().any(|t| {
+        integer_literal(t).is_none()
+            && !(1..plan.plans.len()).any(|i| {
+                equality_pair(t, plan.plans[..i].iter().map(|p| p.columns.len()).sum()).is_some()
+            })
+    }) {
+        return;
+    }
+    let mut width = plan.plans[0].columns.len();
+    let mut joins = Vec::new();
+    for source in &plan.plans[1..] {
+        let next = width + source.columns.len();
+        let mut keys = terms
+            .iter()
+            .copied()
+            .filter(|e| equality_pair(e, width).is_some_and(|(_, i)| i < source.columns.len()));
+        let condition = if let Some(key) = keys.next() {
+            if let Some(other) = keys.next() {
+                Bound {
+                    ty: Type::Bool,
+                    label: "?column?".into(),
+                    kind: Kind::Binary(
+                        "and".into(),
+                        Box::new(key.clone()),
+                        Box::new(other.clone()),
+                    ),
+                }
+            } else {
+                key.clone()
+            }
+        } else if let Some(key) = terms
+            .iter()
+            .copied()
+            .find(|e| integer_literal(e).is_some_and(|(i, _)| i < width))
+        {
+            key.clone()
+        } else {
+            return;
+        };
+        joins.push(condition);
+        width = next;
+    }
+    let mut sources = std::mem::take(&mut plan.plans).into_iter();
+    let mut left = sources.next().unwrap();
+    for (right, on) in sources.zip(joins) {
+        let columns = left.columns.iter().chain(&right.columns).cloned().collect();
+        left = SourcePlan {
+            columns,
+            kind: SourceKind::Join(Box::new(left), Box::new(right), on, JoinType::Inner),
+        };
+    }
+    plan.plans.push(left);
+}
