@@ -190,6 +190,19 @@ impl StoredQuery {
                 .columns,
             );
         }
+        let system = if matches!(
+            initial.plans.as_slice(),
+            [SourcePlan {
+                kind: SourceKind::Heap(..),
+                ..
+            }]
+        ) {
+            let column = heap::system_column(all_columns.first().and_then(|c| c.qualifier.clone()));
+            all_columns.push(column);
+            Some(all_columns.len() - 1)
+        } else {
+            None
+        };
         let attribute = |index: usize, position| -> Result<Expr> {
             let column = &all_columns[index];
             let qualifier = column
@@ -210,6 +223,9 @@ impl StoredQuery {
             match item {
                 Item::Star(qualifier) => {
                     for (index, column) in all_columns.iter().enumerate() {
+                        if system == Some(index) {
+                            continue;
+                        }
                         if qualifier
                             .as_ref()
                             .is_none_or(|q| column.qualifier.as_ref() == Some(q))
@@ -252,7 +268,12 @@ impl StoredQuery {
                 ));
             }
             if let Kind::Column(index) = bound.kind {
-                *expr = attribute(index, expr.position)?;
+                if system == Some(index) {
+                    expr.kind =
+                        ExprKind::Column(all_columns[index].qualifier.clone(), "ctid".into());
+                } else {
+                    *expr = attribute(index, expr.position)?;
+                }
             } else if let Kind::Literal(value) = bound.kind {
                 expr.kind = ExprKind::Literal(value, bound.ty);
             }
@@ -480,6 +501,9 @@ impl StoredQuery {
                 {
                     return Err(limit("invalid typed literal in stored view query"));
                 }
+            }
+            if matches!(&expr.kind,ExprKind::Column(Some(_),name) if name=="ctid") {
+                return Ok(());
             }
             if matches!(
                 expr.kind,

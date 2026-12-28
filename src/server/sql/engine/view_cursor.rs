@@ -83,7 +83,8 @@ impl<'a> Cursor<'a> {
                 rows: Cow::Borrowed(&table.rows),
                 position: 0,
             },
-            SourceKind::Inherited(..)
+            SourceKind::Heap(..)
+            | SourceKind::Inherited(..)
             | SourceKind::NumaAllocations
             | SourceKind::Series(_)
             | SourceKind::PartitionAncestors(..)

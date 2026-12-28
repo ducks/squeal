@@ -54,6 +54,7 @@ pub(super) fn execute(
     for name in &targets {
         let table = candidate.tables.get_mut(name).expect("validated table");
         table.rows = Default::default();
+        table.heap = None;
         table.estimated_rows = None;
         table.rebuild_indexes()?;
     }

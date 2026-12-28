@@ -144,7 +144,7 @@ fn inline_joins(mut plan: PreparedSelect<'_>) -> Result<PreparedSelect<'_>> {
             SourceKind::PartitionAncestors(..) => true,
             SourceKind::Series(args) => args.iter().any(bind::volatile),
             SourceKind::InputErrorInfo(args) => args.iter().any(bind::volatile),
-            SourceKind::Inherited(..) | SourceKind::Table(..) => false,
+            SourceKind::Inherited(..) | SourceKind::Heap(..) | SourceKind::Table(..) => false,
         }
     }
     fn volatile_plan(plan: &PreparedSelect<'_>) -> bool {

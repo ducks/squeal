@@ -979,11 +979,19 @@ impl PreparedInsert {
                 .checked_sub(extra)
                 .ok_or_else(|| limit("GiST tree budget exceeded"))?;
         }
+        if table.heap.is_some() {
+            available = available
+                .checked_sub(staged.len() * 8)
+                .ok_or_else(|| limit("tuple directory memory limit exceeded"))?;
+        }
         gin_array::append(table, &staged, available)?;
         for idx in &mut table.gist_indexes {
             idx.invalidate();
         }
         table.brin_indexes = brin;
+        if let Some(heap) = &mut table.heap {
+            heap.append(&table.columns, &staged)
+        }
         table.rows.extend(staged);
         ordered_index::publish(table, ordered);
         Ok(output)

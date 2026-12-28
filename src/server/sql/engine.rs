@@ -19,6 +19,7 @@ mod drop_tables;
 mod explain;
 mod folding;
 mod gist;
+mod heap;
 mod index_definition;
 mod join_using;
 mod mutation;
@@ -317,6 +318,8 @@ impl<'de> serde::Deserialize<'de> for Catalog {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Table {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heap: Option<Box<heap::Layout>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     autovacuum_disabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -840,6 +843,9 @@ impl Catalog {
                     .any(|index| *index >= table.columns.len())
             {
                 return Err(limit("invalid stored table shape"));
+            }
+            if let Some(heap) = &table.heap {
+                heap.validate(table.rows.len())?;
             }
             if table.rows.bytes() > MAX_BYTES {
                 return Err(limit("stored catalog exceeds memory budget"));
@@ -1936,6 +1942,7 @@ pub(super) fn execute_with_notices(
                 name.clone(),
                 Table {
                     tablespace,
+                    heap: None,
                     autovacuum_disabled,
                     estimated_rows: None,
                     null_counts: None,
@@ -2149,6 +2156,7 @@ struct SourcePlan<'a> {
 
 enum SourceKind<'a> {
     Table(&'a Table, String),
+    Heap(&'a Table),
     Inherited(Vec<inheritance::Part<'a>>),
     View(Box<PreparedSelect<'a>>),
     Derived(Box<PreparedSelect<'a>>, bool),
@@ -2707,6 +2715,7 @@ fn source_rows(
     }
     match &plan.kind {
         SourceKind::Table(table, _) => Ok(table.rows.to_vec()),
+        SourceKind::Heap(table) => Ok(heap::rows(table)),
         SourceKind::Inherited(parts) => inheritance::rows(parts),
         SourceKind::Recursive(plan) => plan.rows(parameters, context),
         SourceKind::Working => Ok(context
@@ -2990,8 +2999,10 @@ fn prepare_select_arm<'a>(
     let mut originals = BTreeSet::new();
     let mut plans = Vec::new();
     let mut visible = Vec::new();
+    let need_tid = select.sources.len() == 1 && heap::needed(&mut select)?;
+    let mut system = None;
     for source in std::mem::take(&mut select.sources) {
-        let (plan, indices) = bind_source_columns(
+        let (mut plan, mut indices) = bind_source_columns(
             source,
             catalog,
             &mut qualifiers,
@@ -3000,6 +3011,20 @@ fn prepare_select_arm<'a>(
             0,
             binding,
         )?;
+        if need_tid {
+            if let SourceKind::Table(table, name) = &plan.kind {
+                if catalog.tables.contains_key(name)
+                    && !table.columns.iter().any(|c| c.name == "ctid")
+                {
+                    let slot = plan.columns.len();
+                    system = Some(slot);
+                    let qualifier = plan.columns.first().and_then(|c| c.qualifier.clone());
+                    plan.columns.push(heap::system_column(qualifier));
+                    indices.push(slot);
+                    plan.kind = SourceKind::Heap(table);
+                }
+            }
+        }
         if columns.len() + plan.columns.len() > MAX_SOURCE_COLUMNS {
             return Err(limit("cross join column limit exceeded"));
         }
@@ -3214,6 +3239,9 @@ fn prepare_select_arm<'a>(
                     None => visible.clone(),
                 };
                 for index in indices {
+                    if system == Some(index) {
+                        continue;
+                    }
                     let column = &columns[index];
                     projections.push(Bound {
                         kind: Kind::Column(index),
@@ -3537,6 +3565,7 @@ fn finish_source_inference(source: &mut SourcePlan<'_>) -> Result<()> {
         SourceKind::Inherited(..)
         | SourceKind::NumaAllocations
         | SourceKind::Working
+        | SourceKind::Heap(..)
         | SourceKind::Table(..) => {}
         SourceKind::Recursive(plan) => {
             finish_nested_inference(&mut plan.seed)?;

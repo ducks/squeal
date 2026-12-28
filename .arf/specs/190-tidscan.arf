@@ -1,0 +1,16 @@
+what = "Expose stable tuple identifiers in native heap scans, direct views and mutation filters."
+why = "Range probes and tuple identity functions need stable block and offset coordinates across deletion, update, rollback and recovery."
+how = "Pack a deterministic dense heap into 8 KiB pages, retain live addresses and update links in a sparse per-table directory on mutation, and keep the system column outside wildcard expansion."
+backup = "Bound live locations and links, reject invalid recovery metadata and leave non-table sources and joins outside this increment."
+
+[context]
+id = "190-tidscan"
+status = "complete"
+branch = "feature/tidscan"
+depends_on = ["072-upstream-tid"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/backend/access/heap/heapam.c","src/backend/access/common/heaptuple.c","src/include/storage/bufpage.h","src/test/regress/sql/tid.sql","src/test/regress/sql/tidrangescan.sql"]
+acceptance = ["Match reference CTIDs for integer and short text heap data over multiple pages, including rows around holes, update, vacuum, rollback, view expansion, truncate and restart."]
+validation = ["make lint test","cargo build --bin squeal","python3 tests/ctid.py","python3 tests/tid.py"]
+evidence = ["docs/CTID.md"]

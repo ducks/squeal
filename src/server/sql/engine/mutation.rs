@@ -10,6 +10,7 @@ pub(crate) struct Mutation {
     filter: Option<Bound>,
     returning: Vec<(usize, Option<String>)>,
     target_len: usize,
+    tid: bool,
     from: Option<Box<Source>>,
     pub(in super::super) parameter_types: Vec<Type>,
     regclass_targets: Vec<u32>,
@@ -163,6 +164,17 @@ impl Mutation {
                 binding,
             )?)
         };
+        let mut predicates = predicates;
+        let tid = !conflict
+            && scope.from.is_none()
+            && predicates
+                .first_mut()
+                .map(heap::requested)
+                .transpose()?
+                .unwrap_or(false);
+        if tid {
+            schema.push(heap::system_column(Some(qualifier.clone())))
+        }
         let mut filter = predicates
             .first()
             .map(|expr| {
@@ -170,6 +182,9 @@ impl Mutation {
                     .and_then(bind::boolean_expr)
             })
             .transpose()?;
+        if tid {
+            schema.pop();
+        }
         let parameter_types = if let Some(context) = inference {
             for (_, bound) in assignments.iter_mut().flatten() {
                 inference::finish(bound)?;
@@ -204,6 +219,7 @@ impl Mutation {
             target,
             schema,
             target_len,
+            tid,
             from: scope.from.map(Box::new),
             assignments,
             filter,
@@ -365,6 +381,9 @@ impl Mutation {
         let checks = checks::compile(&target.checks, &target.columns)?;
         let mut rows = Vec::with_capacity(target.rows.len());
         let mut updated = Vec::new();
+        let mut layout = target.layout().into_owned();
+        let locations = std::mem::take(&mut layout.live);
+        let mut appended = Vec::new();
         let mut output = Output::command("");
         output.columns = self.describe();
         let mut count = 0;
@@ -381,8 +400,13 @@ impl Mutation {
                 generation.project(projected_old.to_mut(), true)?;
             }
             let old = projected_old.as_ref();
+            let mut input_row = Cow::Borrowed(old);
             let input = if only.is_none_or(|i| i == position) {
-                self.matching_input(old, &sources, values, context)?
+                if self.tid {
+                    let (b, o) = locations[position];
+                    input_row.to_mut().push(Value::Tid(b, o));
+                }
+                self.matching_input(&input_row, &sources, values, context)?
             } else {
                 None
             };
@@ -437,6 +461,18 @@ impl Mutation {
                 retained = write::budget(retained, value.bytes())?;
             }
             let append = self.from.is_some() && replacement.is_some();
+            let tid = if let Some(new) = &replacement {
+                let tid = layout.allocate(&target.columns, new);
+                layout.links.push((locations[position], tid));
+                tid
+            } else {
+                locations[position]
+            };
+            if append {
+                appended.push(tid)
+            } else {
+                layout.live.push(tid)
+            }
             let mut stored = replacement.unwrap_or_else(|| old.to_vec());
             generation.clear_virtual(&mut stored);
             if append {
@@ -464,6 +500,8 @@ impl Mutation {
                 .tables
                 .get_mut(name)
                 .expect("validated public table");
+            layout.live.append(&mut appended);
+            table.heap = Some(Box::new(layout));
             table.rows = rows.into();
             table.rebuild_indexes()?;
             candidate.validate()?;

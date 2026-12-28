@@ -183,6 +183,7 @@ impl ColumnCatalogs {
 pub(super) fn relation(name: &str, fields: &[(&str, Type)], rows: Vec<Vec<Value>>) -> Table {
     Table {
         tablespace: None,
+        heap: None,
         autovacuum_disabled: false,
         estimated_rows: None,
         null_counts: None,
