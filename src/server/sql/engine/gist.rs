@@ -5,6 +5,7 @@ use crate::sql::discovery::Kind::{Box as BoxType, Point};
 use crate::sql::geometry::spatial::{self, POINT};
 use std::sync::{Arc, OnceLock};
 
+mod space;
 const FANOUT: usize = 16;
 type Rect = [[f64; 2]; 2];
 
@@ -15,6 +16,10 @@ pub(super) struct Definition {
     pub(super) column: usize,
     #[serde(skip)]
     tree: OnceLock<Arc<Tree>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) partitioned: bool,
+    #[serde(skip)]
+    space: OnceLock<Arc<space::Partition>>,
 }
 
 struct Tree {
@@ -103,14 +108,21 @@ impl Tree {
 }
 
 impl Definition {
-    pub(super) fn build(name: String, columns: &[usize], table: &Table) -> Result<Self> {
+    pub(super) fn build(
+        name: String,
+        columns: &[usize],
+        table: &Table,
+        partitioned: bool,
+    ) -> Result<Self> {
         let &[column] = columns else {
-            return Err(SqlError::new("0A000", "GiST requires one point column"));
+            return Err(SqlError::new("0A000", "spatial indexes require one column"));
         };
         let index = Self {
             name,
             column,
             tree: OnceLock::new(),
+            partitioned,
+            space: OnceLock::new(),
         };
         index.validate(table)?;
         Ok(index)
@@ -119,6 +131,20 @@ impl Definition {
     pub(super) fn validate(&self, table: &Table) -> Result<()> {
         if self.name.is_empty() || self.name.len() > 63 || self.name.contains('\0') {
             return Err(limit("invalid GiST index name"));
+        }
+        if self.partitioned {
+            if !table
+                .columns
+                .get(self.column)
+                .is_some_and(|c| crate::sql::geometry::polygon::region(c.ty))
+            {
+                return Err(SqlError::new(
+                    "0A000",
+                    "SP-GiST requires a box or polygon key",
+                ));
+            }
+            self.partition(table)?;
+            return Ok(());
         }
         if table.columns.get(self.column).map(|c| c.ty) != Some(POINT) {
             return Err(SqlError::new("0A000", "GiST supports only point columns"));
@@ -129,9 +155,13 @@ impl Definition {
 
     pub(super) fn invalidate(&mut self) {
         self.tree.take();
+        self.space.take();
     }
 
     pub(super) fn bytes(&self, rows: usize) -> usize {
+        if self.partitioned {
+            return std::mem::size_of::<Self>() + self.name.len() + space::Partition::bytes(rows);
+        }
         let mut bytes = std::mem::size_of::<Self>()
             + self.name.len()
             + std::mem::size_of::<Tree>()
@@ -158,6 +188,7 @@ impl Definition {
 pub(super) struct Probe<'a> {
     index: &'a Definition,
     key: &'a Value,
+    op: &'a str,
 }
 
 impl<'a> Probe<'a> {
@@ -168,6 +199,30 @@ impl<'a> Probe<'a> {
         let (Kind::Column(column), Kind::Literal(key)) = (&left.kind, &right.kind) else {
             return None;
         };
+        if crate::sql::geometry::polygon::region(left.ty)
+            && left.ty == right.ty
+            && !matches!(key, Value::Null)
+            && matches!(
+                op.as_str(),
+                "<<" | ">>"
+                    | "&<"
+                    | "&>"
+                    | "&<|"
+                    | "|&>"
+                    | "&&"
+                    | "~="
+                    | "<<|"
+                    | "|>>"
+                    | "<@"
+                    | "@>"
+            )
+        {
+            let index = table
+                .gist_indexes
+                .iter()
+                .find(|i| i.partitioned && i.column == *column)?;
+            return Some(Self { index, key, op });
+        }
         if !matches!(
             (op.as_str(), key),
             ("~=", Value::Scalar(Point, _)) | ("<@", Value::Scalar(BoxType, _))
@@ -178,7 +233,7 @@ impl<'a> Probe<'a> {
             .gist_indexes
             .iter()
             .find(|idx| idx.column == *column)?;
-        Some(Self { index, key })
+        Some(Self { index, key, op })
     }
     pub(super) fn name(&self) -> &str {
         &self.index.name
@@ -187,8 +242,12 @@ impl<'a> Probe<'a> {
     pub(super) fn scan(
         &self,
         table: &Table,
+        bitmap: bool,
         emit: &mut dyn FnMut(&[Value]) -> Result<bool>,
     ) -> Result<()> {
+        if self.index.partitioned {
+            return self.space_scan(table, bitmap, emit);
+        }
         let query = match self.key {
             Value::Scalar(Point, s) => {
                 // Use a conservative envelope. The executor rechecks the exact

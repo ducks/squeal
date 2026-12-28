@@ -171,6 +171,7 @@ pub enum NumericKey {
 pub enum IndexKind {
     Brin,
     Gist,
+    SpGist,
     Gin,
     Hash {
         class: Option<IndexClass>,
@@ -3998,8 +3999,8 @@ impl Parser<'_> {
                 };
                 match method.as_str() {
                     "btree" => (),
-                    "hash" | "brin" | "gin" | "gist" if !unique => (),
-                    "hash" | "brin" | "gin" | "gist" => {
+                    "hash" | "brin" | "gin" | "gist" | "spgist" if !unique => (),
+                    "hash" | "brin" | "gin" | "gist" | "spgist" => {
                         return Err(SqlError::new(
                             "0A000",
                             format!("{method} does not support unique indexes"),
@@ -4286,6 +4287,8 @@ impl Parser<'_> {
                         }
                     } else if method == "gin" {
                         IndexKind::Gin
+                    } else if method == "spgist" {
+                        IndexKind::SpGist
                     } else if method == "gist" {
                         IndexKind::Gist
                     } else if method == "brin" {

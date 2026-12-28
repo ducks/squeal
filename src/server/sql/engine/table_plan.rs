@@ -258,9 +258,13 @@ impl<'a> Plan<'a> {
         {
             return Some(plan);
         }
-        if scans.indexscan {
+        if scans.indexscan || scans.bitmapscan {
             if let [term] = plan.filters.as_slice() {
                 if let Some(probe) = gist::Probe::resolve(table, term) {
+                    if !scans.indexscan && !probe.partitioned() {
+                        return Some(plan);
+                    }
+                    plan.bitmap = !scans.indexscan;
                     plan.spatial = Some(probe);
                     plan.disabled = false;
                     plan.conditions = std::mem::take(&mut plan.filters);
@@ -402,7 +406,7 @@ impl<'a> Plan<'a> {
             visit(row)
         };
         if let Some(probe) = &self.spatial {
-            return probe.scan(self.table, &mut emit);
+            return probe.scan(self.table, self.bitmap, &mut emit);
         }
         let Some(index) = &self.index else {
             for row in rows {
@@ -571,7 +575,13 @@ impl<'a> Plan<'a> {
             pair.explain(query, &target, &mut lines, depth)?;
             return Ok(explain::output(lines));
         }
-        if let Some(index) = self.index.as_ref().filter(|_| self.bitmap) {
+        if let Some(name) = self
+            .index
+            .as_ref()
+            .map(|i| i.name)
+            .or_else(|| self.spatial.as_ref().map(|s| s.name()))
+            .filter(|_| self.bitmap)
+        {
             explain::node(&mut lines, depth, &format!("Bitmap Heap Scan on {target}"));
             explain::clauses(
                 &mut lines,
@@ -592,7 +602,7 @@ impl<'a> Plan<'a> {
             explain::node(
                 &mut lines,
                 depth + 1,
-                &format!("Bitmap Index Scan on {}", quote(index.name)),
+                &format!("Bitmap Index Scan on {}", quote(name)),
             );
             explain::clauses(
                 &mut lines,

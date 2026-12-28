@@ -294,7 +294,7 @@ impl Catalog {
             for idx in &table.gist_indexes {
                 add(
                     &idx.name,
-                    "gist",
+                    if idx.partitioned { "spgist" } else { "gist" },
                     false,
                     vec![column(idx.column)],
                     vec![column(idx.column).into()],
