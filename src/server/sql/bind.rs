@@ -813,6 +813,20 @@ pub(super) fn comparison(
     position: usize,
     context: BindingContext,
 ) -> Result<Bound> {
+    if !matches!(
+        op,
+        "=" | "<>" | "!=" | "<" | ">" | "<=" | ">=" | "is distinct from" | "is not distinct from"
+    ) {
+        return Err(SqlError::new(
+            "42883",
+            format!(
+                "operator does not exist: {} {op} {}",
+                a.ty.display_name(),
+                b.ty.display_name()
+            ),
+        )
+        .at(position));
+    }
     if a.ty == Type::Record || b.ty == Type::Record {
         return super::record::bind_comparison(op, a, b, position, context);
     }
