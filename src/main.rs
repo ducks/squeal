@@ -195,6 +195,16 @@ fn standalone_audit(name: &str) -> Option<&'static str> {
         "money" => "standalone: exercises monetary operators on local values",
         "advisory_lock" => "standalone: uses this database and locks acquired by its own session",
         "bit" => "standalone: creates its own bit and varbit tables and inspects local defaults",
+        "create_cast" => {
+            "standalone: creates its scalar type and queries dependencies of its own casts"
+        }
+        "create_schema" => {
+            "standalone: creates a local role and schema elements and describes each table"
+        }
+        "enum" => "standalone: defines its own enum types, domain, functions and related tables",
+        "float4" => {
+            "standalone: creates the real table and temporary conversion type used for round trips"
+        }
         "drop_operator" => "standalone: creates and removes pairs of bigint comparison operators",
         "bitmapops" => "standalone: generates its own table and indexes and vacuums them",
         "security_label" => "standalone: creates and drops its own roles, domain and relations",
