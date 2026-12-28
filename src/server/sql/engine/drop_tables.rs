@@ -26,7 +26,14 @@ pub(super) fn execute(
             );
         }
 
-        indexes.extend(table(catalog, name)?.index_names().map(str::to_owned));
+        let owner = table(catalog, name).map_err(|e| {
+            if e.code == "42P01" {
+                SqlError::new("42P01", format!("table \"{name}\" does not exist"))
+            } else {
+                e
+            }
+        })?;
+        indexes.extend(owner.index_names().map(str::to_owned));
     }
     let children: Vec<_> = catalog
         .partitions

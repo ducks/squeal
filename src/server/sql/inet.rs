@@ -361,6 +361,131 @@ pub fn validate_cast(source: Type, target: Type) -> Result<()> {
     ))
 }
 
+impl Inet {
+    pub fn width(self) -> u8 {
+        if self.family == 2 { 32 } else { 128 }
+    }
+    pub fn same_family(self, b: Self) -> bool {
+        self.family == b.family
+    }
+    fn number(self) -> u128 {
+        u128::from_be_bytes(self.address) >> (128 - self.width())
+    }
+    fn max(self) -> u128 {
+        u128::MAX >> (128 - self.width())
+    }
+    fn prefix(self) -> u128 {
+        self.max() ^ (self.max().checked_shr(u32::from(self.bits)).unwrap_or(0))
+    }
+    fn with_number(self, n: u128) -> Self {
+        Self {
+            address: (n << (128 - self.width())).to_be_bytes(),
+            ..self
+        }
+    }
+    pub fn host(self) -> Self {
+        Self {
+            bits: self.width(),
+            ..self
+        }
+    }
+    pub fn network(self) -> Self {
+        self.with_number(self.number() & self.prefix())
+    }
+    pub fn broadcast(self) -> Self {
+        self.with_number(self.number() | (self.max() ^ self.prefix()))
+    }
+    pub fn mask(self, host: bool) -> Self {
+        self.with_number(self.prefix() ^ if host { self.max() } else { 0 })
+            .host()
+    }
+    pub fn set(self, n: i64) -> Result<Self> {
+        let n = if n == -1 { i64::from(self.width()) } else { n };
+        if !(0..=i64::from(self.width())).contains(&n) {
+            return Err(SqlError::new("22023", format!("invalid mask length: {n}")));
+        }
+        Ok(Self {
+            bits: n as u8,
+            ..self
+        })
+    }
+    pub fn merge(self, b: Self) -> Result<Self> {
+        if !self.same_family(b) {
+            return Err(SqlError::new(
+                "22023",
+                "cannot merge addresses from different families",
+            ));
+        }
+        let common = (u128::from_be_bytes(self.address) ^ u128::from_be_bytes(b.address))
+            .leading_zeros() as u8;
+        Ok(Self {
+            bits: common.min(self.bits).min(b.bits),
+            ..self
+        }
+        .network())
+    }
+    pub fn abbrev(self) -> String {
+        if self.family != 2 {
+            return self.output(true);
+        }
+        let end = usize::from(self.bits.div_ceil(8).max(1));
+        format!(
+            "{}/{}",
+            self.address[..end]
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join("."),
+            self.bits
+        )
+    }
+    pub fn complement(self) -> Self {
+        self.with_number(self.number() ^ self.max())
+    }
+    pub fn combine(self, b: Self, and: bool) -> Result<Self> {
+        if !self.same_family(b) {
+            return Err(SqlError::new(
+                "22023",
+                if and {
+                    "cannot AND inet values of different sizes"
+                } else {
+                    "cannot OR inet values of different sizes"
+                },
+            ));
+        }
+        let n = if and {
+            self.number() & b.number()
+        } else {
+            self.number() | b.number()
+        };
+        Ok(Self {
+            bits: self.bits.max(b.bits),
+            ..self.with_number(n)
+        })
+    }
+    pub fn offset(self, n: i128) -> Result<Self> {
+        self.number()
+            .checked_add_signed(n)
+            .filter(|&x| x <= self.max())
+            .map(|n| self.with_number(n))
+            .ok_or_else(overflow)
+    }
+    pub fn distance(self, b: Self) -> Result<i64> {
+        if !self.same_family(b) {
+            return Err(SqlError::new(
+                "22023",
+                "cannot subtract inet values of different sizes",
+            ));
+        }
+        let (x, y) = (self.number(), b.number());
+        let diff = i128::try_from(x.abs_diff(y)).map_err(|_| overflow())?;
+        i64::try_from(if x < y { -diff } else { diff }).map_err(|_| overflow())
+    }
+}
+fn overflow() -> SqlError {
+    SqlError::new("22003", "result is out of range")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

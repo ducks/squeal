@@ -236,6 +236,11 @@ pub(super) fn bind_aggregate(
         }
         ("min" | "max", [arg]) => {
             let argument = bind_arg(arg)?;
+            let argument = if argument.ty == crate::sql::network::CIDR {
+                crate::sql::network::as_inet(argument)?
+            } else {
+                argument
+            };
             let ty = argument.ty.domain_base().base_type();
             if !matches!(
                 ty,
@@ -245,6 +250,7 @@ pub(super) fn bind_aggregate(
                     | Type::Float4
                     | Type::Float8
                     | Type::Timestamp(_)
+                    | Type::Inet
                     | crate::sql::txid::XID8
                     | crate::sql::tid::TYPE
                     | Type::Enum(_)
@@ -441,6 +447,7 @@ impl State {
                     op @ (Operation::Min(_) | Operation::Max(_)),
                     Some(
                         n @ (Value::Enum(_)
+                        | Value::Inet(_)
                         | Value::PgLsn(_)
                         | Value::Scalar(crate::sql::discovery::Kind::Xid8, _)
                         | Value::Tid(..)
