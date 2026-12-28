@@ -131,7 +131,10 @@ fn proofs_do_not_bypass_metadata_or_aggregate_budget_checks() {
     run("CREATE INDEX key_idx ON zkeys (key)", &mut catalog).unwrap();
     catalog.validate().unwrap();
     run("CREATE TABLE third (value bytea)", &mut catalog).unwrap();
-    catalog.tables.get_mut("third").unwrap().rows = rows;
+    catalog.tables.get_mut("third").unwrap().rows = rows.clone();
+    catalog.validate().unwrap();
+    run("CREATE TABLE fourth (value bytea)", &mut catalog).unwrap();
+    catalog.tables.get_mut("fourth").unwrap().rows = rows;
     assert_eq!(
         catalog.validate().unwrap_err().message,
         "stored catalog exceeds memory budget"
