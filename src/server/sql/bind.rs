@@ -1400,6 +1400,13 @@ fn bind_scalar(
                     }
                 }
                 let ty = match (op.as_str(), a.ty, b.ty) {
+                    ("+" | "-", left, right)
+                        if super::product::result_type(left, right) == Some(Type::Numeric) =>
+                    {
+                        a = coerce_with_context(a, Type::Numeric, context)?;
+                        b = coerce_with_context(b, Type::Numeric, context)?;
+                        Type::Numeric
+                    }
                     ("+" | "-" | "/", left, right)
                         if [left, right]
                             .iter()
@@ -3209,6 +3216,15 @@ fn evaluate_scalar(
                     if types.0 == super::money::TYPE || types.1 == super::money::TYPE =>
                 {
                     super::money::binary(op, a, evaluate(b, row, parameters, context)?)?
+                }
+                "+" | "-" if types.0.is_numeric() && types.1.is_numeric() => {
+                    match (a, evaluate(b, row, parameters, context)?) {
+                        (Value::Null, _) | (_, Value::Null) => Value::Null,
+                        (Value::Numeric(a), Value::Numeric(b)) => {
+                            Value::Numeric(a.combine(b, op == "-")?)
+                        }
+                        _ => return Err(SqlError::new("XX000", "invalid numeric operands")),
+                    }
                 }
                 "+" | "-" | "/" if matches!(expr.ty, Type::Float4 | Type::Float8) => {
                     super::product::float_arithmetic(op, a, evaluate(b, row, parameters, context)?)?

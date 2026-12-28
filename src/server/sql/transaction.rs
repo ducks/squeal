@@ -1280,6 +1280,9 @@ impl Session {
                         self.settings.finish(result.is_ok());
                         self.temporary = result?;
                     } else {
+                        if let (Some(base), Some(aborted)) = (&mut self.temporary, &tx.temporary) {
+                            base.restore_headers(aborted, true)
+                        }
                         self.settings.finish(false);
                     }
                     Ok((
@@ -1389,7 +1392,10 @@ impl Session {
             tx.notifications.truncate(point.notification_count);
             tx.held.clone_from(&point.held);
             tx.cursors.rollback(point.cursor_mark);
-            tx.temporary = point.temporary.clone();
+            let aborted = std::mem::replace(&mut tx.temporary, point.temporary.clone());
+            if let (Some(base), Some(aborted)) = (&mut tx.temporary, aborted) {
+                base.restore_headers(&aborted, false)
+            }
             tx.working = point.working.clone();
             tx.working.merge_sequence_state(&tx.committed.catalog);
             tx.working.merge_relation_allocator(&tx.committed.catalog);
@@ -1398,13 +1404,12 @@ impl Session {
             self.settings.restore(&point.settings);
             return Ok((Output::command("ROLLBACK"), None));
         }
-        if let Statement::Cursor(command) = statement {
+        if let Statement::Cursor(mut command) = statement {
             let context = self.command_context();
-            if matches!(&*command, super::parser::CursorCommand::Declare(..))
-                && self.has_temporary_tables()
-            {
-                return Err(temporary::unsupported());
-            }
+            let local = match &mut *command {
+                super::parser::CursorCommand::Declare(_, query) => self.local_cursor(query)?,
+                _ => self.has_temporary_tables(),
+            };
             let Ownership::Explicit(tx) = &mut self.ownership else {
                 return match *command {
                     super::parser::CursorCommand::Declare(..) => Err(SqlError::new(
@@ -1424,7 +1429,15 @@ impl Session {
             tx.executed = true;
             return tx
                 .cursors
-                .run(*command, &tx.working, context)
+                .run(
+                    *command,
+                    if local {
+                        tx.temporary.as_deref().ok_or_else(temporary::unsupported)?
+                    } else {
+                        &tx.working
+                    },
+                    context,
+                )
                 .map(|out| (out, None));
         }
         if let Statement::Load(path) = &statement {
@@ -1452,6 +1465,11 @@ impl Session {
                 .execute_temporary(statement)
                 .await
                 .map(|out| (out, None));
+        }
+        // Explicit transactions already hold the database mutex for their
+        // lifetime. A locking read retains that lock through commit.
+        if let Statement::LockRows(query) = statement {
+            statement = Statement::Select(*query)
         }
         if matches!(
             statement,

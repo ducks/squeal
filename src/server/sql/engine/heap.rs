@@ -10,6 +10,8 @@ const HEADER: usize = 24;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Layout {
+    #[serde(skip)]
+    pub(super) headers: BTreeMap<Tid, command_ids::Header>,
     pub(super) live: Vec<Tid>,
     tail: Tid,
     used: usize,
@@ -61,6 +63,12 @@ fn width(columns: &[Column], row: &[Value]) -> usize {
 }
 
 impl Layout {
+    pub(super) fn inherit_tail(&mut self, src: &Self) {
+        if src.tail > self.tail {
+            self.tail = src.tail;
+            self.used = src.used;
+        }
+    }
     pub(super) fn latest(&self, tid: Tid) -> Option<Value> {
         if tid.1 == 0 || self.tail.1 == 0 || tid.0 > self.tail.0 {
             return None;
@@ -82,7 +90,10 @@ impl Layout {
     }
 
     pub(super) fn bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + self.live.len() * 8 + self.links.len() * 16
+        std::mem::size_of::<Self>()
+            + self.live.len() * 8
+            + self.links.len() * 16
+            + self.headers.len() * 64
     }
     pub(super) fn allocate(&mut self, columns: &[Column], row: &[Value]) -> Tid {
         let size = width(columns, row);
@@ -137,7 +148,7 @@ impl Table {
 pub(super) fn requested(expr: &mut Expr) -> Result<bool> {
     let mut used = false;
     view_query::expressions(expr, &mut |e| {
-        if matches!(&e.kind,ExprKind::Column(_,name) if name=="ctid") {
+        if matches!(&e.kind,ExprKind::Column(_,name) if name=="ctid"||name=="cmin") {
             used = true;
         }
         Ok(())
@@ -183,6 +194,9 @@ pub(super) fn rows(table: &Table, count: Option<&tid_plan::Count>) -> Vec<Vec<Va
         .map(|(i, (b, o))| {
             let mut row = table.rows[i].clone();
             row.push(Value::Tid(b, o));
+            if let Some(cid) = table.cid((b, o)) {
+                row.push(cid)
+            }
             if let Some(count) = count {
                 row.push(count.value((b, o)));
             }

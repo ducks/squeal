@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Default)]
 pub(super) struct Temporary {
+    pub(super) ids: command_ids::Commands,
     pub(super) namespace: u32,
     pub(super) names: BTreeMap<String, u32>,
     pub(super) owners: BTreeMap<u32, u32>,
@@ -98,6 +99,7 @@ impl Catalog {
     }
 
     pub(in crate::sql) fn finish_temporary(&mut self) -> Result<()> {
+        self.end_commands();
         if let Some(state) = &self.temporary {
             for (name, t) in &mut self.tables {
                 if state.delete_rows.contains(&self.relation_oids[name]) {

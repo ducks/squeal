@@ -7,6 +7,7 @@ mod capacity_tests;
 mod catalog_tests;
 mod checks;
 mod column_catalogs;
+mod command_ids;
 mod comments;
 mod constraint_catalog;
 mod correlated;
@@ -1679,6 +1680,14 @@ pub(super) fn execute_from(
                     Statement::Create(name, definitions, mut checks, options) => {
                         hash_ops = options.hash_ops;
                         hash_bound = options.hash_bound;
+                        if options.if_not_exists && catalog.relation_oids.contains_key(&name.name) {
+                            name.require_public_write()?;
+                            notices.push(SqlError::new(
+                                "42P07",
+                                format!("relation \"{}\" already exists, skipping", name.name),
+                            ));
+                            return Ok(Output::command("CREATE TABLE"));
+                        }
                         range_keys = options.range_keys;
                         unlogged = options.unlogged;
                         autovacuum_disabled = options.autovacuum_disabled;
@@ -2215,6 +2224,10 @@ pub(super) fn execute_from(
                 prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?;
             explain::plan(&query, context.scans)
         }
+        Statement::LockRows(select) => {
+            prepare_select_with_parameters_with_context(*select, catalog, &[], context.into())?
+                .execute_with_context(&[], context)
+        }
         Statement::Select(select) => {
             prepare_select_with_parameters_with_context(select, catalog, &[], context.into())?
                 .execute_with_context(&[], context)
@@ -2444,72 +2457,86 @@ fn bind_source_columns<'a>(
             })
         }
         Source::Join(..) | Source::Using(..) => {
-            let (left, right, on, keys, join_type) = match source {
-                Source::Join(a, b, on, kind) => (a, b, Some(on), Vec::new(), kind),
-                Source::Using(a, b, keys, kind) => (a, b, None, keys, kind),
-                _ => unreachable!(),
-            };
-            let inaccessible = qualifiers.clone();
-            let (left, mut visible) = bind_source_columns(
-                *left,
-                catalog,
-                qualifiers,
-                aliases,
-                originals,
-                depth + 1,
-                context,
-            )?;
-            let (right, right_visible) = bind_source_columns(
-                *right,
-                catalog,
-                qualifiers,
-                aliases,
-                originals,
-                depth + 1,
-                context,
-            )?;
-            if left.columns.len() + right.columns.len() > MAX_SOURCE_COLUMNS {
-                return Err(limit("join column limit exceeded"));
-            }
-            let mut columns = left.columns.clone();
-            columns.extend(right.columns.clone());
-            let split = visible.len();
-            visible.extend(right_visible.into_iter().map(|i| i + left.columns.len()));
-            let on = if let Some(expr) = on {
-                bind::join_condition(
-                    &expr,
-                    &columns,
-                    &inaccessible,
-                    aliases,
-                    BindingContext {
-                        visible_columns: Some(&visible),
-                        ..context
-                    },
-                )?
-            } else {
-                join_using::bind(&keys, &columns, &mut visible, split, context)?
-            };
-            if matches!(join_type, super::parser::JoinType::Full)
-                && (!matches!(left.kind, SourceKind::Table(..))
-                    || !matches!(right.kind, SourceKind::Table(..))
-                    || predicate::full_key(&on, left.columns.len()).is_none())
-            {
-                return Err(SqlError::new(
-                    "0A000",
-                    "FULL JOIN requires a direct integer equality between two tables",
-                ));
-            }
-            return Ok((
-                SourcePlan {
-                    columns,
-                    kind: SourceKind::Join(Box::new(left), Box::new(right), on, join_type),
-                },
-                visible,
-            ));
+            return bind_join_columns(
+                source, catalog, qualifiers, aliases, originals, depth, context,
+            );
         }
     }?;
     let visible = (0..plan.columns.len()).collect();
     Ok((plan, visible))
+}
+
+fn bind_join_columns<'a>(
+    source: Source,
+    catalog: &'a Catalog,
+    qualifiers: &mut BTreeSet<String>,
+    aliases: &mut BTreeMap<String, String>,
+    originals: &mut BTreeSet<String>,
+    depth: usize,
+    context: BindingContext,
+) -> Result<(SourcePlan<'a>, Vec<usize>)> {
+    let (left, right, on, keys, join_type) = match source {
+        Source::Join(a, b, on, kind) => (a, b, Some(on), Vec::new(), kind),
+        Source::Using(a, b, keys, kind) => (a, b, None, keys, kind),
+        _ => unreachable!(),
+    };
+    let inaccessible = qualifiers.clone();
+    let (left, mut visible) = bind_source_columns(
+        *left,
+        catalog,
+        qualifiers,
+        aliases,
+        originals,
+        depth + 1,
+        context,
+    )?;
+    let (right, right_visible) = bind_source_columns(
+        *right,
+        catalog,
+        qualifiers,
+        aliases,
+        originals,
+        depth + 1,
+        context,
+    )?;
+    if left.columns.len() + right.columns.len() > MAX_SOURCE_COLUMNS {
+        return Err(limit("join column limit exceeded"));
+    }
+    let mut columns = left.columns.clone();
+    columns.extend(right.columns.clone());
+    let split = visible.len();
+    visible.extend(right_visible.into_iter().map(|i| i + left.columns.len()));
+    let on = if let Some(expr) = on {
+        bind::join_condition(
+            &expr,
+            &columns,
+            &inaccessible,
+            aliases,
+            BindingContext {
+                visible_columns: Some(&visible),
+                ..context
+            },
+        )?
+    } else {
+        join_using::bind(&keys, &columns, &mut visible, split, context)?
+    };
+    if matches!(join_type, super::parser::JoinType::Full)
+        && (!matches!(left.kind, SourceKind::Table(..))
+            || !matches!(right.kind, SourceKind::Table(..))
+            || predicate::full_key(&on, left.columns.len()).is_none())
+    {
+        return Err(SqlError::new(
+            "0A000",
+            "FULL JOIN requires a direct integer equality between two tables",
+        ));
+    }
+    Ok((
+        SourcePlan {
+            columns,
+            kind: SourceKind::Join(Box::new(left), Box::new(right), on, join_type),
+        },
+        visible,
+    ))
 }
 
 fn integer_column(expr: &Bound) -> Option<usize> {
@@ -3136,7 +3163,15 @@ fn prepare_select_arm<'a>(
                     let slot = plan.columns.len();
                     system = Some(slot);
                     let qualifier = plan.columns.first().and_then(|c| c.qualifier.clone());
-                    plan.columns.push(heap::system_column(qualifier));
+                    plan.columns.push(heap::system_column(qualifier.clone()));
+                    if catalog.temporary.is_some() {
+                        plan.columns.push(Column {
+                            qualifier,
+                            name: "cmin".into(),
+                            ty: command_ids::CID,
+                        });
+                        indices.push(slot + 1);
+                    }
                     indices.push(slot);
                     if let Some(count) = &count {
                         add_qualifier(
@@ -3377,7 +3412,10 @@ fn prepare_select_arm<'a>(
                     None => visible.clone(),
                 };
                 for index in indices {
-                    if system == Some(index) {
+                    if system == Some(index)
+                        || (system.is_some_and(|slot| slot + 1 == index)
+                            && columns[index].ty == command_ids::CID)
+                    {
                         continue;
                     }
                     let column = &columns[index];

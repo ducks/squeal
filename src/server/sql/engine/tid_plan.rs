@@ -120,6 +120,9 @@ impl<'a> Scan<'a> {
             context.check_timeout()?;
             let mut row = self.table.rows[i].clone();
             row.push(Value::Tid(b, o));
+            if let Some(cid) = self.table.cid((b, o)) {
+                row.push(cid)
+            }
             if let Some(count) = self.count {
                 row.push(count.value((b, o)))
             }

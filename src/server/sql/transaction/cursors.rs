@@ -2,6 +2,7 @@ use super::*;
 use crate::sql::parser::CursorCommand;
 
 struct Cursor {
+    headers: Option<(u32, usize, Vec<usize>)>,
     serial: u64,
     output: Output,
     bytes: usize,
@@ -73,6 +74,7 @@ impl Cursors {
                 self.entries.insert(
                     name,
                     Cursor {
+                        headers: plan.cursor_headers(catalog),
                         serial: self.serial,
                         output,
                         bytes,
@@ -117,6 +119,9 @@ impl Cursors {
                     return Ok(Output::command(format!("MOVE {moved}")));
                 }
                 let mut rows = output.rows[start..end].to_vec();
+                if let Some((oid, tid, fields)) = &cursor.headers {
+                    catalog.refresh_cids(*oid, *tid, fields, &mut rows)
+                }
                 if backward {
                     rows.reverse();
                 }

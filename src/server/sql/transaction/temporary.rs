@@ -137,6 +137,14 @@ impl Session {
 
     // Route the entire statement to one catalog. A cross-catalog operation
     // must never silently target a shadowed permanent relation.
+    pub(super) fn local_cursor(&self, query: &mut Select) -> Result<bool, SqlError> {
+        let mut sources = Sources::default();
+        sources.select(self, query);
+        if sources.local && sources.persistent {
+            return Err(unsupported());
+        }
+        Ok(sources.local)
+    }
     pub(super) fn uses_temporary(&self, statement: &mut Statement) -> Result<bool, SqlError> {
         use Statement::*;
         let mut sources = Sources::default();
@@ -176,6 +184,7 @@ impl Session {
             Vacuum(Some(name), ..) | Analyze(Some(name)) | Insert(name, ..) => {
                 sources.table(self, name)
             }
+            LockRows(query) => sources.select(self, query),
             Explain(query) | Select(query) => sources.select(self, query),
             InsertSelect(name, _, query, ..) => {
                 sources.table(self, name);
@@ -345,8 +354,19 @@ impl Session {
             }
             _ => None,
         };
+        let command = match &statement {
+            Statement::CreateAs(name, ..)
+            | Statement::Insert(name, ..)
+            | Statement::InsertSelect(name, ..)
+            | Statement::Mutation(name, ..) => Some(Some(name.name.clone())),
+            Statement::LockRows(_) => Some(None),
+            _ => None,
+        };
         let output =
             engine::execute_from(statement, &mut working, context, &mut Vec::new(), source)?;
+        if let Some(target) = command {
+            working.temp_command(slot.as_deref(), target.as_deref())?
+        }
         crate::sql::encoding::check_output(&output, encoding, context)?;
         context.check_timeout()?;
         working.update_temporary(context.role_oid.unwrap_or(10), delete.as_deref());

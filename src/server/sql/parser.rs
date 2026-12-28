@@ -275,6 +275,7 @@ pub struct Reference {
 pub struct CreateOptions {
     pub hash_ops: Vec<Option<String>>,
     pub hash_bound: Option<(i64, i64)>,
+    pub if_not_exists: bool,
     pub range_keys: Vec<String>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
@@ -366,6 +367,7 @@ pub enum Statement {
     Commit,
     Rollback,
     Empty,
+    LockRows(Box<Select>),
     Select(Select),
     Explain(Select),
     Create(
@@ -3948,7 +3950,35 @@ impl Parser<'_> {
                 .map(Statement::Select);
         }
         if self.eat("select") {
-            return Ok(Statement::Select(self.select()?));
+            let select = self.select()?;
+            if self.eat("for") {
+                self.expect("update")?;
+                if !matches!(
+                    select.sources.as_slice(),
+                    [Source::Table(..) | Source::Only(..)]
+                ) || select.distinct
+                    || !select.unions.is_empty()
+                    || !select.group_by.is_empty()
+                    || select.having.is_some()
+                    || !select.items.iter().all(|i| {
+                        matches!(
+                            i,
+                            Item::Star(_)
+                                | Item::Expr(
+                                    Expr {
+                                        kind: ExprKind::Column(..),
+                                        ..
+                                    },
+                                    _
+                                )
+                        )
+                    })
+                {
+                    return Err(SqlError::new("0A000", "unsupported locking read"));
+                }
+                return Ok(Statement::LockRows(Box::new(select)));
+            }
+            return Ok(Statement::Select(select));
         }
         if self.eat("comment") {
             self.expect("on")?;
@@ -4531,6 +4561,11 @@ impl Parser<'_> {
             let unlogged = self.eat("unlogged");
             let temporary = !unlogged && (self.eat("temp") || self.eat("temporary"));
             self.expect("table")?;
+            let if_not_exists = self.eat("if");
+            if if_not_exists {
+                self.expect("not")?;
+                self.expect("exists")?
+            }
             let mut name = self.relation_name()?;
             if temporary {
                 if name
@@ -4583,6 +4618,12 @@ impl Parser<'_> {
                 }
             }
             if !aliases.is_empty() || self.is("as") {
+                if if_not_exists {
+                    return Err(SqlError::new(
+                        "0A000",
+                        "IF NOT EXISTS on CTAS is unsupported",
+                    ));
+                }
                 self.expect("as")?;
                 let wrapped = self.eat("(");
                 let query = if self.eat("values") {
@@ -4615,6 +4656,7 @@ impl Parser<'_> {
             self.expect("(")?;
             let mut options = CreateOptions {
                 unlogged,
+                if_not_exists,
                 ..Default::default()
             };
             let mut columns = Vec::new();
@@ -5979,7 +6021,9 @@ pub(super) fn validate_enum_references(
     enums: &super::enums::Registry,
 ) -> Result<()> {
     match statement {
-        Statement::CreateAs(_, _, select, _) | Statement::InsertSelect(_, _, select, _, _) => {
+        Statement::LockRows(select)
+        | Statement::CreateAs(_, _, select, _)
+        | Statement::InsertSelect(_, _, select, _, _) => {
             validate_select_enum_references(select, enums)
         }
         Statement::Select(select)
