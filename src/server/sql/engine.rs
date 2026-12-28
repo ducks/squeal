@@ -11,6 +11,7 @@ mod comments;
 mod current_timestamp_tests;
 mod defaults;
 mod delete;
+mod drop_tables;
 mod explain;
 mod index_definition;
 mod join_using;
@@ -1785,47 +1786,8 @@ pub(super) fn execute_with_notices(
             );
             Ok(Output::command(tag))
         }
-        Statement::Drop(name) => {
-            require_writable_with_path(&name, context.search_path, "table")?;
-            if catalog.has_children(&name.name) {
-                return Err(SqlError::new(
-                    "2BP01",
-                    format!("cannot drop table {name} because other objects depend on it"),
-                ));
-            }
-            catalog.require_no_view_dependents(&name.name)?;
-            if catalog.views.contains_key(&name.name) {
-                return Err(
-                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
-                        .hint("Use DROP VIEW to remove a view."),
-                );
-            }
-            if catalog.sequences.contains_key(&name.name) {
-                return Err(
-                    SqlError::new("42809", format!("\"{}\" is not a table", name.name))
-                        .hint("Use DROP SEQUENCE to remove a sequence."),
-                );
-            }
-            let indexes = table(catalog, &name)?
-                .index_names()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            for index in &indexes {
-                catalog.require_no_view_dependents(index)?;
-            }
-            foreign_key::require_unreferenced(catalog, &name.name, true)?;
-            catalog.remove_owned_sequences(&name.name)?;
-            catalog.tables.remove(&name.name);
-            for index in indexes {
-                if let Some(oid) = catalog.relation_oids.remove(&index) {
-                    catalog.relation_comments.remove(&oid);
-                }
-            }
-            if let Some(oid) = catalog.relation_oids.remove(&name.name) {
-                catalog.namespaces.acls.remove(oid);
-                catalog.relation_comments.remove(&oid);
-                catalog.description_catalog.take();
-            }
+        Statement::Drop(names) => {
+            drop_tables::execute(catalog, &names, context.search_path)?;
             Ok(Output::command("DROP TABLE"))
         }
         Statement::CreateSequence(name, options) => {

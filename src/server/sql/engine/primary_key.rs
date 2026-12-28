@@ -98,7 +98,7 @@ pub(super) fn drop(
         ));
     }
     catalog.require_no_view_dependents(&constraint)?;
-    foreign_key::require_unreferenced(catalog, &constraint, false)?;
+    foreign_key::require_unreferenced(catalog, &constraint, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     proposed
         .tables

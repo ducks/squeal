@@ -203,7 +203,7 @@ pub(super) fn drop(
             )
         })?;
     catalog.require_no_view_dependents(&name.name)?;
-    foreign_key::require_unreferenced(catalog, &name.name, false)?;
+    foreign_key::require_unreferenced(catalog, &name.name, &BTreeSet::new())?;
     let mut proposed = catalog.clone();
     let table = proposed.tables.get_mut(owner).expect("resolved table");
     table.brin_indexes.retain(|index| index.name != name.name);
