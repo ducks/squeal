@@ -1664,11 +1664,10 @@ pub(super) fn execute_from(
             "0A000",
             "transaction control requires a session",
         )),
-        Statement::LockTable(name) => {
-            require_writable_with_path(&name, context.search_path, "relation")?;
-            table_with_path(catalog, &name, context.search_path)?;
-            Ok(Output::command("LOCK TABLE"))
-        }
+        Statement::LockTable(..) => Err(SqlError::new(
+            "25P01",
+            "LOCK TABLE can only be used in transaction blocks",
+        )),
         Statement::IndexStatistics(name, pos, target) => {
             index_attribute::statistics(catalog, name, pos, target, context)
         }

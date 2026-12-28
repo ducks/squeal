@@ -102,6 +102,7 @@ def observe(port, native=False):
             record('bind', client.named_bind('membership', values=values))
             record('execute', client.named_execute())
             client.sync()
+        check("CREATE VIEW v AS SELECT 1 IN (SELECT 1) AS ok")
         if native:
             for sql, code in [
                 ("SELECT EXISTS (SELECT 1 FROM choices WHERE " + " AND ".join(["k=i.n"] * 33)
@@ -110,7 +111,6 @@ def observe(port, native=False):
                 ("SELECT EXISTS (SELECT 1 FROM choices WHERE k=n OFFSET 1) FROM items", '0A000'),
                 ("SELECT EXISTS (SELECT 1 FROM choices WHERE " + " AND ".join(["k=n"] * 33)
                  + ") FROM items", '54000'),
-                ("CREATE VIEW v AS SELECT 1 IN (SELECT 1) AS ok", '0A000'),
                 ("SELECT n FROM items WHERE n IN (SELECT items.n)", '42P01'),
                 ("SELECT " + "1 IN (SELECT " * 7 + "1" + ")" * 7, '54000'),
                 ("SELECT " + ",".join(["1 IN (SELECT 1)"] * 17), '54000'),

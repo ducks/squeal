@@ -81,11 +81,11 @@ def observe(port, native=False):
             record('bind', client.named_bind(name, values=values))
             record('execute', client.named_execute())
             client.sync()
+        check('CREATE VIEW block AS SELECT d.v FROM (SELECT 1 AS v) d')
         if native:
             for sql, code in [
                 (nested(7), '54000'),
                 ('SELECT * FROM ' + ','.join(f'(SELECT 1) d{i}' for i in range(17)), '54000'),
-                ('CREATE VIEW block AS SELECT d.v FROM (SELECT 1 AS v) d', '0A000'),
                 ('SELECT * FROM items t,(SELECT t.id) q', '42P01'),
             ]:
                 events = query(client, sql)

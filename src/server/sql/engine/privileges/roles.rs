@@ -6,7 +6,7 @@ const MAX_ROLES: usize = 128;
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Role {
-    oid: u32,
+    pub(super) oid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) connections: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

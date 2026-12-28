@@ -17,7 +17,8 @@ pub(super) fn expressions(
     visit: &mut impl FnMut(&mut Expr) -> Result<()>,
 ) -> Result<()> {
     match &mut expr.kind {
-        ExprKind::Cast(e, ..)
+        ExprKind::InSelect(e, ..)
+        | ExprKind::Cast(e, ..)
         | ExprKind::ExtractEpoch(e)
         | ExprKind::Field(e, _)
         | ExprKind::BitNot(e)
@@ -63,6 +64,37 @@ pub(super) fn expressions(
     visit(expr)
 }
 
+fn nested(query: &mut Select, visit: &mut impl FnMut(&mut Select) -> Result<()>) -> Result<()> {
+    fn derived(
+        source: &mut Source,
+        visit: &mut impl FnMut(&mut Select) -> Result<()>,
+    ) -> Result<()> {
+        match source {
+            Source::Derived(q, _, crate::sql::parser::DerivedMode::Table, _) => visit(q),
+            Source::Join(a, b, ..) => {
+                derived(a, visit)?;
+                derived(b, visit)
+            }
+            _ => Ok(()),
+        }
+    }
+    for (_, arm) in &mut query.unions {
+        visit(arm)?;
+    }
+    for select in &mut query.memberships {
+        visit(select)?;
+    }
+    for source in &mut query.sources {
+        derived(source, visit)?;
+    }
+    Ok(())
+}
+
+fn scopes(query: &mut Select, visit: &mut impl FnMut(&mut Select) -> Result<()>) -> Result<()> {
+    visit(query)?;
+    nested(query, &mut |q| scopes(q, visit))
+}
+
 fn sources(
     source: &mut Source,
     visit: &mut impl FnMut(&mut RelationName, &mut Option<String>) -> Result<()>,
@@ -73,6 +105,7 @@ fn sources(
             sources(a, visit)?;
             sources(b, visit)
         }
+        Source::Derived(_, _, crate::sql::parser::DerivedMode::Table, _) => Ok(()),
         Source::Using(..) | Source::Derived(..) | Source::Recursive(..) | Source::Working(_) => {
             Err(SqlError::new(
                 "0A000",
@@ -152,16 +185,22 @@ impl StoredQuery {
                 "DISTINCT ON in stored views is unsupported",
             ));
         }
-        if !query.memberships.is_empty() {
+        if query.exists_keys.is_some()
+            || query.array_probe
+            || query
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::ArraySelect(..)))
+        {
             return Err(SqlError::new(
                 "0A000",
-                "IN subqueries in stored views are not supported",
+                "EXISTS and ARRAY subqueries in stored views are not supported",
             ));
         }
-        if query.having.is_some() || !query.unions.is_empty() {
+        if query.having.is_some() {
             return Err(SqlError::new(
                 "0A000",
-                "grouped or compound view definitions are not supported",
+                "view definitions with HAVING are not supported",
             ));
         }
         let mut context = context.with_enums(catalog.enum_types());
@@ -175,6 +214,22 @@ impl StoredQuery {
             ));
         }
         let columns = initial.describe();
+        let types = initial
+            .memberships
+            .iter()
+            .map(|q| q.projections.iter().map(|p| p.ty).collect())
+            .collect::<Vec<_>>();
+        let mut dependencies = BTreeMap::new();
+        nested(&mut query, &mut |q| {
+            let child = Self::capture(q.clone(), catalog, context)?;
+            dependencies.extend(child.dependencies);
+            *q = child.query;
+            Ok(())
+        })?;
+        let context = BindingContext {
+            membership_types: &types,
+            ..context
+        };
         // Output aliases resolve before source names in ORDER BY. Store that decision.
         for ((expr, _), (key, _)) in query.order.iter_mut().zip(&initial.order) {
             if let super::super::order::Key::Output(index) = key {
@@ -299,7 +354,6 @@ impl StoredQuery {
             };
             *alias = Some(column.name.clone());
         }
-        let mut dependencies = BTreeMap::new();
         for source in &mut query.sources {
             sources(source, &mut |name, alias| {
                 // Builtin pg_class has a fixed identity and no user relation dependency.
@@ -370,7 +424,7 @@ impl StoredQuery {
         if stored.query.having.is_some() {
             return Err(limit("unsupported grouped view definition"));
         }
-        if stored.version != 1 || !stored.query.unions.is_empty() {
+        if stored.version != 1 {
             return Err(limit("unsupported stored view query version"));
         }
         Ok(stored)
@@ -434,13 +488,15 @@ impl StoredQuery {
             path: &[String],
             pending: &mut Vec<(String, Vec<String>)>,
         ) -> Result<()> {
-            for source in &mut query.sources {
-                sources(source, &mut |name, _| {
-                    pending.push((name.name.clone(), path.to_vec()));
-                    Ok(())
-                })?;
-            }
-            Ok(())
+            scopes(&mut query, &mut |query| {
+                for source in &mut query.sources {
+                    sources(source, &mut |name, _| {
+                        pending.push((name.name.clone(), path.to_vec()));
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            })
         }
         let mut pending = Vec::new();
         enqueue(self.resolved_query(catalog)?, &[], &mut pending)?;
@@ -482,64 +538,68 @@ impl StoredQuery {
                 .ok_or_else(|| limit("stored view source identity no longer exists"))?;
             names.insert(original.clone(), current);
         }
-        for source in &mut query.sources {
-            sources(source, &mut |name, alias| {
-                if name.schema.as_deref() == Some("pg_catalog")
-                    && name.name == "pg_class"
-                    && alias.is_some()
-                {
+        scopes(&mut query, &mut |query| {
+            for source in &mut query.sources {
+                sources(source, &mut |name, alias| {
+                    if name.schema.as_deref() == Some("pg_catalog")
+                        && name.name == "pg_class"
+                        && alias.is_some()
+                    {
+                        return Ok(());
+                    }
+                    if name.schema.as_deref() != Some("public") || alias.is_none() {
+                        return Err(limit("unresolved stored view source"));
+                    }
+                    used_dependencies.insert(name.name.clone());
+                    name.name = names
+                        .get(&name.name)
+                        .cloned()
+                        .ok_or_else(|| limit("stored view source lacks dependency"))?;
+                    if catalog.tables.contains_key(&name.name)
+                        == catalog.views.contains_key(&name.name)
+                    {
+                        return Err(limit(
+                            "stored view source must identify exactly one relation",
+                        ));
+                    }
+                    Ok(())
+                })?;
+            }
+            query_expressions(query, &mut |expr| {
+                if let ExprKind::Literal(value, ty) = &expr.kind {
+                    if let Value::Relation(oid) = value {
+                        for (name, id) in &self.dependencies {
+                            if id == oid {
+                                used_dependencies.insert(name.clone());
+                            }
+                        }
+                    }
+                    let valid = if *ty == Type::Unknown {
+                        matches!(value, Value::Null)
+                            || matches!(value, Value::Text(text) if !text.contains('\0'))
+                    } else {
+                        stored_value_valid(value, *ty) && catalog.enum_type_valid(*ty)
+                    };
+                    if !valid
+                        || matches!(value, Value::Enum(v) if !super::super::enums::valid_value(v, catalog.enum_types()))
+                    {
+                        return Err(limit("invalid typed literal in stored view query"));
+                    }
+                }
+                if matches!(&expr.kind,ExprKind::Column(Some(_),name) if name=="ctid") {
                     return Ok(());
                 }
-                if name.schema.as_deref() != Some("public") || alias.is_none() {
-                    return Err(limit("unresolved stored view source"));
-                }
-                used_dependencies.insert(name.name.clone());
-                name.name = names
-                    .get(&name.name)
-                    .cloned()
-                    .ok_or_else(|| limit("stored view source lacks dependency"))?;
-                if catalog.tables.contains_key(&name.name) == catalog.views.contains_key(&name.name)
-                {
-                    return Err(limit(
-                        "stored view source must identify exactly one relation",
-                    ));
+                if matches!(
+                    expr.kind,
+                    ExprKind::Column(..)
+                        | ExprKind::Parameter(..)
+                        | ExprKind::InferredParameter(..)
+                        | ExprKind::Default
+                ) {
+                    return Err(limit("unresolved expression in stored view query"));
                 }
                 Ok(())
             })?;
-        }
-        query_expressions(&mut query, &mut |expr| {
-            if let ExprKind::Literal(value, ty) = &expr.kind {
-                if let Value::Relation(oid) = value {
-                    for (name, id) in &self.dependencies {
-                        if id == oid {
-                            used_dependencies.insert(name.clone());
-                        }
-                    }
-                }
-                let valid = if *ty == Type::Unknown {
-                    matches!(value, Value::Null)
-                        || matches!(value, Value::Text(text) if !text.contains('\0'))
-                } else {
-                    stored_value_valid(value, *ty) && catalog.enum_type_valid(*ty)
-                };
-                if !valid
-                    || matches!(value, Value::Enum(v) if !super::super::enums::valid_value(v, catalog.enum_types()))
-                {
-                    return Err(limit("invalid typed literal in stored view query"));
-                }
-            }
-            if matches!(&expr.kind,ExprKind::Column(Some(_),name) if name=="ctid") {
-                return Ok(());
-            }
-            if matches!(
-                expr.kind,
-                ExprKind::Column(..)
-                    | ExprKind::Parameter(..)
-                    | ExprKind::InferredParameter(..)
-                    | ExprKind::Default
-            ) {
-                return Err(limit("unresolved expression in stored view query"));
-            }
             Ok(())
         })?;
         if used_dependencies.len() != self.dependencies.len() {

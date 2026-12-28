@@ -21,6 +21,8 @@ struct Grants {
 #[serde(deny_unknown_fields)]
 pub(super) struct Privileges {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    updates: BTreeMap<u32, BTreeSet<u32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     rights: BTreeMap<u32, BTreeSet<u32>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     schema_rights: BTreeMap<u32, BTreeMap<u32, u8>>,
@@ -86,7 +88,8 @@ fn relation_acl(owner: &str, name: Option<&str>, select: bool) -> Value {
 
 impl Privileges {
     pub(super) fn empty(&self) -> bool {
-        self.rights.is_empty()
+        self.updates.is_empty()
+            && self.rights.is_empty()
             && self.schema_rights.is_empty()
             && self.objects.is_empty()
             && self.roles.is_empty()
@@ -111,6 +114,7 @@ impl Privileges {
             + self
                 .rights
                 .values()
+                .chain(self.updates.values())
                 .map(|r| 128 + r.len() * 64)
                 .sum::<usize>()
             + self
@@ -121,6 +125,7 @@ impl Privileges {
             + (self.schema_owners.len() + self.owners.len()) * 96
     }
     pub(super) fn remove(&mut self, oid: u32) {
+        self.updates.remove(&oid);
         self.objects.remove(&oid);
         self.owners.remove(&oid);
     }
@@ -246,6 +251,24 @@ impl Privileges {
     pub(super) fn relation(&self, oid: u32) -> Value {
         let name = regclass::catalog_name(oid);
         let select = self.objects.get(&oid).and_then(|g| g.select);
+        if let Some(entries) = self.updates.get(&oid) {
+            let owner = role(self.owner());
+            let rights = if select == Some(false) {
+                "awdDxtm"
+            } else {
+                "arwdDxtm"
+            };
+            let mut items = vec![format!("{owner}={rights}/{owner}")];
+            if self.objects.get(&oid).is_some_and(|g| g.public_select) {
+                items.push(format!("=r/{owner}"));
+            }
+            for id in entries {
+                if let Some((name, _)) = self.roles.iter().find(|(_, r)| r.oid == *id) {
+                    items.push(format!("{}=w/{owner}", role(name)));
+                }
+            }
+            return acl(items);
+        }
         if self.objects.get(&oid).is_some_and(|g| g.public_select) {
             return relation_acl(self.owner(), Some(""), select.unwrap_or(true));
         }
