@@ -385,7 +385,7 @@ fn push_join_filters(plan: &mut PreparedSelect<'_>) -> Result<()> {
                     input,
                     SourcePlan {
                         columns: Vec::new(),
-                        kind: SourceKind::Table(&[], None),
+                        kind: SourceKind::Working,
                     },
                 );
                 *input = SourcePlan {

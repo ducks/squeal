@@ -179,10 +179,7 @@ pub(super) fn source<'a>(
     };
     let generation = generated::Plan::compile(&root.columns, &root.defaults)?;
     if children.is_empty() && !generation.has_virtual() {
-        return Ok(SourceKind::Table(
-            &root.rows,
-            root.primary_key.as_ref().map(|key| key.columns.as_slice()),
-        ));
+        return Ok(SourceKind::Table(root, name.into()));
     }
     let mut parts = vec![Part {
         rows: &root.rows,

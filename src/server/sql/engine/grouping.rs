@@ -95,8 +95,11 @@ fn dependent_columns(
     allowed: &mut BTreeSet<usize>,
 ) {
     match &plan.kind {
-        SourceKind::Table(_, Some(pk)) => {
-            if pk.iter().all(|column| {
+        SourceKind::Table(table, _) => {
+            let Some(pk) = &table.primary_key else {
+                return;
+            };
+            if pk.columns.iter().all(|column| {
                 keys.iter()
                     .any(|key| matches!(key.kind, Kind::Column(i) if i == start + column))
             }) {
