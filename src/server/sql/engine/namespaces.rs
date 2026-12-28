@@ -105,6 +105,7 @@ impl Namespaces {
             heap: None,
             unlogged: false,
             autovacuum_disabled: false,
+            options: None,
             estimated_rows: None,
             null_counts: None,
             primary_key: None,

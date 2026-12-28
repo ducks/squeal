@@ -1838,6 +1838,8 @@ impl Session {
                 | Statement::AddPrimaryKey(..)
                 | Statement::CreateIndex(..)
                 | Statement::DropIndex(..)
+                | Statement::CatalogOptions(..)
+                | Statement::StorageOptions(..)
                 | Statement::ChangeColumn(..)
                 | Statement::DropConstraint(..)
                 | Statement::AlterSequenceOwner(..)

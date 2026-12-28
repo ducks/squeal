@@ -65,6 +65,15 @@ impl Table {
     pub(super) fn metadata_bytes(&self) -> usize {
         self.columns.iter().map(column_bytes).sum::<usize>()
             + self.heap.as_deref().map_or(0, heap::Layout::bytes)
+            + self.options.as_ref().map_or(0, |opts| {
+                std::mem::size_of::<reloptions::Storage>()
+                    + opts
+                        .main
+                        .iter()
+                        .chain(&opts.toast)
+                        .map(|s| std::mem::size_of::<String>() + s.len())
+                        .sum::<usize>()
+            })
             + inheritance::bytes(&self.parents)
             + self
                 .null_counts

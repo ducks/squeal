@@ -230,6 +230,7 @@ pub(super) fn create(
             owner.unique_indexes.push(definition);
         }
         IndexKind::Ordinary {
+            fillfactor,
             classes,
             predicate,
             mut order,
@@ -261,6 +262,7 @@ pub(super) fn create(
                 order,
                 predicate,
                 expressions.into_iter().map(|(_, sql)| sql).collect(),
+                fillfactor,
                 target,
             )?);
         }

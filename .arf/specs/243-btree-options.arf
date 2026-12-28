@@ -1,0 +1,15 @@
+what = "Reserve B-tree index slots using the selected fillfactor"
+why = "Ordinary B-tree descriptors need durable build parameters for subsequent rebuilds."
+how = "Apply validated percentages on initial build and REINDEX, expose catalog settings and change future targets with ALTER INDEX."
+backup = "The compact native directory uses reserved vector slots. Unique indexes remain outside the fillfactor support."
+[context]
+id = "243-btree-options"
+status = "complete"
+branch = "feature/btree-options"
+depends_on = ["242-heap-options"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/test/regress/sql/reloptions.sql"]
+acceptance = ["Compare 17 build, alteration, descriptor and recovery observations."]
+validation = ["cargo build --bin squeal && python3 tests/btree_options.py"]
+evidence = ["docs/BTREE-OPTIONS.md"]

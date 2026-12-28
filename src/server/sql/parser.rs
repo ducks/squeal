@@ -192,6 +192,7 @@ pub enum IndexKind {
         fillfactor: Option<u8>,
     },
     Ordinary {
+        fillfactor: Option<u8>,
         classes: Vec<IndexClass>,
         predicate: Option<String>,
         order: Vec<IndexOrder>,
@@ -314,7 +315,7 @@ pub struct CreateOptions {
     pub range_keys: Vec<String>,
     pub references: Vec<Reference>,
     pub unlogged: bool,
-    pub autovacuum_disabled: bool,
+    pub reloptions: Vec<(String, String)>,
     pub like: Vec<LikeClause>,
     pub space: Option<String>,
     pub parents: Vec<RelationName>,
@@ -451,6 +452,8 @@ pub enum Statement {
     CreateIndex(Option<String>, RelationName, Vec<String>, IndexKind, bool),
     DropIndex(RelationName),
     DropConstraint(RelationName, String),
+    CatalogOptions(Box<(Expr, Expr)>),
+    StorageOptions(RelationName, Vec<(String, String)>, bool),
     ChangeColumn(RelationName, String, Option<Type>),
     AlterSequenceOwner(RelationName, Option<(RelationName, String)>),
     CreateSequence(RelationName, super::sequence::Options),
@@ -3735,6 +3738,24 @@ impl Parser<'_> {
         } else {
             self.mutation_returning()?
         };
+        if name.name == "pg_class"
+            && name.catalog_visible()
+            && alias.is_none()
+            && from.is_none()
+            && current.is_none()
+            && returning.is_empty()
+            && self.memberships.as_ref().is_some_and(Vec::is_empty)
+        {
+            if let ([(col, value)], Some(predicate)) = (assignments.as_slice(), &filter) {
+                if col == "reloptions" {
+                    self.memberships.take();
+                    return Ok(Statement::CatalogOptions(Box::new((
+                        value.clone(),
+                        predicate.clone(),
+                    ))));
+                }
+            }
+        }
         Ok(Statement::Mutation(
             name,
             Some(assignments),
@@ -4038,6 +4059,7 @@ impl Parser<'_> {
             if vacuum && self.eat("(") {
                 let mut freeze = false;
                 let mut cleanup = false;
+                let mut disable_skipping = false;
                 loop {
                     if !freeze && self.eat("freeze") {
                         freeze = true;
@@ -4050,6 +4072,9 @@ impl Parser<'_> {
                             ));
                         }
                         parallel = Some(n as u16);
+                    } else if !disable_skipping && self.eat("disable_page_skipping") {
+                        // Native VACUUM already visits every tuple.
+                        disable_skipping = true;
                     } else if !cleanup && self.eat("index_cleanup") {
                         self.expect("on")?;
                         cleanup = true;
@@ -4198,6 +4223,20 @@ impl Parser<'_> {
             let only = self.eat("only");
             let name = self.relation_name()?;
             self.typed_alter(&name)?;
+            if self.is("reset")
+                || (self.is("set")
+                    && matches!(self.tokens.get(self.cursor+1).map(|t| &t.kind),Some(TokenKind::Symbol(s)) if s=="("))
+            {
+                let reset = self.eat("reset");
+                if !reset {
+                    self.expect("set")?;
+                }
+                return Ok(Statement::StorageOptions(
+                    name,
+                    self.storage_options(reset)?,
+                    reset,
+                ));
+            }
             if self.eat("owner") {
                 self.expect("to")?;
                 return Ok(Administration::Owner(name, self.identifier()?).statement());
@@ -4926,8 +4965,38 @@ impl Parser<'_> {
                 } else {
                     false
                 };
-                let fillfactor = if matches!(method.as_str(), "hash" | "spgist") && self.eat("with")
-                {
+                let fillfactor = if method == "btree" && !unique && self.eat("with") {
+                    let mut factor = None;
+                    for (key, val) in self.storage_options(false)? {
+                        if key != "fillfactor" {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!("unrecognized parameter \"{key}\""),
+                            ));
+                        }
+                        if factor.is_some() {
+                            return Err(SqlError::new(
+                                "22023",
+                                "parameter \"fillfactor\" specified more than once",
+                            ));
+                        }
+                        let n = val.parse::<i32>().map_err(|_| {
+                            SqlError::new(
+                                "22023",
+                                format!("invalid value for integer option \"fillfactor\": {val}"),
+                            )
+                        })?;
+                        if !(10..=100).contains(&n) {
+                            return Err(SqlError::new(
+                                "22023",
+                                format!("value {n} out of bounds for option \"fillfactor\""),
+                            )
+                            .detail("Valid values are between \"10\" and \"100\"."));
+                        }
+                        factor = Some(n as u8);
+                    }
+                    factor
+                } else if matches!(method.as_str(), "hash" | "spgist") && self.eat("with") {
                     Some(self.index_fillfactor()?)
                 } else {
                     None
@@ -4994,6 +5063,7 @@ impl Parser<'_> {
                         }
                     } else {
                         IndexKind::Ordinary {
+                            fillfactor,
                             classes,
                             predicate,
                             order,
@@ -5671,22 +5741,7 @@ impl Parser<'_> {
                 }
             }
             if self.eat("with") {
-                self.expect("(")?;
-                if !self.eat("autovacuum_enabled") {
-                    return Err(SqlError::new("0A000", "unsupported table storage option"));
-                }
-                self.expect("=")?;
-                if !matches!(
-                    self.setting_value(false)?.to_ascii_lowercase().as_str(),
-                    "off" | "false"
-                ) {
-                    return Err(SqlError::new(
-                        "0A000",
-                        "background autovacuum is not available",
-                    ));
-                }
-                self.expect(")")?;
-                options.autovacuum_disabled = true;
+                options.reloptions = self.storage_options(false)?;
             }
             if self.eat("on") {
                 self.expect("commit")?;
@@ -6103,6 +6158,57 @@ impl Parser<'_> {
         Ok(spec)
     }
 
+    fn storage_options(&mut self, reset: bool) -> Result<Vec<(String, String)>> {
+        self.expect("(")?;
+        let mut options = Vec::new();
+        loop {
+            let mut key = self.identifier()?;
+            if self.eat(".") {
+                if key != "toast" {
+                    return Err(SqlError::new(
+                        "22023",
+                        format!("unrecognized parameter namespace \"{key}\""),
+                    ));
+                }
+                key = format!("toast.{}", self.identifier()?);
+            }
+            let val = if self.eat("=") {
+                if reset {
+                    return Err(SqlError::new(
+                        "42601",
+                        "RESET must not include values for parameters",
+                    ));
+                }
+                let signed = self.is("-") || self.is("+");
+                if let Some(TokenKind::Decimal(val)) = self
+                    .tokens
+                    .get(self.cursor + usize::from(signed))
+                    .map(|t| &t.kind)
+                {
+                    let v = if self.is("-") {
+                        format!("-{val}")
+                    } else {
+                        val.clone()
+                    };
+                    self.cursor += 1 + usize::from(signed);
+                    v
+                } else {
+                    self.setting_value(false)?
+                }
+            } else {
+                "true".to_owned()
+            };
+            if options.len() >= 64 || val.len() > 1024 {
+                return Err(SqlError::new("54000", "storage options too large"));
+            }
+            options.push((key, val));
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        Ok(options)
+    }
     fn index_fillfactor(&mut self) -> Result<u8> {
         self.expect("(")?;
         self.expect("fillfactor")?;
@@ -6868,6 +6974,10 @@ pub(super) fn validate_enum_references(
             }
             Ok(())
         }
+        Statement::CatalogOptions(exprs) => {
+            validate_enum_expression(&exprs.0, enums)?;
+            validate_enum_expression(&exprs.1, enums)
+        }
         Statement::AlterDefault(_, _, Some(expression)) => {
             validate_enum_expression(expression, enums)
         }
@@ -6892,6 +7002,7 @@ pub(super) fn validate_enum_references(
         | Statement::AddForeignKey(..)
         | Statement::CreateIndex(..)
         | Statement::DropIndex(..)
+        | Statement::StorageOptions(..)
         | Statement::ChangeColumn(..)
         | Statement::DropConstraint(..)
         | Statement::AlterSequenceOwner(_, _)
