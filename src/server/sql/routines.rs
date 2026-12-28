@@ -191,6 +191,7 @@ pub(super) fn conflicts_with_public_function(name: &str) -> bool {
                 | "max"
                 | "bool_or"
                 | "json_agg"
+                | "lag"
                 | "row_number"
                 | "json_build_object"
                 | "unaccent"

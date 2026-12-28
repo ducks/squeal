@@ -300,6 +300,7 @@ pub fn finish(bound: &mut Bound) -> Result<()> {
         | Kind::Lower(e)
         | Kind::Input(_, e)
         | Kind::Size(_, e)
+        | Kind::Lag(e)
         | Kind::Abs(e)
         | Kind::UnaryPlus(e)
         | Kind::UnaryMinus(e)
