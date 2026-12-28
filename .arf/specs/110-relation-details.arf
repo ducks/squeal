@@ -1,0 +1,16 @@
+what = "Expose access method identities and table detail columns for catalog inspection."
+why = "psql inspects pg_class and pg_am before listing table columns."
+how = "Resolve relation properties from stored table, constraint, trigger and index definitions. Use pinned catalog identities for built-in access methods."
+backup = "Keep unsupported physical storage and extension method details outside this scope."
+
+[context]
+id = "110-relation-details"
+status = "complete"
+branch = "feature/relation-details"
+depends_on = ["083-catalog-oid-indexes","109-qualified-operators"]
+spec = ".arf/SPEC.md"
+upstream = "PostgreSQL 18.7"
+sources = ["src/bin/psql/describe.c","src/include/catalog/pg_class.h","src/include/catalog/pg_am.dat","src/include/catalog/pg_am.h"]
+acceptance = ["Compare catalog rows and relation detail joins before and after DDL."]
+validation = ["make lint test","cargo build --bin squeal && python3 tests/relation_details.py && python3 tests/catalog_oid_indexes.py"]
+evidence = ["docs/RELATION-DETAILS.md"]

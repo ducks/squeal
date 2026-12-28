@@ -6,7 +6,31 @@ pub(super) fn is_reserved(name: &str) -> bool {
 }
 
 pub(super) fn classes(catalog: &super::Catalog) -> Table {
+    let mut methods = std::collections::BTreeMap::new();
+    let mut referenced = std::collections::BTreeSet::new();
+    for table in catalog.tables.values() {
+        referenced.extend(table.foreign_keys.iter().map(|fk| fk.parent));
+        for index in &table.brin_indexes {
+            methods.insert(index.name.as_str(), 3580);
+        }
+        for index in &table.gin_indexes {
+            methods.insert(index.name.as_str(), if index.hash { 405 } else { 2742 });
+        }
+    }
     let row = |name: &str, oid: u32, namespace, kind| {
+        let table = catalog.tables.get(name);
+        let indexed = table.is_some_and(|t| {
+            t.primary_key.is_some()
+                || !t.unique_indexes.is_empty()
+                || !t.ordered_indexes.is_empty()
+                || !t.gin_indexes.is_empty()
+                || !t.brin_indexes.is_empty()
+        });
+        let method = match kind {
+            b'r' => 2,
+            b'i' => methods.get(name).copied().unwrap_or(403),
+            _ => 0,
+        };
         vec![
             Value::Integer(oid.into()),
             Value::Text(name.into()),
@@ -44,6 +68,25 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
             } else {
                 Value::Null
             },
+            Value::Integer(0), // No typed tables.
+            Value::Integer(method),
+            Value::Integer(0), // No separate TOAST relations.
+            Value::Bool(indexed || (namespace == 11 && kind == b'r')),
+            Value::Byte(b'p'),
+            Value::Integer(table.map_or(0, |t| t.checks.len() as i64)),
+            Value::Bool(kind == b'v'),
+            Value::Bool(
+                referenced.contains(&oid)
+                    || table.is_some_and(|t| !t.triggers.is_empty() || !t.foreign_keys.is_empty()),
+            ),
+            Value::Bool(false), // Row security is unavailable.
+            Value::Bool(false),
+            Value::Byte(if kind == b'r' && namespace == 2200 {
+                b'd'
+            } else {
+                b'n'
+            }),
+            Value::Bool(false), // No declarative partitions.
         ]
     };
     let builtins = super::super::regclass::CATALOGS.iter().map(|&(name, oid)| {
@@ -101,6 +144,18 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
                 ("reltuples", Type::Float4),
                 ("relacl", Type::AclArray),
                 ("relfilenode", Type::Oid),
+                ("reloftype", Type::Oid),
+                ("relam", Type::Oid),
+                ("reltoastrelid", Type::Oid),
+                ("relhasindex", Type::Bool),
+                ("relpersistence", Type::Char),
+                ("relchecks", Type::Int2),
+                ("relhasrules", Type::Bool),
+                ("relhastriggers", Type::Bool),
+                ("relrowsecurity", Type::Bool),
+                ("relforcerowsecurity", Type::Bool),
+                ("relreplident", Type::Char),
+                ("relispartition", Type::Bool),
             ],
         ),
         rows: builtins
@@ -112,6 +167,7 @@ pub(super) fn classes(catalog: &super::Catalog) -> Table {
 }
 
 pub(super) fn table(name: &str) -> Option<&'static Table> {
+    static ACCESS_METHODS: OnceLock<Table> = OnceLock::new();
     static COLLATIONS: OnceLock<Table> = OnceLock::new();
     static TYPES: OnceLock<Table> = OnceLock::new();
     static RANGES: OnceLock<Table> = OnceLock::new();
@@ -121,6 +177,34 @@ pub(super) fn table(name: &str) -> Option<&'static Table> {
         "pg_description" => {
             Some(DESCRIPTIONS.get_or_init(|| descriptions(super::super::enums::empty_registry())))
         }
+        "pg_am" => Some(ACCESS_METHODS.get_or_init(|| {
+            super::column_catalogs::relation(
+                "pg_am",
+                &[
+                    ("oid", Type::Oid),
+                    ("amname", Type::Name),
+                    ("amtype", Type::Char),
+                ],
+                [
+                    (2, "heap", b't'),
+                    (403, "btree", b'i'),
+                    (405, "hash", b'i'),
+                    (783, "gist", b'i'),
+                    (2742, "gin", b'i'),
+                    (4000, "spgist", b'i'),
+                    (3580, "brin", b'i'),
+                ]
+                .into_iter()
+                .map(|(oid, name, kind)| {
+                    vec![
+                        Value::Integer(oid),
+                        Value::Text(name.into()),
+                        Value::Byte(kind),
+                    ]
+                })
+                .collect(),
+            )
+        })),
         "pg_collation" => Some(COLLATIONS.get_or_init(collations)),
         "pg_type" => Some(TYPES.get_or_init(type_catalog)),
         "pg_extension" => {

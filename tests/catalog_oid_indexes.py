@@ -9,7 +9,7 @@ from storage import Server
 from transaction_timeout_reference import reference
 
 
-CATALOGS = '(1213,1247,1255,3394,1260,1249,2602,2603,2616,2753,2604,1259,2610,2611,2609,2615,3079,3456,3541)'
+CATALOGS = '(1213,1247,1255,3394,1260,1249,2601,2602,2603,2616,2753,2604,1259,2610,2611,2609,2615,3079,3456,3541)'
 ATTRIBUTES = f"""SELECT c.oid, c.relname, a.attnum, a.atttypid, a.attnotnull
  FROM pg_class c JOIN pg_attribute a ON (a.attrelid=c.oid AND a.attname='oid')
  WHERE c.oid IN {CATALOGS} AND c.relkind='r' ORDER BY c.oid"""
@@ -36,7 +36,7 @@ def observe(port):
 
         attributes = check(ATTRIBUTES)
         keys = check(KEYS)
-        assert len(attributes) == len(keys) == 13, (attributes, keys)
+        assert len(attributes) == len(keys) == 14, (attributes, keys)
         assert [(r[0], r[2]) for r in attributes] == [(r[0], r[4]) for r in keys]
         check("SELECT 'pg_catalog.pg_class_oid_index'::regclass::oid")
         check("SELECT relname,relfilenode FROM pg_class WHERE oid IN (1213,1247,1249,1255,1259,1260,2662,2690) ORDER BY oid")
@@ -84,7 +84,7 @@ def main():
                 assert rows(query(c, "SELECT relfilenode FROM pg_class WHERE relname='oid_test'")) == [[None]]
         finally:
             db.kill()
-        print(len(expected), 'catalog observations covering 13 OID indexes, rollback and restart matched')
+        print(len(expected), 'catalog observations covering 14 OID indexes, rollback and restart matched')
 
 
 if __name__ == '__main__':
